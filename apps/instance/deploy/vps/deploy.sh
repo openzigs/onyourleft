@@ -145,10 +145,13 @@
 #     `docker compose up` typed by hand starts what runs and not an older one.
 #   * Where the off-box backup's timers are installed, the guard they run
 #     first (restic.sh install-timers) is run here, and a clone it would
-#     refuse is a FAIL now, not a missed ping hours later. What it checks is
-#     left as it takes it: under `sudo -g docker` a checkout's new files are
-#     the docker group's, so this script's umask never gives a group or others
-#     write, whatever the caller's, and it takes away any an earlier run left.
+#     refuse is a FAIL now, not a missed ping hours later. A deploy leaves what
+#     it checks as it takes it: under `sudo -g docker` a checkout's new files
+#     are the docker group's, so this script's umask never gives a group or
+#     others write, whatever the caller's, and it takes away that group's write
+#     where an earlier run left it. Any other write, others' or another
+#     group's, is not a deploy's doing: it is left, and is a FAIL that names
+#     the path, on a box without the timers too.
 #
 # One run at a time: a deploy or a rollback holds an flock(1) lock on
 # .deployed.lock beside this file (git ignores it; made owner-only, and made
@@ -747,7 +750,7 @@ check_out() {
     stop 'checkout -- what is checked out is not the verified commit'
   # Here and not only in after_release, so a run a FAIL ends before that one
   # leaves it so too.
-  vps_settle_guarded "${ROOT}" "${HERE}"
+  vps_settle_guarded "${ROOT}" "${HERE}" > /dev/null
   pass 'checkout -- the verified commit is checked out'
   prove_tree "${commit}"
 }
@@ -1040,21 +1043,25 @@ start() {
 
 # after_release <image>: the image is up and recorded (#5115; the header says
 # why). `.env` names it, then the timers' guard is asked about the clone as
-# this run leaves it. Neither FAIL stops the run: it sets NEEDS_YOU, and
+# this run leaves it. No FAIL here stops the run: it sets NEEDS_YOU, and
 # release_done ends the run with it.
 NEEDS_YOU=''
 after_release() {
-  local guard="${OYL_VPS_TEST_ROOT:-}${VPS_RESTIC_GUARD}" said
+  local guard="${OYL_VPS_TEST_ROOT:-}${VPS_RESTIC_GUARD}" said open
   if vps_set_env "${HERE}/.env" OYL_INSTANCE_IMAGE "$1"; then
     pass 'env -- .env names the image that runs'
   else
     printf 'FAIL env -- .env could not be made to name the image that runs, so a docker compose up by hand may start an older one: set OYL_INSTANCE_IMAGE there to the image .deployed names\n'
     NEEDS_YOU=1
   fi
+  # A rollback to an image from no tag checked nothing out, so here as well.
+  open="$(vps_settle_guarded "${ROOT}" "${HERE}")"
+  if [ -n "${open}" ]; then
+    printf 'FAIL clone -- others, or a group that is not the clone'"'"'s own, can write to what root reads there, and may have changed it: check the content of each first, then take that write away (chmod go-w): %s\n' "${open}"
+    NEEDS_YOU=1
+  fi
   # A box with no timers has no guard, and nothing here to say.
   [ -f "${guard}" ] || return 0
-  # A rollback to an image from no tag checked nothing out, so here as well.
-  vps_settle_guarded "${ROOT}" "${HERE}"
   if said="$(bash "${guard}" 2> /dev/null 9>&-)"; then
     pass "backup timers -- their guard takes the clone as it is now"
   else
@@ -1065,10 +1072,14 @@ after_release() {
   fi
 }
 
-# release_done <step> <PASS text>: the run's last line.
+# release_done <step> <PASS text>: the run's last line. An image that came from
+# no tag (.deployed, just written, records none) has none to deploy again.
 release_done() {
+  local next='then deploy the tag that is running again'
+  [ -n "$(state tag)" ] ||
+    next='and check that by hand, since the image that runs came from no tag to deploy again: docs/self-hosting/vps.md section 6.2'
   [ -z "${NEEDS_YOU}" ] ||
-    stop "$1 -- the release is up and stays up, but a FAIL above needs you: fix what it names, then deploy the tag that is running again"
+    stop "$1 -- the release is up and stays up, but a FAIL above needs you: fix what it names, ${next}"
   pass "$1 -- $2"
 }
 

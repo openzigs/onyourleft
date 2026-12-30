@@ -1019,20 +1019,31 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
 Two more things are done as soon as an image is up and recorded, by a deploy, by the same tag again and
 by a rollback ([#5115](https://github.com/openzigs/onyourleft/issues/5115)). A `FAIL` in either does not
-stop the rest: **the release stays up**, step 5 still runs, and the run ends with `FAIL deploy -- the
-release is up and stays up` and a non-zero exit. Fix what the line names, then deploy the running tag
-again.
+stop the rest: **the release stays up**, step 5 still runs, and the run ends with a non-zero exit and
+`FAIL deploy -- the release is up and stays up`, or, when it was a rollback (`--rollback`, or a deploy that
+rolled back by itself), `FAIL rollback -- the release is up and stays up`. Fix what the line above it
+names, then deploy the running tag again. After a rollback to an image that came from no tag (section
+6.3) there is no tag to deploy again, so check it by hand instead: `OYL_INSTANCE_IMAGE` in `.env` is the
+image `.deployed` names, and where section 8.3's timers are installed,
+`sudo bash /usr/local/sbin/onyourleft-restic-guard` prints nothing.
 
 - **`.env` names the image that runs.** `deploy.sh` sets `OYL_INSTANCE_IMAGE` there, so a
   `docker compose up` typed by hand never starts an older image, and `check.sh --inside` compares the
   running images with the right one. The file is replaced whole, with its owner, its mode and every other
   line kept. (An `.env` that is root's, as `restic.sh build` used to leave it, becomes yours, as the clone
-  is.) An `.env` that is a symbolic link is not replaced: that is a `FAIL env`.
+  is.) An `.env` that is a symbolic link is not replaced: that is a `FAIL env`, and `restic.sh build` refuses
+  one before it builds.
 - **The backup timers' guard is asked**, where section 8.3's timers are installed. That guard refuses to
   run the clone as root when another group can write to what it reads, and under `sudo -g docker` the files
   a checkout writes belong to the `docker` group. So `deploy.sh` never gives a group write to a file it
-  makes, whatever your umask, and takes it away where an earlier deploy left it. If the guard would still
-  refuse, `FAIL backup timers` names the file now, rather than a missed ping hours later.
+  makes, whatever your umask, and takes the `docker` group's write away where an earlier deploy left it. If
+  the guard would still refuse, `FAIL backup timers` names the file now, rather than a missed ping hours
+  later.
+- **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
+  neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
+  for you, with or without the timers. **Check the content of each file it names first**, `.env` by eye and
+  the rest with `git status` and `git diff` in the clone. For a folder, look for files in it you did not put
+  there. Only then take the write away, with `chmod go-w <path>`.
 
 The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
 this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
@@ -1125,9 +1136,10 @@ sudo kill <process ID>         # each one it printed
 pgrep -af 'restic\.sh build'   # prints nothing once the build has stopped
 ```
 
-If the last line still prints one after half a minute, use `sudo kill -KILL <process ID>`. Stopping a build is safe: `.env` keeps the restic image it named, the backups go on with it, and
-the lock goes with the run. Never remove `.deployed.lock` instead: that frees nothing for the run that
-holds it, and lets a second run start beside it. Run `restic.sh build` again after the rollback.
+If the last line still prints one after half a minute, use `sudo kill -KILL <process ID>`. Stopping a
+build is safe: `.env` keeps the restic image it named, the backups go on with it, and the lock goes with
+the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
+Run `restic.sh build` again after the rollback.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -1237,7 +1249,11 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    without any hardening added to the script since. **A copy older than
    [#3896](https://github.com/openzigs/onyourleft/issues/3896) rewrites `.deployed` without `tagged=`**,
    which resets the no-tag latch: after it, a later rollback or deploy will take an image from no tag
-   as the way back again. Add `tagged=1` to `.deployed` by hand after it.
+   as the way back again. Add `tagged=1` to `.deployed` by hand after it. **A copy older than
+   [#5115](https://github.com/openzigs/onyourleft/issues/5115) leaves `.env` naming the newer image** while
+   the previous one runs, and a `docker compose up` by hand would then start the newer one and migrate the
+   database again. Set `OYL_INSTANCE_IMAGE` in `.env` by hand to the image `.deployed` names
+   (`sed -n 's/^image=//p' .deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'

@@ -2971,6 +2971,22 @@ for gid in $(id -G); do
     break
   }
 done
+# as_docker <command...>: with that group as the run's own, as `sudo -g docker`
+# makes it. This user cannot be given it here, so it is what id(1) says.
+mkdir -p "${tmp}/as-docker"
+REAL_ID="$(command -v id)"
+export REAL_ID OTHER_GID
+cat > "${tmp}/as-docker/id" << 'FAKE'
+#!/usr/bin/env bash
+if [ "$*" = -g ]; then printf '%s\n' "${OTHER_GID}"; else exec "${REAL_ID}" "$@"; fi
+FAKE
+chmod +x "${tmp}/as-docker/id"
+PLAIN_BIN="${BIN}"
+as_docker() {
+  BIN="${tmp}/as-docker:${PLAIN_BIN}"
+  "$@"
+  BIN="${PLAIN_BIN}"
+}
 other_group() {
   chgrp "${OTHER_GID}" "${BOX}/apps/instance/deploy" "${BOX}/${VPS}" "${BOX}/${VPS}/"* "${BOX}/${VPS}/.env" &&
     chmod g+s "${BOX}/apps/instance/deploy" "${BOX}/${VPS}"
@@ -2993,7 +3009,7 @@ if [ -n "${OTHER_GID}" ]; then
   timers_box
   other_group
   umask 0002
-  run_deploy hosted-v1.1.0
+  as_docker run_deploy hosted-v1.1.0
   umask "${OLD_UMASK}"
   if [ "${code}" -eq 0 ] && clean_output && [ "$(gid_of "${BOX}/${VPS}/restic.sh")" = "${OTHER_GID}" ] && guard_takes &&
     grep -qxF 'PASS backup timers -- their guard takes the clone as it is now' <<< "${out}"; then
@@ -3021,23 +3037,60 @@ if [ -n "${OTHER_GID}" ]; then
     guard_takes && bad "the fixture: the guard refuses what an earlier deploy left (${how})"
     want=1
     case "${how}" in
-      again) run_deploy hosted-v1.0.0 && want=0 ;;
-      unfinished) FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0 ;;
-      refused) FAKE_CVE=fail run_deploy hosted-v1.1.0 ;;
-      no-tag) run_deploy --rollback && want=0 ;;
+      again) as_docker run_deploy hosted-v1.0.0 && want=0 ;;
+      unfinished) FAKE_NEVER_READY="onyourleft-instance:${GOOD}" as_docker run_deploy hosted-v1.0.0 ;;
+      refused) FAKE_CVE=fail as_docker run_deploy hosted-v1.1.0 ;;
+      no-tag) as_docker run_deploy --rollback && want=0 ;;
     esac
-    if [ "${code}" -eq "${want}" ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && guard_takes; then
+    if [ "${code}" -eq "${want}" ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && guard_takes && ! grep -q '^FAIL clone' <<< "${out}"; then
       ok "group write an earlier deploy left is taken away (${how})"
     else
       bad "group write an earlier deploy left is taken away (${how})"
     fi
   done
+  # The same write by a group that is not the run's: someone else's doing, so
+  # it is named and left, and not made to pass.
+  timers_box
+  other_group
+  chmod g+w "${BOX}/${VPS}/lib.sh" "${BOX}/${VPS}/.env"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 1 ] && clean_output &&
+    grep -q "^FAIL clone -- .*check the content of each first.*: ${VPS}/lib\.sh, ${VPS}/\.env$" <<< "${out}" &&
+    grep -q '^FAIL backup timers -- ' <<< "${out}" && [ -n "$(find "${BOX}/${VPS}/lib.sh" -perm -020)" ] &&
+    [ -n "$(find "${BOX}/${VPS}/.env" -perm -020)" ]; then
+    ok "write by another group is a FAIL that names each path, and is left"
+  else
+    bad "write by another group is a FAIL that names each path, and is left"
+  fi
 elif [ -n "${CI:-}" ]; then
   out="$(id)"
   bad 'this user is in one group only, so the other-group cases did not run'
 else
   printf 'SKIP the other-group cases: this user is in one group only\n'
 fi
+
+# So is write by others, in a file and in the clone's own folder, with the
+# timers and without them; everything after it is still done.
+for timers in installed none; do
+  if [ "${timers}" = installed ]; then
+    timers_box
+  else
+    unset OYL_VPS_TEST_ROOT
+    new_box
+    run_deploy hosted-v1.0.0
+    : > "${FAKE_LOG}"
+  fi
+  chmod o+w "${BOX}/${VPS}/restic.sh" "${BOX}"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 1 ] && clean_output &&
+    grep -q "^FAIL clone -- others, .*check the content of each first.*: the clone's folder, ${VPS}/restic\.sh$" <<< "${out}" &&
+    grep -q '^FAIL deploy -- the release is up and stays up.*, then deploy the tag that is running again$' <<< "$(tail -n 1 <<< "${out}")" &&
+    [ -n "$(find "${BOX}/${VPS}/restic.sh" -perm -002)" ] && log_has 'caddy reload'; then
+    ok "write by others is a FAIL that names each path, and is left (timers: ${timers})"
+  else
+    bad "write by others is a FAIL that names each path, and is left (timers: ${timers})"
+  fi
+done
 
 # A clone the guard refuses for a reason deploy.sh cannot put right (a file
 # another user owns, as a stat that says so): a FAIL that names it, now, and
@@ -3064,6 +3117,24 @@ if [ "${code}" -eq 1 ] && clean_output &&
   ok "a clone the timers' guard refuses is a FAIL that names the file, and the release stays up and is finished"
 else
   bad "a clone the timers' guard refuses is a FAIL that names the file, and the release stays up and is finished"
+fi
+# A rollback ends in its own name. Back to a tag, that tag can be deployed
+# again; back to an image from no tag, none can, so the advice is another.
+BIN="${tmp}/foreign:${OLD_BIN}" run_deploy --rollback
+if [ "${code}" -eq 1 ] &&
+  grep -q '^FAIL rollback -- the release is up and stays up.*, then deploy the tag that is running again$' <<< "$(tail -n 1 <<< "${out}")"; then
+  ok 'a rollback to a tag that a FAIL above needs you for says to deploy that tag again'
+else
+  bad 'a rollback to a tag that a FAIL above needs you for says to deploy that tag again'
+fi
+BIN="${OLD_BIN}"
+timers_box 1
+BIN="${tmp}/foreign:${OLD_BIN}" run_deploy --rollback
+if [ "${code}" -eq 1 ] && [ -z "$(box_state tag)" ] && ! grep -q 'deploy the tag' <<< "${out}" &&
+  grep -q '^FAIL rollback -- the release is up and stays up.*came from no tag to deploy again: docs/self-hosting/vps\.md section 6\.2$' <<< "$(tail -n 1 <<< "${out}")"; then
+  ok 'and one to an image from no tag says to check by hand'
+else
+  bad 'and one to an image from no tag says to check by hand'
 fi
 BIN="${OLD_BIN}"
 unset OYL_VPS_TEST_ROOT
@@ -3122,10 +3193,16 @@ else
 fi
 
 # A .env that cannot be replaced (a symbolic link: the move would put a file in
-# its place): a FAIL, the link and its file as they were, the release up.
+# its place): a FAIL, the link and its file as they were, the release up. The
+# file can be written by this run's own group, which would be taken away if it
+# were in the clone: outside it, nothing is changed. The link's own mode, 775 on
+# a Mac under this umask and always 777 on Linux, is no finding.
 new_box
 mv "${BOX}/${VPS}/.env" "${tmp}/env-elsewhere"
+chmod 664 "${tmp}/env-elsewhere"
+umask 0002
 ln -s "${tmp}/env-elsewhere" "${BOX}/${VPS}/.env"
+umask "${OLD_UMASK}"
 run_deploy hosted-v1.0.0
 if [ "${code}" -eq 1 ] && clean_output && grep -q '^FAIL env -- \.env could not be made to name the image' <<< "${out}" &&
   grep -q '^FAIL deploy -- the release is up and stays up' <<< "$(tail -n 1 <<< "${out}")" &&
@@ -3134,6 +3211,11 @@ if [ "${code}" -eq 1 ] && clean_output && grep -q '^FAIL env -- \.env could not 
   ok 'a .env that cannot be replaced is a FAIL, and the release stays up and is finished'
 else
   bad 'a .env that cannot be replaced is a FAIL, and the release stays up and is finished'
+fi
+if [ "$(mode_of "${tmp}/env-elsewhere")" = 664 ] && ! grep -q '^FAIL clone' <<< "${out}"; then
+  ok 'and the file outside the clone that the link names keeps its mode'
+else
+  bad 'and the file outside the clone that the link names keeps its mode'
 fi
 
 # --- no workflow reaches the box ----------------------------------------------
