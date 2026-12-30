@@ -13,9 +13,8 @@
   [#5123](https://github.com/openzigs/onyourleft/issues/5123) (audit log) and
   [#5124](https://github.com/openzigs/onyourleft/issues/5124) (phone alerts)
 - **Number**: **0130**. The open pull requests
-  [#5112](https://github.com/openzigs/onyourleft/pull/5112),
   [#5113](https://github.com/openzigs/onyourleft/pull/5113) and
-  [#5118](https://github.com/openzigs/onyourleft/pull/5118) claim 0127, 0128 and 0129
+  [#5118](https://github.com/openzigs/onyourleft/pull/5118) claim 0128 and 0129
 - **Supersedes in part, once accepted**: [ADR 0069](0069-the-instances-own-admin-pages-and-a-tls-only-admin-channel.md)
   D-1, D-2, D-5, D-8 and D-9, [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)
   D-5.2, and [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-7. D-10 has
@@ -98,15 +97,16 @@ These are requirements on every page and route this ADR adds:
    Accounts, Rooms and Log pages, which show names or will.
 6. **The passkey must be confirmed and fresh** (D-6).
 
-**The exact answers.** *Nothing* means no data, no count, no account id and no hint of why.
+**The exact answers.** None of them carries data, a count, an account id or a hint of who was refused.
 
 | Who asks | Where | The answer |
 | --- | --- | --- |
 | Anybody, with any cookie, token, method or header | the hosted main listener | exactly what the instance gives for a path that does not exist: status 404, `not_found`, the same body **and the same headers** |
 | Anybody | through the hosted proxy | the proxy's own 404, one answer for every path under `/admin` |
-| Nobody; a rider, a suspended rider or a deputy, with an API token or without; an ended or lapsed admin session; another instance's session | the admin listener, `GET` or `HEAD` | 303 to `/admin/sign-in`, with an empty body, **for a path that exists and for one that does not**. The path asked for is not repeated |
-| The same | the admin listener, any other method | one 403 page, the same for every path |
+| Nobody; a rider, a suspended rider or a deputy, with an API token or without; an ended or lapsed admin session; another instance's session | the admin listener, or a self-hosted main listener that serves admin pages, `GET` or `HEAD` | 303 to `/admin/sign-in`, with an empty body, **for a path that exists and for one that does not**. The path asked for is not repeated |
+| The same | the same, any other method | one 403 page, the same for every path |
 | A one-time code's session, or a passkey not yet confirmed | a page of this ADR | one 403 page: *"This page needs a confirmed passkey."* It is the same for every such page |
+| The owner, signed in through a tunnel, on a self-hosted instance | a page of this ADR | 404, as for a path that does not exist |
 | The owner, with a passkey check older than 15 minutes | a page of this ADR | the page that asks for the passkey, before anything is read |
 
 An API token is never read on `/admin`, so a rider's token is the same as no token. To the owner alone
