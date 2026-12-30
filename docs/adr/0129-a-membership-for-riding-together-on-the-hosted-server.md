@@ -173,12 +173,12 @@ on rides synced a month. *Higher limits* goes from what is sold.
 2. **They lose** joining and planning, new results, comparing, and the AI allowance.
 3. **Race times they already share stay as they are** (Q12, ADR 0128 D-14 and D-16.3). Riders who could see
    them still can. The rider sees nobody else's until they are a member again. **Nothing after the ride they
-   are in is added**: a race begun before the membership ended is written and may be shared as if nothing had
-   happened (ADR 0128 D-16.4). They can **stop sharing at any moment**, which clears the times for good,
-   or delete a result. They are told so when the membership or the free month ends. **Shared times are never hidden and shown again later**:
-   times that vanish and come back would tell other riders who stopped paying, and when. *Instead*: clear
-   them for good when a membership ends. That also tells others that something changed, though not what, and
-   a rider who comes back has lost them.
+   are in is added**: a race begun before the membership ended is written and may be shared as if nothing
+   had happened (ADR 0128 D-16.4). They can **stop sharing at any moment**, which clears the times for good,
+   or delete a result. They are told so when the membership or the free month ends. **Shared times are never
+   hidden and shown again later**: times that vanish and come back would tell other riders who stopped
+   paying, and when. *Instead*: clear them for good when a membership ends. That also tells others that
+   something changed, though not what, and a rider who comes back has lost them.
 4. **A payment that fails** keeps the membership through the provider's retries (ADR 0106 D-6.5).
 5. **Deleting the account cancels the membership first**, at the provider, then erases. If that
    cancellation cannot be made, the rider is told, the deletion still happens, and the cancellation is
@@ -194,9 +194,13 @@ the membership at *Join*, and the AI tier when the AI pacer or the AI bots start
 - **coming back** to the same ride needs no new check within **10 minutes** of the connection being lost or
   the rider leaving. After that, *Join* reads the membership again. The server cannot tell a dropped
   connection from a rider who left, so one time covers both. Without it, a lapsed member could come back
-  to an always-on ride for ever. A rider who stays in one may ride until they leave. **A rider refused after
-  the 10 minutes is still pedalling, so they go on riding alone**, in the same gradient session, as ADR 0128
-  D-9.2 and D-16.4 have it;
+  to an always-on ride for ever. A rider who stays in one may ride until they leave;
+- **leaving and coming back does not stretch it.** The 10 minutes count from leaving, so by themselves they
+  could be used again and again. *Join* therefore also reads the membership again **when the last read is more
+  than 24 hours old**, however short the time away, and **at any *Join* to a different ride**. Only a *Join*
+  reads it: it never takes a seat from somebody who is riding, and never touches the trainer;
+- **a rider whose return is refused is still pedalling, so they go on riding alone**, in the same gradient
+  session, as ADR 0128 D-9.2 and D-16.4 have it;
 - **an AI tier that ends mid-ride** leaves the AI pacer and AI bots as they are for that ride. Each call is
   still admitted and counted one by one (ADR 0110 point 3). If the minutes or the ceiling run out, the ride
   goes on with the app's own pacer and bots and says so, as today;
@@ -222,6 +226,11 @@ A guest needs an account, and to be 18 or over, and pays nothing.
   *member*, *guest* or *no*, and not only yes or no.
 - The places are the room maker's, and members in the room do not use them up. The fifth guest is told
   that the room has no guest place left.
+- **A guest is refused in the same words when the host has no membership now**, and the two answers are the
+  same byte for byte, so nobody learns that a host stopped paying. A guest who is already riding stays.
+- **The code tells a stranger nothing.** The tests of the account, and of being 18 or over, come before the
+  code is looked at. A wrong code, and the code of a cancelled ride, get the one answer they get today. Only
+  somebody who holds a right code can be told that there is no guest place.
 - **The number is a setting of the server's operator**, and 4 is the hosted server's first value. It is a
   guess, and can change with no new app. A server that asks for no membership has no guests and no limit.
 
@@ -369,11 +378,14 @@ member saves $13 and leaves the project about $6 less.
 
 - the entitlement gains a **tier** (`membership` or `membership-ai`) and a **source** (`free-month` or
   `paid`, with room for a store). Its states stand;
-- it is read at three places: *Join* and planning; the comparing reads; and the AI allowance, which for the AI
-  pacer and AI bots is **once, as they start**, and is then held for that ride (D-4). Tests: a tier that ends
-  mid-ride closes no seat, stops no pacer and changes no byte to the trainer; a rider without one is
-  refused; a guest's race writes no *My results* row; a return refused after 11 minutes leaves the rider
-  riding alone, with the same bytes to the trainer as any failed return;
+- it is read at three places: *Join* and planning; the comparing reads; and the AI allowance, which for the
+  AI pacer and AI bots is **once, as they start**, and is then held for that ride (D-4). Tests: a tier that
+  ends mid-ride closes no seat, stops no pacer and changes no byte to the trainer; a rider without one is
+  refused; a return within 10 minutes is checked again when the last read is over 24 hours old, and so is a
+  *Join* to a different ride; a guest's race writes no *My results* row; a full room and a host with no
+  membership refuse a guest with the same bytes, and a cancelled ride answers as a wrong code does; a return
+  refused after 11 minutes leaves the rider riding alone, with the same bytes to the trainer as any failed
+  return;
 - a guest place on a member's private room, its number a setting (D-5);
 - what the server offers on each platform, told to the app and held by the server (D-9);
 - a deletion whose cancellation failed: the one row of D-4.5, and its end;
@@ -400,6 +412,8 @@ as an `inferred` input, a 15% store row, the free month, and D-8's $1.60 line. T
 `da6a4c928`, its D-16 agrees with this ADR: one test, held by the server and off by default; nothing hidden and
 shown again; no seat taken; the same 10 minutes; the same words; room for a guest and for Q1. Left there:
 
+- D-16.4 needs the 24 hours and the *Join* to a different ride, as D-4 here has them, and D-16.1 the one refusal
+  for a guest (D-5);
 - its *yes, as a guest* (D-16.1) must say that it writes no *My results* row (D-5), since D-16.1 also has the
   row follow from the answer at *Join*;
 - it leaves two things to this ADR: an account with no membership sees *Upcoming* (Q2), and a guest needs no
@@ -547,7 +561,7 @@ enough.
 | **Q1** | What does the iOS app do about **everything a fee buys**: rides with others, new results, comparing and the AI tier? **Settled before an iOS app that reaches the hosted server is submitted** | **Sell both tiers in the iOS app too, beside the web (B). ⚠️ This reverses your decision D-1.6 for iOS: the app would show prices and take payment.** Until it is built, none of what a fee buys works on iOS (D) | Keep D-1.6 everywhere, and none of it ever works on iOS (D for good). Or web only, against Apple's words (A) |
 | **Q2** | What does an account with no membership keep? | **Sync, backup, history, export, delete, and seeing *Upcoming*** | Export and delete only |
 | **Q3** | Friends in a member's private room? | **Yes, up to 4 guests at a time, free, the number a setting you can change** | Members only; or no limit |
-| **Q4** | A membership or an AI tier that ends mid-ride? | **The ride goes on to its end as it began, AI pacer and bots included, and the trainer is never disturbed. Coming back after more than 10 minutes away is checked again** | None: the author advises against any other |
+| **Q4** | A membership or an AI tier that ends mid-ride? | **The ride goes on to its end as it began, AI pacer and bots included, and the trainer is never disturbed. Coming back is checked again after more than 10 minutes away, or when the last check is over 24 hours old** | None: the author advises against any other |
 | **Q5** | The 3 free write-ups? | **Keep them, once for each account, member or not** | Only in the AI tier |
 | **Q6** | Sell more storage? | **No. Everybody gets the same 2 GB** | A higher limit for members |
 | **Q7** | Does the free month need a card? | **No. The server gives it and it ends by itself** | Paddle's trial with no card, once finished; or a card first |
