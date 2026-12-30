@@ -1036,6 +1036,14 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
 
+# #5058: puts a tag on an image already in its registry, by copying the index
+# alone, and fails if the tag reads back as another digest (TAG001-002). Run by
+# instance-image.yml: on GHCR for a release, and on every other run against a
+# registry on the runner. By hand it needs skopeo, signed in to the registry.
+# Its suite has a fake skopeo and needs no network.
+bash scripts/tag-image-digest.sh ghcr.io/openzigs/onyourleft-instance sha256:<digest> <version>
+bash scripts/tag-image-digest.test.sh
+
 # Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)

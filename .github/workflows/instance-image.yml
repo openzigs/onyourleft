@@ -11,7 +11,9 @@
 #             setuid, setgid or capability file (#4112) or a
 #             secret (scripts/check-image-layers.sh); and makes the bundle
 #             (scripts/make-instance-bundle.sh), whose compose.yaml names the
-#             image BY DIGEST.
+#             image BY DIGEST. Except on a release tag, it also puts a tag on
+#             that digest in a scratch registry on the runner, with the script
+#             promote uses, so that path runs before a release needs it (#5058).
 #   pull-only takes the bundle into an empty directory on a runner that has
 #             never checked the repository out, brings the instance up from
 #             it (its migrate step first, then ready), and then deploys an
@@ -59,6 +61,7 @@ on:
       - apps/instance/Dockerfile.dockerignore
       - scripts/check-image-layers.sh
       - scripts/make-instance-bundle.sh
+      - scripts/tag-image-digest.sh
   workflow_dispatch:
 
 permissions: {}
@@ -110,6 +113,7 @@ jobs:
         run: |
           bash scripts/check-image-layers.test.sh
           bash scripts/make-instance-bundle.test.sh
+          bash scripts/tag-image-digest.test.sh
 
       # The emulator arm64 is built under. Its image by digest:
       #   docker buildx imagetools inspect tonistiigi/binfmt:qemu-v10.2.3, read 2026-11-18.
@@ -207,6 +211,30 @@ jobs:
             bash scripts/check-image-layers.sh --archive "${archive}"
             rm -f "${archive}"
           done
+
+      # #5058: `promote` runs on a release tag only, so v0.10.0 was the first
+      # run to find that skopeo could not tag an image whose base has zstd
+      # layers. Here the index just pushed is copied to a registry on this
+      # runner and tagged there by the script promote runs, with the runner's
+      # own skopeo. A registry of its own, because GHCR can only delete a tag
+      # by deleting the image it names. On a release tag promote does it for
+      # real, so a release does not wait on Docker Hub for this image as well:
+      #   docker buildx imagetools inspect registry:3.1.4, read 2026-12-29.
+      - name: The version tag can be put on this digest
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker run --detach --name scratch-registry --publish 127.0.0.1:5000:5000 \
+            docker.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+          trap 'docker rm --force --volumes scratch-registry > /dev/null' EXIT
+          curl --silent --show-error --fail --retry 15 --retry-delay 1 --retry-all-errors http://localhost:5000/v2/ > /dev/null
+          # Plain http, for skopeo: this registry has no certificate.
+          mkdir -p "${HOME}/.config/containers/registries.conf.d"
+          printf '[[registry]]\nlocation = "localhost:5000"\ninsecure = true\n' > "${HOME}/.config/containers/registries.conf.d/scratch.conf"
+          docker buildx imagetools create --tag localhost:5000/scratch:candidate "${IMAGE}@${DIGEST}"
+          bash scripts/tag-image-digest.sh localhost:5000/scratch "${DIGEST}" 0.0.0-scratch
 
       - name: Make the pull-only bundle
         env:
@@ -486,21 +514,23 @@ jobs:
       DIGEST: ${{ needs.publish.outputs.digest }}
       VERSION: ${{ needs.publish.outputs.version }}
     steps:
-      # The same bytes under a second name: --preserve-digests, so the version
-      # tag and the bundle's digest are one image, and the signature (stored
-      # against the digest) covers both.
+      # For the one script below.
+      #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same bytes under a second name, so the version tag and the bundle's
+      # digest are one image, and the signature (stored against the digest)
+      # covers both. The script fails if the tag reads back as another digest.
       - name: Tag the digest with the version
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           printf '%s' "${GHCR_TOKEN}" | skopeo login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
-          skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${VERSION}"
-          tagged="sha256:$(skopeo inspect --raw "docker://${IMAGE}:${VERSION}" | sha256sum | cut -d' ' -f1)"
-          [ "${tagged}" = "${DIGEST}" ] || {
-            echo "::error::${IMAGE}:${VERSION} is ${tagged}, not ${DIGEST}."
-            exit 1
-          }
+          bash scripts/tag-image-digest.sh "${IMAGE}" "${DIGEST}" "${VERSION}"
           skopeo logout ghcr.io || true
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

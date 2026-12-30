@@ -188,11 +188,17 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `scripts/check-image-layers.sh`, and makes the pull-only bundle (`scripts/make-instance-bundle.sh`).
   A second job with **no checkout** brings the bundle up and requires `deploy.sh` to roll a
   never-ready image back to the published digest; only then, and only on a `v*` tag, does a third
-  job tag the digest `<version>` and attach the bundle to the release. It runs on a tag, by hand, and
-  on a same-repository pull request that touches the workflow, the Dockerfile, `deploy.sh` or either
-  script (pushing a candidate, promoting nothing). It is **not** a required check: the required
+  job tag the digest `<version>` (`scripts/tag-image-digest.sh`) and attach the bundle to the release.
+  It runs on a tag, by hand, and on a same-repository pull request that touches the workflow, the
+  Dockerfile, `deploy.sh` or one of the scripts (pushing a candidate, promoting nothing). Every run
+  that is not a release tag also tags its own digest in a scratch registry on the runner, with that
+  same script and the runner's own skopeo
+  ([#5058](https://github.com/openzigs/onyourleft/issues/5058)): v0.10.0 got no version tag because
+  its base had moved to zstd layers, and only a release ran the step. Before a release tag, run the
+  workflow by hand on the release branch, since the runner's tools change without a pull request
+  here. It is **not** a required check: the required
   `instance image` checker asks the layer question of every pull request's build as `IMG009`, and
-  the two scripts' suites run in the `checks` shard. ⚠️ Its GHCR package is private until the owner
+  the three scripts' suites run in the `checks` shard. ⚠️ Its GHCR package is private until the owner
   makes it public once, by hand, like the mirror's.
 - **An outage is named, not disguised.** The checker pulls the base image as its own step before it
   builds, so a registry that will not serve it fails as `IMG004`, naming the registry host (`ghcr.io`) and not
