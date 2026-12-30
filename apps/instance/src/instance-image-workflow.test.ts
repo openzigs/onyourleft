@@ -77,7 +77,40 @@ describe('instance-image.yml — the bundle needs no checkout (#2786)', () => {
     const promote = job('promote');
     expect(promote).toMatch(/needs: \[publish, pull-only\]/);
     expect(promote).toContain("if: startsWith(github.ref, 'refs/tags/v')");
-    expect(promote).toContain('--preserve-digests');
+  });
+});
+
+describe('instance-image.yml — the version tag is put on before a release needs it (#5058)', () => {
+  const TAGS = 'bash scripts/tag-image-digest.sh ';
+  /** One step of a job: from its name to the next step. */
+  function step(jobName: string, name: string): string {
+    const steps = job(jobName).split(/\n(?= {6}- )/);
+    const found = steps.filter((text) => text.startsWith(`      - name: ${name}\n`));
+    expect(found).toHaveLength(1);
+    return found[0] ?? '';
+  }
+
+  it('promote puts the version on the signed digest with the script', () => {
+    expect(step('promote', 'Tag the digest with the version')).toContain(
+      `${TAGS}"\${IMAGE}" "\${DIGEST}" "\${VERSION}"\n`,
+    );
+    expect(job('promote')).toContain('DIGEST: ${{ needs.publish.outputs.digest }}');
+  });
+
+  it('every other run puts a tag on the digest it pushed, with the same script, in a scratch registry', () => {
+    const rehearsal = step('publish', 'The version tag can be put on this digest');
+    expect(rehearsal).toContain("if: ${{ !startsWith(github.ref, 'refs/tags/v') }}");
+    expect(rehearsal).toContain('DIGEST: ${{ steps.push.outputs.digest }}');
+    expect(rehearsal).toContain(`${TAGS}localhost:5000/scratch "\${DIGEST}" `);
+    expect(rehearsal).toMatch(/docker\.io\/library\/registry:[\w.-]+@sha256:[0-9a-f]{64}\n/);
+    // The real package is only read from here: no version tag before promote.
+    expect(rehearsal).not.toMatch(/--tag "?\$\{IMAGE\}/);
+  });
+
+  it('a pull request that changes the script or the image it tags runs the workflow', () => {
+    const paths = /\n {2}pull_request:\n {4}paths:\n((?: {6}- .+\n)+)/.exec(WORKFLOW)?.[1] ?? '';
+    expect(paths).toContain('- scripts/tag-image-digest.sh\n');
+    expect(paths).toContain('- apps/instance/Dockerfile\n');
   });
 });
 
