@@ -55,14 +55,21 @@ are Status, Backups, AI backend, Keys, Recent problems and Passkeys.
 do:
 
 - nothing in D-11 is published: not the policy, the health-data page, the terms, the guides or the store
-  forms. The one exception is the few operator guide items marked *with the code* there (21b to 21h, but not 21e);
-- **nothing here is switched on for the hosted instance**;
+  forms;
+- **nothing here that has a setting is switched on for the hosted instance**. D-9 lists what starts with the
+  build;
 - the code can be built, reviewed and merged. The four new pages, their routes, their actions and the look-up
   entries have one setting of their own, `OYL_INSTANCE_ADMIN_RIDER_PAGES`, off unless set (D-2.10). The VPS
   compose file states it `off` as a fixed value, not a line an `.env` file can change, until the words are
   published. Turning it on there is a reviewed change to that file.
 
 The answers to Q5, Q7 and Q8 decide what the words have to say. They do not approve the words.
+
+**Added after the answers were given**, and not part of them. No approval is claimed for these:
+
+- the setting in D-2.10. The maintainer was told of it the same day;
+- the proxy's own 404, which may differ from another missing address (D-2's table), and the rows on ADR 0080 in
+  D-10. Both are technical decisions of the project.
 
 ## Context
 
@@ -109,8 +116,8 @@ pages is locked.** The tablet app is kept for urgent things only.
 moderator who is not the owner (the *deputy*), a rider and a suspended rider are not. A second admin
 needs a new ADR.
 
-These are requirements on every page and route this ADR adds, and 4 to 9 on the pages that exist too.
-The locks in 4 to 9 do not depend on the setting in 10:
+These are requirements on every page and route this ADR adds, and 2 and 4 to 9 on the pages that exist too.
+Those do not depend on the setting in 10:
 
 1. **Only on the admin listener, on every instance.** Each new page is `loopbackOnly`, hosted or
    self-hosted. The adapter that accepted the connection says which listener it was. No header, host
@@ -159,12 +166,12 @@ The locks in 4 to 9 do not depend on the setting in 10:
    idle clock is not restarted. The six routes are not asked.
 9. **The admin listener has a host name of its own**, `<name>.localhost`, different on every instance (below).
 10. **The new parts have a switch, `OYL_INSTANCE_ADMIN_RIDER_PAGES`.** It covers the four new pages, their
-    data routes, their actions, and every look-up entry in D-6, those for Accounts and Rooms included. Only
-    `on` turns it on. Any other value is off: unset, empty, unknown or unreadable. An unknown word also stops
-    the instance at start and is named there, as for the other on/off settings. **Off, each page, route and
-    action answers as a path this listener does not have, and nothing is read or logged.** It adds to
-    `OYL_INSTANCE_ADMIN_PAGES` and never stands in for it: with the admin pages off, there is none of this.
-    #5122 builds the switch before any page it covers.
+    data routes, their actions, every look-up entry in D-6, those for Accounts and Rooms included, and the
+    phone alerts at 200, 1,000 and 5,000 riders (D-7). Only `on` turns it on. Any other value is off: unset,
+    empty, unknown or unreadable. An unknown word also stops the instance at start and is named there, as for
+    the other on/off settings. **Off, each page, route and action answers as a path this listener does not
+    have, and nothing is read, logged or sent.** It adds to `OYL_INSTANCE_ADMIN_PAGES` and never stands in for
+    it: with the admin pages off, there is none of this. #5122 builds the switch before any page it covers.
 
 **How 8 works in practice.** Measured on 2026-12-30 with a throwaway page in Chromium 160, Firefox 162 and
 WebKit 27.2 (Playwright's builds), on `localhost` and on a name under it:
@@ -286,8 +293,10 @@ switch (D-2.10), and then the pages.
 **The test that holds it.** One test reads every admin route from the router's own tables, never from a
 list written by hand. It calls each one, on each listener, as every caller in the table above, and
 compares status, headers and body with the answer named there. A route with no entry fails. **It runs twice,
-with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on and with it off.** Off, every route the setting covers must answer as a
-made-up path does, and no request, one for Accounts or Rooms included, may write a look-up entry. It also:
+with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on and with it off.** Off, every route the setting covers must answer as
+a made-up path does, and no request, one for Accounts or Rooms included, may write a look-up entry. That run
+also calls suspend and lift through the admin layer's own dispatch, and is refused there: with the setting
+off, the layer reaches the same three moderation routes as today. The test also:
 
 - holds its own copy of the six routes, and fails if the dispatcher's differs;
 - follows a passkey from the day it is added to the day it is confirmed, and finds all seven pages
@@ -427,11 +436,17 @@ own, and the owner answers a rider who asks. A suspended rider's export follows 
 | Moderation log | no end date for now, as today (Q2) | nothing |
 
 **The operator log is append-only today**: one SQLite trigger refuses any update and another any delete.
-The update trigger stays. The delete trigger is replaced by one that still refuses to delete an entry
+The update trigger stays. The delete trigger is to be replaced by one that still refuses to delete an entry
 younger than 1,096 days, so that neither a mistake nor a page can shorten the log. (Tried on SQLite
 3.51 on 2026-12-30: a new entry and one 1,095 days old were refused, one 1,097 days old was deleted.)
 Each time it removes something, the sweep writes an entry of its own with the count, in the same
 transaction. Rebuilding the table drops its triggers, so the migration recreates both and tests both.
+
+**The clearing waits for the words that say so.** Two published sentences are untrue from the day the delete
+trigger is replaced: the operator guide's (item 14) and the one on the operator log in `docs/moderation.md`
+(item 22c, its last sentence). So the new trigger, the sweep of this log and the command below merge only once
+the maintainer has approved those two, which change in the same pull request. Nothing is lost by waiting: no
+entry is near 3 years old.
 
 **A clock that jumps forward cannot clear the log.** By itself the trigger cannot see one: it reads the same
 clock. So the daily sweep keeps the time of its last run in the database, and before it removes anything it
@@ -664,12 +679,12 @@ is there and on Audit, and nowhere else.
 things. That answers #5119's question.
 
 **Phone alerts** (#5124) are fixed sentences or counts, never a name, an id, text, an address or a link.
-Because of that they are not a way round this section. **Three are added here: when one admin session has
-read 200, 1,000 and 5,000 different riders**, on any of the seven pages. Each is one fixed sentence: *"An
-admin session has now read 200 riders."*, *"… 1,000 riders."* and *"… 5,000 riders."* Each is sent once for
-a session and stops nothing. There are three so that a day of ordinary work, which may pass 200, does not
-use up the only warning. It is for the owner whose session somebody else is using. The accounts are counted
-in memory and forgotten with the session.
+Because of that they are not a way round this section. **Three are added here, behind
+`OYL_INSTANCE_ADMIN_RIDER_PAGES`: when one admin session has read 200, 1,000 and 5,000 different riders**,
+on any of the seven pages. Each is one fixed sentence: *"An admin session has now read 200 riders."*, *"…
+1,000 riders."* and *"… 5,000 riders."* Each is sent once for a session and stops nothing. There are three
+so that a day of ordinary work, which may pass 200, does not use up the only warning. It is for the owner
+whose session somebody else is using. The accounts are counted in memory and forgotten with the session.
 
 ### D-8 — Threats considered
 
@@ -700,12 +715,23 @@ in memory and forgotten with the session.
 - With records off, the pages say *not kept here*, not *never*.
 - The admin listener's own host name (D-2.9) is on every instance, so an operator adds and confirms one new
   passkey there.
-- Look-ups are logged wherever the new pages are on, and the operator log is cleared at 3 years on every
-  instance. A self-hoster who wants to keep the log longer has their backups.
+- Look-ups are logged wherever the new pages are on. The operator log is cleared at 3 years on every instance,
+  once the words on it are out (D-5). A self-hoster who wants to keep the log longer has their backups.
 
-**On the hosted instance nothing here is switched on before the changed policy is published.** The VPS compose
-file holds `OYL_INSTANCE_ADMIN_RIDER_PAGES` at `off` as a fixed value until then, and turning it on is a
-reviewed change to that file. The go/no-go list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
+**What starts with the build, and what waits**, on every instance:
+
+| Part | When |
+| --- | --- |
+| The locks on the pages that exist (D-2, 2 and 4 to 9), the new host name included | with the build, once the maintainer has approved the guide items that describe them (D-11) |
+| The passkey named in an admin sign-in's log entry | the same (item 19) |
+| The operator log's clearing at 3 years | with its own pull request, once items 14 and 22c are approved for it (D-5) |
+| The four new pages, their routes, actions and look-up entries, and the three alerts on riders read | behind `OYL_INSTANCE_ADMIN_RIDER_PAGES`, off unless set |
+| Sign-in records, and the country file | behind their own setting each, off unless set |
+
+**On the hosted instance nothing behind a setting is switched on before the changed policy is published.** The
+VPS compose file holds `OYL_INSTANCE_ADMIN_RIDER_PAGES` and the sign-in records' own setting at `off` as fixed
+values until then, not as lines an `.env` file can change. Turning either on is a reviewed change to that file.
+The go/no-go list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
 
 ### D-10 — What this changes in earlier ADRs, exactly
 
@@ -734,8 +760,14 @@ sign-in limits), its D-6 and D-7 (how the pages are built), and ADR 0105 D-5.3 (
 ### D-11 — Published words that have to change, proposed
 
 **None is changed by this ADR's pull request.** The maintainer has them and has not answered (Q6), so every
-sentence here is a draft, but for the guide items marked *with the code*. They are published before anything
-here is switched on for the hosted instance, with the *Last updated* date moved.
+sentence here is a draft, with no exception. The policy and the other pages are published before anything here
+is switched on for the hosted instance, with the *Last updated* date moved.
+
+**The operator guide goes with the code it describes.** The items on the locks of the pages that exist are 17
+to 21h, except 21 where it speaks of the new pages. The maintainer approves them **before the pull request
+that builds those locks merges**, and they change in that pull request. Where 18 or 19 names a new page or a
+look-up, that part waits, as 21's does. Items 14 and 22c, on the clearing of the log, go the same way with the
+pull request that builds it. Everything else waits for the published words.
 
 **`docs/privacy-policy.md`**
 
@@ -846,20 +878,18 @@ the Act and not legal advice.
 
 The first-run setup stays at `http://localhost:8788/setup`.
 
-**21b to 21h. More of the guide that the locks make untrue.** These are guide text about how the pages are
-opened, and not policy. *With the code* means that the sentence says what the software does and nothing about
-riders, so it changes in the pull request that makes it true. **Of these, only 21e needs the maintainer's approval**,
-because it speaks for them.
+**21b to 21h. More of the guide that the locks make untrue**, and one sentence of the setup page. They are open
+like the rest, and wait for the maintainer with 17 to 21a.
 
-| | Now | Proposed | Approval |
-| --- | --- | --- | --- |
-| 21b | *"and reads with no script; only a passkey ceremony needs the page's one script."* | *"and, if it names no rider, reads with no script. A page that names a rider first asks for your passkey, which needs the page's one script."* | with the code |
-| 21c | *"the instance checks that `Host` is `localhost:<the port it listens on>`, so a remapped port would be refused. Open it as **`localhost`**, not `127.0.0.1`. An IP address cannot be a passkey's RP ID, and the page answers only to `localhost`."* | *"the instance checks that `Host` is its own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you the right address."* | with the code |
-| 21d | *"It has its own origin (`http://localhost:8788`)"* and *"its own passkeys (RP ID `localhost`)"* | *"It has its own origin (the instance's own name under `localhost`, with the port)"* and *"its own passkeys (RP ID that same name)"* | with the code |
-| 21e | *"**Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its 2026-11-15 amendment (a loopback passkey here needs `admin-passkeys confirm`, and the tunnel container can reach this listener on Docker Desktop), nor approved screenshots at the server machine and through the tunnel. Treat this section as provisional until that ruling."* | *"**Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and the owner accepted that, because the sign-in still stops it. The owner has not yet approved screenshots at the server machine and through the tunnel."* | **the maintainer** |
-| 21f | *"**Not measured.** Microsoft Edge, and the dedicated `*.localhost` host name (deferred again)."* | *"**Measured with a real passkey on this listener's own name**:"* and the browsers in which #5122's trial worked, then *"**Not measured**:"* and the rest | with the code |
-| 21g | *"Any page or program on the machine can reach `localhost:8788`, and a `localhost` cookie is sent to every port (ADR 0069 D-3). Every `POST` must come from exactly `http://localhost:8788`, so a page on another port is refused. A program that copies the cookie can still read pages."* | *"Any page or program on the machine can reach port 8788. The sign-in cookie is sent to this listener's own name and to no other, and every `POST` must come from exactly that address. A program that copies the cookie can still read pages, and those that name a rider for as long as your last passkey check is fresh."* | with the code |
-| 21h | the setup page's own step: *"On the Passkeys page, add a passkey. It reads every page, and changes nothing until you confirm it: the first command shows its id, the second confirms it."* | *"On the Passkeys page, add a passkey. Until you confirm it, it reads only the pages that name no rider, and changes nothing: the first command shows its id, the second confirms it."* | with the code |
+| | Now | Proposed |
+| --- | --- | --- |
+| 21b | *"and reads with no script; only a passkey ceremony needs the page's one script."* | *"and, if it names no rider, reads with no script. A page that names a rider first asks for your passkey, which needs the page's one script."* |
+| 21c | *"the instance checks that `Host` is `localhost:<the port it listens on>`, so a remapped port would be refused. Open it as **`localhost`**, not `127.0.0.1`. An IP address cannot be a passkey's RP ID, and the page answers only to `localhost`."* | *"the instance checks that `Host` is its own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you the right address."* |
+| 21d | *"It has its own origin (`http://localhost:8788`)"* and *"its own passkeys (RP ID `localhost`)"* | *"It has its own origin (the instance's own name under `localhost`, with the port)"* and *"its own passkeys (RP ID that same name)"* |
+| 21e | *"**Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its 2026-11-15 amendment (a loopback passkey here needs `admin-passkeys confirm`, and the tunnel container can reach this listener on Docker Desktop), nor approved screenshots at the server machine and through the tunnel. Treat this section as provisional until that ruling."* | *"**Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and the owner accepted that, because the sign-in still stops it. The owner has not yet approved screenshots at the server machine and through the tunnel."* |
+| 21f | *"**Not measured.** Microsoft Edge, and the dedicated `*.localhost` host name (deferred again)."* | *"**Measured with a real passkey on this listener's own name**:"* and the browsers in which #5122's trial worked, then *"**Not measured**:"* and the rest |
+| 21g | *"Any page or program on the machine can reach `localhost:8788`, and a `localhost` cookie is sent to every port (ADR 0069 D-3). Every `POST` must come from exactly `http://localhost:8788`, so a page on another port is refused. A program that copies the cookie can still read pages."* | *"Any page or program on the machine can reach port 8788. The sign-in cookie is sent to this listener's own name and to no other, and every `POST` must come from exactly that address. A program that copies the cookie can still read pages, and those that name a rider for as long as your last passkey check is fresh."* |
+| 21h | the setup page's own step: *"On the Passkeys page, add a passkey. It reads every page, and changes nothing until you confirm it: the first command shows its id, the second confirms it."* | *"On the Passkeys page, add a passkey. Until you confirm it, it reads only the pages that name no rider, and changes nothing: the first command shows its id, the second confirms it."* |
 
 22. And a new section, *Riders, sign-ins and the audit log*: what each page shows; the three settings (the
     pages themselves, `OYL_INSTANCE_ADMIN_RIDER_PAGES`; sign-in records; and the country file with its
@@ -916,8 +946,9 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 - **Q5 — Is a sign-in *activity* for the stores?** Google has *Other actions* and Apple *Other Usage Data*, and
   neither names a sign-in. **Answer: declare it in both**, as collected, linked to the account and for
   security, because declaring too much is the smaller mistake. Items 8a, 25 and 28 have it.
-- **Q6 — The words in D-11.** ⚠️ **Open.** Nothing is published and nothing here is switched on for the hosted
-  instance until the maintainer has read them and answered.
+- **Q6 — The words in D-11.** ⚠️ **Open.** Nothing is published, and nothing here that has a setting is
+  switched on for the hosted instance, until the maintainer has read them and answered. The guide items on the
+  locks are asked for first (D-11).
 - **Q7 — Are the words typed in reports and appeals shown?** Decision 2 says the Riders page never shows a ride,
   a place or health data. No query fetches any, but a reporter or a rider can write about one. **Answer: yes,
   within D-7's limits**, as a stated exception to decision 2, and the policy is to say so (items 4 and 9). The
