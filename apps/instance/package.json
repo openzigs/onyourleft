@@ -13,6 +13,7 @@
     "start": "node src/main.ts",
     "openapi:generate": "node tools/write-openapi.ts",
     "documents:generate": "node tools/write-documents.ts",
+    "site:generate": "node tools/write-site-assets.ts",
     "migrate": "node tools/migrate.ts",
     "operator": "node src/operator/cli.ts",
     "tunnel-soak": "node tools/tunnel-soak.ts",

@@ -9,6 +9,39 @@
     }
   },
   "paths": {
+    "/": {
+      "get": {
+        "operationId": "getWelcomePage",
+        "summary": "The welcome page of the project’s own hosted instance (#5114): what On Your Left is, that this address is its server, and where the app and the documents are. Served only by that instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), which answers a `HEAD` here too; on every other this path has no route, and is `not_found`. HTML, with no script, from the settings alone.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/.well-known/security.txt": {
       "get": {
         "operationId": "getSecurityTxt",
