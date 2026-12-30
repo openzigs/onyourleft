@@ -694,6 +694,80 @@ describe('the step-up every change needs (#2642, ADR 0069 D-4)', () => {
     expect(await passkeysOf(world)).toEqual([]);
   });
 
+  it('counts what a signed-in session was refused under kinds no sign-in is counted under (#5124)', async () => {
+    const world = await adminWorld({
+      limits: {
+        perAddress: { limit: 1_000, windowMs: MINUTE },
+        overall: { limit: 1_000, windowMs: MINUTE },
+        stepUpPerSession: { limit: 2, windowMs: MINUTE },
+      },
+    });
+    const { one, first, second, token } = await twoPasskeys(world);
+    const handler = world.instance.handler;
+    /** The kinds counted since the last read of them, with how many. */
+    let read = 0;
+    const refused = async (): Promise<(string | null)[]> => {
+      await world.admin?.flushRefusals();
+      const all = (await ownersLog(world))
+        .filter((entry) => entry.action === 'admin_refused')
+        .map((entry) => entry.detail)
+        .reverse();
+      const since = all.slice(read).sort();
+      read = all.length;
+      return since;
+    };
+    const csrf = await csrfOn(handler, token);
+    expect(await refused()).toEqual([]);
+
+    // A passkey added from a session a passkey opened, at both steps.
+    for (const path of ['/admin/passkeys/options', '/admin/passkeys/add']) {
+      const answer = await handler(adminRequest('POST', path, { cookie: token, form: { csrf } }));
+      expect(answer.status).toBe(403);
+    }
+    // And from a code's session, whose passkey answered for another site.
+    const elsewhere = await enrolWith(
+      handler,
+      await codeSession(world),
+      await softwareAuthenticator('es256'),
+      { origin: 'https://evil.example' },
+    );
+    expect(elsewhere.status).toBe(400);
+    expect(await refused()).toEqual(['enrol,refused=3']);
+
+    // A change with no passkey check at all.
+    expect((await revoke(world, token, second.id, { csrf, id: second.id })).status).toBe(403);
+    expect(await refused()).toEqual(['step_up,refused=1']);
+
+    // A passkey whose counter went backwards, then one check too many.
+    await passkeySignIn(handler, one);
+    expect((await passkeysOf(world)).find((each) => each.id === first.id)?.signCount).toBe(2);
+    const askStepUp = async (): Promise<Response> =>
+      handler(
+        adminRequest('POST', '/admin/step-up', {
+          cookie: token,
+          form: { csrf, action: 'passkey_revoke', id: second.id },
+        }),
+      );
+    const asked = (await (await askStepUp()).json()) as { challenge: string; rpId: string };
+    const cloned = await one.assert(
+      { rpId: asked.rpId, origin: TEST_ORIGIN, challenge: asked.challenge },
+      { signCount: 1 },
+    );
+    const answer = await revoke(world, token, second.id, {
+      csrf,
+      id: second.id,
+      credential: cloned.credentialId,
+      clientDataJSON: cloned.clientDataJSON,
+      authenticatorData: cloned.authenticatorData,
+      signature: cloned.signature,
+    });
+    expect(answer.status).toBe(403);
+    expect(await refused()).toEqual(['step_up_counter,refused=1']);
+    expect([(await askStepUp()).status, (await askStepUp()).status]).toEqual([200, 429]);
+    expect(await refused()).toEqual(['step_up_rate_limited,refused=1']);
+    expect(await passkeysOf(world)).toHaveLength(2);
+  });
+
   it('refuses a step-up for an action that is not a change, or with a field it does not bind', async () => {
     const world = await adminWorld();
     const { second, token } = await twoPasskeys(world);

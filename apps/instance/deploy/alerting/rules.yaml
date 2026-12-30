@@ -377,6 +377,40 @@
           "labels": { "area": "outage" }
         },
         {
+          "uid": "oyl-phone-alert-failed",
+          "title": "A push from the instance to the owner's phone was not taken",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 1800, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_phone_alerts_failed_total[15m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The instance could not push an admin sign-in, a passkey or a new report to the phone in the last 15 minutes. Read Recent problems on the admin pages, and the Log and Moderation for what happened."
+          },
+          "labels": { "area": "outage" }
+        },
+        {
           "uid": "oyl-mail-budget-refused",
           "title": "The day's mail budget refused a send",
           "condition": "B",

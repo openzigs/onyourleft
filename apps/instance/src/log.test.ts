@@ -329,6 +329,7 @@ describe('which written lines are problems (#2614)', () => {
     ['mail failed', { event: 'mail', state: 'failed', code: 'tls' }, true],
     ['mail refused by the budget', { event: 'mail', state: 'refused', code: 'budget' }, true],
     ['mail sent', { event: 'mail', state: 'sent' }, false],
+    ['a phone alert not taken', { event: 'phone-alert', state: 'failed', code: 'quota' }, true],
     ['an event not on the list', { event: 'listening' }, false],
   ];
 

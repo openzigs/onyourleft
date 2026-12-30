@@ -38,6 +38,7 @@ with `check.sh --inside` afterwards.
 | `secrets/instance-secret-key` | `OYL_INSTANCE_SECRET_KEY`: wraps the instance's own keys and riders' hosted model keys ([Operating](../operating-an-instance.md#the-instances-secrets)) | stop the instance; remove the file, and the next start makes a new one; run `instance-key reset` ([The instance's keys](../operating-an-instance.md#the-instances-keys)); download the new emergency kit | every device must pin again from the new instance card; sealed routes answer `unavailable` until the reset; every rider's hosted model key must be set again; snapshots taken before need the old secret for their keys |
 | `secrets/metrics-token` | `OYL_INSTANCE_METRICS_TOKEN`, which `/metrics` asks for | stop the instance, remove the file, and start it: it makes a new one. Then run `alerting.sh` again so Alloy's copy matches | Alloy's scrape of `/metrics` is refused until `alerting.sh` copies it, so the instance's alert rules fire on no data |
 | `secrets/smtp-password` | the mail relay's SMTP password, with email recovery on ([Email recovery](../operating-an-instance.md#email-recovery)) | make a new sending-only credential at the mail provider, write it here, restart the instance, then revoke the old one | no recovery or sign-in mail is sent between the revoke and the restart |
+| `secrets/ntfy-url` | the instance's copy of `/etc/onyourleft/ntfy-url-instance`, a topic of its own: where it pushes admin sign-ins, passkeys and new reports ([vps.md 7.5](vps.md#75-what-the-instance-pushes)). **Never the box's topic** | `alerting.sh` writes it from `ntfy-url-instance`; never edit it by hand. The instance reads it again within ten seconds, with no restart | no push from the instance arrives until the file and the phone agree |
 | `secrets/setup-code` | the first-run setup code, while the setup is open | the instance makes a new one at every start while the setup is open; `operator setup-code` makes one now | nothing: the old code stops working |
 | `secrets-alloy/remote-write-token` | the Grafana Cloud access policy token Alloy writes metrics with (`metrics:write` only) | make a new token with the same single scope, write it here, deploy the running tag again (it recreates Alloy), then delete the old token in Grafana Cloud | no metrics leave the box: every alert rule fires on no data |
 | `secrets-alloy/metrics-token` | Alloy's copy of `secrets/metrics-token` | `alerting.sh` writes it from the instance's; never edit it by hand | as `secrets/metrics-token` |
@@ -48,7 +49,8 @@ with `check.sh --inside` afterwards.
 | `secrets-restic/ping-forget` | the ping URL of the forget and prune | as `ping-backup` | as `ping-backup` |
 | `secrets-restic/ping-check` | the ping URL of the weekly `restic check` | as `ping-backup` | as `ping-backup` |
 | `secrets-restic/ping-drill` | the ping URL of the monthly restore drill, on the drill machine only | as `ping-backup` | as `ping-backup` |
-| `/etc/onyourleft/ntfy-url` | the ntfy topic's URL that login pushes and the daily check send to | make a new topic (a long random name), subscribe your phone to it, write its URL here, unsubscribe from the old one, and change the ntfy contact point in Grafana Cloud | no login push arrives until the file and the phone agree |
+| `/etc/onyourleft/ntfy-url` | the ntfy topic's URL that login pushes and the daily check send to | make a new topic (a long random name), subscribe your phone to it, write its URL here, unsubscribe from the old one, and change the ntfy contact point in Grafana Cloud. `alerting.sh` sends it a test push | no login push arrives until the file and the phone agree |
+| `/etc/onyourleft/ntfy-url-instance` | the URL of the instance's own ntfy topic, a second one, optional ([vps.md 7.5](vps.md#75-what-the-instance-pushes)). The instance holds a copy, so **whoever took over the instance knows it** | make a new topic (a long random name, never the box's), subscribe your phone to it, write its URL here, run `alerting.sh`, unsubscribe from the old one, and send a test push (`phone-alerts test`) | no push from the instance arrives until the file, its copy and the phone agree |
 | `/etc/onyourleft/healthchecks-url` | the daily check's ping URL | as `ping-backup` | the daily check's healthchecks.io alert fires until the new URL is pinged |
 
 ### 1.2 Held off the box
@@ -56,7 +58,7 @@ with `check.sh --inside` afterwards.
 | Secret | Where it lives | How to rotate | What stops meanwhile |
 | --- | --- | --- | --- |
 | the release signing key | your own computer and its backups ([vps.md 6.1](vps.md#61-once-the-release-key)) | make a new key; commit its fingerprint in `release-key-fingerprint.txt`; deploy a tag signed by the **old** key that carries the new fingerprint; import the new public key on the box | if the old key is compromised, do not deploy with it: rebuild the box (section 2) and set the new fingerprint by hand |
-| the ops user's sudo and break-glass password | the password manager | `sudo passwd <ops user>` over the tailnet | nothing |
+| the ops user's sudo and break-glass password | the password manager | over the tailnet, `passwd <ops user>` in a root shell (`sudo -i`) that you **keep open**; then log in from a second terminal with `ssh -o ControlPath=none`, and leave the root shell only when `sudo -k; sudo -v` there has taken the new password | nothing |
 | your SSH key | your own computer | add the new public key to `~/.ssh/authorized_keys`, log in with it, remove the old line | nothing, if the new key is added first |
 | the box's tailnet node key | Tailscale, on the box | remove the node in the Tailscale admin console and run `sudo tailscale up --ssh=false` on the console | SSH to the box until it joins again: use the provider's web console |
 | the B2 account's master key | the password manager only, never the box | make a new one in the B2 console; the box's key is separate and keeps working | nothing on the box |
@@ -99,8 +101,9 @@ for the disk image, from another machine.
 3. **Revoke the credentials the box holds that work from anywhere**, each in its provider's console,
    because cutting the box off does not stop a copy of them: the box's B2 key first (it can read the
    whole backup history), the Grafana Cloud metrics write token, the mail relay's credential, the
-   healthchecks.io checks whose ping URLs the box holds and the ntfy topic it pushes to, and the
-   instance's own model key at its AI provider if one is set (`model-key set`). Once these are revoked,
+   healthchecks.io checks whose ping URLs the box holds and **both** ntfy topics (the box's and the
+   instance's own: unsubscribe your phone from each, since anyone who read one can go on sending to
+   it), and the instance's own model key at its AI provider if one is set (`model-key set`). Once these are revoked,
    **tell every rider to revoke the hosted model key they set on the instance**, at their own model
    provider, by whatever channel you reach them: the old box held the secret that unwraps those keys,
    and a key revoked now cannot be spent while you restore. They set a new one once the restored
@@ -210,6 +213,214 @@ for the disk image, from another machine.
    likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.
 
+### 2.1 Only the instance is compromised
+
+This section is for when what you see points at the instance's container and at nothing on the host. Assume that everything
+the container can read is known, and that everything it can write may have been changed: the data volume
+and the files in `secrets/`.
+
+**First decide: the same box, or a new one?** The same box is enough only when **all four** are true:
+
+- No login or `sudo` push came that you did not cause, and `check.sh --inside` says `PASS` for everything
+  about the host.
+- You know how somebody got in, and it ends inside the container.
+- You can close that way in: a signed tag that fixes it, or, if it was not in the code, a change you
+  have made.
+- **You know when it began, from something the container could not write**: the provider's own traffic and
+  processor graphs, the off-box alerts and uptime checks, or the times Docker itself puts on the
+  container's output (step 3 has the command). The container could write the rest, so no time in the
+  database, the *Log* page or a file in the volume counts. Docker's output is capped in size, so one that
+  starts late proves nothing about what came before. The box must also hold a snapshot of the data from
+  **before** that time (step 5).
+
+**If one is not true, or you are not sure, use a new box**: leave this section and follow section 2 from
+its first step. The new box needs nothing from the steps below. If you had begun them, what you did in the
+providers' consoles and on your phone still holds (the disk snapshot, the revoked credentials, the new
+topic). What you wrote or restored on the old box does not: every file is made again on the new one.
+
+**What to believe meanwhile.** The box's own pushes can still be believed: the instance was never given
+their topic, and `alerting.sh` and `check.sh --inside` both fail if it is. One may not arrive, since both
+topics share the box's daily quota at ntfy
+([vps.md 7.4](vps.md#74-ntfys-free-quota-and-why-email-must-work)), so go by the email alerts too. **Do not
+trust the instance's pushes, their silence, or its logs**: whoever holds the instance can read its topic,
+send to it, or send nothing.
+
+**On the same box**, in this order. The instance stays stopped until step 9, and riders stay out until
+step 12. Work over the tailnet, in the deploy folder of the clone. The second command makes
+sure that `.env` names the running image, which every `docker compose` command below needs. `deploy.sh`
+keeps it so, but an older one did not (skip it on a box with no `.deployed`):
+
+```bash
+cd apps/instance/deploy/vps
+sudo sed -i "s|^OYL_INSTANCE_IMAGE=.*|OYL_INSTANCE_IMAGE=$(sed -n 's/^image=//p' .deployed)|" .env
+```
+
+1. **Stop the instance and the backups.** Stopped, the containers and Docker's logs of them stay on the
+   disk. What was only in the instance's memory or its `/tmp` is lost. The backups stop too, or they would
+   replace the snapshots from before with new ones:
+
+   ```bash
+   sudo docker compose stop instance backup
+   ```
+
+2. **Close the edge**: a firewall rule at the provider that drops 80 and 443 in, over IPv4 and IPv6. Check
+   it from outside with the commands in section 2 step 5. Leave Caddy, its certificates and DNS alone: the
+   container could not read their keys.
+3. **Keep the evidence.** Copy Docker's log of the instance, each line with the time Docker gave it, to a
+   folder only root can read. A deploy in step 9 replaces the container, and its log goes with it:
+
+   ```bash
+   sudo mkdir -p -m 700 /root/incident
+   sudo sh -c 'docker logs -t onyourleft-instance-1 > /root/incident/instance.log 2>&1'
+   ```
+
+   Then **take a disk snapshot** in the provider's console, as section 2 step 1 says. **Wait until the
+   console says it is finished** before you go on: step 6 deletes what it is there to keep.
+4. **Revoke what works from anywhere**, in each provider's console: the mail relay's credential, and the
+   instance's own model key if one is set. Tell every rider to revoke the hosted model key they set on the
+   instance, at their own model provider. The B2 key, the Grafana Cloud token, the healthchecks.io checks
+   and the box's own topic can stay: the container could not read them.
+5. **Choose a snapshot of the data, hold it and check it.** List them. Each name holds the time it was
+   taken, in UTC, and those in `pre-deploy/` count too. Take the newest from before it began. If there is
+   none, use a new box.
+
+   ```bash
+   backups="$(sed -n 's/^OYL_BACKUP_DIR=//p' .env)"
+   sudo ls "${backups}" "${backups}/pre-deploy"
+   ```
+
+   Copy it to where no backup or deploy removes it, with its name in place of `<snapshot>`
+   (`pre-deploy/<snapshot>` for one of those):
+
+   ```bash
+   sudo cp -a "${backups}/<snapshot>" /root/incident/
+   ```
+
+   Then restore it into a volume made for this check alone. The restore reads every row count and every
+   file against the snapshot's own list, and must print `"integrity":true` and no error. If it does not,
+   take an older snapshot from before it began, or a new box. The box needs room for a second copy of the
+   data:
+
+   ```bash
+   sudo docker compose run --rm --no-deps -v onyourleft-check:/data --entrypoint node backup \
+     src/operator/cli.ts restore "/backups/<snapshot>"
+   sudo docker volume rm onyourleft-check
+   ```
+
+6. **Empty the data volume, then restore into it.** Only once step 3's disk snapshot is finished and step
+   5's check has passed. **What is lost from the instance** is everything since the snapshot: rides synced,
+   accounts made, reports, notices, room results and settings. Riders' devices still hold their rides. The
+   container could write anywhere in this volume, so nothing in it is kept. The path is the volume of this
+   deploy and no other; if the first command says there is no such folder, nothing was deleted, and you
+   stop here and use a new box:
+
+   ```bash
+   sudo find /var/lib/docker/volumes/onyourleft_data/_data -xdev -mindepth 1 -delete
+   sudo chown 1000:1000 /var/lib/docker/volumes/onyourleft_data/_data
+   sudo chmod 755 /var/lib/docker/volumes/onyourleft_data/_data
+   sudo ls -A /var/lib/docker/volumes/onyourleft_data/_data
+   ```
+
+   The last command must print nothing. Then:
+
+   ```bash
+   sudo docker compose run --rm --no-deps --entrypoint node backup \
+     src/operator/cli.ts restore "/backups/<snapshot>"
+   ```
+
+7. **Empty `secrets/`**, all of it, and write into no file that was there: the container could write in
+   this folder too. This also removes the old `instance-secret-key` and `metrics-token`, which the instance
+   makes again at its next start:
+
+   ```bash
+   sudo find secrets -xdev -mindepth 1 -delete
+   ```
+
+8. **Write the new secrets.** With email recovery on, a new sending-only credential from the mail provider
+   goes in its file. End each `tee` with Enter, then Ctrl-D:
+
+   ```bash
+   sudo tee secrets/smtp-password > /dev/null
+   sudo chown 1000:1000 secrets/smtp-password
+   sudo chmod 600 secrets/smtp-password
+   ```
+
+   For the pushes, if you use them: subscribe your phone to a **new topic**, unsubscribe from the old one,
+   and write the new URL. `alerting.sh` copies it to the instance in step 11:
+
+   ```bash
+   sudo tee /etc/onyourleft/ntfy-url-instance > /dev/null
+   ```
+
+9. **Start the instance again**, with the edge still closed. With a tag that fixes it, deploy that tag
+   ([vps.md 6.2](vps.md#62-deploy); from this folder, `sudo -g docker bash deploy.sh <tag>`). A deploy
+   starts the backups again too, which is why step 5 made a copy. If it ends in `FAIL` and goes back to the
+   old image, stop both again (step 1's command) and wait for a tag that comes up. If it worked, run the
+   `sed` command above once more: it changes nothing where the deploy already named the new image. If the way in was not in the code,
+   start the image you had:
+
+   ```bash
+   sudo docker compose up -d --wait instance
+   ```
+
+10. **End every session, make new instance keys, and put the settings back to yours**, before any rider is
+    back:
+
+    ```bash
+    sudo docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+    sudo docker compose exec instance node src/operator/cli.ts instance-key reset
+    sudo docker compose exec instance node src/operator/cli.ts registration clear
+    sudo docker compose exec instance node src/operator/cli.ts analysis-settings clear
+    sudo docker compose exec instance node src/operator/cli.ts model-key clear
+    sudo docker compose exec instance node src/operator/cli.ts admin-passkeys list
+    sudo docker compose restart instance
+    ```
+
+    - **Registration** is back to what `compose.yaml` says, by invite only. If you had chosen another mode,
+      set it once riders are back: `registration set <mode>`.
+    - **The AI model settings** are back to `.env`, with the switch for other riders off. Set again what you
+      use, on the AI backend page (`/admin/analysis`), and your new model key with `model-key set`.
+    - **The passkeys** listed must all be yours: remove any other with `admin-passkeys revoke <id>`.
+    - **Pending registrations**: open the admin pages over SSH
+      ([vps.md 5.3](vps.md#53-the-admin-pages-and-the-first-run-setup)), sign in with your passkey, and look
+      at *Waiting for approval* on the Accounts page (`/admin/accounts`). Refuse each one you do not know.
+    - **Roles**: on this box the owner is the only one with a role. The owner is the key claimed from the
+      app, which step 12 checks, and no deputy can be set. This command must print nothing:
+
+      ```bash
+      sudo docker compose config | grep -E 'OWNER_KEY|DEPUTY_KEY'
+      ```
+
+    If the restored snapshot is less than two hours old, wait until it is: an admin session, or a recovery
+    mail, from just before it still works until then.
+11. **Put the box's copies right and check.** `alerting.sh` gives Alloy the new metrics token and the
+    instance its new topic. The push of `phone-alerts test` must arrive on your phone under the new topic;
+    skip it if you use no topic. After a deploy in step 9, build the restic image for the new tag first, or
+    the last command fails on it. The last must say `PASS` throughout, but for the age of the off-box backup,
+    which is put right by the next one:
+
+    ```bash
+    sudo bash restic.sh build   # only after a deploy in step 9
+    sudo docker compose up -d --no-deps backup
+    sudo bash alerting.sh
+    sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
+    sudo bash check.sh --inside
+    ```
+
+12. **Let yourself in first, then the riders.** Change the provider's rule from step 2 to let in 443 from
+    your own public address only. In the app, on the owner's device, pin the instance again from its new
+    card (`instance-key show`), sign in, and open **Operate**. It opens only for the owner's key, and there
+    is only one, so if it is there the claim is yours. **If it is not**, run `owner-claim reset` and claim
+    the instance again ([Operating](../operating-an-instance.md#resetting-the-owner-from-the-host)) before
+    anybody else is let in. Then remove the rule, and run `check.sh --outside <host>` from your own computer.
+13. **Tell the riders**: every device must pin the instance again from its new card, every rider replaces
+    their recovery codes with the full reset, and sets their hosted model key again. Send again any invite
+    you still want used. Download the new emergency kit and destroy every copy of the old one. Then
+    **notify** as section 2 step 8 says: the instance held riders' data, so it applies here as it does
+    there. **Remove `/root/incident`** when the incident no longer needs it, and within 21 days of the
+    snapshot's own date at the latest: it holds riders' data, which must not outlive the backups' own limit
+    ([vps.md 8](vps.md#8-the-off-box-backup-and-the-restore-drill)).
+
 ## 3. Egress allow-list
 
 Every destination the box sends traffic to, by role and not by account. Anything else leaving the box is
@@ -248,6 +459,7 @@ or a package changes, so measure again before you rely on it.
 | Grafana Cloud's Prometheus push endpoint | Alloy | always, every scrape interval | hybrid: Alloy (Go) and the endpoint both offer it |
 | healthchecks.io | the daily check, restic's timers | daily and every 6 hours | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
 | the ntfy server | the login push, the daily check | at each SSH login, `sudo` or failed check | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
+| the ntfy server | the instance, once it has a topic of its own ([#5124](https://github.com/openzigs/onyourleft/issues/5124)) | at an admin sign-in, a passkey, a refused change, repeated refused sign-ins, a new report or a new notice, each kind limited ([vps.md 7.5](vps.md#75-what-the-instance-pushes)) | hybrid: Node 26 and the server both offer it |
 | the mail provider's SMTP submission host, over TLS on 465 or 587 ([vps.md 5.5](vps.md#55-email-recovery-optional)) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail | hybrid: Node 26 and the provider, on 465 and with STARTTLS on 587 |
 | the AI model provider | the instance, for a rider's own hosted model key or the instance's analysis model ([#3513](https://github.com/openzigs/onyourleft/issues/3513)) | at each analysis job, when one is configured | hybrid: Node 26, and both providers ADR 0105 names offer it |
 

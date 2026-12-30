@@ -260,9 +260,27 @@ export const DEFAULT_ADMIN_LIMITS: Required<AdminLimits> = {
   stepUpPerSession: { limit: 30, windowMs: 60_000 },
 };
 
-/** What a refusal is counted as, in its `admin_refused` entry. */
+/**
+ * What a refusal is counted as, in its `admin_refused` entry. ⚠️ A sign-in's
+ * and a signed-in session's are never the same kind (#5124): the owner's
+ * phone is told of them apart (`sql-store.ts` §`alertActivity`), and only a
+ * session that is signed in can cause the second four.
+ */
 export type AdminRefusal =
-  'address' | 'code' | 'passkey' | 'step_up' | 'counter' | 'csrf' | 'origin' | 'rate_limited';
+  // A sign-in: from outside the listed addresses, its code or passkey, or too many of them.
+  | 'address'
+  | 'code'
+  | 'passkey'
+  | 'counter'
+  | 'rate_limited'
+  // A signed-in session: a passkey it was not let add, and a change it was not let make.
+  | 'enrol'
+  | 'step_up'
+  | 'step_up_counter'
+  | 'step_up_rate_limited'
+  // A form with no token of the session's, or from another site.
+  | 'csrf'
+  | 'origin';
 
 /**
  * The seam ADR 0069 D-2 decides: a route of the table called IN-PROCESS, as
@@ -1651,7 +1669,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const session = await signedInPost(request, formOf(body), owner);
       if (session instanceof Response) return session;
       if (session.record.strength !== 'code') {
-        refuse('passkey');
+        refuse('enrol');
         return jsonAnswer({ error: 'not_a_code_session' }, 403);
       }
       const held = await store.listAdminPasskeys();
@@ -1698,7 +1716,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const session = await signedInPost(request, form, owner);
       if (session instanceof Response) return session;
       if (session.record.strength !== 'code') {
-        refuse('passkey');
+        refuse('enrol');
         return nothingChanged(403, 'A passkey is added from a one-time code’s session.');
       }
       const label = labelFrom(form);
@@ -1723,7 +1741,7 @@ export function createAdmin(options: AdminOptions): Admin {
         challenge === undefined ||
         (await sha256Hex(challenge)) !== issued.challengeSha256
       ) {
-        refuse('passkey');
+        refuse('enrol');
         return nothingChanged(
           400,
           'The passkey was not added: the browser’s answer was not accepted.',
@@ -1737,7 +1755,7 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       } catch (error) {
         if (!(error instanceof WebAuthnRefused)) throw error;
-        refuse('passkey');
+        refuse('enrol');
         return nothingChanged(
           400,
           'The passkey was not added: the browser’s answer was not accepted.',
@@ -1804,7 +1822,7 @@ export function createAdmin(options: AdminOptions): Admin {
         return jsonAnswer({ error: 'not_a_passkey_session' }, 403);
       }
       if (!stepUps.allow(session.record.tokenSha256)) {
-        refuse('rate_limited');
+        refuse('step_up_rate_limited');
         return jsonAnswer({ error: 'rate_limited' }, 429);
       }
       const action = single(form, 'action');
@@ -1876,7 +1894,7 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       const proved = await verified(assertion, challenge, owner, true);
       if (typeof proved === 'string') {
-        refuse(proved === 'counter' ? 'counter' : 'step_up');
+        refuse(proved === 'counter' ? 'step_up_counter' : 'step_up');
         return undefined;
       }
       return proved;
@@ -1996,7 +2014,7 @@ export function createAdmin(options: AdminOptions): Admin {
           at,
         ))
       ) {
-        refuse('counter');
+        refuse('step_up_counter');
         return nothingChanged(409, 'That passkey was just used elsewhere. Try again.', back);
       }
       const caller = callerOf(owner, session);
@@ -2082,7 +2100,7 @@ export function createAdmin(options: AdminOptions): Admin {
           seconds(),
         ))
       ) {
-        refuse('counter');
+        refuse('step_up_counter');
         return nothingChanged(409, 'That passkey was just used elsewhere. Try again.', back);
       }
       return { session, fields };
@@ -2356,7 +2374,7 @@ export function createAdmin(options: AdminOptions): Admin {
             : { outcome: 'refused', detail: null, value: false },
       );
       if (!value) {
-        refuse('counter');
+        refuse('step_up_counter');
         return nothingChanged(409, 'That passkey was just used elsewhere. Try again.', back);
       }
       const shown =

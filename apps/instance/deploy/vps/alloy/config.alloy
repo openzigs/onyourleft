@@ -128,6 +128,8 @@ prometheus.relabel "allowlist" {
       "oyl_mail_budget_refused_total",
       "oyl_mail_queue_dropped_total",
       "oyl_mail_recovery_capped_total",
+      "oyl_phone_alerts_sent_total",
+      "oyl_phone_alerts_failed_total",
       "oyl_hosted_ai_spend_ceiling_dollars",
       "oyl_hosted_ai_hosting_bill_dollars",
       "oyl_hosted_ai_spent_dollars",
