@@ -320,8 +320,10 @@ describe('every page of the site (#5114)', () => {
 describe('what the welcome page says (#5114)', () => {
   const page = welcomePage(SETTINGS);
 
-  it('says joining is free and by invitation, and that a rider signs up in the app', () => {
-    expect(words(page)).toContain('Joining is free, and by invitation at present.');
+  const TERMS_OF_JOINING = 'Joining is by invitation, and there is nothing to pay during the test.';
+
+  it('says joining is by invitation, with nothing to pay during the test, and that a rider signs up in the app', () => {
+    expect(words(page)).toContain(TERMS_OF_JOINING);
     expect(words(page)).toContain('sign up in the app');
   });
 
@@ -334,10 +336,25 @@ describe('what the welcome page says (#5114)', () => {
 
   it('has no price, plan, payment or sign-in, and names neither admin address', () => {
     for (const html of [page, notFoundPage(SETTINGS)]) {
-      expect(words(html)).not.toMatch(
+      // The one sentence about paying is the one held above, whole.
+      expect(words(html).replace(TERMS_OF_JOINING, '')).not.toMatch(
         /[$€£]|\bpric|\bplans?\b|\bpay|\bsubscri|\bcheckout|\bsign in\b|\blog ?in\b|\bpassword/i,
       );
       expect(html).not.toMatch(/\/admin|\/setup|\boperator\b/i);
+    }
+  });
+
+  it('says that the app is free, and never that the server, group rides or races are or will stay so', () => {
+    const app = [
+      'On Your Left is a free, open-source cycling app.',
+      'On Your Left is free, open-source software.',
+    ];
+    for (const sentence of app) expect(words(page)).toContain(sentence);
+    for (const html of [page, notFoundPage(SETTINGS)]) {
+      const rest = app.reduce((text, sentence) => text.replace(sentence, ''), words(html));
+      expect(rest).not.toMatch(
+        /\bfree\b|\balways\b|\bforever\b|\bcosts?\b|\bcharg|\bno fees?\b|\bwithout (?:a )?(?:fee|payment)/i,
+      );
     }
   });
 

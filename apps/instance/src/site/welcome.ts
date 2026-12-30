@@ -15,6 +15,9 @@
  *
  * - no price, plan, payment link or sign-in form (ADR 0106 D-5): the account
  *   page is #3517's, and its link goes in `page.ts` §`HEADER_LINKS`;
+ * - nothing that says or implies the server, group rides or races will stay
+ *   free (the maintainer, 2026-12-30): there is nothing to pay *during the
+ *   test*. That the app is free and open source may be said;
  * - nothing that reads as open to everybody. `docs/hosted/terms-of-service.md`
  *   §2 is by invitation, 18 or over, in the United States;
  * - nothing that says or implies this server works from an iPhone, an iPad or
@@ -65,7 +68,7 @@ export function welcomePage(settings: SiteSettings): string {
 </div>
 <div class="panel">
 <h3>How to join</h3>
-<p>Joining is free, and by invitation at present. It is for people aged 18 or over in the United States. If you have an invitation, sign up in the app, on its Instance screen.</p>
+<p>Joining is by invitation, and there is nothing to pay during the test. It is for people aged 18 or over in the United States. If you have an invitation, sign up in the app, on its Instance screen.</p>
 </div>
 </div>
 </div>
