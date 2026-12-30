@@ -22,6 +22,7 @@ import {
 import {
   routeId,
   SCHEMA_VERSIONS,
+  THRESHOLD_POWER_SOURCES,
   type ActivityRecord,
   type AthleteRecord,
   type LapRecord,
@@ -261,16 +262,17 @@ const LAP: Readonly<
   partial: [true, IN],
 };
 
-/** Less the three that `export-everything.test.ts` holds in the manifest by name. */
+/** Less the two that `export-everything.test.ts` holds in the manifest by name. */
 const RIDER: Readonly<
   Record<
-    Exclude<keyof AthleteRecord, 'id' | 'thresholdPowerSetBy' | 'kitColour' | 'bicyclePaint'>,
+    Exclude<keyof AthleteRecord, 'id' | 'kitColour' | 'bicyclePaint'>,
     readonly [unknown, Line | typeof IN]
   >
 > = {
   displayName: ['Another rider', IN],
   createdAt: [unixSeconds(1_600_000_000), IN],
   thresholdPower: [watts(260), IN],
+  thresholdPowerSetBy: [{ how: THRESHOLD_POWER_SOURCES[0], at: unixSeconds(1_700_000_000) }, IN],
   thresholdHeartRate: [beatsPerMinute(165), IN],
   mass: [70, IN],
   calorieSex: ['female', IN],
