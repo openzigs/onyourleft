@@ -626,5 +626,5 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   content served from an instance. In such a race the rider's device works out the category and says it, a
   rider with no recent long ride chooses, and the instance cannot check it, where D-4.4 had the room say it.
   Categories, which Q5 put off, are designed there. **D-1 to D-3, D-4.1 to D-4.3, D-5, D-6 and D-7.2 to
-  D-7.6 are unchanged.** **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  D-7.6 are unchanged, and D-7.7 stays as ADR 0051 left it.** **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
   points there; nothing else in this ADR changes.
