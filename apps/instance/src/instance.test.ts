@@ -3019,6 +3019,15 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       expect(metered.month).toEqual({ reserved: 0, spent: 0 });
     });
 
+    it('keeps the count of a write-up its service refused for any other reason (#4002)', async () => {
+      const { events, metered } = await hostedJob({
+        ...rider,
+        script: [{ kind: 'status', status: 429, body: '{}' }],
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+      expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+    });
+
     it('settles what was billed before the credit ran out, and counts the write-up (#4002)', async () => {
       const { events, metered } = await hostedJob({
         ...rider,

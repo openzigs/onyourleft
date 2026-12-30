@@ -357,7 +357,7 @@ describe('the Operate area over a scripted instance — #2603', () => {
     mounted = await mount(<OperateView timeZone="UTC" port={scripted.port} />);
     await settle();
     expect([...logLines()].sort()).toEqual([
-      'Admin sign-in attempts refused, 2026-11-15 09:01 UTC, from the admin pages, on the server machine: refused (code,refused=3).',
+      'Refused on the admin pages, 2026-11-15 09:01 UTC, from the admin pages, on the server machine: refused (code,refused=3).',
       'Signed in to the admin pages, 2026-11-15 09:00 UTC, from the admin pages, through the tunnel: done (code).',
     ]);
   });

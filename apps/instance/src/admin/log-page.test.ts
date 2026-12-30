@@ -14,7 +14,7 @@ import { startModerationWorld, type ModerationWorld } from '../moderation/modera
 import { adminCode } from '../operator/commands.ts';
 import { json, type Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
-import { adminRequest, signInWith } from './admin-testing.ts';
+import { adminRequest, csrfOn, signInWith } from './admin-testing.ts';
 import { LOG_ENTRY_NOT_SHOWN_TEXT } from './pages.ts';
 
 let worlds: ModerationWorld[] = [];
@@ -124,6 +124,27 @@ describe('the operator log, a page at a time, newest first (#2645)', () => {
       /^<time datetime="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z">\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>$/,
     );
     expect(new Set(shown.map((row) => row.join('|'))).size).toBe(120);
+  });
+
+  it('names a refused sign-in and a refused change alike, and tells them apart in the detail (#5124)', async () => {
+    const made = await world();
+    const token = await signedIn(made);
+    // A wrong code, and a change with no passkey check from the code's session.
+    const wrong = await made.instance.handler(
+      adminRequest('POST', '/admin/sign-in', { form: { code: 'AAAA-AAAA-AAAA' } }),
+    );
+    expect(wrong.status).toBe(400);
+    const csrf = await csrfOn(made.instance.handler, token);
+    const change = await made.instance.handler(
+      adminRequest('POST', '/admin/backups', { cookie: token, form: { csrf } }),
+    );
+    expect(change.status).toBe(403);
+    await made.admin?.flushRefusals();
+    const rows = itemsOf(await logPage(made, token, '/admin/log'))
+      .filter((row) => row[1] === '<strong>Refused on the admin pages</strong>')
+      .map((row) => row[4])
+      .sort();
+    expect(rows).toEqual(['<code>code,refused=1</code>', '<code>step_up,refused=1</code>']);
   });
 
   it('says so when nothing older is there, and when the cursor is not one this instance wrote', async () => {

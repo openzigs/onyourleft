@@ -16,6 +16,7 @@
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
  * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
+ * | `oyl_phone_alerts_sent_total`, `oyl_phone_alerts_failed_total` | none — pushes to the owner's phone (#5124, `alerts/phone-alerts.ts`), only on an instance with a secrets folder |
  * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`). ⚠️ A `v: 1` request is counted before its signature is checked, so anyone can fill the day's 64 versions (#3935) |
  * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
  * | `oyl_hosted_ai_spend_ceiling_dollars`, `oyl_hosted_ai_hosting_bill_dollars`, `oyl_hosted_ai_spent_dollars`, `oyl_hosted_ai_reserved_dollars`, `oyl_hosted_ai_ceiling_reached` | none — this UTC month's hosted-AI ceiling, hosting bill, settled spend and open reservations (#3513, `analysis/allowance.ts`), only where the operator set a ceiling. The alert rules divide the bill, spend and reservations by the ceiling |
@@ -111,12 +112,19 @@ export interface MailNumbers {
   readonly capped: number;
 }
 
+/** The pushes to the owner's phone (#5124). No label: not even which kind was pushed. */
+export interface PhoneAlertNumbers {
+  readonly sent: number;
+  readonly failed: number;
+}
+
 /**
  * The whole document. A label value that is not safe throws, and the endpoint answers 500.
  * `mail` is the mailer's counters, only where the operator configured one;
  * `sealed` the day's counts of classical sealed requests and probes by app
  * version (#3913), only where the instance takes sealed requests; `spend`
- * this month's hosted-AI figures (#3513), only where the operator set a ceiling.
+ * this month's hosted-AI figures (#3513), only where the operator set a ceiling;
+ * `phone` the pushes to the owner's phone (#5124).
  */
 export function renderMetrics(
   workers: readonly WorkerNumbers[],
@@ -125,6 +133,7 @@ export function renderMetrics(
   mail?: MailNumbers,
   sealed?: SealedVersionNumbers,
   spend?: SpendNumbers,
+  phone?: PhoneAlertNumbers,
 ): string {
   const out: string[] = [];
   const gauge = (name: string, help: string) => {
@@ -222,6 +231,12 @@ export function renderMetrics(
       'Recovery codes not mailed because one athlete reached the day’s cap while the recovery share was under pressure.',
     );
     out.push(`oyl_mail_recovery_capped_total ${String(mail.capped)}`);
+  }
+  if (phone !== undefined) {
+    counter('oyl_phone_alerts_sent_total', 'Pushes to the owner’s phone the push server took.');
+    out.push(`oyl_phone_alerts_sent_total ${String(phone.sent)}`);
+    counter('oyl_phone_alerts_failed_total', 'Pushes to the owner’s phone that were not taken.');
+    out.push(`oyl_phone_alerts_failed_total ${String(phone.failed)}`);
   }
   if (sealed !== undefined) {
     gauge(

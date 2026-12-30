@@ -479,6 +479,10 @@ describe('budgets (ADR 0048 D-11): 4 turns, 3 tool calls, 45 s, 16 000 tokens', 
       why: 'model-refused',
       unbilled: true,
     });
+    expect((await run(scriptedModel({ ok: false, failure: 'refused' }))).outcome).toStrictEqual({
+      kind: 'failed',
+      why: 'model-refused',
+    });
     expect((await run(scriptedModel(calls(['ride_so_far', {}]), noCredit))).outcome).toStrictEqual({
       kind: 'failed',
       why: 'model-refused',

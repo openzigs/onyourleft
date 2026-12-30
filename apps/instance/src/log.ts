@@ -341,7 +341,8 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  *   held with no secret or one that will not open; voice turned off by a
  *   refusal (not merely unset); a refusal to serve over migrations;
  * - a room socket closed for a server-side reason (`room-lost`);
- * - a mail the SMTP mailer could not send, or the day's budget refused (#3734).
+ * - a mail the SMTP mailer could not send, or the day's budget refused (#3734);
+ * - a push to the owner's phone that was not taken (#5124).
  *
  * `docs/operating-an-instance.md` has a sentence for each.
  */
@@ -379,6 +380,9 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'mail':
       // #3734: a recovery mail the transport failed, or the day's budget refused.
       return state === 'failed' || state === 'refused';
+    case 'phone-alert':
+      // #5124: a push to the owner's phone that was not taken.
+      return state === 'failed';
     case 'security-txt':
       // #3882: the file has expired and answers 404 until it is renewed.
       return state === 'expired';

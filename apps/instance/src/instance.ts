@@ -5,6 +5,13 @@ import { mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { createAdmin, isAdminPath, type Admin } from './admin/admin.ts';
+import {
+  createPhoneAlerts,
+  PHONE_ALERT_PERIOD_MS,
+  PhoneAlertCounters,
+  type PhoneAlerts,
+} from './alerts/phone-alerts.ts';
+import { pushToNtfy, readPhoneTopic, type SendPush } from './alerts/phone-push.ts';
 import { createIdentity, type Identity } from './auth/identity.ts';
 import { createRateLimiters, sweepPeriodMs, type RateLimiters } from './auth/rate-limit.ts';
 import { createDiskBlobStore } from './blob/disk-blob-store.ts';
@@ -238,9 +245,14 @@ export interface InstanceOptions {
   /**
    * `OYL_INSTANCE_SECRETS_DIR` (#2784, ADR 0080 D-2): where the setup code's
    * file is written at every start while the first-run setup is open, and
-   * removed from once the code is used or the setup is done.
+   * removed from once the code is used or the setup is done. And where the
+   * topic the owner's phone alerts are pushed to is read from (#5124).
    */
   readonly secretsDirectory?: string;
+  /** How an alert is pushed to the owner's phone (#5124): `pushToNtfy`, unless a test's. */
+  readonly sendPush?: SendPush;
+  /** How long a stop waits for the last of them: `PHONE_ALERT_DRAIN_MS` unless a test's. */
+  readonly phoneAlertDrainMs?: number;
 }
 
 export interface StartedInstance {
@@ -489,6 +501,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   const counters = new HttpCounters();
   // #3734: the mailer's counters, only where the operator configured one.
   const mailCounters = server.mail === undefined ? undefined : new MailCounters();
+  // #5124: the owner's phone alerts, only where there is a secrets folder to hold a topic.
+  const phoneCounters =
+    options.secretsDirectory === undefined ? undefined : new PhoneAlertCounters();
+  let phoneAlerts: PhoneAlerts | undefined;
+  let phoneAlertsReady: Promise<void> = Promise.resolve();
+  let stopPhoneAlerts = (): void => undefined;
 
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
@@ -640,6 +658,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               spend === undefined || sharedCredit === undefined
                 ? spend
                 : { ...spend, noCredit: sharedCredit.refusals() },
+              phoneCounters,
             );
           },
         }
@@ -1507,6 +1526,26 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         options.sweepTimers,
       );
     }
+    // #5124: what happened, read from the store and pushed to the owner's
+    // phone. Nothing it reports calls it, so none of it can wait on a push.
+    if (options.secretsDirectory !== undefined && phoneCounters !== undefined) {
+      const { secretsDirectory } = options;
+      const alerts = createPhoneAlerts({
+        store,
+        topic: () => readPhoneTopic(secretsDirectory),
+        send: options.sendPush ?? pushToNtfy(),
+        now,
+        log,
+        counters: phoneCounters,
+      });
+      phoneAlerts = alerts;
+      // Now, so that what happens from here on is what is pushed.
+      phoneAlertsReady = alerts.check();
+      stopPhoneAlerts = sweepOnBoundaries(
+        { periodMs: PHONE_ALERT_PERIOD_MS, run: () => void alerts.check() },
+        options.sweepTimers,
+      );
+    }
     startWritten = writeAtStart(store, loopbackPort);
     // Replaced, not mutated (above): the accounts when there is an origin, and
     // the instance's keys whatever there is.
@@ -1670,7 +1709,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     listening,
     adminLoopback,
     router,
-    opened: opened.then(() => startWritten),
+    opened: opened.then(async () => {
+      await startWritten;
+      await phoneAlertsReady;
+    }),
     heldRateLimitKeys: () =>
       (identity?.heldRateLimitKeys() ?? 0) +
       (rooms?.heldRateLimitKeys() ?? 0) +
@@ -1695,6 +1737,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       stopRetrying();
       stopAdmin();
       stopSetup();
+      stopPhoneAlerts();
       // #1796: a test question out now is ended, not left for its 30 s bound.
       hostedSettings?.stop();
       // #2709: a tactics call or warm-up out now is ended, and the hold's timer cleared.
@@ -1713,6 +1756,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       await setup?.flushRefusals();
       // #2784: the start's own entries and the setup code are written before the store goes.
       await startWritten;
+      // #5124: after the refusals above, so the last push knows of them.
+      await phoneAlerts?.stop(options.phoneAlertDrainMs);
       await store?.close();
     },
   };

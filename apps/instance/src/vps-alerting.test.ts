@@ -201,6 +201,8 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
       expect(ruleFor(metric).threshold, metric).toEqual({ type: 'gt', params: [0] });
       expect(ALLOWED).toContain(metric);
     }
+    // A push the instance could not send (#5124): told by another way, since the phone was not.
+    expect(ruleFor('oyl_phone_alerts_failed_total').threshold).toEqual({ type: 'gt', params: [0] });
     // The host's numbers going stale is an alert of its own.
     expect(ruleFor('oyl_host_metrics_written_seconds').rule).toBeDefined();
   });
