@@ -290,6 +290,36 @@ describe('the rider in Settings — #5170', () => {
     expect(renderer.made[0]?.turns).toEqual([PREVIEW_FIRST_TURN + PREVIEW_TURN_STEP]);
   });
 
+  it('hands focus from a turn button to the reason when there is no picture, once', async () => {
+    renderer.answers = 'none';
+    await open();
+    act(() => button(WORDS.turnRight).focus());
+    await comeIntoView();
+    const on = document.activeElement;
+    // Not the body, which holds the sentence too and is where lost focus falls.
+    expect(on).not.toBe(document.body);
+    expect(on?.textContent).toBe(`iNote: ${WORDS.none}`);
+    const live = queryAll(document.body, '[role="status"], [role="alert"], [aria-live]');
+    expect(live.filter((each) => each.textContent.includes(WORDS.none))).toEqual([]);
+    expectClean('Settings, with focus on the reason');
+    // Chosen since: it is not taken back.
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => other?.focus());
+    await choose('purple');
+    expect(other).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('leaves focus where it is when there is no picture and it was not on a turn button', async () => {
+    renderer.answers = 'none';
+    await open();
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => other?.focus());
+    await comeIntoView();
+    expect(document.body.textContent).toContain(WORDS.none);
+    expect(document.activeElement).toBe(other);
+  });
+
   it('gives the picture up when the screen is left', async () => {
     await open();
     await comeIntoView();
