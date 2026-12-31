@@ -189,6 +189,7 @@ import {
   type PlainPage,
   READ_CHECK_HEADING,
   readCheckBody,
+  TYPE_IT_AGAIN_TEXT,
   readCheckRefusedBody,
   shellPage,
   signInPage,
@@ -518,10 +519,14 @@ interface PageCall {
 
 /**
  * Writes the entry of a page that shows `shown` riders, before it is drawn
- * (#5119, ADR 0130 D-6). `false`: it could not be, so the page shows none.
- * Throws {@link PasskeyNeededError} when the session's passkey must answer first.
+ * (#5119, ADR 0130 D-6). The page shows them for `'logged'` alone: the
+ * session's passkey must answer first (`'ask'`), or the entry could not be
+ * written (`'failed'`). For a page that is opened, both throw instead.
  */
-type Listed = (action: 'accounts_listed' | 'rooms_listed', shown: number) => Promise<boolean>;
+type Listed = (
+  action: 'accounts_listed' | 'rooms_listed',
+  shown: number,
+) => Promise<'logged' | 'ask' | 'failed'>;
 
 /**
  * A look-up refused where it was to be logged, because the session's passkey
@@ -531,6 +536,13 @@ type Listed = (action: 'accounts_listed' | 'rooms_listed', shown: number) => Pro
 class PasskeyNeededError extends Error {
   override readonly name = 'PasskeyNeededError';
 }
+
+/** The changes whose form holds a reason or a code that somebody typed, which a refusal says is gone. */
+const TYPED: ReadonlySet<AdminChange> = new Set([
+  'registration_approve',
+  'registration_refuse',
+  'room_end',
+]);
 
 /**
  * How many names a list of rooms draws. A host who rides too is drawn twice and
@@ -1115,13 +1127,15 @@ export function createAdmin(options: AdminOptions): Admin {
         ? (statusAnswer as OperateStatusAnswer)
         : undefined;
     const found = registrationsOf(queueAnswer);
-    const registrations = (await listed('accounts_listed', found?.length ?? 0)) ? found : undefined;
+    const listing = await listed('accounts_listed', found?.length ?? 0);
     const drawn = {
       status,
-      registrations,
+      registrations: listing === 'logged' ? found : undefined,
+      asks: listing === 'ask',
       strength,
       csrf: shell.csrf,
-      notice: noticeFor(registrations),
+      // The outcome is read back whether or not the page may show who still waits.
+      notice: noticeFor(found),
       reasonLimit: MAXIMUM_REASON_LENGTH,
     };
     let body: string;
@@ -1171,8 +1185,15 @@ export function createAdmin(options: AdminOptions): Admin {
     listed: Listed,
   ): Promise<string> {
     const found = roomsOf(await read(view.seam, ROOMS_ROUTE, view.caller, view.client));
-    const rooms = (await listed('rooms_listed', ridersIn(found ?? []))) ? found : undefined;
-    const drawn = { rooms, strength, csrf: shell.csrf, notice: noticeFor(rooms) };
+    const listing = await listed('rooms_listed', ridersIn(found ?? []));
+    const drawn = {
+      rooms: listing === 'logged' ? found : undefined,
+      asks: listing === 'ask',
+      strength,
+      csrf: shell.csrf,
+      // As on Accounts: the outcome is read back whether or not the rooms may be shown.
+      notice: noticeFor(found),
+    };
     let body: string;
     try {
       body = roomsBody(drawn);
@@ -1510,6 +1531,9 @@ export function createAdmin(options: AdminOptions): Admin {
      * Checks 7 to 9 of ADR 0130 D-2's order, for a route that names a rider:
      * a passkey the host confirmed, that answered in this session lately, and
      * no more than so many a minute. Answers the refusal, or `undefined`.
+     * A change with an answer of its own is not asked for the second
+     * ({@link AdminRoute.ownAnswer}): `gatedChange` decides it, and
+     * {@link listingAfterChange} what it is answered with.
      */
     async function mayNotReadRiders(
       session: Session,
@@ -1520,8 +1544,10 @@ export function createAdmin(options: AdminOptions): Admin {
         refuse('read_locked');
         return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
-      if (!fresh(session)) return askForPasskey(session, row, posted);
-      return reads.allow(session.record.tokenSha256) ? undefined : tooManyPages();
+      if (row.ownAnswer !== true && !fresh(session)) return askForPasskey(session, row, posted);
+      return reads.allow(session.record.tokenSha256)
+        ? undefined
+        : tooManyPages(row.ownAnswer === true);
     }
 
     /** The page that asks for the passkey, in place of the one `row` names, which is where it leads back to. */
@@ -1541,12 +1567,15 @@ export function createAdmin(options: AdminOptions): Admin {
       throw error;
     };
 
-    const tooManyPages = (): Response =>
+    /** `change`: a change was sent, with a reason or a code that somebody typed. */
+    const tooManyPages = (change = false): Response =>
       plainAnswer(
         {
           title: 'Too many pages',
           heading: 'Too many pages at once',
-          text: '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>',
+          text:
+            '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>' +
+            (change ? `<p>Nothing was changed. ${TYPE_IT_AGAIN_TEXT}</p>` : ''),
           next: { path: ADMIN_LANDING, label: 'Go to Status' },
         },
         429,
@@ -1574,18 +1603,26 @@ export function createAdmin(options: AdminOptions): Admin {
           shown,
         );
         if (answer === 'ask') throw new PasskeyNeededError();
-        return true;
+        return answer;
       };
 
     /**
      * {@link listing}, for the page a change is answered with: the change is
      * made by then, and the 500 and the check both say that nothing was, so a
      * page that cannot be logged, or needs the passkey, is drawn with no rider.
+     * The second holds the check in their place, and it leads back to `page`.
      */
     const listingAfterChange =
-      (view: PageCall): Listed =>
-      (action, shown) =>
-        listing(view)(action, shown).catch(() => false);
+      (view: PageCall, session: Session, page: string): Listed =>
+      async (action, shown) => {
+        try {
+          return await listing(view)(action, shown);
+        } catch (error) {
+          if (!(error instanceof PasskeyNeededError)) return 'failed';
+          await store.noteAdminReadPage(session.record.tokenSha256, page);
+          return 'ask';
+        }
+      };
 
     /** What the Riders page's address asks for: these three fields, each at most once, and no other. */
     function listAsked(query: URLSearchParams): RidersQuery | undefined {
@@ -2567,6 +2604,7 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       }
       const fields = boundFields(ADMIN_CHANGES[action].fields, form);
+      const again = TYPED.has(action) ? ` ${TYPE_IT_AGAIN_TEXT}` : '';
       if (fields === undefined || !valid(fields)) {
         refuse('step_up');
         return nothingChanged(400, 'That form did not name one change.', back);
@@ -2575,7 +2613,7 @@ export function createAdmin(options: AdminOptions): Admin {
       if (stepped === undefined) {
         return nothingChanged(
           403,
-          'The passkey check did not pass: a change needs a fresh check by a confirmed passkey, made for this change.',
+          `The passkey check did not pass: a change needs a fresh check by a confirmed passkey, made for this change.${again}`,
           back,
         );
       }
@@ -2588,7 +2626,11 @@ export function createAdmin(options: AdminOptions): Admin {
         ))
       ) {
         refuse('step_up_counter');
-        return nothingChanged(409, 'That passkey was just used elsewhere. Try again.', back);
+        return nothingChanged(
+          409,
+          `That passkey was just used elsewhere. Try again.${again}`,
+          back,
+        );
       }
       return { fields };
     }
@@ -2645,7 +2687,7 @@ export function createAdmin(options: AdminOptions): Admin {
             !after.some((registration) => registration.athleteId === athleteId),
           problem: done ? null : answer.status === 400 ? 'reason' : 'not-waiting',
         }),
-        listingAfterChange(view),
+        listingAfterChange(view, session, '/admin/accounts'),
       );
       return adminResponse(page, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
     }
@@ -2742,7 +2784,7 @@ export function createAdmin(options: AdminOptions): Admin {
           done && after === undefined
             ? null
             : { ended: done && !after?.some((room) => room.roomId === roomId) },
-        listingAfterChange(view),
+        listingAfterChange(view, session, '/admin/rooms'),
       );
       return adminResponse(page, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
     }

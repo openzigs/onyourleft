@@ -159,6 +159,7 @@ interface KeysView {
 /** `apps/instance` §`admin/pages.ts` §`RoomsView` (#2649). */
 interface RoomsView {
   readonly rooms: readonly unknown[] | undefined;
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: { readonly ended: boolean } | null;
@@ -194,6 +195,7 @@ interface AccountsView {
         readonly adultConfirmed: boolean;
       }[]
     | undefined;
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: {
@@ -652,6 +654,15 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
       () => accountsPage('passkey', { status: undefined, registrations: undefined }),
     ],
     [
+      'approved, and the passkey asked for before it shows who waits',
+      () =>
+        accountsPage('passkey', {
+          registrations: undefined,
+          asks: true,
+          notice: { decision: 'approve', ok: true, problem: null },
+        }),
+    ],
+    [
       'the invite mode, the queue unreadable',
       () =>
         accountsPage('code', {
@@ -735,6 +746,10 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['not ended', () => roomsPage('passkey', { notice: { ended: false } })],
     ['no room open', () => roomsPage('passkey', { rooms: [] })],
     ['unreadable', () => roomsPage('passkey', { rooms: undefined })],
+    [
+      'ended, and the passkey asked for before it shows the rooms',
+      () => roomsPage('passkey', { rooms: undefined, asks: true, notice: { ended: true } }),
+    ],
   ],
   '/admin/keys': [
     ['through the tunnel, a code session', () => keysPage('code')],

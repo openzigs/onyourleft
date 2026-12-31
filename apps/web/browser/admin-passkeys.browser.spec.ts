@@ -291,6 +291,49 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(page.getByRole('heading', { level: 1, name: 'Rooms' })).toBeVisible();
   });
 
+  test('200 waiting: a decision after the list has used the passkey’s answer up is made, and the page it is answered with asks before it shows who waits (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: Array.from({ length: 200 }, (_, index) => ({
+        id: `example${String(index).padStart(3, '0')}`,
+        displayName: `Example Rider ${String(index).padStart(3, '0')}`,
+        createdAt: 1_790_000_000 + index * 60,
+        registrationState: 'pending',
+      })),
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+    await page.getByRole('link', { name: 'Accounts', exact: true }).click();
+    for (const rider of ['Example Rider 000', 'Example Rider 001']) {
+      const form = page.getByRole('form', { name: `Approve ${rider}` });
+      await form.getByLabel(`Reason for approving ${rider}`).fill('Known to the club');
+      await form.getByRole('button', { name: 'Approve' }).click();
+      await expect(page.getByText('Approved.', { exact: true })).toBeVisible();
+      if (rider.endsWith('000')) {
+        await expect(page.getByText('Example Rider')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Use your passkey' }).click();
+        await expect(page).toHaveURL(`${own.origin}/admin/accounts`);
+        await expect(page.getByRole('heading', { name: rider })).toHaveCount(0);
+      }
+    }
+    await expect(page.getByRole('heading', { name: 'Example Rider 001' })).toHaveCount(0);
+  });
+
   test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({
     page,
   }) => {
@@ -299,7 +342,13 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       loopback: true,
       riders: Array.from({ length: 55 }, (_, index) => ({
         id: `example${String(index).padStart(2, '0')}`,
-        displayName: `Example Rider ${String(index).padStart(2, '0')}`,
+        // The newest two: a name with a mark that cannot be seen, and one with nowhere to break it.
+        displayName:
+          index === 54
+            ? 'Example \u202eMark'
+            : index === 53
+              ? `Example${'W'.repeat(57)}`
+              : `Example Rider ${String(index).padStart(2, '0')}`,
         createdAt: 1_790_000_000 + index * 86_400,
         registrationState: index === 0 ? 'refused' : 'active',
       })),
@@ -335,7 +384,26 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(
       page.getByRole('row').nth(1).getByRole('cell', { name: 'Active', exact: true }),
     ).toHaveCount(1);
+    // The mark stands in the name's own line, and the account id under it.
+    const hidden = page.getByText('U+202E', { exact: true });
+    expect(await hidden.evaluate((mark) => getComputedStyle(mark).display)).toBe('inline');
+    // With the text at twice its size too, nothing is wider than the screen, the header included.
+    const wider = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, 0, 0]);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+    });
     await page.setViewportSize({ width: 1280, height: 800 });
+    expect(await beyond()).toBe(0);
     const title = await page.title();
     await page.getByLabel('Show', { exact: true }).selectOption('Refused');
     await page.getByRole('button', { name: 'Show riders' }).click();

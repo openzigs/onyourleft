@@ -33,10 +33,12 @@ import {
   cookieOf,
   csrfOnPage,
   passkeySessionOn,
+  steppedUpForm,
   type AdminBrowser,
   type AdminRequestOptions,
   type PasskeySession,
 } from './admin-testing.ts';
+import { TYPE_IT_AGAIN_TEXT } from './pages.ts';
 import { riderText } from './rider-pages.ts';
 import { createRiderData } from './rider-routes.ts';
 
@@ -89,11 +91,15 @@ function inFile<T = Record<string, unknown>>(
 }
 
 /** `count` accounts written straight into the file, named and dated in order. */
-function manyRiders(made: ModerationWorld, count: number): void {
+function manyRiders(
+  made: ModerationWorld,
+  count: number,
+  state: 'active' | 'pending' = 'active',
+): void {
   const database = openDatabase(made.path);
   try {
     const add = database.prepare(
-      `insert into athlete (id, display_name, created_at, registration_state) values (?, ?, ?, 'active')`,
+      `insert into athlete (id, display_name, created_at, registration_state) values (?, ?, ?, '${state}')`,
     );
     for (let index = 0; index < count; index += 1) {
       const n = String(index).padStart(4, '0');
@@ -446,6 +452,49 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
     );
   });
 
+  it('draws the filter and the order asked for back into the form, and keeps both in the next page’s address', async () => {
+    const made = await world();
+    manyRiders(made, 60);
+    const session = await signedIn(made);
+    const { body } = await read(local(made), session, '/admin/riders?state=active&sort=name');
+    expect(
+      [...body.matchAll(/<option value="([^"]*)" selected>/g)].map(([, each]) => each),
+    ).toEqual(['active', 'name']);
+    expect(body).toContain('href="/admin/riders?state=active&amp;sort=name&amp;after=many0048"');
+  });
+
+  it('names each cell by its own column, for a screen reader and for the blocks of a narrow screen', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const { body } = await read(local(made), session, '/admin/riders');
+    const heads = [...body.matchAll(/<th scope="col" role="columnheader">([^<]*)<\/th>/g)].map(
+      ([, head]) => head,
+    );
+    expect(heads).toHaveLength(8);
+    const rows = [...body.matchAll(/<tr role="row"><th scope="row"[^]*?<\/tr>/g)];
+    // The owner and the moderator the world starts with, newest first.
+    expect(rows).toHaveLength(2);
+    const cells = [
+      ...(rows[0]?.[0] ?? '').matchAll(/<td role="cell" data-label="([^"]*)">([^]*?)<\/td>/g),
+    ];
+    expect(cells.map(([, label]) => label)).toEqual(heads.slice(1));
+    const said = Object.fromEntries(
+      cells.map(([, label, cell]) => [label, (cell ?? '').replace(/<[^>]*>/g, '')]),
+    ) as Record<string, string>;
+    const { 'Made on': day, ...rest } = said;
+    expect(day).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+    expect(rest).toEqual({
+      State: 'Active',
+      'How it joined': 'Not kept',
+      'Last signed in': 'Not kept here',
+      'Working devices': '1',
+      'Open reports': '0',
+      '18 or over': 'Not confirmed',
+    });
+    // Every cell is counted above: none is without its role.
+    expect(body.match(/<td/g)).toHaveLength(cells.length * rows.length);
+  });
+
   it('draws whatever a rider wrote as text, with what cannot be seen as its number', async () => {
     const made = await world();
     const rider = await made.rider('Eve');
@@ -606,9 +655,38 @@ describe('the entry a look-up leaves (#5119, ADR 0130 D-6)', () => {
     expect(answer.status).toBe(200);
     expect(body).not.toContain('Still Waiting');
     expect(body).not.toContain('Nothing was changed');
+    expect(body).toContain('Approved.');
+    // The passkey would not help.
+    expect(body).not.toContain('data-passkey="read"');
     expect(
       inFile(made, 'select registration_state from athlete where id = ?', rider.athleteId),
     ).toEqual([{ registration_state: 'active' }]);
+  });
+
+  it('that cannot be written after End room: the room is ended, and the page shows no other', async () => {
+    const router = fakeRoomRouter();
+    const made = await world({ operateRooms: router });
+    for (const name of ['Shown One', 'Shown Two']) {
+      const host = await made.rider(name);
+      const room = await madeRoom(made, host.token, { kind: 'group' });
+      router.held.push({ roomId: room.roomId, phase: 'running', athleteIds: [host.athleteId] });
+    }
+    const session = await signedIn(made);
+    refuseEntry(made, 'rooms_listed');
+    const roomId = router.held[0]?.roomId ?? '';
+    const answer = await changeOn(local(made), session, '/admin/rooms/end', 'room_end', {
+      roomId,
+      reason: 'other',
+      confirm: roomId.slice(0, 6),
+    });
+    const body = await answer.text();
+    expect(answer.status).toBe(200);
+    expect(body).toContain('The room was ended.');
+    expect(body).toContain('The rooms could not be read');
+    expect(body).not.toMatch(/Shown|data-passkey="read"/);
+    expect(
+      (await made.freshRead((store) => store.getPrivateRoom(roomId)))?.closedAt,
+    ).not.toBeNull();
   });
 });
 
@@ -839,6 +917,242 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     }
   });
 
+  const stateOf = (made: ModerationWorld, id: string): unknown =>
+    inFile<{ registration_state: string }>(
+      made,
+      'select registration_state from athlete where id = ?',
+      id,
+    )[0]?.registration_state;
+  const approval = { registration: 'approval', config: { registration: 'approval' } } as const;
+  const decide = async (
+    made: ModerationWorld,
+    session: PasskeySession,
+    decision: 'approve' | 'refuse',
+    athleteId: string,
+    reason = 'Known to the club',
+  ): Promise<{ status: number; body: string }> => {
+    const answer = await changeOn(
+      local(made),
+      session,
+      `/admin/accounts/${decision}`,
+      `registration_${decision}`,
+      { athleteId, reason },
+    );
+    return { status: answer.status, body: await answer.text() };
+  };
+  /** The page a change is answered with where nobody may be shown: the check in their place. */
+  const showsNobodyAndAsks = (body: string): void => {
+    expect(body).toContain('data-passkey="read"');
+    expect(body).toContain(ASKS);
+    expect(body).not.toMatch(/Many \d|many\d|Shown|could not be read|was not made/);
+  };
+
+  it.each([
+    [200, true],
+    [200, false],
+    [250, true],
+    [250, false],
+  ])(
+    'does not stop a decision, which has an answer of its own: %i waiting, the pages about riders on: %s',
+    async (waiting, riderPages) => {
+      const made = await world({ ...approval, admin: { riderPages } });
+      manyRiders(made, waiting, 'pending');
+      const session = await signedIn(made);
+      for (const [index, decision] of (['approve', 'refuse', 'approve'] as const).entries()) {
+        const rider = `many000${String(index)}`;
+        const { status, body } = await read(local(made), session, '/admin/accounts');
+        expect([status, body.includes(rider)]).toEqual([200, true]);
+        // The list used the 200 up: nothing more is read, and the decision is made all the same.
+        expect((await read(local(made), session, '/admin/accounts')).status).toBe(403);
+        // Another page asks for the passkey in between: the check is to lead back to the decisions.
+        expect((await read(local(made), session, '/admin/log')).status).toBe(403);
+        const entries = listings(made).length;
+        const answer = await decide(made, session, decision, rider);
+        expect(answer.status).toBe(200);
+        expect(answer.body).toContain(
+          `<p class="notice" role="status">${decision === 'approve' ? 'Approved.' : 'Refused.'}</p>`,
+        );
+        showsNobodyAndAsks(answer.body);
+        expect(stateOf(made, rider)).toBe(decision === 'approve' ? 'active' : 'refused');
+        // It showed nobody, so it is no entry; and it is not an answer to read with.
+        expect(listings(made)).toHaveLength(entries);
+        if (index === 0) {
+          expect((await read(local(made), session, '/admin/riders')).status).toBe(
+            riderPages ? 403 : 404,
+          );
+          expect((await read(local(made), session, '/admin/accounts')).status).toBe(403);
+        }
+        expect(await answerAgain(local(made), session)).toBe('/admin/accounts');
+        made.clock.ms += 10_000;
+        // Somebody else asks to join, so that as many wait as before.
+        inFile(
+          made,
+          `insert into athlete (id, display_name, created_at, registration_state) values (?, 'Many 9999', 9000, 'pending') returning id`,
+          `next${String(index)}`,
+        );
+      }
+      expect(shownInAll(made)).toBe(waiting * 3);
+    },
+  );
+
+  it('nor one decision after another with no check to read between them: 40 waiting, twelve decided, each with its reason', async () => {
+    const made = await world(approval);
+    manyRiders(made, 40, 'pending');
+    const session = await signedIn(made);
+    await read(local(made), session, '/admin/accounts');
+    for (let index = 0; index < 12; index += 1) {
+      const rider = `many${String(index).padStart(4, '0')}`;
+      const answer = await decide(made, session, 'approve', rider, `Reason ${String(index)}`);
+      expect([answer.status, stateOf(made, rider)], rider).toEqual([200, 'active']);
+      if (index >= 5) showsNobodyAndAsks(answer.body);
+      else expect(answer.body).toContain('Many 0039');
+      made.clock.ms += 10_000;
+    }
+    expect(
+      inFile<{ reason: string }>(made, 'select reason from moderation_log order by id').map(
+        ({ reason }) => reason,
+      ),
+    ).toEqual(Array.from({ length: 12 }, (_, index) => `Reason ${String(index)}`));
+    // 40, then 39 to 35: the next page would have been past 200.
+    expect(shownInAll(made)).toBe(40 + 39 + 38 + 37 + 36 + 35);
+  });
+
+  it('nor does a passkey that last answered more than 15 minutes ago', async () => {
+    const made = await world(approval);
+    manyRiders(made, 2, 'pending');
+    const session = await signedIn(made);
+    await read(local(made), session, '/admin/accounts');
+    for (let minutes = 0; minutes < 15; minutes += 5) {
+      made.clock.ms += 5 * 60_000;
+      await read(local(made), session, '/admin/status');
+    }
+    expect((await read(local(made), session, '/admin/accounts')).status).toBe(403);
+    const answer = await decide(made, session, 'approve', 'many0000');
+    expect(answer.status).toBe(200);
+    showsNobodyAndAsks(answer.body);
+    expect(stateOf(made, 'many0000')).toBe('active');
+    expect((await read(local(made), session, '/admin/accounts')).status).toBe(403);
+  });
+
+  it.each([true, false])(
+    'nor End room, room after room, the pages about riders on: %s',
+    async (riderPages) => {
+      const router = fakeRoomRouter();
+      const made = await world({ operateRooms: router, admin: { riderPages } });
+      const session = await signedIn(made);
+      for (const name of ['Shown One', 'Shown Two']) {
+        const host = await made.rider(name);
+        const room = await madeRoom(made, host.token, { kind: 'group' });
+        router.held.push({ roomId: room.roomId, phase: 'running', athleteIds: [host.athleteId] });
+      }
+      for (const { roomId } of [...router.held]) {
+        await hasShown(made, session, 199);
+        expect((await read(local(made), session, '/admin/rooms')).body).toContain('Shown');
+        expect((await read(local(made), session, '/admin/rooms')).status).toBe(403);
+        const end = (confirm: string) =>
+          changeOn(local(made), session, '/admin/rooms/end', 'room_end', {
+            roomId,
+            reason: 'other',
+            confirm,
+          });
+        // A code typed wrong: not ended, said so, and still nobody shown.
+        const wrong = await (await end('wrong')).text();
+        expect(wrong).toContain('did not end the room');
+        showsNobodyAndAsks(wrong);
+        expect((await read(local(made), session, '/admin/log')).status).toBe(403);
+        const answer = await end(roomId.slice(0, 6));
+        const body = await answer.text();
+        expect(answer.status).toBe(200);
+        expect(body).toContain('The room was ended.');
+        showsNobodyAndAsks(body);
+        expect(
+          (await made.freshRead((store) => store.getPrivateRoom(roomId)))?.closedAt,
+        ).not.toBeNull();
+        expect(await answerAgain(local(made), session)).toBe('/admin/rooms');
+      }
+    },
+  );
+
+  it('lets nobody without the passkey decide or read on, and its answer to a read or to another change is none', async () => {
+    const router = fakeRoomRouter();
+    const made = await world({ ...approval, operateRooms: router });
+    manyRiders(made, 200, 'pending');
+    const states = () => inFile(made, 'select id, registration_state from athlete order by id');
+    const before = states();
+    const session = await signedIn(made);
+    const browser = local(made);
+    await read(browser, session, '/admin/accounts');
+    const csrf = await csrfOnPage(browser, session.token, '/admin/status');
+    const fields = { athleteId: 'many0000', reason: 'Known to the club' };
+    const send = async (path: string, form: Record<string, string>) => {
+      const answer = await browser.send('POST', path, {
+        cookie: session.token,
+        form: { csrf, ...form },
+      });
+      return { status: answer.status, body: await answer.text() };
+    };
+    const room = { roomId: 'a'.repeat(32), reason: 'other', confirm: 'aaaaaa' };
+    // The cookie alone; the answer to a check to read; and one made for another rider.
+    const { rpId, challenge } = (await (
+      await browser.send('POST', '/admin/read-check/options', {
+        cookie: session.token,
+        form: { csrf },
+      })
+    ).json()) as { rpId: string; challenge: string };
+    const { credentialId, clientDataJSON, authenticatorData, signature } =
+      await session.authenticator.assert({ rpId, challenge, origin: browser.origin });
+    const toRead = { credential: credentialId, clientDataJSON, authenticatorData, signature };
+    // Asked for last and sent first: a form that is refused uses the session's check up.
+    const other = await steppedUpForm(browser, session, 'registration_approve', {
+      ...fields,
+      athleteId: 'many0001',
+    });
+    for (const [path, form] of [
+      ['/admin/accounts/approve', { ...other, ...fields }],
+      ['/admin/accounts/approve', fields],
+      ['/admin/accounts/refuse', fields],
+      ['/admin/rooms/end', room],
+      ['/admin/accounts/approve', { ...fields, ...toRead }],
+    ] as const) {
+      const { status, body } = await send(path, form);
+      expect(status, path).toBe(403);
+      expect(body, path).toContain('Nothing was changed');
+      expect(body, path).toContain(TYPE_IT_AGAIN_TEXT);
+      expect(body, path).not.toMatch(/Many \d|many\d/);
+    }
+    expect(states()).toEqual(before);
+    expect(router.asked).toEqual([]);
+    expect((await read(browser, session, '/admin/accounts')).status).toBe(403);
+    expect(shownInAll(made)).toBe(200);
+  });
+
+  it('a decision with no reason, and one past the minute’s limit, say that what was typed is gone', async () => {
+    const made = await world({
+      ...approval,
+      admin: {
+        limits: {
+          perAddress: MANY,
+          overall: MANY,
+          readsPerSession: { limit: 1, windowMs: 60_000 },
+        },
+      },
+    });
+    manyRiders(made, 1, 'pending');
+    const session = await signedIn(made);
+    const blank = await decide(made, session, 'approve', 'many0000', '   ');
+    expect(blank.status).toBe(400);
+    expect(blank.body).toContain(
+      `a decision needs a reason, of at most 1,000 characters. ${TYPE_IT_AGAIN_TEXT}`,
+    );
+    const past = await decide(made, session, 'approve', 'many0000');
+    expect(past.status).toBe(429);
+    expect(past.body).toContain(`Nothing was changed. ${TYPE_IT_AGAIN_TEXT}`);
+    expect(stateOf(made, 'many0000')).toBe('pending');
+    // A page that was only opened had nothing typed in it.
+    const opened = await read(local(made), session, '/admin/accounts');
+    expect([opened.status, opened.body.includes(TYPE_IT_AGAIN_TEXT)]).toEqual([429, false]);
+  });
+
   it('is each session’s own, and a new sign-in is a new answer', async () => {
     const made = await world();
     manyRiders(made, 60);
@@ -901,6 +1215,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     expect(answer.status).toBe(200);
     expect(body).not.toContain('Still Waiting');
     expect(body).not.toContain('was not made');
+    expect(body).toContain('<p class="notice" role="status">Approved.</p>');
     expect(listings(made)).toEqual([]);
     expect(
       inFile(made, 'select registration_state from athlete where id = ?', rider.athleteId),

@@ -8,7 +8,8 @@
   [#5120](https://github.com/openzigs/onyourleft/issues/5120)
 - **Number**: **0132**, the next free one after ADR 0131
 - **Supersedes in part**, once accepted: [ADR 0130](0130-administering-riders-from-a-computer.md) **D-2.10**
-  and **D-6**, for the look-up entries of Accounts and Rooms; **D-6**, for the order of the entry and the read, and for when the passkey is asked for again;
+  and **D-6**, for the look-up entries of Accounts and Rooms; **D-6**, for the order of the entry and the read, and for when the passkey is asked for again; **D-2**, check 8
+  and its row in the table, for the three forms that change something on Accounts and Rooms;
   and **D-7**, for the three phone alerts, for a consent that was withdrawn, and for revoking a device of the
   owner's own account. ADR 0130 gains one dated `## Amendments` pointer
   here ([ADR 0013](0013-adr-amendments.md)), and no other word of it is changed
@@ -57,6 +58,17 @@ first asks.
   that page, however long it is.
 - **Look-ups sent together are no way round it.** The passkey's answer is read, the entry written and the number
   added to in one transaction, before any rider is shown. One look-up is finished before the next begins.
+- **Approve, Refuse and End room are not stopped by it, nor by the 15 minutes.** Otherwise nobody could be
+  approved while 200 or more wait: Accounts shows them all, which uses the answer up, and the decision made from
+  that page would be sent away to a check that leads back to the same page. Each of the three carries an answer of the
+  passkey made for that one change: at most 2 minutes old, bound to its action and its fields, and used once. It is
+  asked for more strictly than reading is, so nothing is lost by not asking for the other one as well. **This
+  changes check 8 of ADR 0130 D-2's order, and its table's row for a passkey that last answered more than 15
+  minutes ago, for these three forms and no other.** Every other check stands: the owner, the confirmed passkey,
+  the session, the listener, where the form came from, and the limit of pages a minute.
+- **Such a change does not count as an answer to read with.** It leaves the number of riders shown as it is. If the number was used
+  up or the 15 minutes were over, the page it is answered with says what came of the change, shows nobody, writes no entry of a
+  list, and holds the check in their place.
 
 **D-3. Accounts and Rooms are logged, counted, stopped and told of on every instance that has admin pages**, with
 `OYL_INSTANCE_ADMIN_RIDER_PAGES` on or off. The entry says how many riders were shown, and nothing else about them. On Rooms it counts each
@@ -103,9 +115,10 @@ the page points to the app.
 - An owner who reads through a long list is asked after every fourth full page. With 1,000 riders that is 20 pages, and the
   passkey is asked for four times on the way, beside the 15 minutes.
 - Opening the same ten riders over and over also reaches 200. So does deciding on a long queue: each decision shows
-  the rest of it again, so with 40 waiting the page asks at about the fifth decision, beside the passkey each
-  decision needs anyway. That is accepted for now: the count would otherwise need to keep who was shown.
-  Showing the queue some at a time would ask less often and show less.
+  the rest of it again. With 40 waiting, the sixth decision is made but its page shows nobody, and the passkey is
+  asked for a second time to see the queue. With 200 or more waiting that is so after every decision. No decision
+  is refused for it, and no reason that was typed is lost by it. That is accepted for now: the count would
+  otherwise need to keep who was shown. Showing the queue some at a time will ask less often and show less.
 - After the day's count has said 5,000 it says nothing more until 24 hours have passed since. Nothing is stopped by
   the day's count, then or before. Each session still stops at its own 200, and every look-up still has its entry.
 - The log grows by one line for each page of riders shown. It is limited by the 60 pages a minute of ADR 0130.

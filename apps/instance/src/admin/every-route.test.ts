@@ -866,7 +866,13 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
             ask(where, route, { ...options, ...(route.method === 'POST' ? { form } : {}) }),
           ),
         );
-        if (namesARider(route)) {
+        const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
+        if (by === 'stale' && row?.ownAnswer === true) {
+          // Decided by its own check of the passkey, which this form has not.
+          expect(decision.is, route.key).toBe('change');
+          expect(answer.status, route.key).toBe(403);
+          expect(answer.body, route.key).toContain('Nothing was changed');
+        } else if (namesARider(route)) {
           const refusal = refusals.get(route.method) ?? answer;
           refusals.set(route.method, refusal);
           expect(answer.status, route.key).toBe(403);
@@ -884,7 +890,9 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
         }
         namesNobody(answer.body, route.key);
       }
-      expect([...refusals.keys()].sort()).toEqual(['GET', 'POST']);
+      // Only the search is a form that reads with the session's answer, and it is there with its switch on.
+      const forms = by !== 'stale' || (RIDER_PAGES_ON && where === 'loopback');
+      expect([...refusals.keys()].sort()).toEqual(forms ? ['GET', 'POST'] : ['GET']);
       expect(everythingKept()).toBe(before);
     },
   );

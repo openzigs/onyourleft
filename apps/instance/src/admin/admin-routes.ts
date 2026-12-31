@@ -61,6 +61,14 @@ export interface AdminRoute {
    * goes back to. A page goes back to itself.
    */
   readonly page?: string;
+  /**
+   * For a form whose change carries an answer of the passkey made for it
+   * alone (`gatedChange`): the answer that reading needs is not asked for
+   * before it (ADR 0132 D-2), or a page that used the session's 200 riders
+   * up would keep its own form from ever being sent. The page it is
+   * answered with still needs that answer to show a rider.
+   */
+  readonly ownAnswer?: true;
   /** A `page`'s link in the shell: one of {@link ADMIN_SECTIONS}. */
   readonly section?: AdminSection;
   /**
@@ -133,6 +141,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     kind: 'action',
     names: 'riders',
     page: '/admin/accounts',
+    ownAnswer: true,
   },
   {
     path: '/admin/accounts/refuse',
@@ -140,6 +149,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     kind: 'action',
     names: 'riders',
     page: '/admin/accounts',
+    ownAnswer: true,
   },
   // #5119 (ADR 0130 D-7): the list, and a search in it, whose words are in the form and never in an address.
   {
@@ -183,6 +193,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     kind: 'action',
     names: 'riders',
     page: '/admin/rooms',
+    ownAnswer: true,
   },
   // #2650: the page — the card on the loopback listener only — and rotating the encryption key.
   { path: '/admin/keys', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Keys' },

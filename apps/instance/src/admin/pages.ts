@@ -495,6 +495,9 @@ export function needsPasskeyBody(): string {
 <p><a href="/admin/passkeys" class="action">Go to Passkeys</a></p>`);
 }
 
+/** Said where a change was refused and its form is drawn empty, or not at all. */
+export const TYPE_IT_AGAIN_TEXT = 'What you typed was not kept. Type it again.';
+
 /** The page that asks for the passkey before one that names a rider (ADR 0130 D-2.7, D-6). */
 export const READ_CHECK_HEADING = 'Use your passkey to go on';
 
@@ -837,7 +840,7 @@ function detailHtml(action: OperatorAction, detail: string): string {
     .split(',')
     .map((part) => {
       const [key = '', count] = part.split('=');
-      const said = words[key];
+      const said = Object.hasOwn(words, key) ? words[key] : undefined;
       return escapeHtml(typeof said === 'function' ? said(Number(count)) : (said ?? part));
     })
     .join(', ');
@@ -1249,6 +1252,8 @@ export interface AccountsNotice {
 export interface AccountsView {
   readonly status: OperateStatusAnswer | undefined;
   readonly registrations: readonly RegistrationAnswer[] | undefined;
+  /** No registrations, because the session's passkey has to answer first: only after a decision. */
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: AccountsNotice | null;
@@ -1288,7 +1293,7 @@ const DECISION_TEXT: Readonly<
 };
 
 const NOTICE_PROBLEM_TEXT: Readonly<Record<NonNullable<AccountsNotice['problem']>, string>> = {
-  reason: 'Nothing was changed: a decision needs a reason, of at most 1,000 characters.',
+  reason: `Nothing was changed: a decision needs a reason, of at most 1,000 characters. ${TYPE_IT_AGAIN_TEXT}`,
   'not-waiting': 'Nothing was changed: that rider is not waiting for approval any more.',
 };
 
@@ -1349,6 +1354,7 @@ function registrationsPart(view: AccountsView): string {
   const reads =
     view.strength === 'passkey' ? '' : `<p>${escapeHtml(ACCOUNTS_READS_ONLY_TEXT)}</p>\n`;
   const notice = accountsNotice(view.notice);
+  if (view.asks === true) return `${card(`${heading}${notice}`)}${readCheckForm(view.csrf)}`;
   if (view.registrations === undefined) {
     return card(
       `${heading}${notice}<p class="problem">${escapeHtml(REGISTRATIONS_UNREADABLE_TEXT)}</p>`,
@@ -1605,6 +1611,8 @@ export interface RoomsNotice {
 /** What the Rooms page draws: the route's read, the session, and the last end's notice. */
 export interface RoomsView {
   readonly rooms: readonly RoomAnswer[] | undefined;
+  /** No rooms, because the session's passkey has to answer first: only after an End room. */
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: RoomsNotice | null;
@@ -1672,6 +1680,7 @@ export function roomsBody(view: RoomsView): string {
       : view.notice.ended
         ? `<p class="notice" role="status">${escapeHtml(ROOM_ENDED_TEXT)}</p>\n`
         : `<p class="problem" role="alert">${escapeHtml(ROOM_NOT_ENDED_TEXT)}</p>\n`;
+  if (view.asks === true) return `${top}${notice}${readCheckForm(view.csrf)}`;
   if (view.rooms === undefined) {
     return `${top}${notice}<p class="problem">${escapeHtml(ROOMS_UNREADABLE_TEXT)}</p>`;
   }

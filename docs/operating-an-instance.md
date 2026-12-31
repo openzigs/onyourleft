@@ -2366,8 +2366,12 @@ first asks for your passkey, which needs the page's one script.
   twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
   riders on Riders, where a page holds 50; Accounts and Rooms are one page each, however long.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
-  through 1,000 riders. Deciding on a long queue asks too, because each decision shows the rest of the queue
-  again: with 40 waiting, at about the fifth decision.
+  through 1,000 riders.
+  **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
+  anyway, so it is made even when the 15 minutes or the 200 riders are used up. The page then says what came of it,
+  shows no rider, and asks for the passkey before it shows the list again. On a long queue that is often:
+  with 40 waiting, from the sixth decision on, and with 200 or more waiting, after every one. If a change is
+  refused, what you typed is not kept, and the page says so.
 - **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
   with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
   `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
