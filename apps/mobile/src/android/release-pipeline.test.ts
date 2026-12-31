@@ -495,6 +495,16 @@ describe('riders are told the two channels do not mix (#1745)', () => {
     });
   }
 
+  it('tells a rider to update before they export, ahead of how to switch copies (#5101)', () => {
+    const text = PLACES['the GitHub release notes'];
+    const update = text.indexOf(
+      'Update to 0.11.0 or later before you export your rides and switch copies.',
+    );
+    expect(update).toBeGreaterThan(-1);
+    expect(text).toContain('could say it was saved when no file was written');
+    expect(update).toBeLessThan(text.indexOf('Moving from one to the other means uninstalling'));
+  });
+
   it('publishes the release notes with every GitHub Release', () => {
     const match = /^\s+body_path:\s*(\S+)\s*$/m.exec(WORKFLOW);
     expect(match?.[1]).toBe('apps/mobile/release-notes.md');
@@ -650,6 +660,8 @@ describe('where the App Bundle goes (#958)', () => {
  * workspace's own copy. The first release is 0.9.0; a tag typed as `v1.0.0`
  * against a build that says 0.9.0 would publish a release whose two labels
  * disagree, with every step green.
+ *
+ * The `versionCode` beside it is held by `tools/version-codes.mjs` (#5101).
  */
 describe('the app version (#3221)', () => {
   const VERSION_STEP = "Check the release tag names the app's version";
@@ -678,33 +690,6 @@ describe('the app version (#3221)', () => {
 
   it('is a three-part version, the form a release tag names', () => {
     expect(gradleVersionName()).toMatch(/^\d+\.\d+\.\d+$/);
-  });
-
-  /**
-   * Every `versionCode` a release was given, oldest first (#4809). Play refuses
-   * an upload whose code it has already seen, and no test can ask Play, so this
-   * list is the record: **add a row, never edit one whose build was uploaded.**
-   * A second upload of the same version is a second row with the next code.
-   */
-  const VERSION_CODES: readonly { readonly name: string; readonly code: number }[] = [
-    { name: '0.9.0', code: 1 },
-    { name: '0.10.0', code: 2 },
-  ];
-
-  it('declares the version and the versionCode of the last recorded release', () => {
-    const gradle = read('apps', 'mobile', 'android', 'app', 'build.gradle');
-    const codes = [...gradle.matchAll(/^\s*versionCode\s+(\S+)\s*$/gm)].map((m) => Number(m[1]));
-    expect(
-      codes.map((code) => ({ name: gradleVersionName(), code })),
-      'build.gradle is not the last row of VERSION_CODES: a new version, or a new Play upload, needs its own row with the next versionCode',
-    ).toEqual(VERSION_CODES.slice(-1));
-  });
-
-  it('never gives two recorded releases one versionCode, or a lower one', () => {
-    const codes = VERSION_CODES.map((row) => row.code);
-    expect(codes, 'Play has already seen one of these versionCodes').toEqual(
-      [...new Set(codes)].sort((a, b) => a - b),
-    );
   });
 
   /**

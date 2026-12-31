@@ -5,9 +5,10 @@
 # ⚠️ This header used to open "NEVER RUN", and a reader who remembers that
 # sentence is reading the old file. Two `workflow_dispatch` runs on 2026-09-16
 # assembled a signed release APK on a GitHub-hosted runner — 35160018484 and
-# 35162828363. ⚠️ It has still never run on a **tag**, so the GitHub Release
-# step at the bottom is the one part of this file nothing has executed.
-# `apps/mobile/RELEASE.md` §1 is the table of which is which.
+# 35162828363. It has run on a **tag** twice since, `v0.9.0` on 2026-11-26
+# (45838994420) and `v0.10.0` on 2026-12-29 (52534572589), and each run
+# published its GitHub Release with the step at the bottom.
+# `apps/mobile/RELEASE.md` §1 is the table of what has been run.
 #
 # ⚠️ Deliberately NOT a job inside `rules.yml`. docs/agents/ci.md §4c's rule that a
 # second job cannot block a merge is about *gates*; this is not one. It runs on a
@@ -19,8 +20,8 @@ on:
   push:
     tags:
       - 'v*'
-  # So the pipeline can be exercised before there is anything to release —
-  # which, per RELEASE.md §1, has not happened yet.
+  # So the pipeline can be exercised without a release: a run by hand on a branch
+  # builds the APK and publishes no GitHub Release.
   workflow_dispatch:
 
 # The release job writes a GitHub Release, which needs more than `contents:

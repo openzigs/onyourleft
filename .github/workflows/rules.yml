@@ -343,6 +343,12 @@ jobs:
       #   second from the first. Its suite's most important case is the vacuous
       #   pass: a document whose tables parse and are never compared.
       #
+      #   version codes -- #5101. The app's versionCode against every one a
+      #   `v*` tag used and the ones kept for a version with no tag. This
+      #   checkout is one commit deep and has no tags, so the script lists them
+      #   on `origin` and reads them in a throwaway clone, anonymously; not
+      #   seeing them is a failure (apps/mobile/tools/version-codes.mjs).
+      #
       #   coverage-summary.test.sh -- the coverage renderer decides which
       #   package a covered file belongs to, from absolute paths that differ
       #   between a checkout, a runner and a worktree; its first version
@@ -479,6 +485,7 @@ jobs:
           'wiring checker tests' 'bash scripts/check-wiring.test.sh'
           'cost model' 'pnpm run check:cost-model'
           'cost model checker tests' 'bash scripts/check-cost-model.test.sh'
+          'version codes' 'node apps/mobile/tools/version-codes.mjs'
           'coverage renderer tests' 'bash scripts/coverage-summary.test.sh'
           'dependency licence checker tests' 'bash scripts/check-dependency-licences.test.sh'
           'dependency licences' 'pnpm run check:licences'

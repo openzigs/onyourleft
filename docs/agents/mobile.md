@@ -132,6 +132,8 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         instrument every #615 issue is measured with. The
                         summary's arithmetic IS decidable, so it has a Vitest
                         suite (`tools/**/*.test.mjs`, in the mobile project).
+                        Since #5101 `version-codes.mjs` is the versionCode
+                        check (RELEASE.md §8).
                         Since #1756 `ios-ci.mjs` is the iOS job's checks
                         (the Xcode floor, the asset catalog with no
                         compiler warning (#1759), the built Info.plist,
