@@ -385,9 +385,9 @@ const ON_THE_LEVEL = `?ladder=0&panel=0&seconds=1&at=${String(LEVEL_HOLD_METRES)
 
 type Ridden = Awaited<ReturnType<typeof ride>>;
 
-/** What each shared load published, and the looks once a case has read them: of the page held alone. */
+/** What each shared load published, and of the page held alone: the looks once a case has read them, and whether they were drawn without the look (#4639). */
 let village: Ridden | undefined;
-let level: { readonly ridden: Ridden; looks?: Looks } | undefined;
+let level: { readonly ridden: Ridden; looks?: Looks; solved?: boolean } | undefined;
 
 /**
  * The village hold with its round, loaded by the first case that asks and
@@ -573,10 +573,14 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
   }, testInfo) => {
     const { page, level } = await levelLoad(browser, testInfo);
     await lookAgainstSolved(page, level.looks ?? (await looksOnThePage(page)));
+    level.solved = true;
   });
 
   test('is back in its own look after that — #4639', async ({ browser }, testInfo) => {
-    const { page } = await levelLoad(browser, testInfo);
+    const { page, level } = await levelLoad(browser, testInfo);
+    // Run alone, or on a page loaded again after a failed case, nothing was
+    // drawn without the look yet, and there is nothing to be back from.
+    if (level.solved !== true) await page.evaluate(() => void window.__oylRealisticLooks?.(true));
     const again = await page.evaluate(() => window.__oylRealisticLooks?.());
     expect(again?.clear.weather.readback?.lit?.graded).toBe(true);
   });

@@ -410,6 +410,24 @@ const NIGHTLY_SHARE = 0.6;
 const LOADS_OF_THE_PAGE = /\b(?:ride|ridden)\(\s*page\b/g;
 
 /**
+ * How often a spec's nightly describes load the page: each load in their own
+ * code, and since #5173 one for each top-level helper they call that loads it
+ * through `shared-load.ts`, which keeps the one page for every case that asks.
+ */
+function loadsOfThePage(spec: string, bodies: readonly string[]): number {
+  const loads = (code: string): number => code.match(LOADS_OF_THE_PAGE)?.length ?? 0;
+  const shared = codeOf(spec)
+    .split(/^(?=(?:export )?(?:async )?(?:function|const) |test\.describe\()/m)
+    .filter((code) => /\bsharedPage\(/.test(code) && !code.startsWith('test.describe('))
+    .map((code) => ({ name: /(?:function|const) (\w+)/.exec(code)?.[1] ?? '', loads: loads(code) }))
+    .filter(({ name }) => bodies.some((body) => new RegExp(`\\b${name}\\(`).test(body)));
+  return [...bodies.map(loads), ...shared.map((helper) => helper.loads)].reduce(
+    (sum, each) => sum + each,
+    0,
+  );
+}
+
+/**
  * Whether a positional argument of `playwright test` selects this spec — #1720.
  * As Playwright 1.63 reads one (`forceRegExp`, then `createFileMatcher`): a
  * `/…/flags` literal as written, anything else as a case-insensitive pattern,
@@ -961,9 +979,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
   it('holds each nightly shard’s loads of the realistic page inside 60 % of its stop, at the slowest load measured — #1698', () => {
     const bodies = [...taggedBodies()];
     const loadsIn = (spec: string): number =>
-      bodies
-        .filter(([key]) => key.startsWith(`${spec} › `))
-        .reduce((sum, [, body]) => sum + (body.match(LOADS_OF_THE_PAGE)?.length ?? 0), 0);
+      loadsOfThePage(
+        spec,
+        bodies.filter(([key]) => key.startsWith(`${spec} › `)).map(([, body]) => body),
+      );
     // The control: every spec that loads the page through `realistic-ride.ts`
     // and has a nightly describe is counted at one load or more, so a helper
     // renamed past the pattern is a red case rather than a shard of nothing.
@@ -974,6 +993,8 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     );
     expect(realistic.length).toBeGreaterThan(0);
     for (const spec of realistic) expect(loadsIn(spec), spec).toBeGreaterThan(0);
+    // A load two cases share is one load, and is not missed for being in a helper (#5173).
+    expect(loadsIn('realistic-delivery.browser.spec.ts')).toBe(2);
 
     const whole = '--project nightly --workers 1';
     const budget = NIGHTLY_SHARE * (GATE_BUDGET_MS / 1000);

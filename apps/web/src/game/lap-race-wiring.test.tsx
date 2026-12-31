@@ -267,6 +267,8 @@ const START_MS = 1_000_000;
 const COUNTDOWN_FRAMES = LAP_RACE_COUNTDOWN_MS / FRAME_MS;
 /** 70 s of race after the countdown: two laps, and long enough after the line for the finish to be said. */
 const FRAMES = COUNTDOWN_FRAMES + 140;
+/** The frame a ride several cases read stops at between two of them. @see sharedRide */
+const HALF_WAY = Math.round(FRAMES / 2);
 
 /** The scripted power trace: a function of the ride's clock alone, the same in every ride. */
 function powerAt(nowMs: number): number {
@@ -390,7 +392,20 @@ function forbidTheNetwork(): void {
   vi.stubGlobal('navigator', { ...navigator, sendBeacon: refuse('navigator.sendBeacon') });
 }
 
-beforeEach(() => {
+/** What the case that rides a shared ride's first half is named. @see sharedRide */
+const HALF_WAY_CASE = 'rides to half way:';
+
+/** The shared ride stopped half way, if one is: called, it rides on to its end. */
+let stopped: (() => Promise<RideResult>) | undefined;
+
+beforeEach(async ({ task }) => {
+  if (stopped !== undefined) {
+    const cases = task.suite?.tasks ?? [];
+    // The next case reads the ride and rides it on. Any other (a run of some
+    // cases alone) starts from nothing, once the ride is over.
+    if (cases[cases.indexOf(task) - 1]?.name.startsWith(HALF_WAY_CASE) === true) return;
+    await stopped();
+  }
   pending = [];
   nowMs = START_MS;
   said.length = 0;
@@ -408,6 +423,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (stopped !== undefined) return;
   mounted?.unmount();
   mounted = undefined;
   draftTrace.recorded = undefined;
@@ -672,6 +688,8 @@ interface RideOptions {
   readonly frames?: number | undefined;
   /** A view with no drawing context, so no frame is built: for a case that reads none (#2524). */
   readonly blind?: boolean | undefined;
+  /** Waited for half way through the ride. @see sharedRide */
+  readonly halfWay?: (() => Promise<void>) | undefined;
 }
 
 /**
@@ -710,7 +728,7 @@ async function rideOnce(
     // Mid-race, half way round the first lap: every racer still riding.
     onFrame: (index) => {
       if (index === COUNTDOWN_FRAMES + 30) midRace = standings();
-      return Promise.resolve();
+      return index === HALF_WAY ? (options.halfWay?.() ?? Promise.resolve()) : Promise.resolve();
     },
   });
   const read = { said: [...said], inputs: seen, fields: raceFields(), standings: midRace };
@@ -737,13 +755,56 @@ const DRAFTED_FRAMES = 80;
  */
 const DRAFT_ON_FRAMES = 40;
 
-/** The three shared rides, each ridden once by the first case that asks. */
-let plainRide: Promise<RideResult> | undefined;
-let offRide: Promise<RideResult> | undefined;
-let onRide: Promise<RideResult> | undefined;
-const plain = (): Promise<RideResult> => (plainRide ??= rideOnce(undefined));
-const itemsOff = (): Promise<RideResult> => (offRide ??= rideOnce(ITEMS_OFF));
-const itemsOn = (): Promise<RideResult> => (onRide ??= rideOnce(RACE));
+/**
+ * A ride several cases read, ridden once: its first half by the case named
+ * {@link HALF_WAY_CASE}, and the rest by the first case that reads it — #5173.
+ * Whole, it was up to 4.7 s of one case's five under coverage on the CI runner.
+ *
+ * ⚠️ Half way it stops with its page mounted, so the hooks below leave
+ * everything as it is from the one case to the next, and only then.
+ */
+function sharedRide(race: LapRaceChoice | undefined): {
+  readonly toHalfWay: () => Promise<void>;
+  readonly result: () => Promise<RideResult>;
+} {
+  let riding: Promise<RideResult> | undefined;
+  let rideOn: (() => void) | undefined;
+  let there: Promise<void> | undefined;
+  const result = (): Promise<RideResult> => {
+    riding ??= rideOnce(race);
+    rideOn?.();
+    if (stopped === result) stopped = undefined;
+    return riding;
+  };
+  return {
+    toHalfWay: async () => {
+      there ??= new Promise<void>((arrived) => {
+        const gate = new Promise<void>((open) => {
+          rideOn = open;
+        });
+        riding = rideOnce(race, {
+          halfWay: () => {
+            stopped = result;
+            arrived();
+            return gate;
+          },
+        });
+      });
+      // A ride that fails before then fails this case, and never leaves it waiting.
+      await Promise.race([there, riding]);
+      expect(stopped).toBe(result);
+    },
+    result,
+  };
+}
+
+/** The three shared rides. */
+const plainRide = sharedRide(undefined);
+const offRide = sharedRide(ITEMS_OFF);
+const onRide = sharedRide(RACE);
+const plain = plainRide.result;
+const itemsOff = offRide.result;
+const itemsOn = onRide.result;
 
 /*
  * #2524, #1688's ruling (a slow case is made cheaper, never given a longer
@@ -767,6 +828,10 @@ describe('a solo lap race inside a game ride — #1906', () => {
     expect(LAP_RACE_TICK_SECONDS).toBe(SIMULATION_STEP_SECONDS);
   });
 
+  it(`${HALF_WAY_CASE} an ordinary ride`, async () => {
+    await plainRide.toHalfWay();
+  });
+
   it('runs nothing of a race without the option: no field, no bots, no pick-ups, nothing said', async () => {
     const ordinary = await plain();
     expect(ordinary.drawn.length).toBeGreaterThan(100);
@@ -778,6 +843,10 @@ describe('a solo lap race inside a game ride — #1906', () => {
     expect([...ordinary.inputs.values()].every((input) => input.bots === undefined)).toBe(true);
     expect(ordinary.fields).toEqual([]);
     expect(ordinary.said.filter((text) => /^(Finished|Lap \d of \d done)/u.test(text))).toEqual([]);
+  });
+
+  it(`${HALF_WAY_CASE} the race`, async () => {
+    await onRide.toHalfWay();
   });
 
   it('runs the race the shadow predicts: its finish said, its racers drawn, the rider drawn at the race position', async () => {
@@ -843,6 +912,10 @@ describe('a solo lap race inside a game ride — #1906', () => {
     }
     // The offset was not nought throughout: some frame drew the rider off their odometer.
     expect(script.offsets.some((offset) => Math.abs(offset) > 1)).toBe(true);
+  });
+
+  it(`${HALF_WAY_CASE} the race with items off`, async () => {
+    await offRide.toHalfWay();
   });
 
   it('sends the trainer the same writes, each grade at the same time, as an ordinary ride, a race with items off and one with the rider hit (D-2.1)', async () => {

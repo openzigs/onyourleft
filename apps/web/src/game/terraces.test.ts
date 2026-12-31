@@ -12,6 +12,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { inParts } from '../testing/in-parts';
+
 import type { BuildingFeature } from '@onyourleft/map-features';
 
 import {
@@ -42,6 +44,7 @@ import {
 } from './footprint-fixtures-testing';
 import { landClassMask } from './land-class';
 import { northRoute } from './route-fixtures-testing';
+import { finished, type Steps } from './steps';
 import { corridorOrigin } from './terrain';
 import { urbanClassMap, type UrbanClass, type UrbanClassMap } from './urban-class';
 import type { WorldCorridor } from './world-data/corridor';
@@ -68,6 +71,15 @@ function plansOf(
   urban: UrbanClassMap | undefined,
   options: Parameters<typeof footprintPlans>[6] = {},
 ): readonly FootprintPlan[] {
+  return finished(plansSteps(footprints, urban, options));
+}
+
+/** {@link plansOf}, put down wherever the plan is. */
+function* plansSteps(
+  footprints: readonly (readonly [readonly (readonly [number, number])[], number])[],
+  urban: UrbanClassMap | undefined,
+  options: Parameters<typeof footprintPlans>[6] = {},
+): Steps<readonly FootprintPlan[]> {
   const buildings: BuildingFeature[] = footprints.map(([ring, height]) =>
     buildingBeside(profile, origin, [ring], height),
   );
@@ -81,7 +93,7 @@ function plansOf(
     paths: [],
     streets: [],
   };
-  const { plans, verdicts } = footprintPlans(
+  const { plans, verdicts } = yield* footprintPlansSteps(
     corridor,
     landClassMask(corridor),
     profile,
@@ -250,18 +262,32 @@ describe('what a map that stacks its buildings on one place costs — #4871', ()
     ...Array.from({ length: count }, () => [box(1_004, 8, 16, 24), 9] as const),
     ...pair(0),
   ];
-  const drawnWalls = (count: number): number =>
-    plansOf(over(count), everywhere('rural'))
-      .slice(-2)
-      .reduce((walls, plan) => walls + onSharedEdge(plan, 'wall', 1_008).length, 0);
+  const wallsOf = (plans: readonly FootprintPlan[]): number =>
+    plans.slice(-2).reduce((walls, plan) => walls + onSharedEdge(plan, 'wall', 1_008).length, 0);
+  const drawnWalls = (count: number): number => wallsOf(plansOf(over(count), everywhere('rural')));
 
   it('looks for a shared wall among 1,024 edges of a place', () => {
     expect(drawnWalls(0)).toBe(0);
     expect(drawnWalls(100)).toBe(0);
   });
 
+  // Planned in two cases, for time (#5173), stopped between two of the plan's own steps, about
+  // half way through its work.
+  const HALF_THE_STEPS = 1_400;
+  const past = inParts(function* () {
+    const plan = plansSteps(over(600), everywhere('rural'));
+    for (let step = 1; ; step += 1) {
+      const { done, value } = plan.next();
+      if (done === true) return value;
+      if (step === HALF_THE_STEPS) yield;
+    }
+  });
+  it('plans 600 buildings laid over it, half way', () => {
+    past.to(1);
+  });
+
   it('and draws the rest whole', () => {
-    expect(drawnWalls(600)).toBeGreaterThan(0);
+    expect(wallsOf(past.end())).toBeGreaterThan(0);
   });
 
   it('can be put down between the buildings whose shared walls it sorts', () => {
