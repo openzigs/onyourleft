@@ -1,8 +1,8 @@
 # ADR 0131: The answer at a wrong address does not give the admin pages' address
 
-- **Status**: **Proposed**, 2026-12-30. It waits for the maintainer
+- **Status**: **Accepted**, 2026-12-30, by the maintainer
 - **Date**: 2026-12-30
-- **Deciders**: the maintainer, who has not decided yet. The separate security review of
+- **Deciders**: **the maintainer**. The separate security review of
   [#5169](https://github.com/openzigs/onyourleft/pull/5169) asked for the change, and the author wrote this
 - **Issue**: [#5122](https://github.com/openzigs/onyourleft/issues/5122)
 - **Number**: **0131**, the next free one after ADR 0130
@@ -27,10 +27,11 @@ a passkey. What is lost is the one thing the name was added for.
 
 ## Decision
 
-**D-1. The answer at a wrong address says that the admin pages have an address of their own, and gives none.**
+**D-1. The answer at a wrong address says how to find the right one, and does not give it.**
 It is still a 421, one page, the same for every path, and no cookie is read.
 
-- **On the admin listener** it gives the command that prints the address on the host, `operator admin-code`.
+- **On the admin listener** it says that the admin pages have an address of their own, and gives the command
+  that prints the address on the host, `operator admin-code`.
 - **On a main listener that serves the admin pages** it says that they open at the server's web address, with
   `/admin` after it. That address is no secret, since every rider's app has it. The page describes it and does
   not repeat it, so one rule holds for both listeners.

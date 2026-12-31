@@ -2457,8 +2457,9 @@ first asks for your passkey, which needs the page's one script.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
 - **Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one
   added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and
-  the owner accepted that, because the sign-in still stops it. The owner has not yet approved
-  screenshots at the server machine and through the tunnel.
+  the owner accepted that, because the sign-in still stops it. The owner approved the words and
+  the pictures of these pages the same day. A trial with a real passkey, in real browsers, is still to be
+  done.
 - **Which browser.** Use **Google Chrome**. A name under `.localhost` needs no setup in Chrome, Edge or
   Firefox: each takes it to this computer by itself. For a passkey on such a name:
   - **Chrome and Edge**: Chromium, which both are built on, [allows a passkey on a page served from a

@@ -997,7 +997,7 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
 
-- **2026-12-30** — **[ADR 0131](0131-the-wrong-address-answer-gives-no-address.md) would supersede one part of
+- **2026-12-30** — **[ADR 0131](0131-the-wrong-address-answer-gives-no-address.md) supersedes one part of
   D-2.9: that the answer at a wrong address gives the right one**, and the same words in D-2's table
-  ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). It is **Proposed**: until the maintainer
-  accepts it, D-2.9 stands as written. This entry only points there. The body above is not edited.
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). **Accepted** by the maintainer on that
+  date. The rest of D-2.9 stands. This entry only points there. The body above is not edited.
