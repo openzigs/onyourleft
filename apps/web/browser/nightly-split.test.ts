@@ -410,6 +410,24 @@ const NIGHTLY_SHARE = 0.6;
 const LOADS_OF_THE_PAGE = /\b(?:ride|ridden)\(\s*page\b/g;
 
 /**
+ * How often a spec's nightly describes load the page: each load in their own
+ * code, and since #5173 one for each top-level helper they call that loads it
+ * through `shared-load.ts`, which keeps the one page for every case that asks.
+ */
+function loadsOfThePage(spec: string, bodies: readonly string[]): number {
+  const loads = (code: string): number => code.match(LOADS_OF_THE_PAGE)?.length ?? 0;
+  const shared = codeOf(spec)
+    .split(/^(?=(?:export )?(?:async )?(?:function|const) |test\.describe\()/m)
+    .filter((code) => /\bsharedPage\(/.test(code) && !code.startsWith('test.describe('))
+    .map((code) => ({ name: /(?:function|const) (\w+)/.exec(code)?.[1] ?? '', loads: loads(code) }))
+    .filter(({ name }) => bodies.some((body) => new RegExp(`\\b${name}\\(`).test(body)));
+  return [...bodies.map(loads), ...shared.map((helper) => helper.loads)].reduce(
+    (sum, each) => sum + each,
+    0,
+  );
+}
+
+/**
  * Whether a positional argument of `playwright test` selects this spec — #1720.
  * As Playwright 1.63 reads one (`forceRegExp`, then `createFileMatcher`): a
  * `/…/flags` literal as written, anything else as a case-insensitive pattern,
@@ -961,9 +979,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
   it('holds each nightly shard’s loads of the realistic page inside 60 % of its stop, at the slowest load measured — #1698', () => {
     const bodies = [...taggedBodies()];
     const loadsIn = (spec: string): number =>
-      bodies
-        .filter(([key]) => key.startsWith(`${spec} › `))
-        .reduce((sum, [, body]) => sum + (body.match(LOADS_OF_THE_PAGE)?.length ?? 0), 0);
+      loadsOfThePage(
+        spec,
+        bodies.filter(([key]) => key.startsWith(`${spec} › `)).map(([, body]) => body),
+      );
     // The control: every spec that loads the page through `realistic-ride.ts`
     // and has a nightly describe is counted at one load or more, so a helper
     // renamed past the pattern is a red case rather than a shard of nothing.
@@ -974,6 +993,8 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     );
     expect(realistic.length).toBeGreaterThan(0);
     for (const spec of realistic) expect(loadsIn(spec), spec).toBeGreaterThan(0);
+    // A load two cases share is one load, and is not missed for being in a helper (#5173).
+    expect(loadsIn('realistic-delivery.browser.spec.ts')).toBe(2);
 
     const whole = '--project nightly --workers 1';
     const budget = NIGHTLY_SHARE * (GATE_BUDGET_MS / 1000);
@@ -1089,6 +1110,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     );
   });
 
+  /** The step of a job that runs this root script. */
+  const runningIn = (job: string, name: string): string =>
+    stepsOf(job).find((step) => step.includes(`run: pnpm run ${name}\n`)) ?? '';
+
   it('takes each half of the coverage report in a job of its own, with no browser shard or other suite beside it — #1701, #2285', () => {
     // After browser shard 1 in `heavy` the report took that job to 1 242 s of
     // its 1 800 s stop (run 40853930991): a slow runner would have stopped the
@@ -1097,7 +1122,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     const jobs = [...jobsOf(nightly)];
     const suitesOf = (job: string): string[] =>
       [...job.matchAll(/^ +run: pnpm (?:run )?(\S+)/gm)].map((match) => String(match[1]));
-    const homes = coverageShardScripts().map(([name, script]) => {
+    const homes = coverageShardScripts().map(([name]) => {
       const where = jobs.filter(([, job]) => job.includes(`run: pnpm run ${name}\n`));
       expect(
         where.map(([id]) => id),
@@ -1105,15 +1130,11 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       ).toHaveLength(1);
       const [id = '', job = ''] = where[0] ?? [];
       expect(suitesOf(job), id).toEqual(['install', name]);
-      // Two workers for every game part on the runner's two cores (#2285,
-      // #3341): with Vitest's three, two share a core and its whole-ride
-      // cases pass their own timeouts on the EPYC 7763. Read from the
-      // script, so a part that takes game files cannot leave it out.
-      // docs/agents/ci.md §4c §"Four coverage jobs — #3341".
-      if (script.split(' ').some((word) => word.startsWith('src/game/'))) {
-        const run = stepsOf(job).find((step) => step.includes(`run: pnpm run ${name}\n`)) ?? '';
-        expect(run, id).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
-      }
+      // Two workers for every part on the runner's two cores (#2285, #3341,
+      // #5173): with Vitest's three, two share a core and its whole-ride
+      // cases pass their own timeouts on the EPYC 7763.
+      // docs/agents/ci.md §4c §"Six coverage jobs and one beside them — #5173".
+      expect(runningIn(job, name), id).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
       return id;
     });
     expect(new Set(homes).size).toBe(homes.length);
@@ -1130,6 +1151,25 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       .map((id) => id.trim());
     expect(needs.sort()).toEqual([...homes].sort());
     expect(jobField(merge, 'if')).toBe('${{ !cancelled() }}');
+  });
+
+  it('runs what left the coverage parts in a job of its own every night, with two workers and no blob — #5173', () => {
+    // `check:test-split` (rule 7) holds which files these are; this, that a
+    // night runs them: with the job gone they would be in no nightly run.
+    const jobs = [...jobsOf(nightly)].filter(([, job]) =>
+      job.includes('run: pnpm run test:coverage:beside\n'),
+    );
+    expect(jobs).toHaveLength(1);
+    const [, job = ''] = jobs[0] ?? [];
+    expect(
+      [...job.matchAll(/^ +run: pnpm (?:run )?(\S+)/gm)].map((match) => String(match[1])),
+    ).toEqual(['install', 'test:coverage:beside']);
+    expect(runningIn(job, 'test:coverage:beside')).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
+    // The merge counts what the parts upload: a blob from here would add
+    // cases to the report with no coverage of their own.
+    expect(job).not.toContain('upload-artifact');
+    expect(jobField(job, 'if')).toBeUndefined();
+    expect(stepsOf(job).filter((step) => /^ {8}(?:if|continue-on-error):/m.test(step))).toEqual([]);
   });
 
   it('hands each half to the merge under its own name, and merges from where the halves write — #2285', () => {

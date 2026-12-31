@@ -36,7 +36,13 @@ import {
 } from '../src/game/realistic-budget';
 
 import { NIGHTLY } from './nightly';
-import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from './realistic-ride';
+import {
+  FRAME_DRAW_CALLS_AT_2550,
+  HELD,
+  REALISTIC_LOAD_BUDGET_MS,
+  ride,
+  SIXTEENTH_PAGE,
+} from './realistic-ride';
 
 /**
  * The most draw calls the owner's page may REPORT held at `at=2550` with the
@@ -73,6 +79,9 @@ const PAGE_DRAW_CALLS_AT_2550 = 33;
 const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 30;
 
 test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGHTLY }, () => {
+  // Files and counts, which the canvas's size decides none of (#5173).
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('loads the generated trees, or with the fir’s lever off the scanned firs, and never both', async ({
     page,
   }) => {
@@ -173,6 +182,7 @@ test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGH
         `${String(drawn.result.lastFrame.triangles)} triangles with the firs' pre-pass; ` +
         `${String(off.result.lastFrame.calls)} and ${String(off.result.lastFrame.triangles)} without`,
     );
+    expect(drawn.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     expect(drawn.result.leversOff).toEqual([]);
     expect(off.result.leversOff).toEqual(['fir-prepass']);
     // The lever takes the pre-passes out and nothing else: the frame #1294 drew.

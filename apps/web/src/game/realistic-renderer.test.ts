@@ -1706,7 +1706,8 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     for (const url of reading.asked) expect(url).toMatch(/^\/realistic\//);
   });
 
-  it('asks for the generated broadleaves, and for the scanned firs only when told to — #1283, #1294', async () => {
+  // Two cases, for time (#5173): a ride's own load, and the lever's two.
+  describe('asks for the generated broadleaves, and for the scanned firs only when told to — #1283, #1294', () => {
     const urlsOf = (models: readonly RealisticModel[]): string[] =>
       models
         .flatMap((model) => [model.file, model.middle, model.impostor, model.impostorNormals])
@@ -1719,66 +1720,74 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     // files had, since no table lists them to be asked.
     const deleted = (asked: readonly string[]): string[] =>
       asked.filter((url) => /\/(island_tree_02|tree_small_02)/.test(url));
-    // Non-vacuity: two levels and two strips a tree (#5002) — fifteen
-    // broadleaves and six generated conifers — and the two scanned firs' own.
-    expect(broadleaves).toHaveLength(15 * 4);
-    expect(firsOf('generated')).toHaveLength(6 * 4);
-    expect(firsOf('scanned')).toHaveLength(8);
-    expect(firsOf('generated').some((url) => firsOf('scanned').includes(url))).toBe(false);
-    expect(deleted([realisticUrl('island_tree_02-middle.glb'), ...broadleaves])).toHaveLength(1);
 
-    // What a ride loads, asked nothing: the generated trees, and no scan.
-    const product = loaders();
-    await expect(loadRealisticWorld(product)).resolves.toEqual({ loaded: true });
-    for (const url of broadleaves) expect(product.asked, url).toContain(url);
-    for (const url of firsOf('generated')) expect(product.asked, url).toContain(url);
-    for (const url of firsOf('scanned')) expect(product.asked, url).not.toContain(url);
-    expect(deleted(product.asked)).toEqual([]);
-    // #5002: a distant picture of its own for every tree, and its normals.
-    const strips = product.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url));
-    expect(strips.sort()).toEqual(
-      [...REALISTIC_BROADLEAVES.generated, ...REALISTIC_CONIFERS.generated]
-        .flatMap(({ name }) => [`${name}-impostor-normals.ktx2`, `${name}-impostor.ktx2`])
-        .map(realisticUrl)
-        .sort(),
-    );
-    // #4640: and no bark of a tree grown in code, since no setting plants one
-    // (`scenery-plan.ts` §`isPlantedShape`) — while the two grown bushes'
-    // leaves are still asked for.
-    for (const bark of GROWN_BARK_NAMES) {
-      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].colour));
-      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].normal));
-    }
-    expect(product.asked).toContain(realisticUrl(REALISTIC_GROWN_LEAVES.colour));
+    it('as a ride loads, asked nothing', async () => {
+      // Non-vacuity: two levels and two strips a tree (#5002) — fifteen
+      // broadleaves and six generated conifers — and the two scanned firs' own.
+      expect(broadleaves).toHaveLength(15 * 4);
+      expect(firsOf('generated')).toHaveLength(6 * 4);
+      expect(firsOf('scanned')).toHaveLength(8);
+      expect(firsOf('generated').some((url) => firsOf('scanned').includes(url))).toBe(false);
+      expect(deleted([realisticUrl('island_tree_02-middle.glb'), ...broadleaves])).toHaveLength(1);
 
-    try {
-      // #1294's own lever: the scanned firs beside the GENERATED broadleaves.
-      setRealisticTrees('scanned-conifers');
-      const firs = loaders();
-      await expect(loadRealisticWorld(firs)).resolves.toEqual({ loaded: true });
-      for (const url of firsOf('scanned')) expect(firs.asked, url).toContain(url);
-      for (const url of firsOf('generated')) expect(firs.asked, url).not.toContain(url);
-      for (const url of broadleaves) expect(firs.asked, url).toContain(url);
-      expect(deleted(firs.asked)).toEqual([]);
-      // The choice is the NEXT load's, and stays until it is changed back.
-      setRealisticTrees('generated');
-      const again = loaders();
-      await expect(loadRealisticWorld(again)).resolves.toEqual({ loaded: true });
-      for (const url of broadleaves) expect(again.asked, url).toContain(url);
-      for (const url of firsOf('generated')) expect(again.asked, url).toContain(url);
-      for (const url of firsOf('scanned')) expect(again.asked, url).not.toContain(url);
-    } finally {
-      setRealisticTrees(REALISTIC_TREES_DEFAULT);
-    }
+      // What a ride loads, asked nothing: the generated trees, and no scan.
+      const product = loaders();
+      await expect(loadRealisticWorld(product)).resolves.toEqual({ loaded: true });
+      for (const url of broadleaves) expect(product.asked, url).toContain(url);
+      for (const url of firsOf('generated')) expect(product.asked, url).toContain(url);
+      for (const url of firsOf('scanned')) expect(product.asked, url).not.toContain(url);
+      expect(deleted(product.asked)).toEqual([]);
+      // #5002: a distant picture of its own for every tree, and its normals.
+      const strips = product.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url));
+      expect(strips.sort()).toEqual(
+        [...REALISTIC_BROADLEAVES.generated, ...REALISTIC_CONIFERS.generated]
+          .flatMap(({ name }) => [`${name}-impostor-normals.ktx2`, `${name}-impostor.ktx2`])
+          .map(realisticUrl)
+          .sort(),
+      );
+      // #4640: and no bark of a tree grown in code, since no setting plants one
+      // (`scenery-plan.ts` §`isPlantedShape`) — while the two grown bushes'
+      // leaves are still asked for.
+      for (const bark of GROWN_BARK_NAMES) {
+        expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].colour));
+        expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].normal));
+      }
+      expect(product.asked).toContain(realisticUrl(REALISTIC_GROWN_LEAVES.colour));
+    });
 
-    // A generated tree's file is as load-bearing as any other: without one
-    // strip's normals there is no world, never one with a tree missing.
-    // (#4640: of the trees that have strips — the first seed of a species.)
-    for (const strip of ['generated_oak_a-impostor-normals', 'generated_pine_a-impostor-normals']) {
-      const outcome = await loadRealisticWorld(loaders(strip));
-      expect(outcome).toMatchObject({ loaded: false });
-      expect(outcome.loaded ? '' : outcome.detail).toMatch(new RegExp(strip));
-    }
+    it('and with the lever, until it is changed back', async () => {
+      try {
+        // #1294's own lever: the scanned firs beside the GENERATED broadleaves.
+        setRealisticTrees('scanned-conifers');
+        const firs = loaders();
+        await expect(loadRealisticWorld(firs)).resolves.toEqual({ loaded: true });
+        for (const url of firsOf('scanned')) expect(firs.asked, url).toContain(url);
+        for (const url of firsOf('generated')) expect(firs.asked, url).not.toContain(url);
+        for (const url of broadleaves) expect(firs.asked, url).toContain(url);
+        expect(deleted(firs.asked)).toEqual([]);
+        // The choice is the NEXT load's, and stays until it is changed back.
+        setRealisticTrees('generated');
+        const again = loaders();
+        await expect(loadRealisticWorld(again)).resolves.toEqual({ loaded: true });
+        for (const url of broadleaves) expect(again.asked, url).toContain(url);
+        for (const url of firsOf('generated')) expect(again.asked, url).toContain(url);
+        for (const url of firsOf('scanned')) expect(again.asked, url).not.toContain(url);
+      } finally {
+        setRealisticTrees(REALISTIC_TREES_DEFAULT);
+      }
+
+      // A generated tree's file is as load-bearing as any other: without one
+      // strip's normals there is no world, never one with a tree missing.
+      // (#4640: of the trees that have strips — the first seed of a species.)
+      for (const strip of [
+        'generated_oak_a-impostor-normals',
+        'generated_pine_a-impostor-normals',
+      ]) {
+        const outcome = await loadRealisticWorld(loaders(strip));
+        expect(outcome).toMatchObject({ loaded: false });
+        expect(outcome.loaded ? '' : outcome.detail).toMatch(new RegExp(strip));
+      }
+    });
   });
 
   it('loads none of it when one file fails, and says why — never half a world', async () => {
