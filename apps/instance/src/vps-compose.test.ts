@@ -382,6 +382,8 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     // #3918: usernames from `.env`, so the hosted box can run `required`.
     expect(instance.get('OYL_INSTANCE_USERNAMES')).toBe('${OYL_INSTANCE_USERNAMES:-}');
     expect(instance.get('OYL_INSTANCE_PUBLIC_ROOMS')).toBe('off');
+    // #5129 (ADR 0128 D-11): off here until the hosted terms and privacy text name it.
+    expect(instance.get('OYL_INSTANCE_EVENTS')).toBe('off');
     // #3992: the privacy pages say a re-plan never goes to a hosted service.
     expect(instance.get('OYL_INSTANCE_REFUSE_HOSTED_REPLANS')).toBe('on');
     // And `serve.ts` reads it into the setting `readServerConfig` parses.

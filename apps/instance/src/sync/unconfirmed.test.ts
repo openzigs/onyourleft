@@ -26,6 +26,7 @@ import {
   type IdentityInstance,
   type TestDevice,
 } from '../auth/identity-testing.ts';
+import { EVENTS_ON } from '../events/events-testing.ts';
 import { json, type Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
 import { definitionFixture } from '../segments/segments-testing.ts';
@@ -165,6 +166,9 @@ const HELD = [
   'shareSegmentEfforts',
   'flagSegmentEffort',
   'flagSegmentHazard',
+  // Upcoming group rides: reads, held by ADR 0128 D-2.2 all the same (#5129).
+  'listEvents',
+  'getEvent',
   // Rooms: a GPX kept for the room's life, results kept, a seat on the box.
   'createRoom',
   'createRoomTicket',
@@ -196,8 +200,8 @@ describe('which routes the hold covers (#3910)', () => {
     ).map((route) => route.operationId);
     expect(undeclared, 'say `whileUnconfirmed: held` or `open`').toEqual([]);
     // A route with no session has no account to hold, and a read keeps
-    // nothing: only a session GET that spent would declare, and it would say
-    // `held` (#3988). None does today (each session GET handler read for #3988).
+    // nothing: a session GET that declares says `held` (#3988). Those of the
+    // upcoming group rides do, by ADR 0128 D-2.2 (#5129).
     expect(
       ROUTES.filter(
         (route) =>
@@ -238,6 +242,7 @@ describe('which routes the hold covers (#3910)', () => {
       'tactics',
       'sidePose',
       'segments',
+      'events',
       'routing',
       'operate',
     ] as const;
@@ -251,7 +256,7 @@ describe('which routes the hold covers (#3910)', () => {
       };
       return copy as unknown as Route;
     });
-    const w = await start({ routes: stubbed });
+    const w = await start({ routes: stubbed, ...EVENTS_ON });
     const eve = await signUp(w, HOSTED_FIELDS('eve'));
     const declared = stubbed.filter((route) => route.whileUnconfirmed !== undefined);
     expect(declared.length).toBeGreaterThan(HELD.length);

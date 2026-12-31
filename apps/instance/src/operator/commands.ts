@@ -50,6 +50,17 @@ import { clearAnalysisSettings, saveAnalysisSettings } from '../analysis/setting
 import { randomHex, xwingAvailable } from '../auth/crypto.ts';
 import { recoveryCodeSha256 } from '../auth/identity.ts';
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
+import { MAXIMUM_LISTED_EVENTS } from '../events/events.ts';
+import {
+  courseFrom,
+  EVENT_SEATS,
+  eventLength,
+  eventName,
+  eventStart,
+  MAXIMUM_COURSES_FILE_BYTES,
+  plannedEnd,
+  type Checked,
+} from '../events/plan.ts';
 import { createRooms } from '../rooms/rooms.ts';
 import { readServerConfig } from '../server-config.ts';
 import { forgetRunState, integrityOk, rowCounts, vacuumInto } from '../store/backup.ts';
@@ -58,7 +69,9 @@ import { migrateForDeploy, openServingStore } from '../store/serving.ts';
 import {
   operatorDetailFits,
   type BackupRun,
+  type ListedEvent,
   type OperatorAction,
+  type PlannedEvent,
   type RegistrationModeSetting,
   type SqlStore,
 } from '../store/sql-store.ts';
@@ -77,6 +90,9 @@ import { createSync } from '../sync/sync.ts';
  * | `restore <snapshot directory> [--force]` | the snapshot back into place, checked: SQLite's integrity check, every row count and blob count against the manifest, every blob's content against its name |
  * | `verify` | the row counts and the blob count of the data in place — what a restore on another machine is compared with |
  * | `room-open <roomId> --kind ride\|race --length <metres> [--grade <percent>] [--position hoods\|drops\|upright] [--countdown <ms>]` | a room and its course, until #784 and #785 let a rider make one |
+ * | `event-add --courses <file> --course <id> --name <text> --start <instant> --laps <n>\|--minutes <n> …` | an upcoming group ride, its course's figures read from the release's `event-courses.json` (#5129, ADR 0128) |
+ * | `event-cancel <id>` | one cancelled: riders are told until its start has passed |
+ * | `event-list` | what riders are shown, with each id |
  * | `model-key set --url https://… --model <name>` | the instance's one hosted model key, read from standard input, sealed under `OYL_INSTANCE_SECRET_KEY`, held for the operator: the athlete whose device holds `OYL_INSTANCE_OWNER_KEY` (#1097, ADR 0046 Q9) |
  * | `model-key status` | the hosted key's URL and model, that a key is held, and whether this secret opens it — never the key |
  * | `model-key clear` | the hosted key gone, scrubbed from the database's free pages and its log |
@@ -107,11 +123,11 @@ import { createSync } from '../sync/sync.ts';
  * the log is the whole record, the CLI's and the app's. Its actor is
  * `{ source: 'cli' }` and NO athlete: the CLI runs on the host as whoever can
  * reach the data, which is not an athlete, so it names none rather than
- * borrowing the owner's. `verify`, `model-key status`, `instance-key show`,
- * `phone-alerts test` and `account-erase` without `--confirm` change nothing
+ * borrowing the owner's. `verify`, `event-list`, `model-key status`,
+ * `instance-key show`, `phone-alerts test` and `account-erase` without `--confirm` change nothing
  * and log nothing.
  *
- * - **A change to rows** (`room-open`, `model-key set|clear`, the
+ * - **A change to rows** (`room-open`, `event-add`, `event-cancel`, `model-key set|clear`, the
  *   `instance-key` changes, `load-accounts`, `account-erase --confirm`) runs
  *   inside `SqlStore.recordOperatorAction`, so the change and its entry
  *   commit together or not at all; a refusal found there is logged
@@ -2029,6 +2045,143 @@ export async function roomOpen(
     await store.close();
   }
   return { command: 'room-open', kind: options.kind, lengthMetres: options.lengthMetres };
+}
+
+/** What an event's command is told beyond where the data is (#5129). */
+export interface EventAddOptions {
+  /** Where `event-courses.json` of the release this instance runs is. */
+  readonly coursesFile: string;
+  readonly course: string;
+  readonly name: string;
+  readonly start: string;
+  readonly laps?: number;
+  readonly minutes?: number;
+  readonly seats?: number;
+  readonly drafting?: string;
+  readonly kind?: string;
+  readonly now?: () => Date;
+}
+
+/** What an event's command says of it: the operator's own words back, and its id, which `event-cancel` needs. */
+const eventReport = (event: ListedEvent) => ({
+  id: event.id,
+  name: event.name,
+  state: event.state,
+  startsAt: new Date(event.startsAt * 1000).toISOString(),
+  course: event.course,
+  laps: event.laps,
+  minutes: event.minutes,
+  seats: event.seats,
+  drafting: event.drafting,
+});
+
+/**
+ * `event-add` (#5129, ADR 0128 D-1.3, D-1.9): one upcoming group ride, its
+ * course's figures read from the project's own file. Everything is checked
+ * before the store is opened, so a refusal writes nothing.
+ */
+export async function eventAdd(paths: DataPaths, options: EventAddOptions) {
+  const checked = <T>(outcome: Checked<T>): T => {
+    if (!outcome.ok) throw new CommandError(`${outcome.problem} Nothing was written.`);
+    return outcome.value;
+  };
+  if ((options.kind ?? 'ride') !== 'ride') {
+    throw new CommandError(
+      'Only a group ride can be planned: --kind is ride. Nothing was written.',
+    );
+  }
+  const drafting = options.drafting ?? 'on';
+  if (drafting !== 'on' && drafting !== 'off') {
+    throw new CommandError('--drafting is on or off. Nothing was written.');
+  }
+  const seats = options.seats ?? EVENT_SEATS.maximum;
+  if (!Number.isInteger(seats) || seats < EVENT_SEATS.minimum || seats > EVENT_SEATS.maximum) {
+    throw new CommandError('--seats is a whole number from 20 to 50. Nothing was written.');
+  }
+  const now = secondsOf(options.now);
+  const name = checked(eventName(options.name));
+  const startsAt = checked(eventStart(options.start, now));
+  let text: string;
+  try {
+    // Asked its size before it is read, so a wrong path cannot fill the memory.
+    if ((await stat(options.coursesFile)).size > MAXIMUM_COURSES_FILE_BYTES) {
+      throw new CommandError('The file of courses is too large to be one. Nothing was written.');
+    }
+    text = await readFile(options.coursesFile, 'utf8');
+  } catch (error) {
+    if (error instanceof CommandError) throw error;
+    throw new CommandError('The file of courses could not be read. Nothing was written.');
+  }
+  const course = checked(courseFrom(text, options.course));
+  const length = checked(
+    eventLength(
+      {
+        ...(options.laps === undefined ? {} : { laps: options.laps }),
+        ...(options.minutes === undefined ? {} : { minutes: options.minutes }),
+      },
+      course,
+    ),
+  );
+  const event: PlannedEvent = {
+    id: randomHex(16),
+    name,
+    kind: 'ride',
+    state: 'planned',
+    startsAt,
+    endsAt: plannedEnd(startsAt, length, course.lengthMetres),
+    ...length,
+    ...course,
+    seats,
+    drafting: drafting === 'on',
+    createdAt: now,
+  };
+  const store = openServingStore(paths.database);
+  try {
+    await asOperatorAction(
+      store,
+      'event_added',
+      (inside) => inside.putEvent(event),
+      () => 'ride',
+      options.now,
+    );
+  } finally {
+    await store.close();
+  }
+  return { command: 'event-add', event: eventReport(event) };
+}
+
+/** `event-cancel` (#5129, D-4.5): the event keeps its row, and says it is cancelled until its start. */
+export async function eventCancel(paths: DataPaths, eventId: string, now?: () => Date) {
+  if (!/^[0-9a-f]{32}$/.test(eventId)) {
+    throw new CommandError('An event’s id is 32 lower-case hex digits: event-list shows it.');
+  }
+  const store = openServingStore(paths.database);
+  try {
+    await asOperatorAction(
+      store,
+      'event_cancelled',
+      async (inside) =>
+        (await inside.cancelEvent(eventId, secondsOf(now)))
+          ? undefined
+          : new Refused('No event with that id is planned.'),
+      () => null,
+      now,
+    );
+  } finally {
+    await store.close();
+  }
+  return { command: 'event-cancel', id: eventId };
+}
+
+/** `event-list` (#5129): what riders are shown now, with the ids `event-cancel` needs. Logs nothing. */
+export async function eventList(paths: DataPaths, now?: () => Date) {
+  const store = openServingStore(paths.database);
+  try {
+    const events = await store.listEvents(secondsOf(now), MAXIMUM_LISTED_EVENTS);
+    return { command: 'event-list', events: events.map(eventReport) };
+  } finally {
+    await store.close();
+  }
 }
 
 /** A device public key as `tools/race-load.ts keys` prints it: raw Ed25519, lower-case hex. */

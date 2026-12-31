@@ -6961,6 +6961,334 @@
         }
       }
     },
+    "/v1/events": {
+      "get": {
+        "operationId": "listEvents",
+        "summary": "The upcoming group rides, soonest first, at most 100 (ADR 0128). Each until its planned length has passed, and a cancelled one until its start has. Times are Unix seconds, and `now` is the instance’s own. Never who is coming, how many, or who planned it. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "now": {
+                      "type": "integer"
+                    },
+                    "mayTakePart": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "guest",
+                        "no"
+                      ]
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eventId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "ride",
+                              "race"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "planned",
+                              "moved",
+                              "cancelled",
+                              "over"
+                            ]
+                          },
+                          "startsAt": {
+                            "type": "integer"
+                          },
+                          "laps": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "minutes": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "course": {
+                            "type": "string"
+                          },
+                          "loop": {
+                            "type": "boolean"
+                          },
+                          "lengthMetres": {
+                            "type": "number"
+                          },
+                          "climbMetres": {
+                            "type": "integer"
+                          },
+                          "seats": {
+                            "type": "integer"
+                          },
+                          "drafting": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "eventId",
+                          "name",
+                          "kind",
+                          "state",
+                          "startsAt",
+                          "laps",
+                          "minutes",
+                          "course",
+                          "loop",
+                          "lengthMetres",
+                          "climbMetres",
+                          "seats",
+                          "drafting"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "now",
+                    "mayTakePart",
+                    "events"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/events/{eventId}": {
+      "get": {
+        "operationId": "getEvent",
+        "summary": "One upcoming group ride with its course’s digest and grade steps, for the app to compare with its own copy before it rides it. Never the course’s line, heights or place. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "now": {
+                      "type": "integer"
+                    },
+                    "mayTakePart": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "guest",
+                        "no"
+                      ]
+                    },
+                    "event": {
+                      "type": "object",
+                      "properties": {
+                        "eventId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "ride",
+                            "race"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "planned",
+                            "moved",
+                            "cancelled",
+                            "over"
+                          ]
+                        },
+                        "startsAt": {
+                          "type": "integer"
+                        },
+                        "laps": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "minutes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "course": {
+                          "type": "string"
+                        },
+                        "loop": {
+                          "type": "boolean"
+                        },
+                        "lengthMetres": {
+                          "type": "number"
+                        },
+                        "climbMetres": {
+                          "type": "integer"
+                        },
+                        "seats": {
+                          "type": "integer"
+                        },
+                        "drafting": {
+                          "type": "boolean"
+                        },
+                        "routeSha256": {
+                          "type": "string"
+                        },
+                        "grades": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "eventId",
+                        "name",
+                        "kind",
+                        "state",
+                        "startsAt",
+                        "laps",
+                        "minutes",
+                        "course",
+                        "loop",
+                        "lengthMetres",
+                        "climbMetres",
+                        "seats",
+                        "drafting",
+                        "routeSha256",
+                        "grades"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "now",
+                    "mayTakePart",
+                    "event"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
     "/v1/ghosts/{route}": {
       "get": {
         "operationId": "getRiderGhost",
@@ -11171,6 +11499,8 @@
                               "backup",
                               "restore",
                               "room_open",
+                              "event_added",
+                              "event_cancelled",
                               "model_key_set",
                               "model_key_clear",
                               "instance_key_init",

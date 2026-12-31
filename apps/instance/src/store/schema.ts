@@ -264,6 +264,32 @@ export interface RoomTable {
   readonly physics_version: number;
 }
 
+/** An upcoming group ride (#5129, ADR 0128 D-1.1, the events migration). It names no athlete. */
+export interface EventTable {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'ride' | 'race';
+  readonly state: 'planned' | 'moved' | 'cancelled' | 'over';
+  /** Unix seconds, UTC. */
+  readonly starts_at: number;
+  /** Unix seconds: when its planned length has passed (`events/plan.ts` §`plannedEnd`). */
+  readonly ends_at: number;
+  /** Its length, in one of these two and never both. */
+  readonly laps: number | null;
+  readonly minutes: number | null;
+  /** The built-in course's id, digest and figures. Never geometry (ADR 0115 D-3.7). */
+  readonly course: string;
+  readonly route_sha256: string;
+  readonly route_loop: number;
+  readonly length_metres: number;
+  readonly climb_metres: number;
+  /** JSON: `[[fromMetres, percent], …]`, the first from 0, ascending. */
+  readonly grades: string;
+  readonly seats: number;
+  readonly drafting: number;
+  readonly created_at: number;
+}
+
 /** What a room is ridden on, as the room core needs it (#780, migration 0005). */
 export interface RoomCourseTable {
   readonly room_id: string;
@@ -1250,6 +1276,7 @@ export interface InstanceDatabase {
   readonly session: SessionTable;
   readonly activity_record: ActivityRecordTable;
   readonly room: RoomTable;
+  readonly event: EventTable;
   readonly room_course: RoomCourseTable;
   readonly result: ResultTable;
   readonly private_room: PrivateRoomTable;

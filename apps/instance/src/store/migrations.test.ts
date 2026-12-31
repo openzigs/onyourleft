@@ -79,6 +79,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   activity_record: `INSERT INTO activity_record (athlete_id, content_sha256, signed_record, received_at) VALUES ('a', '${'1'.repeat(64)}', x'00ff', 4)`,
   room: `INSERT INTO room VALUES ('room', 'race', 'private', '${'2'.repeat(64)}', 1)`,
   result: `INSERT INTO result (room_id, athlete_id, finish_ms, flags) VALUES ('room', 'a', 1000, 0)`,
+  // #5129: an event. It names no athlete.
+  event: `INSERT INTO event VALUES ('${'ab'.repeat(16)}', 'Tuesday', 'ride', 'planned', 100, 3700, NULL, 60, 'circuit:x', '${'2'.repeat(64)}', 1, 450.5, 3, '[[0,0],[150,2]]', 30, 1, 16)`,
   // The columns named, so migration 0033's `starts_at` is NULL (#788).
   private_room: `INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at) VALUES ('room', '${'c'.repeat(64)}', 0, 16, NULL)`,
   room_member: `INSERT INTO room_member VALUES ('room', 'a', 'creator', 17)`,

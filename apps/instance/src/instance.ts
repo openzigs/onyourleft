@@ -113,6 +113,7 @@ import {
   type OperateRoomSources,
 } from './operate/operate.ts';
 import { statusSources, tunnelReadiness, type DiskProbe } from './operate/status.ts';
+import { createEvents, type Events } from './events/events.ts';
 import { createSegments, type Segments } from './segments/segments.ts';
 import { createSync, type Sync } from './sync/sync.ts';
 import { createDiscordClient } from './voice/discord.ts';
@@ -470,6 +471,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let voiceReady: Promise<void> = Promise.resolve();
   let sync: Sync | undefined;
   let segments: Segments | undefined;
+  let events: Events | undefined;
   /** Stops the rate-limit sweeps, once an identity exists to sweep (#892). */
   let stopSweeping = (): void => undefined;
   let stopCheckingRoomSessions = (): void => undefined;
@@ -1195,6 +1197,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // goes when its window ends rather than on the athlete's next request.
       const limiters = createRateLimiters(now);
       riderLimiters = limiters;
+      // #5129: upcoming group rides, where the operator turned them on and, for
+      // the segments' reason, only where the instance holds keys.
+      events =
+        keys.configured && options.config.legal.events
+          ? createEvents({ store, now, limiters })
+          : undefined;
       hostedSettings = createHostedSettings({
         limiters,
         store,
@@ -1581,6 +1589,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             sealed: createSealed({ store, now, refuseClassical, versions: sealedVersions }),
             ...(sync === undefined ? {} : { sync }),
             ...(segments === undefined ? {} : { segments }),
+            ...(events === undefined ? {} : { events }),
             // #2602: the owner's Operate area. Every route of it is sealed
             // only, and the handler answers `unavailable` where nothing is.
             operate: createOperate({

@@ -494,13 +494,18 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     return sealedError(writer, 'stale_request', { instanceTime: now });
   }
   // 6. Replay: one statement, before anything runs.
-  if ((await sealed.record(envelope.enc)) === 'replayed') {
-    return sealedError(writer, 'replayed');
+  // #5129 (ADR 0128 D-2.6): a read that must leave no trace of who asked, or
+  // when, writes no row here either. Only for a signed-in caller: the routes
+  // reached with no session all write.
+  const traceless = caller !== undefined && context.leavesNoTrace(header.method, pathname);
+  const seen = traceless ? sealed.recordInMemory(envelope.enc) : sealed.record(envelope.enc);
+  if ((await seen) === 'replayed') return sealedError(writer, 'replayed');
+  if (!traceless) {
+    // The tripwire's record (D-5), only now (#3935): a stale or replayed `v: 2`
+    // leaves none, as it leaves no replay record.
+    if (hybrid && signedBy !== undefined) await sealed.recordHybridDevice(signedBy);
+    if (caller !== undefined) await sealed.touch(caller);
   }
-  // The tripwire's record (D-5), only now (#3935): a stale or replayed `v: 2`
-  // leaves none, as it leaves no replay record.
-  if (hybrid && signedBy !== undefined) await sealed.recordHybridDevice(signedBy);
-  if (caller !== undefined) await sealed.touch(caller);
   // 7. The inner route, through the same table.
   const headers = new Headers();
   if (authorization !== null) headers.set('authorization', authorization);

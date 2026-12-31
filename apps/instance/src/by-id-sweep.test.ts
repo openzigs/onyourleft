@@ -54,6 +54,7 @@ import { LINK_PURPOSE } from '@onyourleft/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { jobBody } from './analysis/jobs-testing.ts';
+import { eventFixture } from './events/events-testing.ts';
 import type { AnalysisEngine } from './analysis/jobs.ts';
 import { testDevice } from './auth/identity-testing.ts';
 import {
@@ -259,6 +260,12 @@ const SWEEP: Readonly<Record<string, Hidden | ByDesign>> = {
     kind: 'byDesign',
     reason:
       'a board ranks every rider’s shared efforts; each row is held to the choke point’s rule (segments/leaderboard.test.ts)',
+  },
+  getEvent: {
+    kind: 'byDesign',
+    reason:
+      'an event is an operator’s, for every rider on the instance, and its row names no athlete (events/events.test.ts)',
+    values: () => ({ eventId: 'e1'.repeat(16) }),
   },
   flagSegmentEffort: {
     kind: 'byDesign',
@@ -488,6 +495,7 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       bodyLimitBytes: 256 * 1024,
       operateRooms: fakeRoomRouter(),
       ...PUBLIC_ROOMS_ON,
+      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true } },
       analysis: {
         engine: INSTANT_ENGINE,
         available: () => true,
@@ -553,6 +561,9 @@ describe('rider B, calling every route with a path parameter with rider A’s id
     await ok(riderB, 'POST', `/v1/sync/records/${bSynced.contentSha256}/visibility`, {
       visibility: 'public',
     });
+
+    // An operator's event (#5129): nobody's.
+    await world.freshRead((store) => store.putEvent(eventFixture()));
 
     // A's sync item.
     const itemKey = 'note-of-rider-a';

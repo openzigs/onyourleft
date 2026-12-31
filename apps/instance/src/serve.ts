@@ -68,6 +68,7 @@ const http = readConfig({
   legalRepresentative: process.env.OYL_INSTANCE_LEGAL_REPRESENTATIVE,
   privacyPolicyUrl: process.env.OYL_INSTANCE_PRIVACY_POLICY_URL,
   publicRooms: process.env.OYL_INSTANCE_PUBLIC_ROOMS,
+  events: process.env.OYL_INSTANCE_EVENTS,
   termsText,
   termsVersion: process.env.OYL_INSTANCE_TERMS_VERSION,
   termsFileUnreadable,

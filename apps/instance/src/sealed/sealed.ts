@@ -51,6 +51,12 @@ export interface Sealed {
   nowSeconds(): number;
   /** Record `enc`: `replayed` when this instance saw it in the last ten minutes. */
   record(enc: Uint8Array): Promise<'recorded' | 'replayed'>;
+  /**
+   * {@link record}, in this process's memory and no table (#5129, ADR 0128
+   * D-2.6): for a route that `leavesNoTrace`, which only reads. A restart
+   * forgets it, and a request sent again after one is a read sent again.
+   */
+  recordInMemory(enc: Uint8Array): Promise<'recorded' | 'replayed'>;
   /** A sealed request the caller's key signed: its `last_used_at` moves (D-8). */
   touch(caller: Caller): Promise<void>;
 }
@@ -91,6 +97,13 @@ export const HYBRID_DEVICE_UNHELD_KEPT_SECONDS = 86_400;
  */
 export const HYBRID_DEVICE_PRUNE_PERIOD_SECONDS = 60;
 
+/**
+ * How many `enc`s {@link Sealed.recordInMemory} holds at most (#5129): past
+ * it the oldest goes early, which lets that one read be sent again and
+ * changes nothing. *The author's choice*: some 5 MB.
+ */
+export const MAXIMUM_REPLAYS_IN_MEMORY = 50_000;
+
 /** SHA-256 over the platform's WebCrypto: what the domain's sealing reads `bodySha256` with. */
 export const sha256: Sha256 = async (bytes) =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
@@ -99,6 +112,8 @@ export function createSealed(options: SealedOptions): Sealed {
   const nowSeconds = (): number => Math.floor(options.now() / 1000);
   /** When this process last asked the store to prune the tripwire's record. */
   let prunedAt: number | undefined;
+  /** `enc`s of reads that leave no trace, by when each was seen, the oldest first. */
+  const inMemory = new Map<string, number>();
   return {
     primitives: options.primitives ?? instanceHpkePrimitives,
     xwing: instanceXWing,
@@ -136,6 +151,18 @@ export function createSealed(options: SealedOptions): Sealed {
         at,
         at - SEALED_REPLAY_SECONDS,
       );
+    },
+    async recordInMemory(enc) {
+      const at = nowSeconds();
+      const digest = toHex(await sha256(enc));
+      for (const [held, seen] of inMemory) {
+        // Kept in the order they came, so the first one still held ends the pass.
+        if (at - seen < SEALED_REPLAY_SECONDS && inMemory.size < MAXIMUM_REPLAYS_IN_MEMORY) break;
+        inMemory.delete(held);
+      }
+      if (inMemory.has(digest)) return 'replayed';
+      inMemory.set(digest, at);
+      return 'recorded';
     },
     async touch(caller) {
       await options.store.touchDeviceKey(caller.athleteId, caller.deviceKey, nowSeconds());

@@ -1700,3 +1700,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   sealed-only for an app. An instance's admin listener is to show its owner some of the same facts through
   routes of its own, over the operator's private connection. **Nothing of it is built yet, so what the app and
   an instance do today is unchanged.** This entry only points there. The body above is not edited. (#5121)
+- **2026-12-31** — **D-7's table gains a row for upcoming group rides** (#5129, [ADR
+  0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md) D-2.2). `GET
+  /v1/events` and `GET /v1/events/{eventId}` are marked `only` from the first and listed in
+  `apps/instance/src/sealed/phase-two.ts`. They are also the first routes that leave no trace of who
+  asked (ADR 0128 D-2.6): for them the replay record of D-9 is kept in the instance's memory and not
+  in its table, D-8's *last used* time does not move, and ADR 0109 D-5's tripwire row is not renewed.
+  Such a route only reads, so a request repeated after a restart changes nothing, and its answer
+  opens only for the device that sealed it. Every other route is unchanged. The body above is not
+  edited. (#5129)

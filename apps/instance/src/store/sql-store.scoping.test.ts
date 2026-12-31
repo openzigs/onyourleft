@@ -212,6 +212,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   findBillingSession: {
     notAScopedRead: 'billing authentication: the token is what names the athlete (#3509)',
   },
+  // #5129 (ADR 0128 D-1.1, D-1.7): an event is an operator's, and its row has
+  // no athlete to scope by. `events/events.test.ts` holds that the table has
+  // no such column and that no answer names a rider.
+  putEvent: { notAScopedRead: 'a write of an operator’s event, which names no athlete (#5129)' },
+  cancelEvent: { notAScopedRead: 'a write to an operator’s event, which names no athlete (#5129)' },
+  getEvent: { notAScopedRead: 'an operator’s event, which names no athlete (#5129)' },
+  listEvents: { notAScopedRead: 'operators’ events, which name no athlete (#5129)' },
   findDeviceKey: {
     notAScopedRead: 'authentication: the public key is what names the athlete (#772)',
   },

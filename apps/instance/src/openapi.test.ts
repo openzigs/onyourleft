@@ -20,6 +20,7 @@ import { secretBytes } from './keys/instance-keys-testing.ts';
 import { openSqlStore } from './store/open-sql-store.ts';
 import { createStoreHarness, type StoreHarness } from './store/testing/index.ts';
 import { base64Of, testPicture } from './camera/picture-testing.ts';
+import { EVENT_HAPPY_CALLS } from './events/events-testing.ts';
 import { SEGMENT_HAPPY_CALLS } from './segments/segments-testing.ts';
 import { SYNC_HAPPY_CALLS } from './sync/sync-testing.ts';
 import {
@@ -972,6 +973,7 @@ const HAPPY_CALLS: Readonly<Record<string, HappyCall>> = {
   },
   ...SYNC_HAPPY_CALLS,
   ...SEGMENT_HAPPY_CALLS,
+  ...EVENT_HAPPY_CALLS,
   // #69: the moderators' integrity log, with an entry in it.
   listSegmentIntegrityLog: async (world) => {
     await SEGMENT_HAPPY_CALLS.flagSegmentHazard!(world);
@@ -1161,6 +1163,8 @@ describe('every route answers with the shape its entry declares', () => {
       moderators: { owner: moderator.publicKey },
       // #788: public rooms on, so their routes answer their success.
       ...PUBLIC_ROOMS_ON,
+      // #5129: and upcoming group rides.
+      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true } },
       analysis: {
         engine: INSTANT_ENGINE,
         // #1243: a re-plan that keeps the workout at once.

@@ -25,6 +25,7 @@ import {
   type ModerationWorld,
   type Rider,
 } from '../moderation/moderation-testing.ts';
+import { EVENTS_ON } from '../events/events-testing.ts';
 import type { Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
@@ -191,7 +192,11 @@ interface Fixture {
 
 /** A moderator (the owner), Bea with a ride, a note and a second device, and a report about Carl. */
 async function fixture(): Promise<Fixture> {
-  const w = await startModerationWorld({ bodyLimitBytes: 256 * 1024 });
+  const w = await startModerationWorld({
+    bodyLimitBytes: 256 * 1024,
+    // #5129: the upcoming group rides' routes are there only where they are on.
+    ...EVENTS_ON,
+  });
   world = w;
   const bea = await w.rider('Bea');
   const carl = await w.rider('Carl');
@@ -246,6 +251,7 @@ function requestFor(route: PhaseOneRoute, f: Fixture): { path: string; body?: un
     .replace('{roomId}', 'room-1')
     .replace('{statementId}', '1')
     .replace('{handle}', f.beaBlockHandle)
+    .replace('{eventId}', 'e1'.repeat(16))
     .replace('{segmentId}', '0'.repeat(32))
     .replace('{effortId}', 'e'.repeat(32));
   const reason = { reason: 'Checked against the rules' };
@@ -576,7 +582,7 @@ describe('the edge’s token opens nothing (#1192, ADR 0047 D-8)', () => {
     const f = await fixture();
     const edge = await testDevice();
     const before = everyRow(f.w.path);
-    expect(PHASE_TWO_SEALED_ROUTES.length).toBe(52);
+    expect(PHASE_TWO_SEALED_ROUTES.length).toBe(54);
     for (const route of PHASE_TWO_SEALED_ROUTES) {
       const { path, body } = requestFor(route, f);
       const tried = await asTheEdge(f, edge, f.bea.token, route.method, path, body);

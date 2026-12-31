@@ -45,6 +45,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { scriptedEngine } from '../analysis/jobs-testing.ts';
+import { EVENTS_ON } from '../events/events-testing.ts';
 import type { Reach, Route } from '../route-kit.ts';
 import { fakeRoomRouter } from '../operate/rooms-testing.ts';
 import { madeRoom } from '../rooms/rooms-testing.ts';
@@ -150,6 +151,14 @@ const EXEMPT: Readonly<
     heldElsewhere:
       'a race’s result for its riders only; every other rider in it is named through the choke point itself (`canSee`), and one the caller may not see is “a rider” with no name (rooms/rooms.test.ts)',
   },
+  listEvents: {
+    heldElsewhere:
+      'names no athlete, and has none to name: an event is an operator’s, and its row holds nobody (#5129, events/events.test.ts)',
+  },
+  getEvent: {
+    heldElsewhere:
+      'names an operator’s event, never an athlete, and its row holds nobody (#5129, events/events.test.ts)',
+  },
   listSegments: {
     heldElsewhere:
       'names no athlete; a segment whose publisher the caller may not see is left out, by the choke point’s rule applied in the read and held to `canSee` pair by pair (#68, segments/leaderboard.test.ts)',
@@ -195,6 +204,7 @@ const NOT_AN_ATHLETE: Readonly<Record<string, string>> = {
     'the SHA-256 of a route’s canonical GPX (#331); the riders behind it are each asked of the choke point',
   segmentId:
     'a published segment, by a digest of its definition (#68); its publisher and every rider on its board are held to the choke point’s rule inside the read',
+  eventId: 'an operator’s upcoming group ride, whose row holds no athlete (#5129)',
   effortId:
     'an effort on a board, by an opaque random id that is never an athlete’s (#69); its rider is held to the choke point’s rule in the flag’s transaction',
 };
@@ -651,6 +661,8 @@ describe('a suspended rider’s way-out session reaches the export, the deletion
     // Analysis jobs on, so their routes answer as a running instance's do (#1095).
     world = await startModerationWorld({
       analysis: { engine: scriptedEngine().engine, available: () => true },
+      // #5129: and upcoming group rides, so theirs answer rather than have no route.
+      ...EVENTS_ON,
     });
     leaving = await world.rider('Leaving');
     const suspended = await world.as(

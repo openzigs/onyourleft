@@ -52,6 +52,8 @@ const ROOM_MODERATION =
   'A report from inside a room, a block from a race’s result, and a host removing a rider from their room';
 /** The row ADR 0047's amendment of 2026-11-05 adds (#68). */
 const SEGMENTS = 'Published segments, the efforts riders share on them, and their leaderboards';
+/** The row ADR 0047's amendment of 2026-12-31 adds (#5129). */
+const EVENTS = 'Upcoming group rides: which one a rider looks at';
 /** The row ADR 0047's amendment of 2026-11-14 adds (#2602). */
 const OPERATE = 'The owner’s Operate area: running the instance from the app';
 /** ADR 0080 D-3's route (#2782): a claim code and the key that becomes the owner's. */
@@ -115,6 +117,10 @@ export const PHASE_TWO_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   // #69, in the same row: a rider's flags on an effort and on a segment.
   only('POST', '/v1/segments/{segmentId}/efforts/{effortId}/flag', SEGMENTS),
   only('POST', '/v1/segments/{segmentId}/hazard', SEGMENTS),
+  // #5129, ADR 0047's amendment of 2026-12-31: upcoming group rides, sealed
+  // from the first, each a read that leaves no trace of who asked.
+  only('GET', '/v1/events', EVENTS),
+  only('GET', '/v1/events/{eventId}', EVENTS),
   // #2602, ADR 0047's amendment of 2026-11-14: the owner's Operate area,
   // sealed from the first and never served where nothing is sealed.
   only('GET', '/v1/operate/log', OPERATE),

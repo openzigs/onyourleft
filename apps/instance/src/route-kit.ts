@@ -18,6 +18,7 @@ import type { LogSink } from './log.ts';
 import type { Operate } from './operate/operate.ts';
 import type { Rooms } from './rooms/rooms.ts';
 import type { Sealed } from './sealed/sealed.ts';
+import type { Events } from './events/events.ts';
 import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Sync } from './sync/sync.ts';
@@ -181,6 +182,8 @@ export interface RouteContext {
   readonly sidePose: SidePose | undefined;
   /** Published segments and their boards (#68). Present for every route that declares `segments`. */
   readonly segments: Segments | undefined;
+  /** Upcoming group rides (#5129). Present for every route that declares `events`. */
+  readonly events: Events | undefined;
   /** The route planner's roads and heights (#2008). Present for every route that declares `routing`. */
   readonly routing: InstanceRouting | undefined;
   /** The owner's Operate area (#2602). Present for every route that declares `operate`. */
@@ -203,6 +206,8 @@ export interface RouteContext {
    * source from it (D-8); absent, the caller is the app.
    */
   readonly adminChannel?: AdminChannel;
+  /** Whether the inner route this names declares {@link Route.leavesNoTrace} (#5129). */
+  readonly leavesNoTrace: (method: string, pathname: string) => boolean;
   /**
    * Dispatch an opened sealed request's INNER request through the same route
    * table (#1191, ADR 0047 D-9): the path matched, the method checked, the
@@ -308,6 +313,21 @@ export interface Route {
    * handed none answers `unavailable` without calling it.
    */
   readonly segments?: true;
+  /**
+   * The route needs upcoming group rides (#5129). An instance handed none
+   * answers `unavailable` without calling it.
+   */
+  readonly events?: true;
+  /**
+   * Asked sealed, the route leaves nothing that says who asked, or when
+   * (#5129, ADR 0128 D-2.6): the device's *last used* time does not move, the
+   * tripwire's row is not renewed, and the replay record is kept in memory
+   * and not in the table. ⚠️ **Only for a `GET` that writes nothing**: such a
+   * request sent twice reads twice and changes nothing, and its answer opens
+   * only for the device that sealed it. `events/events.test.ts` holds every
+   * route that declares it to that, by reading every table before and after.
+   */
+  readonly leavesNoTrace?: true;
   /**
    * The route needs the route planner's routing (#2008). An instance handed
    * none answers `unavailable` without calling it.

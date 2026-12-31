@@ -24,6 +24,7 @@
  * | `OYL_INSTANCE_LEGAL_REPRESENTATIVE` | the Art. 13 legal representative, one line | not shown |
  * | `OYL_INSTANCE_PRIVACY_POLICY_URL` | the operator's privacy policy, `https:` | the page says none is published |
  * | `OYL_INSTANCE_PUBLIC_ROOMS` | `on` or `off`: whether this instance offers public rooms | `off` |
+ * | `OYL_INSTANCE_EVENTS` | `on` or `off`: whether it offers upcoming group rides (#5129), apart from the line above and under the same rule | `off` |
  *
  * ⚠️ **`OYL_INSTANCE_PUBLIC_ROOMS=on` with no contact address or no
  * accountable person is a refusal to start**, as a missing source offer is
@@ -58,6 +59,12 @@ export interface LegalSettings {
   readonly privacyPolicyUrl: string | null;
   /** Whether this instance offers public rooms: refused at start without a contact (#908). */
   readonly publicRooms: boolean;
+  /**
+   * Whether this instance offers upcoming group rides (#5129, ADR 0128
+   * D-2.4): apart from public rooms, and refused at start without a contact
+   * as they are, since riders who do not know each other meet in one.
+   */
+  readonly events: boolean;
 }
 
 /** The raw settings, as the environment gives them. */
@@ -68,6 +75,7 @@ export interface RawLegalSettings {
   readonly legalRepresentative?: string | undefined;
   readonly privacyPolicyUrl?: string | undefined;
   readonly publicRooms?: string | undefined;
+  readonly events?: string | undefined;
 }
 
 /** The legal page's path, which the app's About links to. */
@@ -142,20 +150,23 @@ export function readLegalSettings(raw: RawLegalSettings, problems: string[]): Le
     }
   }
 
-  let publicRooms = false;
-  if (present(raw.publicRooms)) {
-    const value = raw.publicRooms.trim().toLowerCase();
-    if (value === 'on' || value === 'off') {
-      publicRooms = value === 'on';
-    } else {
-      problems.push('OYL_INSTANCE_PUBLIC_ROOMS must be on or off.');
+  /** An `on` or `off` setting that opens the instance to strangers: `on` needs somebody to write to (#908). */
+  const opens = (value: string | undefined, name: string, what: string): boolean => {
+    if (!present(value)) return false;
+    const word = value.trim().toLowerCase();
+    if (word !== 'on' && word !== 'off') {
+      problems.push(`${name} must be on or off.`);
+      return false;
     }
-  }
-  if (publicRooms && (contactEmail === null || accountablePerson === null)) {
-    problems.push(
-      'OYL_INSTANCE_PUBLIC_ROOMS is on, so set OYL_INSTANCE_CONTACT_EMAIL and OYL_INSTANCE_ACCOUNTABLE_PERSON: an instance that offers public rooms must publish whom to write to and who is accountable (DSA Arts 11 and 12, OSA Codes ICU A2; #908).',
-    );
-  }
+    if (word === 'on' && (contactEmail === null || accountablePerson === null)) {
+      problems.push(
+        `${name} is on, so set OYL_INSTANCE_CONTACT_EMAIL and OYL_INSTANCE_ACCOUNTABLE_PERSON: an instance that offers ${what} must publish whom to write to and who is accountable (DSA Arts 11 and 12, OSA Codes ICU A2; #908).`,
+      );
+    }
+    return word === 'on';
+  };
+  const publicRooms = opens(raw.publicRooms, 'OYL_INSTANCE_PUBLIC_ROOMS', 'public rooms');
+  const events = opens(raw.events, 'OYL_INSTANCE_EVENTS', 'upcoming group rides');
 
   return {
     contactEmail,
@@ -164,6 +175,7 @@ export function readLegalSettings(raw: RawLegalSettings, problems: string[]): Le
     legalRepresentative,
     privacyPolicyUrl,
     publicRooms,
+    events,
   };
 }
 
