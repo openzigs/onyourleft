@@ -2718,6 +2718,8 @@ export interface SqlStore {
   putSession(session: Session): Promise<void>;
   /** Authentication: the token names the athlete, so this is not athlete-scoped. */
   findSession(tokenSha256: string): Promise<Session | undefined>;
+  /** Which of these sessions are held and not revoked, expired ones among them. Authentication, as {@link findSession}. */
+  unrevokedSessions(tokenSha256s: readonly string[]): Promise<ReadonlySet<string>>;
   listSessions(athleteId: string): Promise<readonly Session[]>;
   /** Revoke one of this athlete's sessions. `false` when the athlete holds no such session. */
   revokeSession(athleteId: string, tokenSha256: string, at: number): Promise<boolean>;
@@ -6458,6 +6460,22 @@ function storeOver(
           .where('token_sha256', '=', tokenSha256)
           .executeTakeFirst();
         return row === undefined ? undefined : sessionFrom(row);
+      }),
+
+    unrevokedSessions: (tokenSha256s) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('session')
+          .select('token_sha256')
+          // One parameter however many there are: SQLite bounds a statement's.
+          .where(
+            'token_sha256',
+            'in',
+            sql<string>`(select value from json_each(${JSON.stringify(tokenSha256s)}))`,
+          )
+          .where('revoked_at', 'is', null)
+          .execute();
+        return new Set(rows.map((row) => row.token_sha256));
       }),
 
     listSessions: (athleteId) =>
