@@ -464,6 +464,36 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('keeps every block made before 0070 with its handle and name, and says of none that its id was given, up and down again', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0069-room-draft-strength');
+    seedEveryTable(path);
+    const rows = (columns: string) => {
+      const database = openDatabase(path);
+      try {
+        return database.prepare(`SELECT ${columns} FROM block ORDER BY blocked_athlete_id`).all();
+      } finally {
+        database.close();
+      }
+    };
+    const database = openDatabase(path);
+    try {
+      database.exec(
+        `INSERT INTO block (athlete_id, blocked_athlete_id, created_at, shown_name) VALUES ('a', 'c', 11, 'Cy')`,
+      );
+    } finally {
+      database.close();
+    }
+    const held = 'athlete_id, blocked_athlete_id, created_at, handle, shown_name';
+    const before = rows(held);
+    expect(before).toHaveLength(2);
+    await withKysely(path, (db) => migrateUpOne(db));
+    expect(rows(held)).toEqual(before);
+    expect(rows('by_id')).toEqual([{ by_id: 0 }, { by_id: 0 }]);
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(rows('*')).toEqual(before);
+  });
+
   it('holds 0069’s draft strength to a whole percent’s range, full for a room that says none, as a CHECK (#4591)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
