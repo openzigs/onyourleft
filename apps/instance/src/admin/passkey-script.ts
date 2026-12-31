@@ -16,10 +16,13 @@
  *   `navigator.credentials.create`, and submits the form with the response;
  * - **step-up** (every form marked `data-step-up`): asks `/admin/step-up` for
  *   a challenge bound to the form's action and its fields, calls
- *   `navigator.credentials.get`, and submits the form with the assertion.
+ *   `navigator.credentials.get`, and submits the form with the assertion;
+ * - **read check** (#5122, ADR 0130 D-6), on the page shown before one that
+ *   names a rider: asks `/admin/read-check/options`, and submits the
+ *   assertion alone. The server knows which page asked, so none is sent.
  *
- * With the script blocked every page still reads, and no change can be made:
- * the server refuses a form that carries no assertion. The browser gate
+ * With the script blocked every page that names no rider still reads, and no
+ * change can be made: the server refuses a form that carries no assertion. The browser gate
  * (`apps/web/browser/admin-passkeys.browser.spec.ts`) runs it against
  * Chromium's virtual authenticator.
  */
@@ -153,6 +156,13 @@ export const PASSKEY_SCRIPT = `'use strict';
         };
       });
     }, 'The passkey was not added. Try again.');
+  }
+
+  var read = document.querySelector('form[data-passkey="read"]');
+  if (read) {
+    ceremony(read, function () {
+      return post('/admin/read-check/options', { csrf: fieldsOf(read).csrf }).then(assert);
+    }, 'The passkey check did not finish. Try again.');
   }
 
   document.querySelectorAll('form[data-step-up]').forEach(function (form) {

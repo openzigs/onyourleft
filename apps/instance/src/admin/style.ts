@@ -6,7 +6,9 @@
  * tokens (`tokens.ts`, a mirror held to the app's by a test), its type scale
  * and spacing, its primary, secondary and danger buttons — dark unless the
  * browser prefers light, as the app is dark by default (ADR 0063 D-2). Served
- * as a file because the admin policy allows no inline style.
+ * as a file because the admin policy allows no inline style; a page shown where
+ * the file cannot be fetched holds this sheet, and its policy allows it by its
+ * hash (`headers.ts` §`inlineStylePolicy`, #5122).
  *
  * - The header carries the mark and the instance's name, with the section
  *   links as a tab bar that marks the current page by a bar and a weight, not
@@ -15,6 +17,9 @@
  *   a table inside its own focusable scroll region (the app's `ScrollTable`).
  * - A change that is hard to undo is a `danger` card, apart from what is read,
  *   with the app's danger button.
+ * - A command to copy (`pre.copy`, #2817, #2858) is wrapped, never scrolled
+ *   sideways, so it needs no focus to be read with a keyboard, and is selected
+ *   whole by one click.
  * - Every target is at least 48 px (the owner's ruling for the admin pages).
  *
  * Every colour this stylesheet draws is in {@link ADMIN_CONTRAST_PAIRS} with
@@ -87,6 +92,8 @@ p { margin: var(--oyl-space-sm) 0; }
 ul, ol { padding-left: var(--oyl-space-lg); }
 li { margin: var(--oyl-space-xs) 0; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; padding: 0 0.2em; border-radius: 0.2em; background: var(--oyl-color-surface-raised); }
+pre.copy { max-width: 68ch; margin: var(--oyl-space-sm) 0; padding: var(--oyl-space-sm); white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 0.2em; background: var(--oyl-color-surface-raised); user-select: all; }
+pre.copy code { padding: 0; background: transparent; }
 a { color: var(--oyl-color-link); text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
 a:hover { color: var(--oyl-color-link-hover); text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--oyl-color-focus); outline-offset: 2px; border-radius: var(--oyl-radius); }
@@ -159,8 +166,9 @@ fieldset label, .models label { display: inline; font-weight: 400; margin: 0; }
 input[type=text], input[type=url], select { font: inherit; width: 100%; max-width: 32rem; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
 input[type=radio], input[type=checkbox] { width: 1.5rem; height: 1.5rem; flex: none; margin: 0; accent-color: var(--oyl-color-accent); }
 
-button { font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin: var(--oyl-space-md) 0 0; min-height: var(--admin-target); min-width: var(--admin-target); padding: var(--oyl-space-sm) var(--oyl-space-lg); color: var(--oyl-color-accent-ink); background: var(--oyl-color-accent); border: 2px solid var(--oyl-color-accent-text); border-radius: var(--oyl-radius); }
-button:hover { background: var(--oyl-color-accent-hover); border-color: var(--oyl-color-accent-hover); }
+button, a.action { font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin: var(--oyl-space-md) 0 0; min-height: var(--admin-target); min-width: var(--admin-target); padding: var(--oyl-space-sm) var(--oyl-space-lg); color: var(--oyl-color-accent-ink); background: var(--oyl-color-accent); border: 2px solid var(--oyl-color-accent-text); border-radius: var(--oyl-radius); }
+button:hover, a.action:hover { background: var(--oyl-color-accent-hover); border-color: var(--oyl-color-accent-hover); }
+a.action, a.action:hover { color: var(--oyl-color-accent-ink); text-decoration: none; }
 button.secondary { color: var(--oyl-color-accent-text); background: var(--oyl-color-surface-overlay); border-color: var(--oyl-color-surface-overlay); }
 button.secondary:hover { color: var(--oyl-color-accent-hover); background: var(--oyl-color-selected); border-color: var(--oyl-color-selected); }
 button.danger { color: var(--oyl-color-danger-action); background: var(--oyl-color-danger-surface); border-color: var(--oyl-color-danger-action); }

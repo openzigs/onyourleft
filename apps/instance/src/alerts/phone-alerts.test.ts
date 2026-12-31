@@ -31,6 +31,7 @@ const NONE: Counts = {
   refusedSignIns: 0,
   refusedAddresses: 0,
   refusedChanges: 0,
+  copiedPasskeys: 0,
   reports: 0,
   notices: 0,
 };
@@ -44,6 +45,7 @@ const COUNT_OF: Readonly<Record<PhoneAlertKind, { count: keyof Counts; needs: nu
   'admin-passkey-added': { count: 'passkeysAdded', needs: 1 },
   'admin-passkey-confirmed': { count: 'passkeysConfirmed', needs: 1 },
   'admin-change-refused': { count: 'refusedChanges', needs: 1 },
+  'admin-passkey-copied': { count: 'copiedPasskeys', needs: 1 },
   'admin-sign-ins-refused': { count: 'refusedSignIns', needs: REFUSED_SIGN_INS },
   'admin-addresses-refused': { count: 'refusedAddresses', needs: REFUSED_SIGN_INS },
   report: { count: 'reports', needs: 1 },

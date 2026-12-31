@@ -251,7 +251,7 @@ describe('/admin/admin.css (#2771)', () => {
   it('gives every control a target of at least 48 px', () => {
     expect(ADMIN_STYLE).toContain('--admin-target: 3rem;');
     for (const selector of [
-      'button',
+      'button, a.action',
       '.sections a',
       '.pager a',
       'summary',

@@ -32,10 +32,14 @@ import { registrationFixture } from '../store/testing/index.ts';
 const OWNER = 'admin-browser-owner';
 
 export interface AdminBrowserInstance {
-  /** `http://localhost:<port>`: the origin, and where the browser opens the pages. */
+  /** `http://localhost:<port>`: where the browser opens the pages first. */
   readonly origin: string;
   /** `operator admin-code`, as the CLI runs it, on this instance's file. */
   mint(): Promise<string>;
+  /** The address `operator admin-code` prints: only with `loopback`. */
+  open(): Promise<string>;
+  /** Every session's passkey last answered 15 minutes longer ago than it did (#5122). */
+  letReadCheckLapse(): void;
   /** `operator admin-passkeys confirm`, as the CLI runs it. */
   confirm(id: string): Promise<void>;
   /** The passkeys the file holds, read on a store of its own. */
@@ -49,7 +53,15 @@ export interface AdminBrowserInstance {
   close(): Promise<void>;
 }
 
-export async function startAdminInstance(): Promise<AdminBrowserInstance> {
+/**
+ * `loopback` is the listener for the server machine beside it (#5122): `origin`
+ * is then `http://localhost:<its port>`, where the pages only say where they
+ * are, and `open()` the address `operator admin-code` prints. Such an instance
+ * is not restarted: its port is its own.
+ */
+export async function startAdminInstance({
+  loopback = false,
+}: { readonly loopback?: boolean } = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
   const path = join(directory, 'instance.sqlite');
   const paths = { database: path, blobs: join(directory, 'blobs') };
@@ -60,10 +72,24 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
   // The origin names a port held for the whole test, across the restart: the
   // instance listens on 0 behind it (#3939).
   const held = await heldLoopbackPort();
-  const origin = `http://localhost:${String(held.port)}`;
-  const read = readServerConfig({ database: path, origin, roomWorkers: '1', adminPages: 'on' }, 1);
+  const mainOrigin = `http://localhost:${String(held.port)}`;
+  const read = readServerConfig(
+    {
+      database: path,
+      origin: mainOrigin,
+      roomWorkers: '1',
+      adminPages: 'on',
+      ...(loopback ? { adminLoopbackPort: '1' } : {}),
+    },
+    1,
+  );
   if (!read.ok) throw new Error(read.problems.join(' '));
-  const server = { ...read.config, blobsPath: paths.blobs, secretKey: secretBytes(7) };
+  const server = {
+    ...read.config,
+    blobsPath: paths.blobs,
+    secretKey: secretBytes(7),
+    ...(loopback ? { adminLoopbackPort: 0 } : {}),
+  };
 
   const start = async (): Promise<StartedInstance> => {
     const started = await startInstance({
@@ -81,6 +107,10 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
   };
   let running = await start();
   await running.opened;
+  await running.keysMaintained;
+  const loopbackPort =
+    running.adminLoopback === undefined ? undefined : new URL(running.adminLoopback.url).port;
+  const origin = loopbackPort === undefined ? mainOrigin : `http://localhost:${loopbackPort}`;
 
   const reading = async <T>(
     read: (opened: Awaited<ReturnType<typeof openSqlStore>>) => Promise<T>,
@@ -96,6 +126,21 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
   return {
     origin,
     mint: async () => (await adminCode(paths)).code,
+    open: async () => {
+      const { open } = await adminCode(paths, undefined, { port: loopbackPort });
+      if (open === undefined) throw new Error('admin-code printed no address');
+      return open;
+    },
+    letReadCheckLapse: () => {
+      const database = openDatabase(path);
+      try {
+        database.exec(
+          'update admin_session set passkey_answered_at = passkey_answered_at - 15 * 60',
+        );
+      } finally {
+        database.close();
+      }
+    },
     confirm: async (id) => {
       await adminPasskeysConfirm(paths, id);
     },

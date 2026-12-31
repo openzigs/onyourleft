@@ -3,8 +3,8 @@
 /**
  * **What happens in the app and on the admin pages, pushed to the owner's
  * phone** (#5124): an admin sign-in, a passkey added, a passkey confirmed, a
- * change a signed-in session was refused, repeated refused admin sign-ins, a
- * new report and a new notice.
+ * change a signed-in session was refused, a passkey refused as a possible copy,
+ * repeated refused admin sign-ins, a new report and a new notice.
  *
  * ## It reads what was recorded; nothing it is about knows of it
  *
@@ -88,6 +88,7 @@ export type PhoneAlertKind =
   | 'admin-passkey-added'
   | 'admin-passkey-confirmed'
   | 'admin-change-refused'
+  | 'admin-passkey-copied'
   | 'admin-sign-ins-refused'
   | 'admin-addresses-refused'
   | 'report'
@@ -129,6 +130,12 @@ export const PHONE_ALERTS: Readonly<Record<PhoneAlertKind, PhoneAlert>> = {
     title: 'On Your Left: a refused admin change',
     one: 'Somebody signed in to the admin pages was refused a change.',
     several: 'Somebody signed in to the admin pages was refused more than one change.',
+    quietMs: 15 * MINUTE_MS,
+  },
+  'admin-passkey-copied': {
+    title: 'On Your Left: a refused admin passkey',
+    one: 'The admin pages refused a passkey, because it may have been copied.',
+    several: 'The admin pages refused a passkey more than once, because it may have been copied.',
     quietMs: 15 * MINUTE_MS,
   },
   'admin-sign-ins-refused': {
@@ -295,6 +302,7 @@ export function createPhoneAlerts(options: PhoneAlertOptions): PhoneAlerts {
     hold('admin-passkey-added', seen.passkeysAdded);
     hold('admin-passkey-confirmed', seen.passkeysConfirmed);
     hold('admin-change-refused', seen.refusedChanges);
+    hold('admin-passkey-copied', seen.copiedPasskeys);
     hold('report', seen.reports);
     hold('notice', seen.notices);
     holdRepeated('admin-sign-ins-refused', seen.refusedSignIns);

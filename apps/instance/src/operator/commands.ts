@@ -37,6 +37,7 @@ import {
   type InstanceKeys,
 } from '../keys/instance-keys.ts';
 import { ADMIN_CODE_LIFETIME_SECONDS, newAdminCode } from '../admin/code.ts';
+import { adminAddress, adminHostLabel, adminHostName, newAdminHostLabel } from '../admin/host.ts';
 import { PHONE_ALERT_TEST } from '../alerts/phone-alerts.ts';
 import {
   NTFY_URL_FILE,
@@ -1514,8 +1515,18 @@ export async function modelKeyClear(paths: DataPaths, now?: () => Date) {
  * one transaction; the entry names no code (`voided_unused` when a live one
  * was voided). Whoever can run this on the host already holds more than the
  * code gives.
+ *
+ * With the admin listener's port set it prints `open` too: the address of the
+ * pages on this machine, at the instance's own name (#5122, ADR 0130 D-2.9).
  */
-export async function adminCode(paths: DataPaths, now?: () => Date) {
+export async function adminCode(
+  paths: DataPaths,
+  now?: () => Date,
+  options: {
+    /** `OYL_INSTANCE_ADMIN_LOOPBACK_PORT`: empty, there are no pages on this machine to name. */
+    readonly port?: string | undefined;
+  } = {},
+) {
   const store = openServingStore(paths.database);
   try {
     const { code, sha256 } = await newAdminCode();
@@ -1529,11 +1540,49 @@ export async function adminCode(paths: DataPaths, now?: () => Date) {
       (minted) => (minted.voided > 0 ? 'voided_unused' : null),
       now,
     );
+    const port = options.port?.trim() ?? '';
     return {
       command: 'admin-code',
       code,
+      ...(/^[0-9]{1,5}$/.test(port)
+        ? { open: adminAddress(await adminHostLabel(store, mintedAt), Number(port)) }
+        : {}),
       expiresAt: new Date(expiresAt * 1000).toISOString(),
       voidedUnused: voided > 0,
+    };
+  } finally {
+    await store.close();
+  }
+}
+
+/**
+ * `admin-address new` (#5122, ADR 0130 D-2.9): another name for the admin
+ * pages on this machine, and every session on them ended, in one transaction
+ * with its `admin_address_changed` entry, which names neither name. For an
+ * instance restored from another's backup, which has that one's name. The
+ * passkeys made for the old name stop working and stay listed until they are
+ * revoked, so the owner adds one again. Nothing but this changes the name.
+ */
+export async function adminAddressNew(
+  paths: DataPaths,
+  options: { readonly now?: () => Date; readonly port?: string | undefined } = {},
+) {
+  const store = openServingStore(paths.database);
+  try {
+    const label = newAdminHostLabel();
+    const { sessionsEnded } = await asOperatorAction(
+      store,
+      'admin_address_changed',
+      (inside) => inside.replaceAdminHost(label, secondsOf(options.now)),
+      (done) => `sessions_ended=${String(done.sessionsEnded)}`,
+      options.now,
+    );
+    const port = options.port?.trim() ?? '';
+    return {
+      command: 'admin-address new',
+      name: adminHostName(label),
+      ...(/^[0-9]{1,5}$/.test(port) ? { open: adminAddress(label, Number(port)) } : {}),
+      sessionsEnded,
     };
   } finally {
     await store.close();

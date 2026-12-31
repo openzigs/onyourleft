@@ -11,10 +11,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startModerationWorld, type ModerationWorld } from '../moderation/moderation-testing.ts';
-import { adminCode } from '../operator/commands.ts';
 import { json, type Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
-import { adminRequest, csrfOn, signInWith } from './admin-testing.ts';
+import { adminBrowser, adminRequest, csrfOn, passkeySessionOn } from './admin-testing.ts';
 import { LOG_ENTRY_NOT_SHOWN_TEXT } from './pages.ts';
 
 let worlds: ModerationWorld[] = [];
@@ -32,12 +31,14 @@ async function world(routes?: readonly Route[]): Promise<ModerationWorld> {
   return made;
 }
 
+/** The owner with a confirmed passkey, which is what the log's page asks for (#5122). */
 async function signedIn(made: ModerationWorld): Promise<string> {
-  const { code } = await adminCode(
+  const session = await passkeySessionOn(
+    adminBrowser(made.instance.handler),
     { database: made.path, blobs: `${made.path}.blobs` },
     () => new Date(made.clock.ms),
   );
-  return signInWith(made.instance.handler, code);
+  return session.token;
 }
 
 /** `count` `migrate` entries, each with its own `applied=` count, from 1 up: the newest has the largest. */
@@ -84,8 +85,8 @@ describe('the operator log, a page at a time, newest first (#2645)', () => {
   it('shows 120 entries as pages of 50, 50 and 20 through “older”, each once, in the route’s order', async () => {
     const made = await world();
     const token = await signedIn(made);
-    // The mint and the sign-in are two entries; 118 more make 120.
-    await seedMigrations(made, 118);
+    // The code, its sign-in, the passkey added, confirmed and signed in with: 115 more make 120.
+    await seedMigrations(made, 115);
     const everything = await made.as(made.owner, 'GET', '/v1/operate/log?limit=200');
     const entries = (everything.body as { entries: Entry[] }).entries;
     expect(entries).toHaveLength(120);
@@ -109,9 +110,9 @@ describe('the operator log, a page at a time, newest first (#2645)', () => {
       '<strong>Database migrated</strong>',
       'from the command line on the host',
       'done',
-      '<code>applied=118</code>',
+      '<code>applied=115</code>',
     ]);
-    expect(shown[1]?.[4]).toBe('<code>applied=117</code>');
+    expect(shown[1]?.[4]).toBe('<code>applied=114</code>');
     expect(shown.at(-2)?.slice(1)).toEqual([
       '<strong>Signed in to the admin pages</strong>',
       'from the admin pages, through the tunnel',
@@ -151,7 +152,7 @@ describe('the operator log, a page at a time, newest first (#2645)', () => {
     const made = await world();
     const token = await signedIn(made);
     const first = await logPage(made, token, '/admin/log');
-    expect(itemsOf(first)).toHaveLength(2);
+    expect(itemsOf(first)).toHaveLength(5);
     expect(olderOf(first)).toBeUndefined();
     expect(first).toContain('These are the oldest entries.');
     for (const cursor of ['AAAAAAAA', '%3Cscript%3E', 'x'.repeat(129)]) {
@@ -199,7 +200,7 @@ describe('an entry outside the log’s closed vocabulary is not shown (#2645, OP
       const token = await signedIn(made);
       await seedMigrations(made, 1);
       const items = itemsOf(await logPage(made, token, '/admin/log'));
-      expect(items).toHaveLength(3);
+      expect(items).toHaveLength(6);
       expect(items[0]).toEqual(NOT_SHOWN);
       expect(items[0]?.join('')).not.toContain(String(detail));
       // The rest of the page is drawn as ever.

@@ -297,6 +297,16 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         answered AS a missing one, never in front of the
                         table. ⚠️ A new admin route is red in
                         `admin/every-route.test.ts` until it has a decision.
+                        Its `names: 'riders'` (D-2.5 to D-2.7) needs a
+                        confirmed passkey that answered in THIS session
+                        within `READ_CHECK_SECONDS`, for a page and for a
+                        form under one. The loopback pages are at the
+                        instance's own name under `localhost`
+                        (`admin/host.ts`, table `admin_host`), which is
+                        their RP ID; `/setup` stays at `localhost`. ⚠️ A
+                        change of that name ends its passkeys. ⚠️
+                        `operator_log.passkey_id` is in no route's answer:
+                        a read of the log names its columns.
                         Since #2645 the pages: the shell (`admin/pages.ts`),
                         Status and the operator log, each the route's answer
                         through that seam and never a store read, answered

@@ -3928,11 +3928,17 @@ a.oyl-button {
   background: linear-gradient(var(--oyl-color-illo-sky), var(--oyl-color-illo-road) 62%);
 }
 
-/* A finger across it turns the rider, and one up or down it still scrolls the page. */
+/*
+ * A finger across it turns the rider, and one up or down it still scrolls the
+ * page. It asks for no width: drawing gives a canvas new pixels, and it asked
+ * the grid for the width that their height and width together give it at this
+ * height, so the buttons' columns moved.
+ */
 .oyl-rider-look__stage > canvas {
   display: block;
   grid-area: 1 / 1 / auto / -1;
-  inline-size: 100%;
+  inline-size: 0;
+  min-inline-size: 100%;
   block-size: 100%;
   cursor: grab;
   touch-action: pan-y;
@@ -3982,7 +3988,7 @@ a.oyl-button {
   padding-block: var(--oyl-space-xs);
 }
 
-.oyl-rider-look__choices > .oyl-status {
+.oyl-rider-look__note > .oyl-status {
   margin-block: var(--oyl-space-sm) 0;
 }
 

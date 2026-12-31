@@ -37,8 +37,10 @@ import {
   type AdminBrowser,
   type HandlerOver,
   type PasskeySession,
+  csrfOnPage,
+  expectNotSignedIn,
 } from './admin-testing.ts';
-import { ROOM_ENDED_TEXT, ROOMS_READS_ONLY_TEXT } from './pages.ts';
+import { ROOM_ENDED_TEXT } from './pages.ts';
 
 let worlds: ModerationWorld[] = [];
 let restarted: HandlerOver[] = [];
@@ -191,15 +193,21 @@ const declaredOf = (room: RoomAnswer): RoomAnswer => ({
 });
 
 describe('the Rooms page is the route’s answer (#2649)', () => {
-  it('draws every open room as GET /v1/operate/rooms answers it, and a code session no End room', async () => {
+  it('draws every open room as GET /v1/operate/rooms answers it, and a code session none', async () => {
     const { made, race, ride } = await opened();
-    const html = await page(tunnel(made), await codeSession(made));
+    const html = await page(tunnel(made), (await passkeySession(made)).token);
     const listed = await rooms(made);
     expect(listed.map((room) => room.roomId)).toEqual([ride.roomId, race.roomId]);
     for (const room of listed) expect(html).toContain(lineHtml(room));
     expect(html).toContain('2 riders: Ann and Bea.');
-    expect(html).toContain(escapeHtml(ROOMS_READS_ONLY_TEXT));
-    expect(html).not.toContain('data-step-up');
+    const refused = await tunnel(made).send('GET', '/admin/rooms', {
+      cookie: await codeSession(made),
+    });
+    expect(refused.status).toBe(403);
+    const told = await refused.text();
+    expect(told).toContain('This page needs a confirmed passkey.');
+    expect(told).not.toContain('Ann');
+    for (const { roomId } of listed) expect(told).not.toContain(roomId);
   });
 
   it('copies only the route’s declared fields: a place and a power an answer carried are never drawn', async () => {
@@ -230,10 +238,8 @@ describe('the Rooms page is the route’s answer (#2649)', () => {
     expect(listed.map((room) => (room as unknown as { powerWatts: number }).powerWatts)).toEqual([
       317, 317,
     ]);
-    for (const html of [
-      await page(tunnel(made), session.token),
-      await page(tunnel(made), await codeSession(made)),
-    ]) {
+    {
+      const html = await page(tunnel(made), session.token);
       // #3120: the rows, exactly: each is the line drawn from the room's
       // DECLARED fields alone, so a planted field the page passed on to a
       // row is a different row, whatever its digits.
@@ -258,7 +264,7 @@ describe('the Rooms page is the route’s answer (#2649)', () => {
         : route,
     );
     const { made } = await opened({ routes });
-    expect(await page(tunnel(made), await codeSession(made))).toContain(
+    expect(await page(tunnel(made), (await passkeySession(made)).token)).toContain(
       'The rooms could not be read from the instance',
     );
   });
@@ -414,11 +420,11 @@ describe('a wrong code, no code, or a step-up for another change ends nothing (#
 
     // A code session, and a room id the route could not have named.
     const code = await codeSession(made);
-    const codeCsrf = /name="csrf" value="([0-9a-f]{64})"/.exec(await page(browser, code))?.[1];
+    const codeCsrf = await csrfOnPage(browser, code, '/admin/status');
     const fromCode = await browser.send('POST', '/admin/rooms/end', {
       cookie: code,
       form: {
-        csrf: codeCsrf as string,
+        csrf: codeCsrf,
         roomId: race.roomId,
         reason: 'other',
         confirm: roomShortCode(race.roomId),
@@ -451,7 +457,7 @@ describe('a wrong code, no code, or a step-up for another change ends nothing (#
 });
 
 describe('owner-only, checked on the instance (#2649, the epic’s constraint)', () => {
-  it('with no session, sent to sign in; once the owner key names another athlete, refused and the session ended — the room still open, read back', async () => {
+  it('with no session, told to sign in; once the owner key names another athlete, refused and the session ended — the room still open, read back', async () => {
     const { made, router, race } = await opened();
     const browser = tunnel(made);
     const session = await passkeySession(made);
@@ -463,8 +469,7 @@ describe('owner-only, checked on the instance (#2649, the epic’s constraint)',
       { page: '/admin/rooms' },
     );
     const none = await browser.send('POST', '/admin/rooms/end', { form });
-    expect(none.status).toBe(303);
-    expect(none.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(none);
 
     const moved = await handlerOver(made.path, made.clock, {
       owner: made.deputy.device.publicKey,
@@ -474,8 +479,7 @@ describe('owner-only, checked on the instance (#2649, the epic’s constraint)',
       cookie: session.token,
       form,
     });
-    expect(refused.status).toBe(303);
-    expect(refused.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(refused);
     expect(await isOpen(made, race.roomId)).toBe(true);
     expect(router.asked).toEqual([]);
     expect(

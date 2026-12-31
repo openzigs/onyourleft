@@ -99,7 +99,7 @@ describe('instance-image.yml — the version tag is put on before a release need
 
   it('promote checks the repository out before it runs the script', () => {
     const promote = job('promote');
-    const checkout = promote.search(/uses: actions\/checkout@[0-9a-f]{40}/);
+    const checkout = promote.search(/^ {8}uses: actions\/checkout@[0-9a-f]{40}/m);
     expect(checkout).toBeGreaterThan(-1);
     expect(checkout).toBeLessThan(promote.indexOf(TAGS));
   });
@@ -111,8 +111,8 @@ describe('instance-image.yml — the version tag is put on before a release need
     expect(rehearsal).toContain(`${TAGS}localhost:5000/scratch "\${DIGEST}" `);
     expect(rehearsal).toMatch(/docker\.io\/library\/registry:[\w.-]+@sha256:[0-9a-f]{64}\n/);
     // The real package is only read from here: no version tag before promote.
-    expect(rehearsal).not.toMatch(/--tag "?\$\{IMAGE\}/);
-    expect(rehearsal).not.toMatch(/tag-image-digest\.sh "?\$\{IMAGE\}/);
+    expect(rehearsal).not.toMatch(/--tag "?\$\{?IMAGE\b/);
+    expect(rehearsal).not.toMatch(/tag-image-digest\.sh "?\$\{?IMAGE\b/);
   });
 
   it('a pull request that changes the script or the image it tags runs the workflow', () => {

@@ -4,7 +4,8 @@ import { lookup } from 'node:dns/promises';
 import { mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { createAdmin, isAdminPath, type Admin } from './admin/admin.ts';
+import { createAdmin, isAdminPath, standaloneAnswer, type Admin } from './admin/admin.ts';
+import { NOTHING_HERE } from './admin/pages.ts';
 import {
   createPhoneAlerts,
   PHONE_ALERT_PERIOD_MS,
@@ -73,6 +74,7 @@ import { createHistory, RETRY_PERIOD_MS, type History } from './history/history.
 import { createRecentProblems, keepProblems, logEvent, logUnhandled, type LogSink } from './log.ts';
 import { securityTxtExpired } from './security-txt.ts';
 import type { SecretFromFile } from './setup/secrets.ts';
+import { asksForAPage } from './site/welcome.ts';
 import { createExampleAddressSetup, createSetup, type Setup } from './setup/setup.ts';
 import {
   EXAMPLE_ADDRESS_LOG_EVENT,
@@ -714,11 +716,19 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   const adminLoopback =
     (server.adminPages || setupOn || setupRefused) && server.adminLoopbackPort !== undefined
       ? await listen(
-          (request, client) => {
+          async (request, client) => {
             const pathname = new URL(request.url).pathname;
-            return isAdminPath(pathname) || isSetupPath(pathname)
-              ? handler(request, client)
-              : Promise.resolve(errorResponse('not_found'));
+            const response =
+              isAdminPath(pathname) || isSetupPath(pathname)
+                ? await handler(request, client)
+                : errorResponse('not_found');
+            // #5122: a person's browser is told in the pages' own look; anything else, in JSON.
+            return response.status === 404 &&
+              (request.method === 'GET' || request.method === 'HEAD') &&
+              response.headers.get('content-type')?.startsWith('application/json') === true &&
+              asksForAPage(request.headers.get('accept'))
+              ? standaloneAnswer(NOTHING_HERE, 404)
+              : response;
           },
           {
             host: options.config.host,

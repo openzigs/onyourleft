@@ -629,7 +629,7 @@ describe('operator owner-claim reset (ADR 0080 D-3)', () => {
       ).athlete_id;
       database
         .prepare(
-          `INSERT INTO admin_session VALUES (?, ?, ?, 'loopback', 'code', ?, 1, 1, 9999999999)`,
+          `INSERT INTO admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, 'loopback', 'code', ?, 1, 1, 9999999999)`,
         )
         .run('a2'.repeat(32), athlete, owner.publicKey, 'a3'.repeat(32));
     } finally {
