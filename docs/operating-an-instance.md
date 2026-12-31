@@ -2400,8 +2400,25 @@ first asks for your passkey, which needs the page's one script.
   account with more than 20 cannot be shown them here. After 2 minutes the address is hidden again and you stay where you are.
   The page closes by itself after 12 minutes. It says so 2 minutes before, and one press on **Stay on this page** opens it
   again, which is logged and may ask for your passkey. If you press nothing, it goes to a page that names nobody and leads back to
-  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again. Nothing can be changed here,
-  and an account cannot be deleted here.
+  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again.
+  An account cannot be deleted here.
+- **What you can change about one rider**, from that rider's page. Each change asks for your passkey for that one
+  change, says at the top of the page what came of it, and is logged. None can be made on your own account: use the app for that.
+  - **End sessions** signs every device of the rider out once. A device that is still set up signs in again by itself.
+  - **Revoke**, beside a device that works, stops that device for good. A recovery address that it added in the last
+    7 days goes with it, as when the rider revokes a device. The last working device cannot be revoked here, because the
+    rider could be left with no way in. The rider's app lists the change and says that the operator made it. An app from
+    before this version does not list it, so write to the rider when you can.
+  - **Suspend this account** and **Lift the suspension** open a page of their own. They are the same actions as on the app's
+    Moderation screen, with the same statement of reasons, notice to the rider and entry in the moderation log.
+    A suspension opened from a report closes that report. A moderator's account cannot be suspended.
+    The page shows only the name, the account id, the state and the number of the report. The texts are shorter than in the app:
+    300 characters for the reason, 800 for the facts and 300 each for the law and the terms. The page counts bytes as well, so
+    a long text in a script such as Greek or Japanese may be too long before that. It says so, and the text stays in the form.
+  - ⚠️ **What you type on that page is kept nowhere until you send it.** The page closes after 12 minutes, as a rider's page does,
+    and the text is gone. It says so at its start. 2 minutes before, it says to send the text or to copy it. If you
+    write slowly, write the text somewhere else first and paste it. The page opens only when your passkey answered in the last
+    3 minutes, and asks for it first when it did not. When you cancel the passkey check of the change, or it fails, the text stays in the form.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,
   and nothing is read. So is a browser that does not say where a page was opened from.
@@ -2452,7 +2469,11 @@ first asks for your passkey, which needs the page's one script.
   added up over every session, a rider's own page by the accounts it named. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
   day for each, and your phone is told if you set that up. The Log page writes these details in words
   (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has
-  words. The app shows the codes. `migrate … down` refuses to undo the migration that
+  words. The app shows the codes. **A change to one rider** is logged as `rider_suspended`, `rider_unsuspended`,
+  `rider_sessions_ended` or `rider_device_revoked`, and names the account in the same way. The last two say why, as one of
+  `rider_asked`, `device_lost`, `account_misused` and `other`, and how many sessions ended (`ended`). No entry says which
+  device it was or what you typed: the reason for a suspension is in the moderation log. `migrate … down` refuses to undo
+  migration 0075 while a rider's list of account changes holds one that the operator made. `migrate … down` refuses to undo the migration that
   adds the account an entry is about while an entry names one. So after the first such entry, going back to
   an earlier version means restoring a backup from before it. It also refuses to undo
   migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.

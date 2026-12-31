@@ -605,7 +605,8 @@ export function createHandler(options: HandlerOptions): Handler {
    * in-process AS THE OWNER, for a fixed `(method, path)` the admin layer
    * names — never one from the browser. A `GET` reaches only a route marked
    * `admin: 'read'`, and since #2648 a `POST` or `DELETE` only one marked
-   * `'change'`; any other is `not_found` before it is called. One that is
+   * `'change'`, or, for the admin listener with the pages about riders on
+   * (#5119), `'rider-pages'`; any other is `not_found` before it is called. One that is
    * runs through {@link answer}, so its `reaches` check, its validation and
    * its log write run unchanged — the log's source the channel's, read from
    * the marker this sets (ADR 0069 D-8). `body` is the JSON the admin layer
@@ -622,12 +623,16 @@ export function createHandler(options: HandlerOptions): Handler {
     if (!servesAdmin(client)) return errorResponse('not_found');
     // The origin the Node listener builds every request URL on, never a host anybody typed.
     const url = new URL(`http://instance.invalid${path}`);
-    const admits = method === 'GET' ? 'read' : 'change';
+    const riderPages = options.admin?.riders !== undefined && client.listener === 'loopback';
+    const admitted = (route: Route): boolean =>
+      method === 'GET'
+        ? route.admin === 'read'
+        : route.admin === 'change' || (route.admin === 'rider-pages' && riderPages);
     const bytes = body === undefined ? null : new TextEncoder().encode(JSON.stringify(body));
     for (const candidate of innerRoutes) {
       const params = matchPath(candidate.path, url.pathname);
       if (params === undefined || candidate.method !== method) continue;
-      if (candidate.admin !== admits) break;
+      if (!admitted(candidate)) break;
       if (bytes !== null && bytes.byteLength > options.config.bodyLimitBytes) {
         return errorResponse('payload_too_large');
       }

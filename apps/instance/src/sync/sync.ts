@@ -290,7 +290,8 @@ export interface AccountExport {
     readonly id: number;
     readonly at: number;
     readonly kind: string;
-    readonly actorKey: string;
+    /** `null` for what the instance's operator did (#5119). */
+    readonly actorKey: string | null;
     readonly subjectKey: string | null;
     readonly via: string | null;
     readonly address: string | null;

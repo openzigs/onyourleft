@@ -76,7 +76,10 @@ import type {
   AthleteRecord,
   ModerationActionKind,
   ModerationLogEntry,
+  ModerationOutcome,
   Notice,
+  OperatorAction,
+  OperatorChange,
   Report,
   RoomFlag,
   SqlStore,
@@ -367,9 +370,10 @@ export interface Moderation {
     /**
      * The admin channel the decision came through (#2646, ADR 0069 D-8, D-9),
      * set only by the admin seam's marker and only for a registration's
-     * approval or refusal: its moderation log row is then written in ONE
-     * transaction with a `registration_decided` operator log entry under that
-     * channel's source, so the decision is told apart from one made in the app.
+     * approval or refusal and, since #5119, a suspension or its lifting: its
+     * moderation log row is then written in ONE transaction with an operator
+     * log entry under that channel's source ({@link OPERATOR_ENTRIES}), so the
+     * decision is told apart from one made in the app.
      */
     channel?: AdminChannel,
   ): Promise<ModerationResult<{ logId: number }>>;
@@ -441,10 +445,25 @@ export function checkReason(
 /** An athlete id as the routes take one in `{athleteId}`; the admin Accounts page checks its form against the same. */
 export const ATHLETE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** A registration's two decisions, by the word `registration_decided` logs each with (#2646). */
-const REGISTRATION_DECISIONS: ReadonlyMap<AthleteAction, 'approved' | 'refused'> = new Map([
-  ['approve_registration', 'approved'],
-  ['refuse_registration', 'refused'],
+/**
+ * The operator log's entry of each decision the admin pages may make: the two
+ * on a registration (#2646), which say the decision and not whose, and since
+ * #5119 a suspension and its lifting, which name the account (ADR 0130 D-6).
+ */
+const OPERATOR_ENTRIES: ReadonlyMap<
+  AthleteAction,
+  { readonly action: OperatorAction; readonly detail: string | null; readonly names: boolean }
+> = new Map([
+  [
+    'approve_registration',
+    { action: 'registration_decided', detail: 'approved', names: false } as const,
+  ],
+  [
+    'refuse_registration',
+    { action: 'registration_decided', detail: 'refused', names: false } as const,
+  ],
+  ['suspend', { action: 'rider_suspended', detail: null, names: true } as const],
+  ['unsuspend', { action: 'rider_unsuspended', detail: null, names: true } as const],
 ]);
 
 export function createModeration(options: ModerationOptions): Moderation {
@@ -798,7 +817,9 @@ export function createModeration(options: ModerationOptions): Moderation {
       // Nobody moderates a moderator, themselves included: the owner and the
       // deputy cannot suspend each other, or hide each other's name. The
       // attempt is logged, and changes nothing.
-      if ((await roleOf(target)) !== undefined) {
+      const onModerator = (await roleOf(target)) !== undefined;
+      const entry = channel === undefined ? undefined : OPERATOR_ENTRIES.get(action);
+      if (onModerator && entry?.names !== true) {
         return refusedOnModerator(action, moderatorId, target, reportId, checked.reason);
       }
       const moderated = {
@@ -810,10 +831,7 @@ export function createModeration(options: ModerationOptions): Moderation {
         at: seconds(),
         ...(statement === undefined ? {} : { statement }),
       };
-      const decision = REGISTRATION_DECISIONS.get(action);
-      if (channel === undefined || decision === undefined) {
-        return logged(await store.moderate(moderated));
-      }
+      if (entry === undefined) return logged(await store.moderate(moderated));
       // ADR 0069 D-9: the moderation log row and the operator log entry together, or neither.
       const { value } = await store.recordOperatorAction(
         {
@@ -821,14 +839,26 @@ export function createModeration(options: ModerationOptions): Moderation {
             source: channel === 'loopback' ? 'admin_loopback' : 'admin_tunnel',
             athleteId: moderatorId,
           },
-          action: 'registration_decided',
+          action: entry.action,
           at: moderated.at,
         },
-        async (inside) => {
+        async (inside): Promise<OperatorChange<ModerationOutcome>> => {
+          if (onModerator) {
+            await inside.logRefusedAction(moderated);
+            return {
+              outcome: 'refused',
+              accountId: target,
+              value: { outcome: 'not_applicable' },
+            };
+          }
           const outcome = await inside.moderate(moderated);
           return {
             outcome: outcome.outcome === 'applied' ? 'done' : 'refused',
-            detail: decision,
+            detail: entry.detail,
+            // An id no account has is named by no entry (ADR 0132 D-7).
+            ...(entry.names && (await inside.getAthlete(target)) !== undefined
+              ? { accountId: target }
+              : {}),
             value: outcome,
           };
         },

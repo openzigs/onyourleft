@@ -801,6 +801,76 @@ describe('the migrations (#769)', () => {
     });
   });
 
+  it('lets 0075’s account-change log take what the operator did, with no key and no address, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0074-admin-read-account');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active')`);
+      seed.exec(
+        `INSERT INTO device_key (public_key, athlete_id, added_at) VALUES ('key-a', 'a', 2)`,
+      );
+      seed.exec(`INSERT INTO account_change (id, athlete_id, at, kind, actor_key, address)
+        VALUES (3, 'a', 21, 'address_added', 'key-a', 'a@example.org'), (9, 'a', 22, 'username_set', 'key-a', NULL)`);
+      seed.exec(`UPDATE sqlite_sequence SET seq = 12 WHERE name = 'account_change'`);
+    } finally {
+      seed.close();
+    }
+    const KEPT = [
+      { id: 3, kind: 'address_added', actor_key: 'key-a', address: 'a@example.org' },
+      { id: 9, kind: 'username_set', actor_key: 'key-a', address: null },
+    ];
+    const rows = 'SELECT id, kind, actor_key, address FROM account_change ORDER BY id';
+    await withKysely(path, (db) => migrateUpOne(db));
+    const widened = openDatabase(path);
+    try {
+      expect(widened.prepare(rows).all()).toEqual(KEPT);
+      for (const [kind, actor, address] of [
+        // A key's change has a key, and the operator's has none and names no address.
+        ['key_revoked', 'NULL', 'NULL'],
+        ['key_revoked_by_operator', `'key-a'`, 'NULL'],
+        ['address_cleared_by_operator', 'NULL', `'a@example.org'`],
+      ]) {
+        expect(() =>
+          widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key, address)
+            VALUES ('a', 23, '${String(kind)}', ${String(actor)}, ${String(address)})`),
+        ).toThrow(/CHECK constraint failed/);
+      }
+      widened.exec(`INSERT INTO account_change (athlete_id, at, kind, subject_key)
+        VALUES ('a', 23, 'key_revoked_by_operator', 'key-a')`);
+      expect(widened.prepare('SELECT max(id) AS id FROM account_change').get()).toEqual({ id: 13 });
+    } finally {
+      widened.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /holds a change the operator made/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    const cleared = openDatabase(path);
+    try {
+      // Only as a test may: the entry is history, which is why `down` refuses.
+      cleared.exec('DELETE FROM account_change WHERE actor_key IS NULL');
+    } finally {
+      cleared.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      expect(undone.prepare(rows).all()).toEqual(KEPT);
+      expect(
+        undone.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'account_change'`).get(),
+      ).toEqual({ seq: 13 });
+      expect(() =>
+        undone.exec(`INSERT INTO account_change (athlete_id, at, kind)
+          VALUES ('a', 25, 'key_revoked_by_operator')`),
+      ).toThrow(/constraint failed/);
+    } finally {
+      undone.close();
+    }
+  });
+
   it('widens 0063’s account-change log to take a username change, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#3931)', async () => {
     const path = await freshPath();
     await migratedThrough(path, '0062-hosted-ride-minutes');

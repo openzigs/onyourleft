@@ -685,7 +685,12 @@ export interface AccountChanges {
  * without noticing it; every device with a current app is noticed of it, and
  * a username change is mailed to the established addresses besides.
  */
-export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = [
+  'username_set',
+  // #5119: with no key as its actor, which an app from before it reads as no entry at all.
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
+];
 
 /**
  * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):

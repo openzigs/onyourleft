@@ -26,7 +26,21 @@ import {
 } from '../store/one-rider.ts';
 import type { LoggedActionKind } from '../store/sql-store.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
-import { card, logCells, readableMoment, stepUpForm } from './pages.ts';
+import { card, logCells, outcomeHtml, readableMoment, stepUpForm } from './pages.ts';
+import {
+  endSessionsForm,
+  LAST_DEVICE_TEXT,
+  OWN_ACCOUNT_TEXT,
+  revokeForm,
+  suspensionPart,
+} from './rider-changes.ts';
+import {
+  closesText,
+  closingNote,
+  RIDER_LOGGED_TEXT,
+  riderPath,
+  type Closing,
+} from './rider-closing.ts';
 import type { ConsentsInForce } from './rider-routes.ts';
 import { blockTable, inSeconds, riderFacts, riderText } from './rider-pages.ts';
 
@@ -41,21 +55,14 @@ export interface RiderView {
   readonly addresses: readonly ShownAddress[] | null;
   /** The list that goes on from an older row, if one does. */
   readonly older: RiderList | null;
-  /** When the page closes by itself, in seconds from now, and where to. */
-  readonly closing: {
-    readonly closes: number;
-    /** When it says so, and when an address on it is hidden. */
-    readonly warns: number;
-    readonly hides: number;
-    readonly closed: string;
-    /** The page again, for one press; `null` when the sign-in ends too soon for that to help. */
-    readonly stay: string | null;
-  };
+  readonly closing: Closing;
+  /** Whose account it is: the owner's own and a moderator's are not suspended here. */
+  readonly who: 'own' | 'moderator' | 'rider';
+  /** What came of a change made from the page, in the answer to its form alone. */
+  readonly notice: { readonly ok: boolean; readonly text: string } | null;
 }
 
 export const RIDER_HEADING = 'One rider';
-const RIDER_LOGGED_TEXT = 'Opening this page is logged, with this account’s id.';
-const CLOSES_SOON_TEXT = 'This page closes in less than 2 minutes';
 export const RIDER_CLOSED_HEADING = 'One rider’s page was closed';
 const RIDER_CLOSED_TEXT =
   'A page about a rider closes by itself after a while, so that it is not left on the screen. Nothing was changed. Your passkey is needed before a page shows information about riders again.';
@@ -133,8 +140,6 @@ const lines = (rows: readonly (readonly [string, string])[]): string =>
 const facts = (rows: readonly (readonly [string, string])[]): string =>
   `<dl class="facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
 
-const pathOf = (id: string): string => `/admin/riders/${encodeURIComponent(id)}`;
-
 /** How many there are, the rows, and the way to the older ones; or that there are none. */
 function part<Row>(
   view: RiderView,
@@ -144,13 +149,13 @@ function part<Row>(
   draw: (rows: readonly Row[]) => string,
 ): string {
   const isOlder = view.older === list;
-  const newest = isOlder ? [`<a href="${pathOf(view.record.rider.id)}#${list}">Newest</a>`] : [];
+  const newest = isOlder ? [`<a href="${riderPath(view.record.rider.id)}#${list}">Newest</a>`] : [];
   if (found.total === 0) return `<p>${none}</p>`;
   const links = [
     ...(found.older === null
       ? []
       : [
-          `<a href="${escapeHtml(`${pathOf(view.record.rider.id)}?${new URLSearchParams({ list, before: String(found.older) }).toString()}#${list}`)}">Older</a>`,
+          `<a href="${escapeHtml(`${riderPath(view.record.rider.id)}?${new URLSearchParams({ list, before: String(found.older) }).toString()}#${list}`)}">Older</a>`,
         ]),
     ...newest,
   ];
@@ -180,7 +185,7 @@ function emailPart(view: RiderView): string {
       )
       .join('')}</ul>`;
     return `<div data-hides="${String(view.closing.hides)}">${shown}
-<p class="reach"><a href="${pathOf(record.rider.id)}">Hide</a></p></div>
+<p class="reach"><a href="${riderPath(record.rider.id)}">Hide</a></p></div>
 <p class="notice" role="status" tabindex="-1" data-hidden-text="${EMAIL_HIDDEN_AGAIN_TEXT}">${EMAIL_SHOWN_TEXT}</p>`;
   }
   if (confirmed + waiting === 0) return '<p>None</p>';
@@ -195,7 +200,7 @@ function emailPart(view: RiderView): string {
 <p><em>Show</em> ${EMAIL_HIDDEN_TEXT}</p>
 ${stepUpForm(
   // The answer opens at the address, not at the top of the page.
-  `${pathOf(record.rider.id)}/email#email`,
+  `${riderPath(record.rider.id)}/email#email`,
   'rider_email',
   csrf,
   'Show the email address',
@@ -204,23 +209,41 @@ ${stepUpForm(
 )}`;
 }
 
-const devicesPart = (view: RiderView): string =>
-  part(view, 'devices', view.record.devices, 'No device has been added.', (rows) =>
+/**
+ * The devices, and beside each that works what revokes it; above them, what signs them all out.
+ * The owner's own account is changed in the app (ADR 0132 D-6), and a last working device nowhere.
+ */
+function devicesPart(view: RiderView): string {
+  const { rider, devices } = view.record;
+  const own = view.who === 'own';
+  const revoke = (publicKey: string, row: number): string =>
+    rider.devices > 1
+      ? revokeForm(rider.id, view.csrf, publicKey, row)
+      : `<p>${LAST_DEVICE_TEXT}</p>`;
+  const top = own
+    ? `<p>${OWN_ACCOUNT_TEXT}</p>\n`
+    : rider.devices === 0
+      ? ''
+      : `${endSessionsForm(rider.id, view.csrf)}\n`;
+  return `${top}${part(view, 'devices', devices, 'No device has been added.', (rows) =>
     blockTable(
       'devices-caption',
       'Devices',
       ['Device key', 'Kind', 'Added', 'Last signed in', 'Revoked'],
-      rows.map(({ publicKey, addedAt, revokedAt }) => ({
+      rows.map(({ publicKey, addedAt, revokedAt }, row) => ({
         head: `<code>${escapeHtml(publicKey.slice(0, 8))}</code>`,
         cells: [
           NOT_KEPT_HERE,
           moment(addedAt),
           NOT_KEPT_HERE,
-          revokedAt === null ? 'No, it works' : moment(revokedAt),
+          revokedAt !== null
+            ? moment(revokedAt)
+            : `No, it works${own ? '' : `\n${revoke(publicKey, row)}`}`,
         ],
       })),
     ),
-  );
+  )}`;
+}
 
 function consentsPart(view: RiderView): string {
   const { health, earlierHealth, writeUpsAt, tacticsAt } = view.record.consents;
@@ -299,6 +322,11 @@ const reportsPart = (view: RiderView): string =>
               : [['Decision', riderText(moderationText(closed.outcome))] as const]),
           ]),
           by === null ? `<p>${ROOM_REPORT_TEXT}</p>` : quoted('The reporter’s words', by.words),
+          ...(closed === null && view.who === 'rider' && view.record.rider.state !== 'suspended'
+            ? [
+                `<p class="reach"><a href="${riderPath(view.record.rider.id)}/suspend?report=${String(id)}">Suspend this account for report ${String(id)}</a></p>`,
+              ]
+            : []),
         ].join('\n'),
       ),
     ),
@@ -361,39 +389,16 @@ function storage(bytes: number): string {
   return bytes < 1_000 ? whole : `${whole} (${escapeHtml(bytesText(bytes))})`;
 }
 
-/** When the page closes, said before it is read. */
-function closesText({ closes, stay }: RiderView['closing']): string {
-  const minutes = Math.floor(closes / 60);
-  const after =
-    minutes < 1
-      ? 'in less than a minute'
-      : minutes === 1
-        ? 'after 1 minute'
-        : `after ${String(minutes)} minutes`;
-  return `This page closes by itself ${after}${stay === null ? ', because your sign-in ends' : ''}.`;
-}
-
-/**
- * What the script shows when the page is about to close, wherever the reader is on it, and says
- * to a screen reader. With the script blocked the sentence above it is what says so.
- */
-const closingNote = ({ closes, warns, closed, stay }: RiderView['closing']): string =>
-  `<div class="closing" role="status" data-closes="${String(closes)}" data-warns="${String(warns)}" data-closed="${escapeHtml(closed)}"><p class="warning" hidden>${
-    stay === null
-      ? `${CLOSES_SOON_TEXT}, because your sign-in ends. To go on, sign out and sign in again.`
-      : `${CLOSES_SOON_TEXT}. <a href="${escapeHtml(stay)}">Stay on this page</a> You may be asked for your passkey.`
-  }</p></div>
-`;
-
 /** The page one rider's page closes to. */
 export const riderClosedBody = (id: string): string => `<p>${RIDER_CLOSED_TEXT}</p>
-${ATHLETE_ID.test(id) ? `<p><a class="action" href="${pathOf(id)}">Open that rider’s page again</a></p>\n` : ''}<p><a href="/admin/riders">Go to Riders</a></p>
+${ATHLETE_ID.test(id) ? `<p><a class="action" href="${riderPath(id)}">Open that rider’s page again</a></p>\n` : ''}<p><a href="/admin/riders">Go to Riders</a></p>
 `;
 
 export function riderBody(view: RiderView): string {
   const { record } = view;
   const { rider, storedBytes } = record;
-  return `${closingNote(view.closing)}<p>${RIDER_LOGGED_TEXT} ${closesText(view.closing)}</p>
+  const { notice } = view;
+  return `${notice === null ? '' : outcomeHtml(notice.ok, notice.text)}${closingNote(view.closing)}<p>${RIDER_LOGGED_TEXT} ${closesText(view.closing)}</p>
 <p class="reach"><a href="/admin/riders">Back to Riders</a></p>
 ${card(`<h2>${riderText(rider.displayName)}</h2>
 <p class="count"><span class="hint">Read ${moment(view.readAt)}.</span></p>
@@ -414,6 +419,7 @@ ${reportsPart(view)}
 <h3 id="appeals">Appeals by this rider</h3>
 ${appealsPart(view)}`)}${card(`<h2 id="log">What an admin has done, from the operator log</h2>
 <p>Each time an admin opened this page or showed an email address is here too.</p>
-${logPart(view)}`)}<p class="hint">${NO_DELETION_TEXT}</p>
+${logPart(view)}`)}${card(`<h2 id="suspension">Suspension</h2>
+${suspensionPart(rider.id, rider.state === 'suspended', view.who)}`)}<p class="hint">${NO_DELETION_TEXT}</p>
 `;
 }

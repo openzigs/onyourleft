@@ -196,7 +196,7 @@ function athleteAction(
   operationId: string,
   action: AthleteAction,
   summary: string,
-  admin?: 'change',
+  admin?: 'change' | 'rider-pages',
 ): Route {
   return {
     method: 'POST',
@@ -206,7 +206,8 @@ function athleteAction(
     operationId,
     whileUnconfirmed: 'open',
     reaches: 'moderation',
-    // ADR 0069 D-9: only a registration's approval and refusal, from #2646's Accounts page.
+    // ADR 0069 D-9, ADR 0130 D-10: a registration's approval and refusal, from #2646's Accounts
+    // page, and suspending and lifting that, from one rider's (#5119).
     ...(admin === undefined ? {} : { admin }),
     summary,
     identity: true,
@@ -225,7 +226,7 @@ function athleteAction(
           reportId: context.json.reportId,
           statement: context.json.statement,
         },
-        // The admin seam's marker, on the two routes it may reach (ADR 0069 D-9).
+        // The admin seam's marker, on the four routes it may reach (ADR 0069 D-9, ADR 0130 D-10).
         admin === undefined ? undefined : context.adminChannel,
       );
       // #876: a ban reaches the Discord voice of every room the rider is in.
@@ -813,13 +814,15 @@ export const MODERATION_ROUTES: readonly Route[] = [
     'athletes/{athleteId}/suspend',
     'suspendAthlete',
     'suspend',
-    'Suspend an account: every one of its keys is refused, its sessions end, and other riders stop seeing it. Nothing it owns is deleted. Written to the moderation log.',
+    'Suspend an account: every one of its keys is refused, its sessions end, and other riders stop seeing it. Nothing it owns is deleted. Written to the moderation log — and, from the instance’s own admin listener (ADR 0130 D-6), with a `rider_suspended` operator log entry in the same transaction.',
+    'rider-pages',
   ),
   athleteAction(
     'athletes/{athleteId}/unsuspend',
     'unsuspendAthlete',
     'unsuspend',
-    'Lift a suspension. Written to the moderation log.',
+    'Lift a suspension. Written to the moderation log — and, from the instance’s own admin listener (ADR 0130 D-6), with a `rider_unsuspended` operator log entry in the same transaction.',
+    'rider-pages',
   ),
   athleteAction(
     'athletes/{athleteId}/hide-display-name',
