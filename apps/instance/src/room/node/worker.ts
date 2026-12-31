@@ -33,17 +33,20 @@ function send(message: FromWorker): void {
   process.send?.(message);
 }
 
-const pending = new Map<number, (admission: Admission | undefined) => void>();
+const pending = new Map<number, (answer: Admission | null | 'unread') => void>();
 const seatsPending = new Map<number, (ok: boolean) => void>();
 let nextRequest = 0;
 
 const host = new RoomHost({
   now: () => Date.now(),
-  admit: (roomId, ticket) =>
-    new Promise((resolve) => {
+  admit: (roomId, ticket, socketId) =>
+    new Promise((resolve, reject) => {
       nextRequest += 1;
-      pending.set(nextRequest, resolve);
-      send({ type: 'admit', id: nextRequest, roomId, ticket });
+      pending.set(nextRequest, (answer) => {
+        if (answer === 'unread') reject(new Error('the ticket could not be looked up'));
+        else resolve(answer ?? undefined);
+      });
+      send({ type: 'admit', id: nextRequest, roomId, ticket, socketId });
     }),
   onResult: (roomId, result) => send({ type: 'result', roomId, result }),
   onFlag: (roomId, flag) => send({ type: 'flag', roomId, flag }),
@@ -66,7 +69,7 @@ const host = new RoomHost({
   ...(settings.helloDeadlineMs === undefined ? {} : { helloDeadlineMs: settings.helloDeadlineMs }),
   // #3749: the instance's seat ceiling is the router's, which sees every worker.
   onSeats: ({ seated, held, holders }) => send({ type: 'seats', seated, held, holders }),
-  onProbationSeated: (socketId) => send({ type: 'probation-seated', socketId }),
+  onSocketSeated: (socketId) => send({ type: 'socket-seated', socketId }),
   ...(settings.seatCeiling === true
     ? {
         seatCeiling: {
@@ -152,7 +155,7 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
     case 'admitted': {
       const resolve = pending.get(message.id);
       pending.delete(message.id);
-      resolve?.(message.admission ?? undefined);
+      resolve?.(message.admission);
       return;
     }
     case 'seat-granted': {
@@ -166,6 +169,9 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
       return;
     case 'remove':
       send({ type: 'removed', id: message.id, ok: host.remove(message.roomId, message.athleteId) });
+      return;
+    case 'disconnect':
+      host.disconnect(message.socketId);
       return;
     case 'voice':
       host.setVoiceInvite(message.roomId, message.invite, message.withheldFrom);

@@ -80,6 +80,7 @@ export const UNSPENT_TICKETS_PER_ATHLETE = 4;
 
 interface Held extends Admission {
   readonly roomId: string;
+  readonly sessionSha256: string | undefined;
   readonly expiresAtMs: number;
   readonly rejoinToken: string;
 }
@@ -92,9 +93,17 @@ export interface MintedTicket {
   readonly rejoinToken: string;
 }
 
+export interface SpentTicket {
+  readonly admission: Admission;
+  readonly sessionSha256: string | undefined;
+}
+
 export interface TicketBook {
-  mint(roomId: string, admission: Admission): MintedTicket;
+  /** `sessionSha256` is the session it was asked for with, where there is one: never given to the room. */
+  mint(roomId: string, admission: Admission, sessionSha256?: string): MintedTicket;
   admitterFor(roomId: string): Admit;
+  /** What {@link admitterFor} does, with the session the ticket was minted with. */
+  spend(roomId: string, ticket: string): SpentTicket | undefined;
   /**
    * The athlete whose unspent, unexpired ticket for `roomId` was minted with
    * `rejoinToken` (#3793), or `undefined`. Spends nothing.
@@ -133,8 +142,24 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
     }
   }
 
+  function spend(roomId: string, ticket: string): SpentTicket | undefined {
+    const entry = held.get(ticket);
+    if (entry === undefined) return undefined;
+    drop(ticket, entry);
+    if (entry.roomId !== roomId || entry.expiresAtMs <= now()) return undefined;
+    return {
+      admission: {
+        athleteId: entry.athleteId,
+        declaredMassKilograms: entry.declaredMassKilograms,
+        displayName: entry.displayName,
+        ...(entry.blocks === undefined ? {} : { blocks: entry.blocks }),
+      },
+      sessionSha256: entry.sessionSha256,
+    };
+  }
+
   return {
-    mint(roomId, admission) {
+    mint(roomId, admission, sessionSha256) {
       const at = now();
       sweep(at);
       // Room for this one: the athlete's oldest go first.
@@ -148,26 +173,16 @@ export function createTicketBook(now: () => number, token: () => string): Ticket
       const ticket = token();
       const rejoinToken = token();
       const expiresAtMs = at + TICKET_LIFETIME_MS;
-      const entry: Held = { ...admission, roomId, expiresAtMs, rejoinToken };
+      const entry: Held = { ...admission, roomId, sessionSha256, expiresAtMs, rejoinToken };
       held.set(ticket, entry);
       byRejoinToken.set(rejoinToken, entry);
       byAthlete.set(admission.athleteId, [...(byAthlete.get(admission.athleteId) ?? []), ticket]);
       return { ticket, expiresAtMs, rejoinToken };
     },
     admitterFor(roomId) {
-      return (ticket) => {
-        const entry = held.get(ticket);
-        if (entry === undefined) return undefined;
-        drop(ticket, entry);
-        if (entry.roomId !== roomId || entry.expiresAtMs <= now()) return undefined;
-        return {
-          athleteId: entry.athleteId,
-          declaredMassKilograms: entry.declaredMassKilograms,
-          displayName: entry.displayName,
-          ...(entry.blocks === undefined ? {} : { blocks: entry.blocks }),
-        };
-      };
+      return (ticket) => spend(roomId, ticket)?.admission;
     },
+    spend,
     holderOf(roomId, rejoinToken) {
       const entry = byRejoinToken.get(rejoinToken);
       if (entry === undefined || entry.roomId !== roomId || entry.expiresAtMs <= now()) {

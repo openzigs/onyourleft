@@ -40,6 +40,25 @@ import { ROOM_GONE_TEXT, ROOM_LOST_TEXT, ROOM_REFUSED_TEXT } from './room-ride';
 import { rollingRoute } from './route-fixtures-testing';
 import { gameTrainerPortOver } from './trainer-port';
 
+/** The ride's own simulation, unchanged, with the draft it was last given. */
+const seen = vi.hoisted(() => ({ ride: () => ({ distance: 0, speed: 0 }), draft: 1 }));
+
+vi.mock('./simulation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./simulation')>();
+  class SeenSimulation extends actual.GameSimulation {
+    constructor(...args: ConstructorParameters<typeof actual.GameSimulation>) {
+      super(...args);
+      seen.ride = () => this.state.ride;
+      seen.draft = 1;
+    }
+    override draftWith(k: number): void {
+      seen.draft = k;
+      super.draftWith(k);
+    }
+  }
+  return { ...actual, GameSimulation: SeenSimulation };
+});
+
 const FRAME_MS = 250;
 const THRESHOLD = watts(250);
 
@@ -224,7 +243,10 @@ describe('an owner ending a room sends nothing to a rider’s trainer — #2612'
  * resistance and no ERG target.
  */
 describe('the app going to the background mid-room sends nothing to the trainer — #3750', () => {
-  type Interruption = 'none' | 'back-in-20-s' | 'away-past-the-window';
+  type Interruption = 'none' | 'back-in-20-s' | 'away-past-the-window' | 'let-go';
+  type Riding = 'workout' | 'gradient';
+  /** Alone on the road, or 4 m behind another rider in a room of this kind. */
+  type Company = 'alone' | 'drafting in a ride' | 'drafting in a race';
 
   interface Ridden {
     readonly written: readonly (readonly number[])[];
@@ -232,9 +254,17 @@ describe('the app going to the background mid-room sends nothing to the trainer 
     readonly text: string;
     readonly samplesGrew: boolean;
     readonly lostShown: boolean;
+    /** How many writes there were when the interruption came, and the draft then and at the end. */
+    readonly writesBefore: number;
+    readonly draftBefore: number;
+    readonly draftAfter: number;
   }
 
-  async function rideThroughTheRoom(interruption: Interruption): Promise<Ridden> {
+  async function rideThroughTheRoom(
+    interruption: Interruption,
+    riding: Riding = 'workout',
+    company: Company = 'alone',
+  ): Promise<Ridden> {
     pending = [];
     nowMs = 1_000_000;
     clock = new ManualClock();
@@ -254,7 +284,7 @@ describe('the app going to the background mid-room sends nothing to the trainer 
     await own.pair('trainer');
     await own.requestTrainerControl();
     await own.start();
-    expect(own.startWorkout(steady, THRESHOLD)).toBe(true);
+    if (riding === 'workout') expect(own.startWorkout(steady, THRESHOLD)).toBe(true);
 
     const room = new ScriptedRoom();
     const foreground = new ScriptedForeground();
@@ -284,7 +314,7 @@ describe('the app going to the background mid-room sends nothing to the trainer 
     });
     await flush();
     room.accept();
-    room.welcome(0);
+    room.welcome(0, company === 'drafting in a race' ? 'race' : 'ride');
 
     let tick = 0;
     let lostShown = false;
@@ -299,8 +329,19 @@ describe('the app going to the background mid-room sends nothing to the trainer 
           if (Math.floor(nowMs / 1000) > Math.floor((nowMs - FRAME_MS) / 1000)) {
             bench.advance(seconds(1));
             await own.tick(bench.now);
-            // Another rider only: this rider is never corrected.
-            if (room.socket.open) room.frame((tick += 1), [frameRider(1, tick * 8)]);
+            if (room.socket.open) {
+              tick += 1;
+              room.frame(
+                tick,
+                company === 'alone'
+                  ? // Another rider only: this rider is never corrected.
+                    [frameRider(1, tick * 8)]
+                  : // This rider where they are, and another just ahead.
+                    [0, 4].map((ahead, riderId) =>
+                      frameRider(riderId, seen.ride().distance + ahead, seen.ride().speed),
+                    ),
+              );
+            }
           }
           next(nowMs);
           await Promise.resolve();
@@ -310,9 +351,17 @@ describe('the app going to the background mid-room sends nothing to the trainer 
       }
     }
 
-    await frames(12);
+    // Sheltered: past the first grades, which are eased in from none.
+    await frames(company === 'alone' ? 12 : 60);
     const samples = own.getSnapshot().sampleCount;
-    if (interruption !== 'none') {
+    const [writesBefore, draftBefore] = [written.length, seen.draft];
+    if (interruption === 'let-go') {
+      // The instance ended this device's session: the room closes its
+      // connection, and no ticket is given for the way back.
+      room.ticketAnswer = () => ({ kind: 'refused', reason: 'not-signed-in' });
+      room.send({ type: 'refuse', reason: 'ticket-refused' });
+      room.closeFromServer(4003, 'ticket-refused');
+    } else if (interruption !== 'none') {
       // Away: the socket dies with no close event, the page is frozen, and
       // only the wall clock moves.
       foreground.hide();
@@ -333,10 +382,10 @@ describe('the app going to the background mid-room sends nothing to the trainer 
         await Promise.resolve();
       });
     }
-    await frames(16);
+    await frames(riding === 'gradient' ? 160 : 16);
     const after = own.getSnapshot();
     expect(after.phase).toBe('recording');
-    expect(after.workout).toBeDefined();
+    expect(after.workout !== undefined).toBe(riding === 'workout');
     return {
       // Copied while riding: the controller's later dispose writes its release here.
       written: written.map((octets) => [...octets]),
@@ -344,6 +393,9 @@ describe('the app going to the background mid-room sends nothing to the trainer 
       text: mounted.container.textContent ?? '',
       samplesGrew: after.sampleCount > samples,
       lostShown,
+      writesBefore,
+      draftBefore,
+      draftAfter: seen.draft,
     };
   }
 
@@ -383,4 +435,67 @@ describe('the app going to the background mid-room sends nothing to the trainer 
     expect(control.written.length).toBeGreaterThan(0);
     expect(away.written).toEqual(control.written);
   });
+
+  it.each(['workout', 'gradient'] as const)(
+    'rides on alone when the room lets this device go, and sends the trainer the same octets as the ride that stayed: %s',
+    async (riding) => {
+      const control = await rideThroughTheRoom('none', riding);
+      mounted?.unmount();
+      mounted = undefined;
+      controller?.dispose();
+      controller = undefined;
+      const alone = await rideThroughTheRoom('let-go', riding);
+      expect(alone.text).toContain(ROOM_REFUSED_TEXT['not-signed-in']);
+      expect(alone.lostShown).toBe(true);
+      expect(alone.samplesGrew).toBe(true);
+      // Non-vacuity: a workout sets its target, and a road's grade goes on being set.
+      expect(control.written.length).toBeGreaterThan(riding === 'gradient' ? 5 : 0);
+      expect(alone.written).toEqual(control.written);
+    },
+  );
+
+  /** The grades written to the trainer, in hundredths of a percent, from the write before `from` on. */
+  const gradesFrom = (ridden: Ridden, from: number): number[] =>
+    ridden.written
+      .slice(from - 1)
+      .filter((octets) => octets[0] === 0x11)
+      .map((octets) => (((octets[3] as number) | ((octets[4] as number) << 8)) << 16) >> 16);
+  const largestStep = (grades: readonly number[]): number =>
+    Math.max(...grades.slice(1).map((grade, index) => Math.abs(grade - (grades[index] as number))));
+
+  it.each([
+    ['drafting in a ride', 'workout'],
+    ['drafting in a ride', 'gradient'],
+    ['drafting in a race', 'workout'],
+    ['drafting in a race', 'gradient'],
+  ] as const)(
+    'loses the shelter and changes the trainer no more abruptly than the ride that stayed: %s, %s',
+    async (company, riding) => {
+      const control = await rideThroughTheRoom('none', riding, company);
+      mounted?.unmount();
+      mounted = undefined;
+      controller?.dispose();
+      controller = undefined;
+      const alone = await rideThroughTheRoom('let-go', riding, company);
+      // Non-vacuity: both were sheltered, and only the one let go lost it.
+      expect(alone.draftBefore).toBeLessThan(0.8);
+      expect([control.draftAfter < 0.8, alone.draftAfter]).toEqual([true, 1]);
+      expect(alone.text).toContain(ROOM_REFUSED_TEXT['not-signed-in']);
+      expect(alone.samplesGrew).toBe(true);
+      if (riding === 'workout') {
+        expect(control.written.length).toBeGreaterThan(0);
+        expect(alone.written).toEqual(control.written);
+        return;
+      }
+      const stayed = gradesFrom(control, control.writesBefore);
+      const wentOn = gradesFrom(alone, alone.writesBefore);
+      expect(stayed.length).toBeGreaterThan(10);
+      expect(wentOn.length).toBeGreaterThan(10);
+      expect(largestStep(wentOn)).toBeLessThanOrEqual(largestStep(stayed));
+      // Nor in the seconds after it: the road's grade, to 0.05 of a percent.
+      for (const [index, grade] of wentOn.slice(0, 5).entries()) {
+        expect(Math.abs(grade - (stayed[index] as number))).toBeLessThanOrEqual(5);
+      }
+    },
+  );
 });
