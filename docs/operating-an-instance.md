@@ -2281,7 +2281,8 @@ they asked and whether they confirmed they are 18 or over, and nothing more (ADR
 session can **approve or refuse** each, with a reason, through the same moderation route the app's
 Moderation screen uses; the decision is written to the moderation log and, as
 `registration_decided`, to the operator log in the same transaction. After a decision you are on the same page
-of the queue, where the riders behind have moved up. Suspensions and invitations stay
+of the queue, where the riders behind have moved up. If somebody else decides meanwhile, go back to the first page
+to see who moved up. Suspensions and invitations stay
 on the app's Moderation screen; and since [#2647](https://github.com/openzigs/onyourleft/issues/2647)
 **Backups** (`/admin/backups`): the newest 50 records the backup service wrote, each in the app's
 words with its database SHA-256, the snapshots it removed and the free space where snapshots and

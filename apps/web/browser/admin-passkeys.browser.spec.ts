@@ -606,7 +606,8 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       back.evaluate((node) => {
         const { top, bottom } = node.getBoundingClientRect();
         const note = document.querySelector('.closing')?.getBoundingClientRect();
-        return note !== undefined && top >= note.bottom && bottom <= window.innerHeight;
+        // The ring round it is 5 pixels wide.
+        return note !== undefined && top - 5 >= note.bottom && bottom <= window.innerHeight;
       });
     expect(await clear()).toBe(true);
     // Where large text makes it most of a small screen, it covers nothing that has the focus.
@@ -647,6 +648,11 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     });
     await expect(stay).toBeInViewport({ ratio: 1 });
     await back.focus();
+    expect(await clear()).toBe(true);
+    // Also at the very edge, where a browser puts what is only just out of sight.
+    await back.evaluate((node) => {
+      node.scrollIntoView({ block: 'start' });
+    });
     expect(await clear()).toBe(true);
     if (size !== null) await page.setViewportSize(size);
     await page.evaluate(() => {

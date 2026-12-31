@@ -55,13 +55,15 @@ export const PASSKEY_SCRIPT = `'use strict';
         closing.firstElementChild.hidden = false;
         var tall = closing.offsetHeight * 2 > window.innerHeight;
         closing.toggleAttribute('data-tall', tall);
-        // What takes the focus stops under the note, however large its text is.
-        document.documentElement.style.scrollPaddingTop = tall ? '' : closing.offsetHeight + 16 + 'px';
+        // What takes the focus stops under the note, however large its text is, with room for its ring.
+        var room = 8;
+        var ends = parseFloat(getComputedStyle(closing).top) + closing.offsetHeight + room;
+        document.documentElement.style.scrollPaddingTop = tall ? '' : ends + 'px';
         var focused = document.activeElement;
         if (appears && focused && focused !== document.body) {
           var box = focused.getBoundingClientRect();
           var over = closing.getBoundingClientRect();
-          if (box.bottom > over.top && box.top < over.bottom) focused.scrollIntoView({ block: 'nearest' });
+          if (box.bottom > over.top - room && box.top < over.bottom + room) focused.scrollIntoView({ block: 'nearest' });
         }
       }
       if (!left && due(closing, 'data-closes')) {

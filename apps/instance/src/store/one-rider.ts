@@ -310,22 +310,26 @@ const reportsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
  * moderator, and of two such entries of one second only the newer closed the
  * report that is there now. A refusal closed none: it is newer than its
  * report, or it says no number.
+ *
+ * The entries that closed the account's reports are found once for the whole
+ * statement, in one way through the log: asked for each entry in turn, a long
+ * log made one page take seconds, and the store does one thing at a time.
  */
 const itsReport = (id: string) =>
-  sql<boolean>`exists (select 1 from report as its
-    where its.id = moderation_log.report_id
-      and its.target_athlete_id = ${id}
-      and case when moderation_log.action like 'refused%'
-        then its.created_at < moderation_log.at
-        else its.closed_at = moderation_log.at
-          and its.closed_by_athlete_id = moderation_log.actor_athlete_id
-          and not exists (select 1 from moderation_log as newer
-            where newer.report_id = moderation_log.report_id
-              and newer.at = moderation_log.at
-              and newer.actor_athlete_id = moderation_log.actor_athlete_id
-              and newer.id > moderation_log.id
-              and newer.action not like 'refused%')
-        end)`;
+  sql<boolean>`case when moderation_log.action like 'refused%'
+    then exists (select 1 from report as its
+      where its.id = moderation_log.report_id
+        and its.target_athlete_id = ${id}
+        and its.created_at < moderation_log.at)
+    else moderation_log.id in (select max(entry.id)
+      from moderation_log as entry
+      cross join report as its on its.id = entry.report_id
+      where its.target_athlete_id = ${id}
+        and its.closed_at = entry.at
+        and its.closed_by_athlete_id = entry.actor_athlete_id
+        and entry.action not like 'refused%'
+      group by its.id)
+    end`;
 
 /**
  * The moderation log's entries that name the account, and those that name nobody and are about
