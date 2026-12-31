@@ -10,6 +10,8 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { inParts } from '../../testing/in-parts';
+
 import {
   kilograms,
   metres,
@@ -1405,7 +1407,7 @@ describe('a racer a lap apart on the loop is kept clear where it is drawn (#2516
     expect(a?.shift).toBeCloseTo(PACK_CLOSE_UP_METRES_PER_SECOND * LAP_RACE_TICK_SECONDS, 9);
   });
 
-  it('lays a seeded race on one lap out exactly as it did without the lap: seven bots, steering, passes and items', () => {
+  function* seededRace() {
     // A 1 km loop, seven Brisk bots drafting with items on, the rider at
     // 6 m/s steering a lane every 2.5 s: the race's own layout, stepped with
     // the lap, against one stepped from the same field without it, for 240 s:
@@ -1441,7 +1443,9 @@ describe('a racer a lap apart on the loop is kept clear where it is drawn (#2516
     const speeds = new Set<number>();
     let order = '';
     const ticks = Math.round(240 / LAP_RACE_TICK_SECONDS);
+    const minute = Math.round(60 / LAP_RACE_TICK_SECONDS);
     for (let tick = 1; tick <= ticks; tick += 1) {
+      if (tick > 1 && (tick - 1) % minute === 0) yield;
       if (tick % 50 === 0) {
         ride = askRaceLane(ride, steered % 3 === 2 ? 'lane-left' : 'lane-right');
         steered += 1;
@@ -1503,6 +1507,20 @@ describe('a racer a lap apart on the loop is kept clear where it is drawn (#2516
         }
       });
     }
+    return { passes, steered, speeds, nearestALapApart };
+  }
+
+  // A case a minute of it, for time (#5173): each tick is laid out from the one before.
+  const race = inParts(seededRace);
+  it.each([1, 2, 3])(
+    'lays a seeded race on one lap out exactly as it did without the lap, minute %d of 4',
+    (minute) => {
+      race.to(minute);
+    },
+  );
+
+  it('lays a seeded race on one lap out exactly as it did without the lap: seven bots, steering, passes and items', () => {
+    const { passes, steered, speeds, nearestALapApart } = race.end();
     // Not vacuous: the order changed, the rider steered, the bots rode at
     // different speeds, and the field spread over half a lap, yet no two
     // racers a lap apart came within a bike length of each other on the road.

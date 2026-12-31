@@ -348,18 +348,24 @@ function changedFrames(paint: readonly Set<string>[]): number {
 }
 
 describe('the paint round a one-point turnaround holds still — #3254', () => {
-  it('reads the road the frame draws, through each turn and bend below', () => {
-    for (const at of [
-      ...LANES.map(ride),
-      ...BENDS.map(([degrees, leg]) => atTheBend(bendThenReversal(degrees, leg, 1))),
-    ]) {
-      for (const past of [-80, -30.5, -10.25, -1, 0, 1.75, 10, 20]) {
-        const drawn = frameAt(at.profile, at.turn + past).corridor;
-        const read = roadAt(at.profile, at.turn + past);
-        expect(read.vertices, `${String(past)} m`).toEqual(drawn.vertices);
-        expect(read.indices, `${String(past)} m`).toEqual(drawn.indices);
-        expect(read.centre, `${String(past)} m`).toEqual(drawn.centre);
-      }
+  // A case a turn and a bend, for time (#5173).
+  it.each([
+    ...LANES.map((lane) => [`the way back ${String(lane)} m over`, () => ride(lane)] as const),
+    ...BENDS.map(
+      ([degrees, leg]) =>
+        [
+          `a bend of ${String(degrees)}° and a leg of ${String(leg)} m`,
+          () => atTheBend(bendThenReversal(degrees, leg, 1)),
+        ] as const,
+    ),
+  ])('reads the road the frame draws, through each turn and bend below, on %s', (_name, make) => {
+    const at = make();
+    for (const past of [-80, -30.5, -10.25, -1, 0, 1.75, 10, 20]) {
+      const drawn = frameAt(at.profile, at.turn + past).corridor;
+      const read = roadAt(at.profile, at.turn + past);
+      expect(read.vertices, `${String(past)} m`).toEqual(drawn.vertices);
+      expect(read.indices, `${String(past)} m`).toEqual(drawn.indices);
+      expect(read.centre, `${String(past)} m`).toEqual(drawn.centre);
     }
   });
 

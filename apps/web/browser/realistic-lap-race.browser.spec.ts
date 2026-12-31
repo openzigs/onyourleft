@@ -44,7 +44,7 @@ import {
 } from '../src/game/realistic-budget';
 
 import { NIGHTLY } from './nightly';
-import { REALISTIC_LOAD_BUDGET_MS, ride } from './realistic-ride';
+import { REALISTIC_LOAD_BUDGET_MS, ride, SIXTEENTH_PAGE } from './realistic-ride';
 
 /** The held frame, as `realistic-delivery.browser.spec.ts` holds its own, in the stylised world. */
 const HELD = '?world=stylised&ladder=0&seconds=1&at=2550';
@@ -122,6 +122,9 @@ test.describe('the realistic page’s lap race — #1972', () => {
 const VILLAGE = `?ladder=0&panel=0&seconds=1&at=${String(VILLAGE_HOLD_METRES)}&route=village&date=2026-10-31`;
 
 test.describe('the realistic page’s village frame, racing — #1971', { tag: NIGHTLY }, () => {
+  // Counts, which the canvas's shape decides and its size does not (#5173).
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('draws the decorated village hold with a lap race’s worst case inside LAP_RACE_VILLAGE_DRAW_CALLS', async ({
     page,
   }) => {
@@ -134,6 +137,7 @@ test.describe('the realistic page’s village frame, racing — #1971', { tag: N
         `${String(raced.result.lastFrame.triangles)} triangles, frame ms ` +
         `${JSON.stringify(raced.result.frameMs)}, held to ${String(raced.page.villageCeiling)}`,
     );
+    expect(raced.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     // Not vacuous: the village is in frame, and the belt drew every piece it was handed.
     const census = raced.page.census;
     if (census === undefined) throw new Error('the page published no census');

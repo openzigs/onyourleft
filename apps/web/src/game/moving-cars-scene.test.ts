@@ -365,7 +365,8 @@ describe('moving cars on an ordinary ride — #3283', () => {
     ).toBe(true);
   });
 
-  it('is off in a lap race, a room, a Delivery round, beside a ghost, on an open-world ride, with no map, below the people’s rung, and unasked', () => {
+  // A case for each thing, for time (#5173).
+  describe('is off', () => {
     // The whole road, a frame every 20 m: a ride that carries cars, and each
     // thing that must take every one of them away.
     const places = Array.from({ length: 190 }, (_, index) => 100 + index * 20);
@@ -373,9 +374,15 @@ describe('moving cars on an ordinary ride — #3283', () => {
     // places, so the case keeps inside a test's time under the nightly's
     // coverage. The open-world ride is seeded by its own anchor, so its cars
     // would stand elsewhere: it is held over every place.
-    const counted = places.map((at) => placedAt(freeRide(ROAD, at)).cars.length);
-    const carried = places.filter((_, index) => (counted[index] ?? 0) > 0);
-    expect(counted.reduce((sum, cars) => sum + cars, 0)).toBeGreaterThan(20);
+    let counted: readonly number[] | undefined;
+    const cars = (): readonly number[] =>
+      (counted ??= places.map((at) => placedAt(freeRide(ROAD, at)).cars.length));
+    const carried = (): readonly number[] => places.filter((_, index) => (cars()[index] ?? 0) > 0);
+
+    it('only where the ride itself carries cars', () => {
+      expect(cars().reduce((sum, each) => sum + each, 0)).toBeGreaterThan(20);
+    });
+
     const carsOn = (
       on: Ride,
       more: (at: number) => Partial<SceneInput>,
@@ -411,9 +418,9 @@ describe('moving cars on an ordinary ride — #3283', () => {
       ['with no map', () => ({ worldCorridor: undefined })],
       ['an open-world ride', () => ({}), ride(true)],
     ];
-    for (const [name, more, on] of off) {
-      expect(carsOn(on ?? ROAD, more, on === undefined ? carried : places), name).toBe(0);
-    }
+    it.each(off)('%s', (_name, more, on) => {
+      expect(carsOn(on ?? ROAD, more, on === undefined ? carried() : places)).toBe(0);
+    });
   });
 });
 

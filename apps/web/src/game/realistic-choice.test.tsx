@@ -151,6 +151,7 @@ beforeEach(() => {
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  vi.mocked(sceneFrame).mockReset();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -641,6 +642,11 @@ describe('which world a ride draws — #475', () => {
     await started();
     await frames(1000 / 60, REALISTIC_SETTLING_SAMPLES);
     told = [];
+    // The frames' times are what is read from here on, so each is the last one
+    // built, handed over again: building them was most of this case (#5173).
+    const last = vi.mocked(sceneFrame).mock.results.at(-1);
+    if (last?.type !== 'return') throw new Error('no frame was built');
+    vi.mocked(sceneFrame).mockReturnValue(last.value);
     // One frame in ten held for three refreshes: 50 a second, and never two late together.
     for (let block = 0; block < LATE_WINDOW_FRAMES / 10; block += 1) {
       await frames(50, 1);

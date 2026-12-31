@@ -309,25 +309,34 @@ pnpm run test
 # command instead. No pull request's run summary has a coverage table.
 pnpm run test:coverage
 
-# The same report as CI takes it since #3341 (§4c §"Five coverage jobs"): five
-# parts on five runners, then one merge. The first three are
+# The same report as CI takes it since #5173 (§4c §"Six coverage jobs and one
+# beside them"): six parts on six runners, then one merge. The first four are
 # `apps/web/src/game/`, divided by the first letter of each name so that each
-# holds about a third of its measured time, the fourth every other `apps/web`
-# file and the fifth every file outside `apps/web`; each writes a Vitest blob
+# holds about a quarter of its measured time, the fifth every other `apps/web`
+# file but its `tools/` and `browser/`, and the sixth those and every file
+# outside `apps/web`; each writes a Vitest blob
 # (its results and its coverage) to `coverage-blobs/coverage-<n>.json`, and
 # `test:coverage:merge` reads every blob there and writes the one report to
 # `coverage/`, as `test:coverage` does, exiting non-zero if a part had a red
 # case. Divided by PATH, not `--project`: a project filter keeps only that
 # project's own files in the report. `check:test-split` fails a part of any
 # other shape, a part over no file, and a file in no part or in two — a new
-# package is one, until it is named in the fifth. Locally `test:coverage` is
-# the whole of them.
+# package is one, until it is named in the sixth. Locally `test:coverage` is
+# the whole of them, and of the next command's files.
 pnpm run test:coverage:shard-1
 pnpm run test:coverage:shard-2
 pnpm run test:coverage:shard-3
 pnpm run test:coverage:shard-4
 pnpm run test:coverage:shard-5
+pnpm run test:coverage:shard-6
 pnpm run test:coverage:merge
+
+# The heaviest files CI leaves out of those parts and runs whole, with no
+# coverage, in the nightly job `beside` (#5173): files whose every covered line
+# another file covers too (coverage.md). A file here is named by its whole path
+# and is `--exclude`d from its part; `check:test-split` (rule 7) fails a file in
+# both or in neither.
+pnpm run test:coverage:beside
 
 # The required job's Vitest run since #1280 (the owner's ruling, 2026-10-12):
 # `test:coverage` with no `--coverage`, the same files, 106–133 s less on the
