@@ -128,11 +128,18 @@ describe('a ticket', () => {
   });
 
   it('admits nobody while the store cannot be read, and does again after', async () => {
-    const { rooms, reads, ticket, tablet } = await anna();
+    const { rooms, reads, ticket, check, tablet } = await anna();
     const { run } = reads;
     reads.run = unreadable;
-    expect(await rooms.admit(ROOM, ticket(tablet.session), 's1')).toBeUndefined();
+    await expect(rooms.admit(ROOM, ticket(tablet.session), 's1')).rejects.toThrow();
+    // Nothing of it is kept.
+    rooms.seated('s1');
+    const before = reads.count;
     reads.run = run;
+    expect(await rooms.admit(ROOM, ticket(tablet.session), 's2')).toBeDefined();
+    expect(reads.count).toBe(before + 1);
+    await check();
+    expect(reads.count).toBe(before + 1);
     expect(await rooms.admit(ROOM, ticket(tablet.session), 's1')).toBeDefined();
   });
 });

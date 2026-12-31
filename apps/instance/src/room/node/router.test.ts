@@ -229,9 +229,13 @@ describe('a worker that dies — #780 criterion 3', () => {
     const bob = await join('ride', 'ticket-bob');
     await until(() => seated.length === 2, 'both seated', WAIT_MS);
     expect(asked).toEqual([`ticket-ann ${seated[0]!}`, `ticket-bob ${seated[1]!}`]);
-    // A ticket that could not be looked up is refused, and nobody is seated by it.
+    // A ticket that could not be looked up seats nobody, and is not called refused.
     const unread = await join('ride', 'ticket-fault');
-    expect(await unread.closed).toEqual({ code: 4003, reason: 'ticket-refused' });
+    expect(await unread.closed).toEqual({ code: 1013, reason: 'try-again' });
+    expect(unread.messages).toEqual([]);
+    // From a rider already seated it changes nothing.
+    ann.socket.send(helloText('ticket-fault'));
+    await until(() => asked.length === 4, 'the seated rider’s ticket asked for', WAIT_MS);
     await until(() => gone.length === 1, 'the refused socket gone', WAIT_MS);
     expect(router.disconnect(seated[0]!)).toBe(true);
     expect(await ann.closed).toEqual({ code: 4003, reason: 'ticket-refused' });

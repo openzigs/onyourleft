@@ -401,6 +401,25 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(new Set(room.tickets).size).toBe(room.tickets.length);
   });
 
+  it('keeps trying while the instance cannot look its ticket up, a fresh one each time, and joins once it can', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    // `apps/instance` §`TRY_AGAIN`: a close, with no `refuse` before it.
+    for (let i = 0; i < 6; i += 1) {
+      await flush();
+      room.accept();
+      room.closeFromServer(1013, 'try-again');
+      expect(s.status.kind).toBe('lost');
+      await clock.advance(8_000);
+    }
+    expect(room.sockets).toHaveLength(7);
+    expect(new Set(room.tickets).size).toBe(7);
+    room.accept();
+    room.welcome(0);
+    expect(s.status.kind).toBe('joined');
+  });
+
   it('does not come back after the rider leaves', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();

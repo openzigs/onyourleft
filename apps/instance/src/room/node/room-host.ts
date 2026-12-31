@@ -8,6 +8,7 @@ import {
   HELLO_EXPECTED,
   REFUSAL_CLOSE,
   TOO_SLOW,
+  TRY_AGAIN,
   type CloseFrame,
 } from '../close-codes.ts';
 import {
@@ -101,7 +102,10 @@ export interface HostOptions {
    */
   readonly setTimer?: (fn: () => void, delayMs: number) => TimerHandle;
   readonly clearTimer?: (handle: TimerHandle) => void;
-  /** The ticket's admission, looked up once per hello, and the socket that said it. `undefined` refuses it. */
+  /**
+   * The ticket's admission, looked up once per hello, and the socket that said
+   * it. `undefined` refuses it, and a rejection is `TRY_AGAIN`.
+   */
   readonly admit: (
     roomId: string,
     ticket: string,
@@ -160,8 +164,9 @@ export interface HostOptions {
   /**
    * A socket was welcomed, by the ticket its last {@link admit} was asked for.
    * The router frees the probation place it may hold (#3793). Told AFTER
-   * {@link onSeats} has said the seat is no longer held (#3810's review): told first, the router had a place free and the
-   * old count of held seats, and took one socket too many in between.
+   * {@link onSeats} has said the seat is no longer held (#3810's review): told
+   * first, the router had a place free and the old count of held seats, and
+   * took one socket too many in between.
    */
   readonly onSocketSeated?: (socketId: string) => void;
   /**
@@ -782,9 +787,13 @@ export class RoomHost {
     // #3749: with no ceiling a new seat is the room's to give; with one, only
     // if the instance said so for this very hello; on probation, never.
     let granted = false;
+    let unread = false;
     if (ticket !== undefined && !hosted.admitted.has(ticket)) {
       const [admission, grant] = await Promise.all([
-        this.#options.admit(hosted.roomId, ticket, connection.socketId).catch(() => undefined),
+        this.#options.admit(hosted.roomId, ticket, connection.socketId).catch(() => {
+          unread = true;
+          return undefined;
+        }),
         ceiling === undefined || connection.probation
           ? Promise.resolve(false)
           : ceiling.take().catch(() => false),
@@ -793,7 +802,9 @@ export class RoomHost {
       granted = grant;
     }
     try {
-      if (!connection.gone) {
+      if (unread && !connection.seated) {
+        this.#closeUnseated(hosted, connection, TRY_AGAIN);
+      } else if (!connection.gone) {
         hosted.mayTakeSeat = !connection.probation && (ceiling === undefined || granted);
         this.#call(hosted, (room) => room.receive(connection.id, text, this.#options.now()));
       }
@@ -813,13 +824,18 @@ export class RoomHost {
   /** #3749: a socket not seated by its deadline is not a rider, and is closed. */
   #missedDeadline(hosted: HostedRoom, connection: Connection): void {
     connection.deadline = undefined;
-    if (connection.seated || connection.gone || this.#stopping) return;
+    if (!connection.seated) this.#closeUnseated(hosted, connection, HELLO_EXPECTED);
+  }
+
+  /** Closes a socket the room has not seated, by its code alone: no `refuse` is sent. */
+  #closeUnseated(hosted: HostedRoom, connection: Connection, frame: CloseFrame): void {
+    if (connection.gone || this.#stopping) return;
     connection.closedByRoom = true;
     connection.gone = true;
     connection.sent += 1;
-    this.#closeSocket(connection.socket, HELLO_EXPECTED.code, HELLO_EXPECTED.reason);
-    this.#count(HELLO_EXPECTED.reason);
-    this.#protocolClose(hosted, HELLO_EXPECTED.reason);
+    this.#closeSocket(connection.socket, frame.code, frame.reason);
+    this.#count(frame.reason);
+    this.#protocolClose(hosted, frame.reason);
   }
 
   /**

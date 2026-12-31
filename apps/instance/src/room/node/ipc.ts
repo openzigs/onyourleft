@@ -57,7 +57,12 @@ export type ToWorker =
       /** Bytes the HTTP parser read past the request head, base64 — almost always empty. */
       readonly head: string;
     }
-  | { readonly type: 'admitted'; readonly id: number; readonly admission: Admission | null }
+  /** The answer to `admit`: `null` refuses the ticket, and `unread` says it could not be looked up. */
+  | {
+      readonly type: 'admitted';
+      readonly id: number;
+      readonly admission: Admission | null | 'unread';
+    }
   /** The router's answer to `seat-take` (#3749): whether a new seat may be taken, held until `seat-release`. */
   | { readonly type: 'seat-granted'; readonly id: number; readonly ok: boolean }
   | {

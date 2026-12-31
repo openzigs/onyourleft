@@ -21,7 +21,8 @@
  * no longer than the socket lasts ({@link RoomSessions.left}).
  *
  * When the store cannot be read, nobody in a room is put out, and nobody is
- * let in: the app asks for a new ticket and tries again.
+ * let in: the socket is closed `1013 try-again`, which every released app takes
+ * for a lost connection, so it comes back with a new ticket.
  */
 
 import { logEvent, logUnhandled, type LogSink } from '../log.ts';
@@ -39,7 +40,10 @@ export interface RoomConnections {
 }
 
 export interface RoomSessions {
-  /** What `ticket` admits to `roomId`, spent; `undefined` when it does not, or its session has ended. */
+  /**
+   * What `ticket` admits to `roomId`, spent; `undefined` when it does not, or
+   * its session has ended. Rejects when the store cannot be read.
+   */
   admit(roomId: string, ticket: string, socketId: string): Promise<Admission | undefined>;
   /** The room has seated `socketId`, by the ticket last admitted on it. */
   seated(socketId: string): void;
@@ -100,6 +104,8 @@ export function createRoomSessions(options: {
         }
       } catch (error) {
         failed(error);
+        admitted.delete(socketId);
+        throw error;
       }
       admitted.delete(socketId);
       return undefined;

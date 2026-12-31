@@ -1505,6 +1505,7 @@ the same on the Node server and the Durable Object:
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
 | 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
+| 1013 | `try-again` | the instance could not look the ticket up; the app tries again with a new one |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |

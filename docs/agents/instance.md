@@ -462,7 +462,8 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         handle's own `readStop`: `pause()` alone let it read
                         the hello the worker then never saw (`router.ts`
                         §`stopReading`). `close-codes.ts` beside it is both
-                        adapters' close codes (1001, 1008, 1011, 4001–4008)
+                        adapters' close codes (1001, 1008, 1011, 1013,
+                        4001–4008)
     src/room/durable-object/
                         the room core as a Cloudflare Durable Object (#781,
                         ADR 0037 D-2's second adapter), BUILT AND NOT DEPLOYED

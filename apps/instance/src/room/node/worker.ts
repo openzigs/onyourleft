@@ -33,16 +33,19 @@ function send(message: FromWorker): void {
   process.send?.(message);
 }
 
-const pending = new Map<number, (admission: Admission | undefined) => void>();
+const pending = new Map<number, (answer: Admission | null | 'unread') => void>();
 const seatsPending = new Map<number, (ok: boolean) => void>();
 let nextRequest = 0;
 
 const host = new RoomHost({
   now: () => Date.now(),
   admit: (roomId, ticket, socketId) =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       nextRequest += 1;
-      pending.set(nextRequest, resolve);
+      pending.set(nextRequest, (answer) => {
+        if (answer === 'unread') reject(new Error('the ticket could not be looked up'));
+        else resolve(answer ?? undefined);
+      });
       send({ type: 'admit', id: nextRequest, roomId, ticket, socketId });
     }),
   onResult: (roomId, result) => send({ type: 'result', roomId, result }),
@@ -152,7 +155,7 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
     case 'admitted': {
       const resolve = pending.get(message.id);
       pending.delete(message.id);
-      resolve?.(message.admission ?? undefined);
+      resolve?.(message.admission);
       return;
     }
     case 'seat-granted': {

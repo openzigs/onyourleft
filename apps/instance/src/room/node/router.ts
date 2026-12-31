@@ -216,7 +216,8 @@ export interface RouterOptions {
   readonly lookup: (roomId: string) => Promise<RoomLookup>;
   /**
    * The HTTP process's ticket book (`auth/tickets.ts`), asked once per hello
-   * of a socket it still holds. `undefined`, or a rejection, refuses it.
+   * of a socket it still holds. `undefined` refuses it; a
+   * rejection says it could not be looked up, and the socket is closed `1013`.
    */
   readonly admit: (
     roomId: string,
@@ -1224,16 +1225,17 @@ export class RoomRouter {
   }
 
   async #admit(slot: Slot, asked: Extract<FromWorker, { type: 'admit' }>): Promise<void> {
-    let admission: Admission | undefined;
+    let admission: Admission | null | 'unread' = null;
     try {
       // A socket already gone is let in to nothing.
       if (slot.sockets.has(asked.socketId)) {
-        admission = await this.#options.admit(asked.roomId, asked.ticket, asked.socketId);
+        admission = (await this.#options.admit(asked.roomId, asked.ticket, asked.socketId)) ?? null;
       }
     } catch {
-      // Refused, and its app asks for a new ticket: `admit` logs its own.
+      // `admit` logs its own.
+      admission = 'unread';
     }
-    this.#post(slot, { type: 'admitted', id: asked.id, admission: admission ?? null });
+    this.#post(slot, { type: 'admitted', id: asked.id, admission });
   }
 
   #track(write: Promise<void> | undefined): void {
