@@ -12,13 +12,14 @@
  * which is how `AppShell`'s `immersive` reaches a navigation made mid-ride.
  */
 
-import { addTransitionType, startTransition, type JSX } from 'react';
+import { act, addTransitionType, startTransition, type JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
 
 import type { RideLeave } from './ride-leave';
 import type { RouteMatch } from './routes';
+import { endFadeIfStalled, endRunningFade, FADE_STALL_MS, reportRecovered } from './running-fade';
 import { useRoute, type MayAnimate, type RouteUpdates } from './useRoute';
 
 vi.mock('react', async (importOriginal) => {
@@ -152,6 +153,123 @@ describe('useRoute (#945)', () => {
     await settle();
     expect(shown[0]).toBe('home');
     expect(mounted.container.textContent).toBe('settings');
+  });
+});
+
+describe('a transition that stalls — #4662', () => {
+  /** What Chromium has and jsdom does not: a transition still preparing, whose end rejects `ready`. */
+  function preparing(): { transition: ViewTransition; skip: ReturnType<typeof vi.fn> } {
+    let fail: (reason: unknown) => void = () => undefined;
+    const ready = new Promise<void>((_resolve, reject) => {
+      fail = reject;
+    });
+    const skip = vi.fn(() => {
+      fail(new DOMException('Transition was skipped', 'AbortError'));
+    });
+    return { transition: { ready, skipTransition: skip } as unknown as ViewTransition, skip };
+  }
+
+  function running(transition: ViewTransition | null): void {
+    Object.defineProperty(document, 'activeViewTransition', {
+      configurable: true,
+      value: transition,
+    });
+  }
+
+  let reported: unknown[] = [];
+
+  beforeEach(() => {
+    reported = [];
+    vi.stubGlobal('reportError', (error: unknown) => {
+      reported.push(error);
+    });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'activeViewTransition');
+    vi.unstubAllGlobals();
+  });
+
+  it('ends the one its navigation runs in, once it has had its time and not begun', async () => {
+    const { transition, skip } = preparing();
+    transition.ready.catch(() => undefined);
+    vi.useFakeTimers();
+    try {
+      mounted = await mount(<Probe mayAnimate={() => true} />);
+      vi.advanceTimersByTime(FADE_STALL_MS * 2);
+      running(transition);
+      // Nothing navigated: whatever is running is not this hook's.
+      vi.advanceTimersByTime(FADE_STALL_MS * 2);
+      expect(skip).not.toHaveBeenCalled();
+      await act(async () => {
+        globalThis.history.replaceState(null, '', '#/activities');
+        globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+        await Promise.resolve();
+      });
+      expect(mounted.container.textContent).toBe('activities');
+      vi.advanceTimersByTime(FADE_STALL_MS - 1);
+      expect(skip).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(skip).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves one that began, and one that came after it, alone', async () => {
+    vi.useFakeTimers();
+    try {
+      const skip = vi.fn();
+      running({ ready: Promise.resolve(), skipTransition: skip } as unknown as ViewTransition);
+      endFadeIfStalled();
+      await Promise.resolve();
+      vi.advanceTimersByTime(FADE_STALL_MS * 2);
+      expect(skip).not.toHaveBeenCalled();
+
+      const first = preparing();
+      const second = preparing();
+      running(first.transition);
+      endFadeIfStalled();
+      running(second.transition);
+      vi.advanceTimersByTime(FADE_STALL_MS * 2);
+      expect(first.skip).not.toHaveBeenCalled();
+      expect(second.skip).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does nothing when no transition is running', async () => {
+    running(null);
+    mounted = await mount(<Probe />);
+    await navigate('#/activities');
+    expect(mounted.container.textContent).toBe('activities');
+  });
+
+  it('reports every error React recovered from but a fade that ended early with nothing wrong', async () => {
+    const { transition } = preparing();
+    // As `react-dom` does, before the app ends it.
+    const react = transition.ready.catch(reportRecovered);
+    running(transition);
+    const timeout = new DOMException('DOM update timed out', 'TimeoutError');
+    endRunningFade();
+    reportRecovered(timeout);
+    // Chromium 153's words, which `react-dom` 19.3 does not know.
+    reportRecovered(
+      new DOMException(
+        'Transition was aborted because of invalid state. Viewport size changed',
+        'InvalidStateError',
+      ),
+    );
+    const invalid = new DOMException('Something else', 'InvalidStateError');
+    reportRecovered(invalid);
+    await react;
+    expect(reported).toEqual([timeout, invalid]);
+    // The mark is gone with it: an end the app did not ask for is reported.
+    await settle();
+    const other = new DOMException('Transition was skipped', 'AbortError');
+    reportRecovered(other);
+    expect(reported).toEqual([timeout, invalid, other]);
   });
 });
 

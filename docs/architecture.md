@@ -888,8 +888,10 @@ rather than a form to fill in, and the style is set as tokens before any art is 
   recording* or the game's *Ride* must never press into a picture of the page they left. Those
   navigations are applied synchronously, which React does not animate, and the `<ViewTransition>`
   carries `update="none"` so a ride view's chunk arriving afterwards is not animated either. A
-  menu fade still running when a ride route is asked for is skipped first (`useRoute.ts`
+  menu fade still running when a ride route is asked for is skipped first (`running-fade.ts`
   §`endRunningFade`): React does not skip it for a synchronous update, and Ride waited behind it.
+  One that stalls — the browser can draw nothing for 4 s when the device is turned as a fade is
+  preparing (#4662) — is ended after half a second (§`endFadeIfStalled`).
   The focus move to `main` and the document title are layout effects, because React runs passive
   effects only once a fade has finished. `browser/motion.browser.spec.ts` counts the transitions the page starts, with the synchronous
   router as its control.
