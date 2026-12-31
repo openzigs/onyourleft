@@ -503,8 +503,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Every `apps/web` file outside `src/game/`, as the required run's
-      # third part is. ⚠️ A failure here opens the nightly issue too, for the
+      # Every `apps/web` file outside `src/game/`, `tools/` and `browser/`.
+      # ⚠️ A failure here opens the nightly issue too, for the
       # reason `coverage-1`'s step gives. Two workers since #5173, as the
       # game's parts have: Vitest's own three shared two cores.
       - name: Tests under coverage (5 of 6)
@@ -555,8 +555,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Every file outside `apps/web`: `apps/instance`, `apps/mobile` and each
-      # package, named one by one because a path filter matches inside a
+      # `apps/web`'s `tools/` and `browser/`, and every file outside
+      # `apps/web`: `apps/instance`, `apps/mobile` and each package, named one by one because a path filter matches inside a
       # project's own root (`packages/` alone selects nothing), so a package
       # added later is in no part and `check:test-split` turns red until it
       # is named here. Two workers, and a failure here opens the nightly

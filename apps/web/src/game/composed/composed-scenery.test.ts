@@ -9,6 +9,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { inParts } from '../../testing/in-parts';
+
 import { metres, metresPerSecond, type RouteProfile } from '@onyourleft/domain';
 
 import { CAMERA_BEHIND_METRES } from '../camera';
@@ -808,41 +810,62 @@ describe('a frame of a composed ride — #4645', () => {
 
   describe('makes up no village and no farmstead', () => {
     const profile = northRoute(12_000, () => 10);
-    const riders = Array.from({ length: 58 }, (_, at) => at * 200);
     const settled = ['building', 'shop-row', 'church', 'barn', 'shed', 'signpost'];
-    const counts = (composition?: Composition) => {
-      const kinds = new Map<string, number>();
-      let crossroads = 0;
-      for (const rider of riders) {
-        const frame = roadside(profile, rider, composition);
-        crossroads += frame.sideRoads.length;
-        for (const { kind } of frame.scatter) kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
-      }
-      return { settled: settled.map((kind) => kinds.get(kind) ?? 0), crossroads };
-    };
+    /** What 58 frames of the road carry. In two halves, a case each, for time (#5173). */
+    const ridden = (composition?: Composition) =>
+      inParts(function* () {
+        const scatter: ScatterItem[] = [];
+        let crossroads = 0;
+        for (let at = 0; at < 58; at += 1) {
+          if (at === 29) yield;
+          const frame = roadside(profile, at * 200, composition);
+          crossroads += frame.sideRoads.length;
+          scatter.push(...frame.scatter);
+        }
+        const counts = settled.map((kind) => scatter.filter((item) => item.kind === kind).length);
+        return { scatter, crossroads, counts };
+      });
 
-    // Three cases and not one, for time (#5173): 58 frames each.
-    it('but does with no file, houses, shops, church and all', () => {
-      const generated = counts();
-      expect(Math.min(...generated.settled, generated.crossroads)).toBeGreaterThan(0);
+    describe('but does with no file', () => {
+      const ride = ridden();
+      it('rides the first half', () => {
+        ride.to(1);
+      });
+      it('houses, shops, church and all', () => {
+        const { counts, crossroads } = ride.end();
+        expect(Math.min(...counts, crossroads)).toBeGreaterThan(0);
+      });
     });
 
-    it('where a file covers the route, houses, shops, church and all', () => {
-      expect(counts(covering(profile))).toEqual({ settled: settled.map(() => 0), crossroads: 0 });
+    describe('where a file covers the route', () => {
+      const ride = ridden(covering(profile));
+      it('rides the first half', () => {
+        ride.to(1);
+      });
+      it('houses, shops, church and all', () => {
+        const { counts, crossroads } = ride.end();
+        expect({ counts, crossroads }).toEqual({ counts: settled.map(() => 0), crossroads: 0 });
+      });
     });
 
     // The first half covered: a village stands whole or not at all, with its street.
-    it('over the half of a route a file covers, and does over the other', () => {
-      const half = fixtureComposition({
-        lengthMetres: 12_000,
-        covers: [[0, 6_000]],
-        plants: [],
-        furniture: [],
+    describe('over the half of a route a file covers, and does over the other', () => {
+      const ride = ridden(
+        fixtureComposition({
+          lengthMetres: 12_000,
+          covers: [[0, 6_000]],
+          plants: [],
+          furniture: [],
+        }),
+      );
+      it('rides the first half', () => {
+        ride.to(1);
       });
-      const left = riders.flatMap((rider) => roadside(profile, rider, half).scatter);
-      const houses = left.filter(({ kind }) => settled.includes(kind));
-      expect(houses.length).toBeGreaterThan(0);
-      expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
+      it('and to its end', () => {
+        const houses = ride.end().scatter.filter(({ kind }) => settled.includes(kind));
+        expect(houses.length).toBeGreaterThan(0);
+        expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
+      });
     });
   });
 
