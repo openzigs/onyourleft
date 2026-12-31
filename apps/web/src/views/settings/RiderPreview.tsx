@@ -230,12 +230,15 @@ export function RiderPreview({
   }
 
   const words = RIDER_PREVIEW_WORDS;
-  const said: Readonly<Record<Shown, string | undefined>> = {
-    waiting: undefined,
-    realistic: undefined,
-    stylised: !chosenRealistic ? words.standard : inShell ? words.notLoaded : words.inBrowser,
-    none: words.none,
-  };
+  // ⚠️ What is known before the picture is there is said, and its buttons are
+  // there, before it: neither the choices nor the order Tab reaches them in
+  // may change under a rider because a picture has finished loading.
+  function note(): string | undefined {
+    if (none) return words.none;
+    if (asked === 'stylised') return chosenRealistic ? words.inBrowser : words.standard;
+    return shown === 'stylised' ? words.notLoaded : undefined;
+  }
+  const said = note();
   return (
     <div
       className="oyl-rider-look"
@@ -260,34 +263,29 @@ export function RiderPreview({
             />
             {shown === 'waiting' ? (
               <p className="oyl-rider-look__loading">{words.loading}</p>
-            ) : (
-              <>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    turnBy(-PREVIEW_TURN_STEP);
-                  }}
-                >
-                  {words.turnLeft}
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    turnBy(PREVIEW_TURN_STEP);
-                  }}
-                >
-                  {words.turnRight}
-                </Button>
-              </>
-            )}
+            ) : null}
+            <Button
+              variant="secondary"
+              onClick={() => {
+                turnBy(-PREVIEW_TURN_STEP);
+              }}
+            >
+              {words.turnLeft}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                turnBy(PREVIEW_TURN_STEP);
+              }}
+            >
+              {words.turnRight}
+            </Button>
           </div>
           <figcaption id={described}>{words.described({ body, kit, paint })}</figcaption>
         </figure>
       )}
       <div ref={choices} className="oyl-rider-look__choices">
-        {said[shown] === undefined ? null : (
-          <StatusMessage tone="info">{said[shown]}</StatusMessage>
-        )}
+        {said === undefined ? null : <StatusMessage tone="info">{said}</StatusMessage>}
         {children}
       </div>
     </div>

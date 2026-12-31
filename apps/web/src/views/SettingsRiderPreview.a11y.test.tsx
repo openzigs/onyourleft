@@ -281,6 +281,15 @@ describe('the rider in Settings — #5170', () => {
     expect(turns).toHaveLength(count + 1);
   });
 
+  it('has its buttons and its note before the picture is there, and keeps a turn asked for then', async () => {
+    await open();
+    expect(document.body.textContent).toContain(WORDS.loading);
+    expect(document.body.textContent).toContain(WORDS.inBrowser);
+    act(() => button(WORDS.turnRight).click());
+    await comeIntoView();
+    expect(renderer.made[0]?.turns).toEqual([PREVIEW_FIRST_TURN + PREVIEW_TURN_STEP]);
+  });
+
   it('gives the picture up when the screen is left', async () => {
     await open();
     await comeIntoView();

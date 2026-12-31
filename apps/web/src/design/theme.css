@@ -3931,7 +3931,7 @@ a.oyl-button {
 /* A finger across it turns the rider, and one up or down it still scrolls the page. */
 .oyl-rider-look__stage > canvas {
   display: block;
-  grid-column: 1 / -1;
+  grid-area: 1 / 1 / auto / -1;
   inline-size: 100%;
   block-size: 100%;
   cursor: grab;
@@ -3968,9 +3968,9 @@ a.oyl-button {
   }
 }
 
+/* Where the rider will be, and never over the buttons: they are there already. */
 .oyl-rider-look__loading {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1 / auto / -1;
   display: grid;
   place-items: center;
   margin: 0;

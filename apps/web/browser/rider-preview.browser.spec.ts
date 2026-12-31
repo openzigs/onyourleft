@@ -6,6 +6,7 @@
  *
  * - It stays in view while the kit and the bicycle are chosen, on a phone and a
  *   tablet each way up, and nothing scrolls sideways.
+ * - When it has loaded, nothing on the page has moved and Tab stops where it did.
  * - At six sizes and three sizes of text, every choice can be brought wholly
  *   clear of it and none the keyboard is on is under any of it (WCAG 2.2 SC
  *   1.4.4, 2.4.11): where large text leaves too little room it scrolls away.
@@ -26,6 +27,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { PRODUCT_ORIGIN } from '../playwright.config';
 import { RIDER_PREVIEW_WORDS as WORDS } from '../src/views/settings/RiderPreview';
+import { riderPictureSettled } from './rider-picture';
 
 /** What the init script counts, on every context the page makes. */
 interface Drawn {
@@ -94,8 +96,7 @@ async function open(page: Page, { app = false, blind = false }: Device = {}): Pr
 
 /** Brings the picture into view and waits until a rider is in it. */
 async function picture(page: Page): Promise<void> {
-  // Its own stage: where it scrolls with the page, the middle of the choices is not where it is.
-  await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+  await riderPictureSettled(page);
   await expect(page.getByRole('button', { name: WORDS.turnRight })).toBeVisible();
   await settled(page);
 }
@@ -311,6 +312,63 @@ for (const { width, height, stays } of ROOMS) {
     });
   }
 }
+
+/** Every place Tab stops in the page's main part, in order, and where each and each heading is. */
+const places = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        'main :is(a[href], button, input, summary, h2, h3, figcaption, canvas)',
+      ),
+    ]
+      .filter((each) => each.checkVisibility())
+      .map((each) => {
+        const { top, left, height, width } = each.getBoundingClientRect();
+        const name = each.id || each.textContent || (each as HTMLInputElement).value;
+        const on = each === document.activeElement ? ' FOCUSED' : '';
+        return `${each.tagName} ${name}: ${[top, left, height, width].map(Math.round).join(' ')}${on}`;
+      }),
+  );
+
+test.describe('while it loads', () => {
+  // A worker answers for the renderer's file itself, where no route can hold it back.
+  test.use({ serviceWorkers: 'block' });
+
+  for (const { name: where, width, height } of SIZES) {
+    for (const app of [false, true]) {
+      test(`moves nothing and adds no stop when it has loaded, on ${where}, in ${app ? 'an installed app' : 'a browser'}`, async ({
+        page,
+      }) => {
+        let load: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          load = resolve;
+        });
+        await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
+          await held;
+          await route.continue();
+        });
+        await page.setViewportSize({ width, height });
+        await open(page, { app });
+        // The engine's own scroll anchoring hides a move, and not every engine has it.
+        await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+        await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+        await page.locator('#oyl-rider-body-male').focus();
+        await settled(page);
+        await expect(page.getByText(WORDS.loading)).toBeVisible();
+        const before = await places(page);
+        expect(before.filter((each) => each.endsWith('FOCUSED'))).toHaveLength(1);
+        load();
+        await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
+          'data-oyl-rider-look',
+          app ? 'realistic' : 'stylised',
+        );
+        await expect(page.getByText(WORDS.loading)).toHaveCount(0);
+        await settled(page);
+        expect(await places(page)).toEqual(before);
+      });
+    }
+  }
+});
 
 test('draws a rider, draws each change once, and draws nothing while nothing changes', async ({
   page,
