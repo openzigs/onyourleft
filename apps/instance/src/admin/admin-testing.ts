@@ -14,7 +14,7 @@ import { request as httpRequest } from 'node:http';
 import { expect } from 'vitest';
 
 import { createIdentity } from '../auth/identity.ts';
-import { TEST_ORIGIN, type TestClock } from '../auth/identity-testing.ts';
+import { TEST_ADMIN_HOST, TEST_ORIGIN, type TestClock } from '../auth/identity-testing.ts';
 import type { Moderators } from '../moderation/moderation.ts';
 import { createHandler, type Handler } from '../handler.ts';
 import { adminCode, adminPasskeysConfirm, type DataPaths } from '../operator/commands.ts';
@@ -34,6 +34,7 @@ import {
   type Bend,
   type SoftwareAuthenticator,
 } from './webauthn-testing.ts';
+import { ADMIN_CONTENT_SECURITY_POLICY } from './headers.ts';
 
 /** The tunnel's hostname, as a browser names it in `Host`. */
 export const TEST_HOST = new URL(TEST_ORIGIN).host;
@@ -53,9 +54,11 @@ export interface AdminRequestOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /**
    * The loopback listener's port (#2643): the request is a browser's on
-   * `http://localhost:<port>` — its `Host`, its `Origin` and its cookie's name.
+   * the instance's own name — its `Host`, its `Origin` and its cookie's name.
    */
   readonly loopback?: number;
+  /** The admin listener's name, where it is not {@link TEST_ADMIN_HOST}: a running instance draws its own. */
+  readonly loopbackName?: string;
 }
 
 /** A request for `path` on the instance, as a browser on its admin page sends it. */
@@ -66,7 +69,9 @@ export function adminRequest(
 ): Request {
   const headers = new Headers(options.headers);
   const local =
-    options.loopback === undefined ? undefined : `localhost:${String(options.loopback)}`;
+    options.loopback === undefined
+      ? undefined
+      : `${options.loopbackName ?? TEST_ADMIN_HOST}:${String(options.loopback)}`;
   headers.set('host', options.host ?? local ?? TEST_HOST);
   if (options.cookie !== undefined) {
     const name = local === undefined ? ADMIN_COOKIE : LOOPBACK_COOKIE;
@@ -75,10 +80,9 @@ export function adminRequest(
   const ours = local === undefined ? TEST_ORIGIN : `http://${local}`;
   const origin = options.origin === undefined ? ours : options.origin;
   const site = options.site === undefined ? 'same-origin' : options.site;
-  if (method === 'POST') {
-    if (origin !== null) headers.set('origin', origin);
-    if (site !== null) headers.set('sec-fetch-site', site);
-  }
+  if (method === 'POST' && origin !== null) headers.set('origin', origin);
+  // Every browser the pages work in sends it on a page too, as on a form (ADR 0130 D-2.8).
+  if (site !== null) headers.set('sec-fetch-site', site);
   if (options.form !== undefined) {
     headers.set('content-type', 'application/x-www-form-urlencoded');
   }
@@ -107,6 +111,30 @@ export async function signInWith(
   const token = cookieOf(answer);
   if (token === undefined) throw new Error('the sign-in set no cookie');
   return token;
+}
+
+/**
+ * A page shown where the stylesheet cannot be fetched (#5122): it holds one
+ * sheet, its policy allows that sheet by its hash and no other style, and the
+ * rest of the policy is the admin pages' own.
+ */
+export async function expectStandalone(policy: string | null, html: string): Promise<void> {
+  expect(html).not.toContain('rel="stylesheet"');
+  const inline = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(([, sheet]) => sheet ?? '');
+  expect(inline).toHaveLength(1);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inline[0]));
+  const hash = Buffer.from(digest).toString('base64');
+  expect(policy).toBe(
+    ADMIN_CONTENT_SECURITY_POLICY.replace("style-src 'self'", `style-src 'sha256-${hash}'`),
+  );
+}
+
+/** A form sent with no live session: one page that says so, with the way to sign in (#5122, ADR 0130 D-2). */
+export async function expectNotSignedIn(answer: Response, what?: string): Promise<void> {
+  expect(answer.status, what).toBe(403);
+  const page = await answer.text();
+  expect(page, what).toContain('<h1>You are not signed in</h1>');
+  expect(page, what).toContain('<a href="/admin/sign-in" class="action">');
 }
 
 /** The synchronizer token the signed-in Status page's sign-out form carries. */
@@ -342,7 +370,7 @@ export async function handlerOver(
 
 /**
  * A browser on one listener's admin pages (#2648): the tunnel's hostname, or
- * `http://localhost:<port>` — its `Host`, `Origin`, cookie name and RP ID —
+ * the admin listener's own name — its `Host`, `Origin`, cookie name and RP ID —
  * with the `ClientInfo` that listener's adapter writes.
  */
 export interface AdminBrowser {
@@ -353,7 +381,11 @@ export interface AdminBrowser {
 
 export function adminBrowser(
   handler: Handler,
-  on: { readonly loopback?: number; readonly client?: ClientInfo } = {},
+  on: {
+    readonly loopback?: number;
+    readonly name?: string;
+    readonly client?: ClientInfo;
+  } = {},
 ): AdminBrowser {
   const loopback = on.loopback;
   const client =
@@ -362,13 +394,17 @@ export function adminBrowser(
       ? { address: '203.0.113.7' }
       : { address: '172.30.87.1', listener: 'loopback' });
   return {
-    origin: loopback === undefined ? TEST_ORIGIN : `http://localhost:${String(loopback)}`,
+    origin:
+      loopback === undefined
+        ? TEST_ORIGIN
+        : `http://${on.name ?? TEST_ADMIN_HOST}:${String(loopback)}`,
     cookieName: loopback === undefined ? ADMIN_COOKIE : LOOPBACK_COOKIE,
     send: (method, path, options = {}) =>
       handler(
         adminRequest(method, path, {
           ...options,
           ...(loopback === undefined ? {} : { loopback }),
+          ...(on.name === undefined ? {} : { loopbackName: on.name }),
         }),
         client,
       ),

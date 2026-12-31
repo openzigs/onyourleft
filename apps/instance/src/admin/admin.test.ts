@@ -31,6 +31,8 @@ import {
   TEST_HOST,
   type AdminRequestOptions,
   type HandlerOver,
+  expectNotSignedIn,
+  expectStandalone,
 } from './admin-testing.ts';
 import type { AdminSessionRecord, SqlStore } from '../store/sql-store.ts';
 
@@ -234,8 +236,7 @@ describe('a session’s life is the instance’s to end, read from admin_session
           form: { csrf: 'x' },
         }),
       );
-      expect(out.status).toBe(303);
-      expect(out.headers.get('location')).toBe('/admin/sign-in');
+      await expectNotSignedIn(out);
     }
     expect(rowsOf(world, 'admin_session')).toEqual([]);
     expect(await ownersLog(world)).toEqual(before);
@@ -264,8 +265,7 @@ describe('the owner, asked on every request (#2641, ADR 0069 D-1)', () => {
     const out = await moved.handler(
       adminRequest('POST', '/admin/sign-out', { cookie: token, form: { csrf } }),
     );
-    expect(out.status).toBe(303);
-    expect(out.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(out);
     // Read back: ended, and nothing else happened.
     expect(await sessionOf(world, token)).toBeUndefined();
     const landing = await moved.handler(adminRequest('GET', '/admin/status', { cookie: token }));
@@ -648,6 +648,11 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
     ];
     for (const answer of answers) {
       for (const [name, value] of Object.entries(ADMIN_HEADERS)) {
+        // At another address the page holds its sheet, for it cannot fetch one there (#5122).
+        if (answer.status === 421 && name === 'content-security-policy') {
+          await expectStandalone(answer.headers.get(name), await answer.clone().text());
+          continue;
+        }
         expect(answer.headers.get(name), `${name} on ${String(answer.status)}`).toBe(value);
       }
       const names = [...answer.headers.keys()];
@@ -662,7 +667,7 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
       ).toEqual([]);
     }
     expect(answers.map((answer) => answer.status)).toEqual([
-      200, 303, 303, 200, 200, 404, 405, 405, 421, 400, 403, 403, 413,
+      200, 303, 303, 200, 200, 303, 403, 403, 421, 400, 403, 403, 413,
     ]);
     const css = answers[4] as Response;
     expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
@@ -684,7 +689,7 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
     expect(page).toContain('<button type="submit">Sign in</button>');
   });
 
-  it('tells a request on another Host which address to open, with no form and no session read', async () => {
+  it('tells a request on another Host that the pages have an address of their own, and not which, with no form and no session read', async () => {
     const world = await adminWorld();
     const token = await signInWith(world.instance.handler, await mint(world));
     const answer = await world.instance.handler(
@@ -692,7 +697,12 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
     );
     expect(answer.status).toBe(421);
     const page = await answer.text();
-    expect(page).toContain(`${TEST_ORIGIN}/admin`);
+    // The command prints the other listener's address, or none, so it is not named here.
+    expect(page).not.toContain('admin-code');
+    expect(page).toContain(
+      'Open them at your server’s web address, the one riders use, with <code>/admin</code> after it.',
+    );
+    expect(page).not.toContain(TEST_ORIGIN);
     expect(page).not.toContain('<form');
     expect(page).not.toContain('signed in');
     expect(TEST_HOST).toBe('ride.example');

@@ -670,7 +670,7 @@ export function createHandler(options: HandlerOptions): Handler {
       });
     } catch (error) {
       logUnhandled(options.log, ADMIN_ROUTE, error);
-      response = adminInternalError();
+      response = await adminInternalError();
     }
     logRequest(options.log, {
       method: request.method,
@@ -705,7 +705,7 @@ export function createHandler(options: HandlerOptions): Handler {
       );
     } catch (error) {
       logUnhandled(options.log, SETUP_ROUTE, error);
-      response = adminInternalError();
+      response = await adminInternalError();
     }
     if (response === undefined) return undefined;
     logRequest(options.log, {

@@ -25,6 +25,8 @@ import { expect, test, type CDPSession, type Page } from '@playwright/test';
 interface AdminBrowserInstance {
   readonly origin: string;
   mint(): Promise<string>;
+  open(): Promise<string>;
+  letReadCheckLapse(): void;
   confirm(id: string): Promise<void>;
   passkeys(): Promise<readonly { readonly id: string; readonly algorithm: string }[]>;
   sessions(): Promise<number>;
@@ -34,7 +36,7 @@ interface AdminBrowserInstance {
 }
 
 interface AdminBrowserTesting {
-  startAdminInstance(): Promise<AdminBrowserInstance>;
+  startAdminInstance(options?: { readonly loopback?: boolean }): Promise<AdminBrowserInstance>;
 }
 
 const ADMIN_TESTING = new URL('../../instance/src/admin/admin-browser-testing.ts', import.meta.url)
@@ -222,5 +224,62 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       }
     ).signCount;
     expect(after).toBeGreaterThan(before);
+  });
+
+  test('at the server machine’s own address: from `localhost` to the name, a passkey for it, and the passkey asked again to read a page that names riders (#5122)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({ loopback: true });
+    const own = new URL(await instance.open());
+    expect(own.hostname).toMatch(/^oyl-[a-z0-9]{8}\.localhost$/);
+    // Where a bookmark from before still points, and a path that is nobody's: each says how to learn
+    // the address and not the address, drawn by the stylesheet it holds, which the policy lets in.
+    for (const [path, heading] of [
+      ['/admin', 'The admin pages have their own address'],
+      ['/nowhere', 'There is no page here'],
+    ] as const) {
+      await page.goto(`${instance.origin}${path}`);
+      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      await expect(page.getByText('admin-code')).toBeVisible();
+      expect(await page.content()).not.toContain(own.hostname);
+      await expect(page.locator('main .panel')).not.toHaveCSS('border-top-width', '0px');
+    }
+    await page.goto(`${own.origin}/admin`);
+    await expect(page).toHaveURL(`${own.origin}/admin/sign-in`);
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    const authenticatorId = await virtualAuthenticator(cdp);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/status`);
+    await page.getByRole('link', { name: 'Rooms' }).click();
+    await expect(page.getByText('This page needs a confirmed passkey.')).toBeVisible();
+    await page.getByRole('link', { name: 'Go to Passkeys' }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    // The browser keeps it for the one name, and not for `localhost`.
+    const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
+    expect(credentials.map(({ rpId }) => rpId)).toEqual([own.hostname]);
+
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/status`);
+    await page.getByRole('link', { name: 'Log', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Operator log' })).toBeVisible();
+
+    instance.letReadCheckLapse();
+    await page.getByRole('link', { name: 'Rooms' }).click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Use your passkey to go on' }),
+    ).toBeVisible();
+    // By keyboard, and back to the page that asked.
+    await page.getByRole('button', { name: 'Use your passkey' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${own.origin}/admin/rooms`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Rooms' })).toBeVisible();
   });
 });

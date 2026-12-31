@@ -178,7 +178,7 @@ import {
   type SetupSummary,
 } from '@onyourleft/operate-text';
 
-import { adminPage, card, cardCodePart } from '../admin/pages.ts';
+import { adminPage, card, cardCodePart, commandBlock } from '../admin/pages.ts';
 import { escapeHtml, WORDMARK } from '../html.ts';
 import { SETUP_STEPS, SETUP_STYLESHEET, stepPath, type SetupStep } from './setup-routes.ts';
 import { SETUP_STYLE } from './style.ts';
@@ -211,6 +211,18 @@ function signedOutPage(name: string | null, heading: string, body: string): stri
   );
 }
 
+/** The same page with the stylesheet in it, {@link FINISHED_PAGE_STYLE}, for where it cannot be fetched. */
+const standalone = (name: string | null, heading: string, body: string): string =>
+  adminPage(
+    titleOf(heading),
+    `<h1>${escapeHtml(heading)}</h1>\n${body}`,
+    banner(name, false),
+    false,
+    false,
+    null,
+    `<style>${FINISHED_PAGE_STYLE}</style>\n`,
+  );
+
 /** What the locked page says above its form. */
 export type LockedNotice = 'code-refused' | 'too-many' | null;
 
@@ -240,12 +252,18 @@ ${commandBlock(SETUP_COMMANDS.setupCode)}`,
   );
 }
 
-/** The page for a `Host` that is not `localhost:<port>` (DNS rebinding; ADR 0080 D-1). */
+/**
+ * The page for a `Host` that is not `localhost:<port>` (DNS rebinding; ADR
+ * 0080 D-1). There `/setup/setup.css` is refused as this page's request was,
+ * so it carries the sheet inline, as the finished page does.
+ */
 export function wrongAddressPage(address: string): string {
-  return signedOutPage(
+  return standalone(
     null,
     'Open the setup page at its own address',
-    `<p>${escapeHtml(SETUP_WRONG_ADDRESS_TEXT)} <a href="${escapeHtml(address)}">${escapeHtml(address)}</a></p>`,
+    card(
+      `<p>${escapeHtml(SETUP_WRONG_ADDRESS_TEXT)} <a href="${escapeHtml(address)}">${escapeHtml(address)}</a></p>`,
+    ),
   );
 }
 
@@ -297,15 +315,7 @@ export const FINISHED_PAGE_STYLE = SETUP_STYLE;
  * exactly that sheet by its hash (`setup.ts`).
  */
 export function finishedPage(name: string | null): string {
-  return adminPage(
-    titleOf(FINISHED_HEADING),
-    `<h1>${escapeHtml(FINISHED_HEADING)}</h1>\n<p>${escapeHtml(FINISHED_TEXT)}</p>`,
-    banner(name, false),
-    false,
-    false,
-    null,
-    `<style>${FINISHED_PAGE_STYLE}</style>\n`,
-  );
+  return standalone(name, FINISHED_HEADING, `<p>${escapeHtml(FINISHED_TEXT)}</p>`);
 }
 
 /** A step's frame: where the browser is, how far the setup has come, and its token. */
@@ -318,13 +328,6 @@ export interface SetupFrame {
   /** The session's synchronizer token, for each form. */
   readonly csrf: string;
 }
-
-/**
- * A command to run on this machine, whole, in a block to copy (#2858): one
- * click selects all of it (`style.ts`), since the setup pages carry no script.
- */
-const commandBlock = (command: string): string =>
-  `<pre class="copy"><code>${escapeHtml(command)}</code></pre>`;
 
 const csrfField = (csrf: string): string =>
   `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`;

@@ -12,11 +12,15 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0131 is [ADR 0131](../adr/0131-the-wrong-address-answer-gives-no-address.md)**,
+  taken by [#5122](https://github.com/openzigs/onyourleft/issues/5122) on 2026-12-30: the answer at a wrong
+  address does not give the admin pages' address. **Accepted** the same day by the maintainer. It
+  supersedes one part of ADR 0130 D-2.9, which gained one dated `## Amendments` pointer. The next free number is **0132**.
   ⚠️ **0130 is [ADR 0130](../adr/0130-administering-riders-from-a-computer.md)**,
   taken by [#5121](https://github.com/openzigs/onyourleft/issues/5121) on 2026-12-30: administering
   riders from a computer, with a riders page, sign-in records and an audit log. Accepted the same day,
   but for its published words. It supersedes ADR 0069, ADR 0105, ADR 0047 and ADR 0080 in
-  part, and each gained one dated `## Amendments` pointer. The next free number is **0131**.
+  part, and each gained one dated `## Amendments` pointer. The next free number was then 0131.
   ⚠️ **0129 is [ADR 0129](../adr/0129-a-membership-for-riding-together-on-the-hosted-server.md)**,
   taken by [#5116](https://github.com/openzigs/onyourleft/issues/5116) on 2026-12-30: a membership
   for riding together on the hosted server, and a higher tier for AI. **Accepted** the same day, but for its public

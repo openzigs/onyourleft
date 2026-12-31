@@ -11190,6 +11190,7 @@
                               "admin_passkey_enrolled",
                               "admin_passkey_revoked",
                               "admin_passkey_confirmed",
+                              "admin_address_changed",
                               "room_ended",
                               "registration_decided",
                               "emergency_kit_downloaded",

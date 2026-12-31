@@ -595,6 +595,7 @@ export async function seedWorld(store: SqlStore): Promise<void> {
         createdAt: 1_790_000_580,
         lastSeenAt: 1_790_000_580,
         expiresAt: 1_790_007_780,
+        passkeyAnsweredAt: null,
       },
     });
   }

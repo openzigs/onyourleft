@@ -525,8 +525,13 @@ default capacity is 50 riders.
 
 They are never on the public origin. The instance's admin listener is not published either: reach it
 over SSH on the tailnet, forwarded to the instance's fixed address on the compose network
-(`172.30.90.20` unless you changed the subnet), then open `http://localhost:8788/setup` or `/admin` on
-your own computer:
+(`172.30.90.20` unless you changed the subnet), then open `http://localhost:8788/setup` on your own
+computer, or for the admin pages the address that `operator admin-code` prints, which looks like
+`http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own. A browser
+does not keep cookies apart by port, so the name is what keeps your sign-in from another program on your
+computer, as long as that program does not know it. No page shows it to somebody who is not signed in. Use Chrome, and see
+[the operator guide](../operating-an-instance.md#admin-pages-on-the-server-machine) for the other browsers
+and for the way in again when your passkey was added at `localhost`.
 
 ```bash
 ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>
@@ -1711,6 +1716,7 @@ table to it):
 | a passkey is added on the admin pages | A passkey was added to the admin pages. | More than one passkey was added to the admin pages. | 5 minutes |
 | a passkey is confirmed on the server (`admin-passkeys confirm`) | A passkey for the admin pages was confirmed on the server. It can make changes now. | More than one passkey for the admin pages was confirmed on the server. They can make changes now. | 5 minutes |
 | a session that is signed in is refused a change, **the first time**: its passkey check did not pass (the passkey is not confirmed on the server, say, or was just used elsewhere), it was opened with a one-time code, it asked too often, or what it sent was not one of the changes. Adding a passkey is a change too, and is refused when the check fails or when a passkey opened the session | Somebody signed in to the admin pages was refused a change. | Somebody signed in to the admin pages was refused more than one change. | 15 minutes |
+| the passkey check that a page about riders asks for is refused because the passkey's signature counter did not rise, **the first time**: the passkey may have been copied | The admin pages refused a passkey, because it may have been copied. | The admin pages refused a passkey more than once, because it may have been copied. | 15 minutes |
 | five or more admin sign-ins are refused within an hour for a wrong code or passkey, or too many tries | Several sign-ins to the admin pages were refused. | Several sign-ins to the admin pages were refused. | 60 minutes |
 | five or more admin sign-ins are refused within an hour because they came from an address you did not list (`OYL_INSTANCE_ADMIN_ADDRESSES`) | Several sign-ins to the admin pages came from outside your address list and were refused. | Several sign-ins to the admin pages came from outside your address list and were refused. | 120 minutes |
 | a rider reports somebody, or a room flags a rider | A new report from a rider or a room is waiting for you in Moderation. | New reports from riders or rooms are waiting for you in Moderation. | 30 minutes |
