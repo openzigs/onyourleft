@@ -277,10 +277,11 @@ describe('a round always holds enough houses to deliver to — #2365', () => {
     }
   });
 
-  it('starts a level round with no fewer than that many, at the most no-delivery share', () => {
-    for (let from = 0; from < 40; from += 1) {
-      seed = (from * 2_654_435_761) >>> 0;
-      for (const houses of [3, 4, 5, 6]) {
+  it.each([3, 4, 5, 6])(
+    'starts a level round with no fewer than that many, at the most no-delivery share, of %d houses',
+    (houses) => {
+      for (let from = 0; from < 40; from += 1) {
+        seed = (from * 2_654_435_761) >>> 0;
         const ride = onLevel(storageOf(), {
           ...LEVEL,
           houses,
@@ -288,8 +289,8 @@ describe('a round always holds enough houses to deliver to — #2365', () => {
         });
         expect(ride.round.houses.length).toBeGreaterThanOrEqual(FEWEST_DELIVERY_HOUSES);
       }
-    }
-  });
+    },
+  );
 });
 
 describe('a parcel at a house that must not get one costs, and never pays — #2365, ADR 0059 D-1.4', () => {

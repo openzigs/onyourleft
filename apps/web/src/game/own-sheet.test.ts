@@ -15,6 +15,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { inParts } from '../testing/in-parts';
+
 import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { BuildingFeature, LandUseFeature } from '@onyourleft/map-features';
 
@@ -120,6 +122,9 @@ interface Moves {
   readonly seen: number;
 }
 
+/** How much of a ride one case rides, in metres. */
+const PART_METRES = 100;
+
 /** What the plants of `of` `within` so many metres of the rider do from `from` to `to`, a frame a metre. */
 function ridden(
   profile: RouteProfile,
@@ -136,10 +141,33 @@ function ridden(
     readonly slides?: boolean;
   } = {},
 ): Moves {
+  const steps = riddenSteps(profile, from, to, of, { within, scenery, slides });
+  let step = steps.next();
+  while (step.done !== true) step = steps.next();
+  return step.value;
+}
+
+/** {@link ridden}, stopping every {@link PART_METRES} of it: a case a stop, for time (#5173). */
+function* riddenSteps(
+  profile: RouteProfile,
+  from: number,
+  to: number,
+  of: (item: ScatterItem) => boolean,
+  {
+    within = 100,
+    scenery,
+    slides,
+  }: {
+    readonly within?: number;
+    readonly scenery?: RideScenery | undefined;
+    readonly slides?: boolean | undefined;
+  },
+): Generator<undefined, Moves, undefined> {
   const last = new Map<string, { along: number; y: number; ground: number }>();
   const [hops, gone]: [string[], string[]] = [[], []];
   let [groundHops, seen] = [0, 0];
   for (let along = from; along <= to; along += 1) {
+    if (along > from && (along - from) % PART_METRES === 0) yield;
     const frame = frameAt(profile, along, scenery, slides);
     const rider = drawnRoadPosition(profile, corridorOrigin(profile), along);
     const near = frame.scatter.filter(
@@ -163,23 +191,34 @@ function ridden(
 }
 
 describe('a plant beside an open-world road keeps the ground it stands on — #4894', () => {
-  it.each([
-    ['bends of 14 m', windingRoute(1_500, 60, 160), 1_000, 1_200, false],
-    ['bends of 14 m, under rows that slide', windingRoute(1_500, 60, 160), 1_000, 1_200, true],
-    ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_400, 1_700, false],
-    ['the wider ones, under rows that slide', windingRoute(1_500, 80, 200), 1_400, 1_700, true],
-  ] as const)(
-    'so none near the rider hops onto another leg’s and off again, on %s',
-    (_name, road, from, to, slides) => {
-      const { hops, gone, groundHops, seen } = ridden(asView(road), from, to, isPlant, { slides });
+  const roads = (
+    [
+      ['bends of 14 m', windingRoute(1_500, 60, 160), 1_000, 1_200, false],
+      ['bends of 14 m, under rows that slide', windingRoute(1_500, 60, 160), 1_000, 1_200, true],
+      ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_400, 1_700, false],
+      ['the wider ones, under rows that slide', windingRoute(1_500, 80, 200), 1_400, 1_700, true],
+    ] as const
+  ).map(([name, road, from, to, slides]) => {
+    const walk = inParts(() => riddenSteps(asView(road), from, to, isPlant, { slides }));
+    return [name, walk, (to - from) / PART_METRES, slides] as const;
+  });
+
+  // Each road's cases together, so no other road's frames come between its own.
+  describe.each(roads)('on %s', (_name, walk, parts, slides) => {
+    it.each(Array.from({ length: parts - 1 }, (_, part) => part + 1))('rides part %i', (part) => {
+      walk.to(part);
+    });
+
+    it('so none near the rider hops onto another leg’s and off again', () => {
+      const { hops, gone, groundHops, seen } = walk.end();
       expect(hops).toStrictEqual([]);
       expect(gone).toStrictEqual([]);
       expect(seen).toBeGreaterThan(5_000);
       // The control: the highest ground over them did, and they stood on that. Less often
       // on a ride, whose rows stand still between two steps of the grid (#4982).
       expect(groundHops).toBeGreaterThan(slides ? 20 : 10);
-    },
-  );
+    });
+  });
 
   it.each([
     // Under other legs' sheets, and over them.

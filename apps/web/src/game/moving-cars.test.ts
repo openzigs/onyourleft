@@ -437,22 +437,25 @@ describe('a crossing car — #3283', () => {
       ...movingCarOutline(pose).map(([x, z]) => distanceToDrawnRoad(profile, origin, x, z, 50)),
     );
 
-  it('is clear of its junction before the rider reaches it, at any speed up to the stated maximum', () => {
-    expect(junctions.length).toBeGreaterThan(15);
-    const violations: string[] = [];
-    let onTheRoad = 0;
-    const crossed = new Set<number>();
-    // At steady speeds and at one that swings between a crawl and the most,
-    // ticking at 30 Hz: the rider's places a ride of each would draw.
-    const speeds: readonly ((t: number) => number)[] = [
-      () => 2,
-      () => 9,
-      () => CROSSING_RIDER_SPEED_MAX,
-      (t) => (CROSSING_RIDER_SPEED_MAX / 2) * (1 + Math.sin(t / 3)),
-    ];
-    for (const speed of speeds) {
-      let rider = 200;
-      for (let t = 0; rider < 4_700; t += 1 / 30) {
+  // At steady speeds and at one that swings between a crawl and the most,
+  // ticking at 30 Hz: the rider's places a ride of each would draw. The slowest
+  // is most of the ticks, so it is ridden in halves, for time (#5173).
+  const swinging = (t: number): number => (CROSSING_RIDER_SPEED_MAX / 2) * (1 + Math.sin(t / 3));
+  const rides = (
+    [
+      ['2 m/s, the first half', () => 2, 200, 2_450],
+      ['2 m/s, the second half', () => 2, 2_450, 4_700],
+      ['9 m/s', () => 9, 200, 4_700],
+      ['the most', () => CROSSING_RIDER_SPEED_MAX, 200, 4_700],
+      ['a speed that swings', swinging, 200, 4_700],
+    ] as const satisfies readonly (readonly [string, (t: number) => number, number, number])[]
+  ).map(([name, speed, from, to]) => {
+    const ridden = () => {
+      const violations: string[] = [];
+      let onTheRoad = 0;
+      const crossed = new Set<number>();
+      let rider: number = from;
+      for (let t = 0; rider < to; t += 1 / 30) {
         rider += Math.min(CROSSING_RIDER_SPEED_MAX, speed(t)) / 30;
         for (const each of crossingCarsInReach(road, seed, setting, NO_TOWN, junctions, rider)) {
           const short = each.junction - rider;
@@ -472,11 +475,24 @@ describe('a crossing car — #3283', () => {
           }
         }
       }
-    }
-    expect(violations.slice(0, 5)).toEqual([]);
-    // Non-vacuity: cars did cross the road ahead of the rider, at several junctions.
-    expect(onTheRoad).toBeGreaterThan(100);
-    expect(crossed.size).toBeGreaterThanOrEqual(3);
+      return { violations, onTheRoad, crossed };
+    };
+    let once: ReturnType<typeof ridden> | undefined;
+    return [name, () => (once ??= ridden())] as const;
+  });
+
+  it.each(rides)(
+    'is clear of its junction before the rider reaches it, at any speed up to the stated maximum: %s',
+    (_name, ride) => {
+      expect(junctions.length).toBeGreaterThan(15);
+      expect(ride().violations.slice(0, 5)).toEqual([]);
+    },
+  );
+
+  it('and cars did cross the road ahead of the rider in those, at several junctions', () => {
+    const all = rides.map(([, ride]) => ride());
+    expect(all.reduce((sum, { onTheRoad }) => sum + onTheRoad, 0)).toBeGreaterThan(100);
+    expect(new Set(all.flatMap(({ crossed }) => [...crossed])).size).toBeGreaterThanOrEqual(3);
   });
 
   it('is drawn within reach of the rider, appearing far up its street and gone as the rider passes', () => {

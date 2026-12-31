@@ -255,9 +255,12 @@ describe('what a map that stacks its buildings on one place costs — #4871', ()
       .slice(-2)
       .reduce((walls, plan) => walls + onSharedEdge(plan, 'wall', 1_008).length, 0);
 
-  it('looks for a shared wall among 1,024 edges of a place, and draws the rest whole', () => {
+  it('looks for a shared wall among 1,024 edges of a place', () => {
     expect(drawnWalls(0)).toBe(0);
     expect(drawnWalls(100)).toBe(0);
+  });
+
+  it('and draws the rest whole', () => {
     expect(drawnWalls(600)).toBeGreaterThan(0);
   });
 

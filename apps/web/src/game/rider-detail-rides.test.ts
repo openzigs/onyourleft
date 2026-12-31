@@ -17,6 +17,8 @@
 import { kilograms, metres, metresPerSecond, seconds } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { inParts } from '../testing/in-parts';
+
 import { rideOn, startRide } from '../../tools/group-ride-harness/ride';
 
 import { riddenFrame } from './chase-camera-testing';
@@ -79,7 +81,7 @@ afterEach(() => {
 });
 
 describe('another rider keeps their body on a real ride — #5003', () => {
-  it('in a group of five, through its changes of the front', () => {
+  function* groupOfFive() {
     const profile = windingRoute(4_000);
     const origin = corridorOrigin(profile);
     const start = atStartLine(profile);
@@ -87,7 +89,12 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
     const fronts = new Set<string>();
     let unnamed = 0;
+    let minutes = 0;
     for (let at = SIMULATION_STEP_SECONDS; at < GROUP_MINUTES * 60; at += SIMULATION_STEP_SECONDS) {
+      if (at >= (minutes + 1) * 60) {
+        minutes += 1;
+        yield;
+      }
       if (rideOn(ride, at - 1e-9)) throw new Error('the ride ended early');
       const along = ride.rider.distanceM;
       const drawing = groupRideDrawing(ride.session, along, 0);
@@ -111,6 +118,20 @@ describe('another rider keeps their body on a real ride — #5003', () => {
       before.see(markers, camera, true);
       after.see(markers, camera, true);
     }
+    return { before, after, unnamed, fronts };
+  }
+
+  // A case a minute, for time (#5173): one ride, each step from the one before.
+  const group = inParts(groupOfFive);
+  it.each(Array.from({ length: GROUP_MINUTES - 1 }, (_, minute) => minute + 1))(
+    'rides in a group of five, minute %d',
+    (minute) => {
+      group.to(minute);
+    },
+  );
+
+  it('in a group of five, through its changes of the front', () => {
+    const { before, after, unnamed, fronts } = group.end();
     report('group of five', GROUP_MINUTES, before, after);
     expect(unnamed).toBe(0);
     // The group really changed its order.

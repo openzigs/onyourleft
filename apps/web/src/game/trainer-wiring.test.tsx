@@ -164,12 +164,17 @@ function pedallingPort(route: RidableRoute): GamePort {
   };
 }
 
-function capturingRenderer(frames: SceneFrame[]): GameRenderer {
+/**
+ * A view that keeps every frame it is handed. `blind` makes it one with no
+ * drawing context, which `GameView` hands no frame after the first: for a ride
+ * whose case reads none, as #2524 rides them (`blind-view-wiring.test.tsx`).
+ */
+function capturingRenderer(frames: SceneFrame[], blind = false): GameRenderer {
   return {
     // #475: never asked — no ride in this file chose the realistic world.
     loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
     create: () => ({
-      hasContext: true,
+      hasContext: !blind,
       prepare: () => Promise.resolve(),
       render: (frame: SceneFrame) => {
         frames.push(frame);
@@ -2134,7 +2139,7 @@ describe('pair, open the game, press Ride — the whole path, against the #44 si
       <GameView
         port={pedallingPort(route)}
         trainer={gameTrainerPortOver(rig.controller)}
-        renderer={() => Promise.resolve(capturingRenderer([]))}
+        renderer={() => Promise.resolve(capturingRenderer([], true))}
         now={() => nowMs}
       />,
     );
@@ -2269,7 +2274,7 @@ describe('pair, open the game, press Ride — the whole path, against the #44 si
       <GameView
         port={pedallingPort(route)}
         trainer={gameTrainerPortOver(rig.controller)}
-        renderer={() => Promise.resolve(capturingRenderer([]))}
+        renderer={() => Promise.resolve(capturingRenderer([], true))}
         now={() => nowMs}
       />,
     );
@@ -3058,7 +3063,7 @@ async function mountCircuit(
     <GameView
       port={pedallingPort(route)}
       trainer={linePort(events, said)}
-      renderer={() => Promise.resolve(capturingRenderer([]))}
+      renderer={() => Promise.resolve(capturingRenderer([], true))}
       now={() => nowMs}
     />,
   );
