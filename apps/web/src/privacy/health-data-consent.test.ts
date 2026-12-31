@@ -216,6 +216,12 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     expect(asProse(PAGE)).toContain('Zylos Labs LLC operates it for the project');
   });
 
+  it('says that a server with the pages about riders keeps how an account was made (#5119)', () => {
+    expect(POLICY).toContain(
+      'On a server where the owner has turned on the pages about riders, your account also keeps how it was made: by invitation, by approval or by open sign-up. The owner can see it. It is erased with your account.',
+    );
+  });
+
   it('says reading is not logged, on the policy and the page (Fable finding 1)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('every action taken there is written');
