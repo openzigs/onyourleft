@@ -806,7 +806,7 @@ describe('a frame of a composed ride — #4645', () => {
     });
   });
 
-  it('makes up no village and no farmstead where a file covers the route, houses, shops, church and all', () => {
+  describe('makes up no village and no farmstead', () => {
     const profile = northRoute(12_000, () => 10);
     const riders = Array.from({ length: 58 }, (_, at) => at * 200);
     const settled = ['building', 'shop-row', 'church', 'barn', 'shed', 'signpost'];
@@ -820,20 +820,30 @@ describe('a frame of a composed ride — #4645', () => {
       }
       return { settled: settled.map((kind) => kinds.get(kind) ?? 0), crossroads };
     };
-    const generated = counts();
-    expect(Math.min(...generated.settled, generated.crossroads)).toBeGreaterThan(0);
-    expect(counts(covering(profile))).toEqual({ settled: settled.map(() => 0), crossroads: 0 });
-    // The first half covered: a village stands whole or not at all, with its street.
-    const half = fixtureComposition({
-      lengthMetres: 12_000,
-      covers: [[0, 6_000]],
-      plants: [],
-      furniture: [],
+
+    // Three cases and not one, for time (#5173): 58 frames each.
+    it('but does with no file, houses, shops, church and all', () => {
+      const generated = counts();
+      expect(Math.min(...generated.settled, generated.crossroads)).toBeGreaterThan(0);
     });
-    const left = riders.flatMap((rider) => roadside(profile, rider, half).scatter);
-    const houses = left.filter(({ kind }) => settled.includes(kind));
-    expect(houses.length).toBeGreaterThan(0);
-    expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
+
+    it('where a file covers the route, houses, shops, church and all', () => {
+      expect(counts(covering(profile))).toEqual({ settled: settled.map(() => 0), crossroads: 0 });
+    });
+
+    // The first half covered: a village stands whole or not at all, with its street.
+    it('over the half of a route a file covers, and does over the other', () => {
+      const half = fixtureComposition({
+        lengthMetres: 12_000,
+        covers: [[0, 6_000]],
+        plants: [],
+        furniture: [],
+      });
+      const left = riders.flatMap((rider) => roadside(profile, rider, half).scatter);
+      const houses = left.filter(({ kind }) => settled.includes(kind));
+      expect(houses.length).toBeGreaterThan(0);
+      expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
+    });
   });
 
   it('makes up no hedge, no fence and no field wall beside a stretch the file covers — #4876', () => {
