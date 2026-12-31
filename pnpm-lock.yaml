@@ -4303,7 +4303,7 @@ snapshots:
 
   glob@15.0.9:
     dependencies:
-      minimatch: 11.0.18
+      minimatch: 11.0.21
       path-scurry: 4.1.4
 
   graceful-fs@4.2.11: {}
