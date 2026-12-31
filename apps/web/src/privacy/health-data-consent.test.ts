@@ -265,7 +265,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     );
   });
 
-  it('says an app or admin change is kept only with its log entry, and a registration decision goes to both logs (delivery review findings 1 and 5)', () => {
+  it('says an app or admin change is kept only with its log entry, and a decision made from the admin pages goes to both logs (delivery review findings 1 and 5; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('If that entry cannot be written, the change still happens');
       expect(text).not.toContain('if that entry cannot be written, the change still happens');
@@ -275,9 +275,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
       expect(text).toContain(
         "Only the operator command's migrations, backups and restores still stand if their entry cannot be written",
       );
-      expect(text).toContain(
-        'a registration decision made from the admin pages, which is written to both logs',
-      );
+      expect(text).toContain('One made from the admin pages is written to both logs.');
     }
   });
 
@@ -307,11 +305,12 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('puts a moderation decision in the moderation log and not the operator log, but a registration decision in both (delivery review nit 4 of the third fix round)', () => {
+  it('puts a moderation decision in the moderation log, and one made from the admin pages in both (delivery review nit 4 of the third fix round; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain("written to the server's moderation log instead");
+      expect(text).not.toContain('and not to the operator log');
       expect(text).toContain(
-        "is written to the server's moderation log and not to the operator log, except a registration decision made from the admin pages, which is written to both logs.",
+        "A moderation decision, such as a suspension, is written to the server's moderation log. One made from the admin pages is written to both logs.",
       );
     }
   });
