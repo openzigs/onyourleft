@@ -51,6 +51,20 @@ the instrumentation's absence, not the tests': every one of those files is still
 in `test:a11y` or nightly. Run `pnpm exec vitest run --coverage --project web .a11y.test.` for
 the accessibility half's own figure.
 
+⚠️ **Since [#5173](https://github.com/openzigs/onyourleft/issues/5173) CI takes it without the 40
+files of `test:coverage:beside`, and it is the same report.** V8's counters make a case that walks a
+ride two to four times as long, and those are the heaviest files whose every covered statement,
+function and branch another file of the run covers too; the nightly `beside` job runs them whole,
+with no coverage. A file is there only because that was measured, never because it is slow: each
+candidate was run alone under coverage on CI (run 52974528142), and one stays in the report if
+anything it reaches is reached by no file left in it. Of 98 candidates 58 stayed. **To move a file
+there**, merge the parts' blobs with it and without it (`test:coverage:merge` over the
+`coverage-blob-<n>` artefacts) and compare `coverage-final.json`: nothing may go from covered to
+uncovered. Two files moved on the first try without that comparison and lost 18 statements of
+`three-renderer.ts`; they are back. A file whose tests stop covering a line it alone reached is not
+this list's concern, and one there that starts to reach new code reads as untested until it is taken
+off the list. Locally `test:coverage` still runs every one of them under coverage.
+
 ⚠️ **A test must not open a profiler in its own process** —
 [#4768](https://github.com/openzigs/onyourleft/issues/4768). `Profiler.enable` on any
 `node:inspector` session, once that session is disabled or let go, turns the whole isolate's

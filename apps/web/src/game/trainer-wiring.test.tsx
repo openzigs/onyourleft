@@ -3058,12 +3058,14 @@ async function mountCircuit(
   events: string[],
   said: CourseLineEvent[] = [],
   route: RidableRoute = lapCircuit(),
+  // Blind, as #2524 rides a case that reads no frame, but for the one that is drawn past the line.
+  blind = true,
 ): Promise<void> {
   mounted = await mount(
     <GameView
       port={pedallingPort(route)}
       trainer={linePort(events, said)}
-      renderer={() => Promise.resolve(capturingRenderer([], true))}
+      renderer={() => Promise.resolve(capturingRenderer([], blind))}
       now={() => nowMs}
     />,
   );
@@ -3143,7 +3145,7 @@ describe('the recording is told how far round the lap the rider is — #1322', (
     // Two metres up for every ten of the way out: the climb said is not nought.
     const route = lapCircuit(2);
     const total = route.profile.totalDistance as number;
-    await mountCircuit(events, said, route);
+    await mountCircuit(events, said, route, false);
     await clickThrough(buttonStarting('Ride '));
 
     await pumpUntilLaps(events, 1);
