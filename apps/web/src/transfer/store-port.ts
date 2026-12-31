@@ -352,8 +352,9 @@ export interface TransferPort {
    * (#777), so an erase can forget them — `instance/instance-port.ts`
    * §`instanceEraser`. Required for `theme`'s reason: an erase mints a new
    * key, and a token left behind would sign in as the identity just erased.
+   * Whether one is held is asked too: it may be all there is to erase (#5097).
    */
-  readonly instance: DraftStore;
+  readonly instance: DraftStore & { held(): boolean };
   /**
    * The side-camera snapshots this tab holds in memory, waiting for a ride's
    * save (#1063, `camera/snapshot-keeper.ts`), so an erase throws them away

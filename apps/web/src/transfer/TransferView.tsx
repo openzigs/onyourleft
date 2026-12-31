@@ -1760,7 +1760,9 @@ function ErasePanel({
             routes.length > 0 ||
             workouts.length > 0 ||
             zones.length > 0 ||
-            key !== undefined,
+            key !== undefined ||
+            // #5097: outside the store, and all a device may hold.
+            port.instance.held(),
         );
       }
     })();
