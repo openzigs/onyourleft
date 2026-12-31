@@ -28,6 +28,7 @@ import {
   ROAD_COLUMNS,
   ROAD_WIDTH_METRES,
   corridorOrigin,
+  drawnElevationAt,
   drawnRoadFrame,
   drawnRoadPosition,
   localGroundPosition,
@@ -425,6 +426,51 @@ describe('a loop', () => {
     // would leave a perfectly straight road.
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(100);
     expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(100);
+  });
+
+  it('levels its legs at a sharp corner the same where a lap starts at that corner — #4986, #5173', () => {
+    // A long thin triangle, 500 m out and 500 m home 20° apart, climbing 3 %
+    // through the corner between them and falling along its short side.
+    const [leg, apart] = [500, (20 * Math.PI) / 180];
+    const base = 2 * leg * Math.sin(apart / 2);
+    const lap = 2 * leg + base;
+    const out = [leg * Math.sin(apart), leg * Math.cos(apart)] as const;
+    const placeOf = (at: number): readonly [number, number, number] => {
+      if (at <= leg) return [(out[0] * at) / leg, (out[1] * at) / leg, 15 + at * 0.03];
+      if (at <= leg + base) {
+        const share = (at - leg) / base;
+        return [out[0] * (1 - share), out[1] + (leg - out[1]) * share, 30 - 30 * share];
+      }
+      return [0, lap - at, (at - leg - base) * 0.03];
+    };
+    const from = (start: number): RouteProfile => {
+      const points = Array.from({ length: Math.ceil(lap) }, (_, step) => {
+        const [east, north, height] = placeOf((start + step) % lap);
+        return {
+          position: geographicPosition(
+            degreesLatitude(51.5 + north / 111_320),
+            degreesLongitude(-0.12 + east / (111_320 * Math.cos((51.5 * Math.PI) / 180))),
+          ),
+          elevation: altitudeMetres(height),
+        };
+      });
+      return routeProfile(points, { loop: true });
+    };
+    const halfWay = from(leg / 2);
+    let levelled = 0;
+    // On it, a dozen metres past it, and a dozen short of it.
+    for (const start of [0, 12, lap - 12]) {
+      const nearIt = from(start);
+      for (let past = -20; past <= 20; past += 1) {
+        const there = drawnElevationAt(nearIt, lap - start + past);
+        const same = drawnElevationAt(halfWay, lap - leg / 2 + past);
+        const where = `${String(past)} m, from ${start.toFixed(0)} m`;
+        expect(Math.abs(there - same), where).toBeLessThan(0.1);
+        levelled = Math.max(levelled, Math.abs(there - (15 + past * 0.03)));
+      }
+    }
+    // The control: there is a corner there, and its legs are drawn level.
+    expect(levelled).toBeGreaterThan(0.15);
   });
 });
 
