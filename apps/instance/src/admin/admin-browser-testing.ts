@@ -72,6 +72,8 @@ export async function startAdminInstance({
     readonly adultConfirmedAt?: number;
     /** A recovery address, confirmed. */
     readonly email?: string;
+    /** A hosted model key of their own, and the consent to its service. */
+    readonly ownService?: true;
   })[];
 } = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
@@ -92,7 +94,13 @@ export async function startAdminInstance({
   await store.close();
   const file = openDatabase(path);
   try {
-    for (const { id, email } of riders) {
+    for (const { id, email, ownService } of riders) {
+      if (ownService === true) {
+        file.exec(
+          `insert into athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) values ('${id}', 'https://service.example/v1', 'm', x'00', x'00', 1);
+           insert into athlete_hosted_consent (athlete_id, origin, recorded_at) values ('${id}', 'https://service.example', 1790000000)`,
+        );
+      }
       if (email === undefined) continue;
       file
         .prepare('insert into recovery_email (athlete_id, address, confirmed_at) values (?, ?, 1)')

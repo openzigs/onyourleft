@@ -9,8 +9,13 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { startModerationWorld, type ModerationWorld } from '../moderation/moderation-testing.ts';
+import {
+  startModerationWorld,
+  TEST_STATEMENT,
+  type ModerationWorld,
+} from '../moderation/moderation-testing.ts';
 import { EMAILS_AN_HOUR } from '../store/one-rider.ts';
+import { ADMIN_IDLE_SECONDS, ADMIN_LIFETIME_SECONDS } from './admin.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import {
   adminBrowser,
@@ -33,9 +38,12 @@ afterEach(async () => {
   worlds = [];
 });
 
-async function world(): Promise<ModerationWorld> {
+async function world(
+  options: Parameters<typeof startModerationWorld>[0] = {},
+): Promise<ModerationWorld> {
   const made = await startModerationWorld({
     unsynced: true,
+    ...options,
     admin: {
       loopbackPort: PORT,
       riderPages: true,
@@ -139,7 +147,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
       '[State] Active',
       '[Made on] 2026-',
       '[How it joined] Not kept',
-      '[Last signed in] Not kept here',
+      '[A device last used] 2026-',
       '[Working devices] 1',
       '[Open reports] 0',
       '[18 or over] Not confirmed',
@@ -148,7 +156,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     }
     expect(said(under(body, 'Email'))).toBe('None');
     expect(said(under(body, 'Devices'))).toMatch(
-      /^1 in all\. .* Not kept here 2026-\S+ \S+ UTC Not kept here No, it works$/,
+      /^1 in all\. .* Not kept here (2026-\S+ \S+ UTC) \1 No, it works$/,
     );
     expect(said(under(body, 'Sign-ins'))).toBe('Not kept here');
     expect(said(under(body, 'Consents'))).toBe(
@@ -169,8 +177,70 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(body).toContain('An account cannot be deleted here.');
     expect(body).toContain('action="/admin/sign-out"');
     expect(body.match(/<form /g)).toHaveLength(1);
-    expect(headers.get('refresh')).toBe('900;url=/admin/status');
     expect(headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('says what the server wrote as riders and moderators used it, in each of its parts', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const ben = await made.rider('Ben');
+    const { deputy } = made;
+    const done = async (
+      as: typeof ada,
+      path: string,
+      body: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
+      const answer = await made.as(as, 'POST', path, body);
+      expect(answer.status, `${path} ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+      return answer.body as Record<string, unknown>;
+    };
+    const report = async (reason: string): Promise<string> => {
+      await done(ben, '/v1/reports', { athleteId: ada.athleteId, reason });
+      const open = await made.as(deputy, 'GET', '/v1/moderation/reports');
+      const { reports } = open.body as { reports: { reportId: number; reason: string }[] };
+      return String(reports.find((each) => each.reason === reason)?.reportId);
+    };
+    const first = await report('She rang her bell');
+    await done(deputy, `/v1/moderation/reports/${first}/dismiss`, { reason: 'A bell is no abuse' });
+    const second = await report('She shouted at me');
+    const { logId } = await done(
+      deputy,
+      `/v1/moderation/athletes/${ada.athleteId}/hide-display-name`,
+      { reason: 'Named after an insult', reportId: Number(second), statement: TEST_STATEMENT },
+    );
+    await done(ada, `/v1/statements/${String(logId)}/appeal`, { grounds: 'It is my name' });
+    const queue = await made.as(deputy, 'GET', '/v1/moderation/appeals');
+    const [filed] = (queue.body as { appeals: { appealId: number }[] }).appeals;
+    await done(deputy, `/v1/moderation/appeals/${String(filed?.appealId)}/decide`, {
+      outcome: 'reversed',
+      decision: 'So it is',
+    });
+    const session = await signedIn(made);
+    const { body } = await open(made, session, ada.athleteId);
+    const actions = said(under(body, 'Actions, from the moderation log', 3));
+    expect(actions).toMatch(/^3 in all\./);
+    expect(actions).toContain(
+      `[By] Deputy ${deputy.athleteId} [Report] ${first} The moderator’s words A bell is no abuse`,
+    );
+    expect(actions).toContain('Hid a display name');
+    expect(actions).toContain('The moderator’s words So it is');
+    const reports = said(under(body, 'Reports about this rider', 3));
+    expect(reports).toMatch(/^2 in all\./);
+    expect(reports).toContain(`[By] Ben ${ben.athleteId} [State] Closed`);
+    expect(reports).toContain(
+      '[Decision] Dismissed a report The reporter’s words She rang her bell',
+    );
+    const appeals = said(under(body, 'Appeals by this rider', 3));
+    expect(appeals).toContain(`[Against moderation log entry] ${String(logId)} [State] Decided`);
+    expect(appeals).toContain(
+      '[Decision] The first decision was reversed [Decided by] The moderator who took the first decision The rider’s words It is my name The moderator’s words So it is',
+    );
+    // Ben reported others, and nobody reported Ben: none of it is on his page.
+    const his = (await open(made, session, ben.athleteId)).body;
+    expect(said(under(his, 'Actions, from the moderation log', 3))).toBe(
+      'No action has been taken.',
+    );
+    expect(his).not.toMatch(/her bell|shouted/);
   });
 
   it('says of an account with a history what happened, when, by whom and in whose words', async () => {
@@ -184,17 +254,19 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
        insert into athlete_username (athlete_id, username, set_at) values ('${id}', 'ada', 1);
        insert into earlier_health_data_consent (athlete_id, version, consented_at, superseded_at) values ('${id}', null, 1780000000, 1790000000);
        insert into athlete_tactics_consent (athlete_id, model_address, recorded_at) values ('${id}', 'http://127.0.0.1:1/v1', 1790000060);
-       insert into device_key (public_key, athlete_id, added_at, revoked_at) values ('ABCDEFGHIJKLM', '${id}', 1790000000, 1790003600);
+       insert into device_key (public_key, athlete_id, added_at, revoked_at, last_used_at) values ('${'0a1b2c3d4e5f6071'.repeat(4)}', '${id}', 1790000000, 1790003600, 1790000060), ('${'fedcba9876543210'.repeat(4)}', '${id}', 1790000000, null, null);
        insert into report (id, athlete_id, target_athlete_id, reason, created_at, closed_at, closed_by_athlete_id, outcome) values
          (41, '${other}', '${id}', 'He shouted', 1790000000, 1790003600, '${deputy}', 'suspend'),
-         (43, 'gone', '${id}', 'He pushed', 1790000000, null, null, null);
+         (43, '${other}', '${id}', 'He pushed', 1790000000, null, null, null),
+         (44, '${other}', '${id}', 'He rang', 1790000000, 1790003600, 'gone', 'dismiss_report');
        insert into report (id, athlete_id, target_athlete_id, reason, created_at, room_id, flag_ceiling_watts_per_kilogram, flag_duration_seconds) values
          (42, null, '${id}', '431 W at 61.7 kg', 1790000000, 'a-room', 6.98, 1234);
        insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason, report_id, room_id) values
          (51, 1790003600, 'suspend', '${deputy}', '${id}', 'Two lines\nof reason', 41, null),
          (52, 1790003600, 'host_remove_from_room', '${other}', '${id}', 'Too loud', null, 'a-room'),
          (53, 1790003600, 'rotate_voice', '${other}', '${id}', 'After entry 52.', null, 'a-room'),
-         (54, 1790003600, 'refused_suspend', '${deputy}', '${id}', 'Again', null, null);
+         (54, 1790003600, 'refused_suspend', '${deputy}', '${id}', 'Again', null, null),
+         (55, 1790003600, 'dismiss_report', 'gone', null, 'A bell', 44, null);
        insert into appeal (id, statement_log_id, appellant_athlete_id, grounds, filed_at, decided_at, outcome, decision, moderator_conflict) values
          (61, 51, '${id}', 'It was not me', 1790003600, 1790007200, 'reversed', 'You are right', 1),
          (62, 52, '${id}', 'Nor this', 1790003600, null, null, null, null);`,
@@ -204,25 +276,28 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     for (const fact of [
       '[Username] ada',
       '[How it joined] By approval',
-      '[Working devices] 1',
+      '[Working devices] 2',
       '[Open reports] 2',
       '[18 or over] Confirmed',
     ]) {
       expect(facts).toContain(fact);
     }
     expect(said(under(body, 'Devices'))).toContain(
-      '[ ABCDEFGH ] Not kept here 2026-09-21 14:13 UTC Not kept here 2026-09-21 15:13 UTC',
+      '[ 0a1b2c3d ] Not kept here 2026-09-21 14:13 UTC 2026-09-21 14:14 UTC 2026-09-21 15:13 UTC',
     );
-    expect(body).not.toContain('ABCDEFGHI');
+    expect(said(under(body, 'Devices'))).toContain(
+      '[ fedcba98 ] Not kept here 2026-09-21 14:13 UTC Not kept No, it works',
+    );
+    expect(body).not.toContain('0a1b2c3d4');
     expect(said(under(body, 'Consents'))).toBe(
-      '[Health data] Given 2026-09-21 14:13 UTC , version 2026-12-08 [AI write-ups] None in force [A model choosing bot tactics] Given 2026-09-21 14:14 UTC',
+      '[Health data] Given 2026-09-21 14:13 UTC , version 2026-12-08 [AI write-ups] None in force [A model choosing bot tactics] None in force. One was given 2026-09-21 14:14 UTC , for a model that is not in use now.',
     );
     expect(said(under(body, 'Earlier health data consents', 3))).toBe(
-      'Given 2026-05-28 20:26 UTC , version not kept, replaced 2026-09-21 14:13 UTC',
+      '1 in all. Given 2026-05-28 20:26 UTC , version not kept, replaced 2026-09-21 14:13 UTC',
     );
     const reports = said(under(body, 'Reports about this rider', 3));
     expect(reports).toContain(
-      `Report 43 [Made] 2026-09-21 14:13 UTC [By] An account that is no longer here gone [State] Open The reporter’s words He pushed`,
+      `Report 43 [Made] 2026-09-21 14:13 UTC [By] Ben ${other} [State] Open The reporter’s words He pushed`,
     );
     expect(reports).toContain(
       'Report 42 [Made] 2026-09-21 14:13 UTC [By] The room itself [Room] a-room [State] Open The room reported this itself: a riding figure looked implausible.',
@@ -239,6 +314,10 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(actions).toContain('[Room] a-room The host’s words Too loud');
     expect(actions).toContain('[Room] a-room The server’s words After entry 52.');
     expect(actions).toContain('Refused, and changed nothing: suspended an account');
+    // Whoever closed a report or acted may have left since; a reporter's reports go with them.
+    for (const part of [reports, actions]) {
+      expect(part).toContain('An account that is no longer here gone');
+    }
     const appeals = said(under(body, 'Appeals by this rider', 3));
     expect(appeals).toContain('Appeal 62 [Made] 2026-09-21 15:13 UTC');
     expect(appeals).toContain('[State] Open The rider’s words Nor this');
@@ -311,13 +390,30 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     );
   });
 
+  it('shows the newest 10 of what an admin has done, how many there are, and the way to the rest', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    for (let index = 0; index < 12; index += 1) await open(made, session, id);
+    const heading = 'What an admin has done, from the operator log';
+    const { body } = await open(made, session, id);
+    const part = under(body, heading);
+    expect(said(part)).toContain('13 in all, 10 on this page.');
+    const rest = /href="([^"]*)#log">Older</.exec(part)?.[1]?.replace('&amp;', '&') ?? '';
+    const next = under(
+      (await open(made, session, rest.replace('/admin/riders/', ''))).body,
+      heading,
+    );
+    expect(said(next)).toContain('14 in all, 3 on this page.');
+  });
+
   it('goes on in one list by its row’s number, and refuses any other address', async () => {
     const made = await world();
     const { athleteId: id } = await made.rider('Ada');
     const rows = Array.from(
       { length: 60 },
       (_, index) =>
-        `(${String(100 + index)}, 1, 'dismiss_report', 'x', '${id}', 'reason ${String(100 + index)}.')`,
+        `(${String(100 + index)}, 1, 'unsuspend', 'x', '${id}', 'reason ${String(100 + index)}.')`,
     );
     inFile(
       made,
@@ -388,8 +484,167 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
   });
 });
 
+describe('when one rider’s page closes by itself (ADR 0132 D-7)', () => {
+  const send = async (made: ModerationWorld, session: PasskeySession, path: string): Promise<Got> =>
+    got(await local(made).send('GET', path, { cookie: session.token }));
+  /** What a browser with no script does when a page has been open as long as its header says. */
+  const follow = async (
+    made: ModerationWorld,
+    session: PasskeySession,
+    page: Got,
+  ): Promise<{ readonly after: number; readonly to: string; readonly page: Got }> => {
+    const [, after = '', to = ''] =
+      /^([0-9]+);url=(.*)$/.exec(page.headers.get('refresh') ?? '') ?? [];
+    made.clock.ms += Number(after) * 1000;
+    return { after: Number(after), to, page: await send(made, session, to) };
+  };
+  const linkIn = (body: string, name: string): string =>
+    (new RegExp(`<a[^>]*href="([^"]*)">${name}</a>`).exec(body)?.[1] ?? '').replaceAll(
+      '&amp;',
+      '&',
+    );
+
+  it('goes, while the sign-in still holds, to a page that names nobody, says why and leads back', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    const page = await open(made, session, id);
+    expect(page.body).toContain('This page closes by itself after 12 minutes.');
+    const logged = entries(made).length;
+    const closed = await follow(made, session, page);
+    expect([closed.after, closed.to, closed.page.status]).toEqual([
+      720,
+      `/admin/riders/${id}/closed`,
+      200,
+    ]);
+    expect(closed.page.body).toContain('<h1>One rider’s page was closed</h1>');
+    expect(closed.page.body).toContain('A page about a rider closes by itself after a while');
+    expect(closed.page.body).not.toContain('Ada');
+    expect(closed.page.headers.get('refresh')).toBeNull();
+    expect(entries(made)).toHaveLength(logged);
+    const back = await send(
+      made,
+      session,
+      linkIn(closed.page.body, 'Open that rider’s page again'),
+    );
+    expect([back.status, back.body.includes('<bdi>Ada</bdi>')]).toEqual([200, true]);
+  });
+
+  it('that page does not keep the sign-in: it ends when it would have, unless somebody presses', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    await follow(made, session, await open(made, session, id));
+    made.clock.ms += (ADMIN_IDLE_SECONDS - 720 - 1) * 1000;
+    expect((await send(made, session, `/admin/riders/${id}/closed`)).status).toBe(200);
+    made.clock.ms += 1000;
+    const over = await send(made, session, `/admin/riders/${id}/closed`);
+    expect([over.status, over.headers.get('location')]).toEqual([303, '/admin/sign-in']);
+  });
+
+  it('leads to Riders for what is no id, and is not there for a session with a code to read', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const { status, body } = await send(made, session, '/admin/riders/a%2Fb/closed');
+    expect(status).toBe(200);
+    expect(body).not.toContain('Open that rider');
+    expect(body).toContain('<a href="/admin/riders">Go to Riders</a>');
+  });
+
+  it('offers one press to stay, on the same rows of the same list', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    for (const path of [id, `${id}?list=log&before=5`]) {
+      const { body } = await open(made, session, path);
+      expect(body).toContain('data-closes="720" data-warns="600"');
+      expect(linkIn(body, 'Stay on this page')).toBe(`/admin/riders/${path}`);
+    }
+    made.clock.ms += 719_000;
+    // The passkey has not answered for longer than that.
+    expect((await open(made, session, id)).status).toBe(200);
+  });
+
+  it('closes before the sign-in ends, 2 hours after it began, says so, and offers no press that would not help', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    const closing = async (left: number): Promise<Got> => {
+      inFile(
+        made,
+        `update admin_session set last_seen_at = ${String(Math.floor(made.clock.ms / 1000))}, passkey_answered_at = ${String(Math.floor(made.clock.ms / 1000))}, expires_at = ${String(Math.floor(made.clock.ms / 1000) + left)}`,
+      );
+      return open(made, session, id);
+    };
+    expect((await closing(ADMIN_LIFETIME_SECONDS)).body).toContain('Stay on this page');
+    expect((await closing(781)).headers.get('refresh')).toMatch(/^720;/);
+    const page = await closing(400);
+    expect(page.body).toContain(
+      'This page closes by itself after 5 minutes, because your sign-in ends.',
+    );
+    expect(page.body).toContain('data-closes="340" data-warns="220"');
+    expect(page.body).toContain('To go on, sign out and sign in again.');
+    expect(page.body).not.toContain('Stay on this page');
+    expect((await follow(made, session, page)).page.status).toBe(200);
+    const last = await closing(61);
+    expect(last.body).toContain('This page closes by itself in less than a minute');
+    expect(last.body).toContain('data-closes="31" data-warns="0"');
+    expect((await follow(made, session, last)).page.status).toBe(200);
+  });
+
+  it('with an address on it closes after 2 minutes where no script hides the address first', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    emailed(made, id, 'ada@example.org');
+    const session = await signedIn(made);
+    const shown = await show(made, session, id);
+    expect(shown.body).toContain('<div data-hides="120"><ul class="shown">');
+    expect(shown.body).toContain('data-closes="720"');
+    expect(linkIn(shown.body, 'Stay on this page')).toBe(`/admin/riders/${id}`);
+    const closed = await follow(made, session, shown);
+    expect([closed.after, closed.page.status]).toEqual([120, 200]);
+    expect(closed.page.body).not.toMatch(/ada@|Ada/);
+  });
+});
+
+describe('a consent that names a service or a model (#5119, ADR 0132 D-5)', () => {
+  const LOCAL = 'http://127.0.0.1:11434/v1';
+  it('is in force for the one in use now alone, and names it in neither case', async () => {
+    const made = await world({
+      tactics: {
+        local: () =>
+          Promise.resolve({ offered: true, model: { baseUrl: new URL(LOCAL), model: 'm' } }),
+      },
+    });
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    const consents = async (): Promise<string> => {
+      const { body } = await open(made, session, id);
+      expect(body).not.toMatch(/11434|service\.example/);
+      return said(under(body, 'Consents')).replace(/^.*?\[AI/, '[AI');
+    };
+    inFile(
+      made,
+      `insert into athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) values ('${id}', 'https://service.example/v1', 'm', x'00', x'00', 1);
+       insert into athlete_hosted_consent (athlete_id, origin, recorded_at) values ('${id}', 'https://service.example', 1790000000);
+       insert into athlete_tactics_consent (athlete_id, model_address, recorded_at) values ('${id}', '${new URL(LOCAL).href}', 1790000060);`,
+    );
+    expect(await consents()).toBe(
+      '[AI write-ups] Given 2026-09-21 14:13 UTC [A model choosing bot tactics] Given 2026-09-21 14:14 UTC',
+    );
+    inFile(
+      made,
+      `update athlete_hosted_key set url = 'https://another.service.example/v1';
+       update athlete_tactics_consent set model_address = 'http://127.0.0.1:11434/v2';`,
+    );
+    expect(await consents()).toBe(
+      '[AI write-ups] None in force. One was given 2026-09-21 14:13 UTC , for a key or service that is not in use now. [A model choosing bot tactics] None in force. One was given 2026-09-21 14:14 UTC , for a model that is not in use now.',
+    );
+  });
+});
+
 describe('Show (#5119, ADR 0130 D-7)', () => {
-  it('draws the address in its own answer and in no other, with an entry, and goes back after 2 minutes', async () => {
+  it('draws the address in its own answer and in no other, with an entry for each', async () => {
     const made = await world();
     const { athleteId: id } = await made.rider('Ada');
     emailed(made, id, 'ada@example.org');
@@ -402,7 +657,6 @@ describe('Show (#5119, ADR 0130 D-7)', () => {
     expect(shown.status).toBe(200);
     expect(said(under(shown.body, 'Email'))).toContain('ada@example.org (confirmed)');
     expect(shown.body.split('ada@example.org')).toHaveLength(2);
-    expect(shown.headers.get('refresh')).toBe('120;url=/admin/status');
     expect(shown.headers.get('cache-control')).toBe('no-store');
     expect(under(shown.body, 'Email')).not.toContain('<form');
     for (const path of [
@@ -478,6 +732,29 @@ describe('Show (#5119, ADR 0130 D-7)', () => {
     expect(refused.body).toContain('No more than 20 email addresses are shown in an hour.');
     expect(refused.body).not.toMatch(/ada@|Ada/);
   });
+});
+
+it('says of an account with more than 20 addresses that they cannot be shown, and offers no form for it', async () => {
+  const made = await world();
+  const { athleteId: id } = await made.rider('Ada');
+  const session = await signedIn(made);
+  const waiting = (count: number): void =>
+    inFile(
+      made,
+      `delete from recovery_email_confirmation; insert into recovery_email_confirmation (token_sha256, athlete_id, address, expires_at) values ${Array.from({ length: count }, (_, index) => `('${String(index)}', '${id}', 'ada${String(index)}@example.org', 9999999999)`).join(', ')}`,
+    );
+  waiting(EMAILS_AN_HOUR);
+  expect(under((await open(made, session, id)).body, 'Email')).toContain('<form');
+  waiting(EMAILS_AN_HOUR + 1);
+  const part = under((await open(made, session, id)).body, 'Email');
+  expect(said(part)).toBe(
+    'Hidden: 21 not confirmed. This account has more than 20 email addresses. No more than 20 are shown in an hour, so they cannot be shown here.',
+  );
+  expect(part).not.toContain('<form');
+  const { status, body, headers } = await show(made, session, id);
+  expect([status, headers.get('retry-after')]).toEqual([409, null]);
+  expect(body).toContain('so they cannot be shown here.');
+  expect(body).not.toMatch(/Ada|@example/);
 });
 
 describe('the passkey check one rider’s page asks for (ADR 0130 D-6)', () => {

@@ -221,7 +221,14 @@ import {
   type SignInNotice,
 } from './pages.ts';
 import { PASSKEY_SCRIPT } from './passkey-script.ts';
-import { EMAIL_LIMIT_TEXT, RIDER_HEADING, riderBody } from './rider-page.ts';
+import {
+  EMAIL_LIMIT_TEXT,
+  EMAIL_MANY_TEXT,
+  RIDER_CLOSED_HEADING,
+  RIDER_HEADING,
+  riderBody,
+  riderClosedBody,
+} from './rider-page.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
 import {
   createRiderData,
@@ -230,8 +237,10 @@ import {
   RIDER_DATA_ROUTE,
   RIDER_EMAIL_DATA_ROUTE,
   RIDERS_DATA_ROUTE,
+  type ConsentsInForce,
   type RiderCall,
   type RiderData,
+  type RiderDataOptions,
 } from './rider-routes.ts';
 import {
   ADMIN_CHALLENGE_SECONDS,
@@ -241,7 +250,7 @@ import {
   isAdminChange,
   type AdminChange,
 } from './step-up.ts';
-import { ADMIN_STYLE } from './style.ts';
+import { ADMIN_SHEET, ADMIN_STYLE } from './style.ts';
 import {
   challengeOf,
   COSE_ALGORITHMS,
@@ -426,6 +435,8 @@ export interface AdminOptions {
    * `.env`, which is the operator's copy of it.
    */
   readonly kitSecrets?: readonly SecretFromFile[];
+  /** Whether a rider's consents are for what is in use now (#5119). Absent, there is no AI here, and none is. */
+  readonly consentsInForce?: RiderDataOptions['consentsInForce'];
 }
 
 export interface Admin {
@@ -657,15 +668,23 @@ function labelFrom(form: URLSearchParams): string | undefined {
 /** A passkey id as {@link randomHex} writes 8 bytes. */
 const PASSKEY_ID = /^[0-9a-f]{16}$/;
 const REVOKE_PATH = /^\/admin\/passkeys\/([^/]+)\/revoke$/;
-/** One rider's page and its form (#5119). The id is used as it stands in the address, never decoded. */
-const RIDER_PATH = /^\/admin\/riders\/([^/]+)(\/email)?$/;
+/** One rider's page, its form, and the page it closes to (#5119). The id is used as it stands in the address, never decoded. */
+const RIDER_PATH = /^\/admin\/riders\/([^/]+)(?:\/(email|closed))?$/;
 
 /** The page an address leads back to with an account's id in it. */
 const RIDER_PAGE = '/admin/riders/{id}';
 const GO_TO_RIDERS = { path: '/admin/riders', label: 'Go to Riders' } as const;
-/** How long one rider's page stays open before it goes to Status, and one with an email address on it. */
-const RIDER_PAGE_SECONDS = 15 * 60;
-const EMAIL_PAGE_SECONDS = 2 * 60;
+/**
+ * How long one rider's page stays open (ADR 0132 D-7): short of the session's idle time, so that the
+ * page it closes to is still a signed-in one, with a way back.
+ */
+const RIDER_PAGE_SECONDS = 12 * 60;
+/** How long before that the page says so. */
+const RIDER_WARNING_SECONDS = 2 * 60;
+/** How long an email address stays on the screen. */
+const EMAIL_SECONDS = 2 * 60;
+/** How long before a sign-in's own end one rider's page closes, whenever it was opened. */
+const BEFORE_THE_END_SECONDS = 60;
 
 /** The admin route table, by path. */
 const ROWS: ReadonlyMap<string, AdminRoute> = new Map(
@@ -1655,7 +1674,9 @@ export function createAdmin(options: AdminOptions): Admin {
         } catch (error) {
           if (!(error instanceof PasskeyNeededError)) return 'failed';
           // The change is made: where the check leads back to may not turn its page into an error.
-          await store.noteAdminReadPage(session.record.tokenSha256, page, null).catch(() => undefined);
+          await store
+            .noteAdminReadPage(session.record.tokenSha256, page, null)
+            .catch(() => undefined);
           return 'ask';
         }
       };
@@ -1726,8 +1747,8 @@ export function createAdmin(options: AdminOptions): Admin {
     /**
      * One rider (#5119, ADR 0130 D-7), or, for `email`, the same page with
      * their addresses on it, in this one answer. Every id with no account has
-     * the same answer. The page goes back to Status by itself: after 15
-     * minutes, and after 2 with an address on it.
+     * the same answer. The page closes by itself, by its header: the script
+     * says so before, and hides an address first where it can.
      */
     async function riderPage(
       view: PageCall,
@@ -1761,6 +1782,16 @@ export function createAdmin(options: AdminOptions): Admin {
             },
             404,
           );
+        case 409:
+          return plainAnswer(
+            {
+              title: 'Not shown',
+              heading: 'The email addresses were not shown',
+              text: `<p>${EMAIL_MANY_TEXT}</p>`,
+              next: GO_TO_RIDERS,
+            },
+            409,
+          );
         case 429:
           return plainAnswer(
             {
@@ -1785,23 +1816,57 @@ export function createAdmin(options: AdminOptions): Admin {
           );
       }
       const shell = await shellOf('/admin/riders', session);
-      const { readAt, record, addresses } = (await answer.json()) as {
+      const { readAt, record, inForce, addresses } = (await answer.json()) as {
         readonly readAt: number;
         readonly record: RiderRecord;
+        readonly inForce: ConsentsInForce;
         readonly addresses?: readonly ShownAddress[];
       };
       const older = asked === 'email' ? null : (asked.list as RiderList | null);
+      // Never as late as the sign-in's own end, two hours after it began.
+      const left = session.record.expiresAt - seconds();
+      const closes = Math.min(
+        RIDER_PAGE_SECONDS,
+        Math.max(left - BEFORE_THE_END_SECONDS, Math.ceil(left / 2)),
+      );
+      const page = `/admin/riders/${encodeURIComponent(id)}`;
+      const closed = `${page}/closed`;
       const body = riderBody({
         csrf: shell.csrf,
         readAt,
         record,
+        inForce,
         addresses: addresses ?? null,
         older,
+        closing: {
+          closes,
+          warns: Math.max(0, closes - RIDER_WARNING_SECONDS),
+          hides: EMAIL_SECONDS,
+          closed,
+          stay:
+            closes < RIDER_PAGE_SECONDS
+              ? null
+              : older === null
+                ? page
+                : `${page}?${new URLSearchParams({ list: older, before: String((asked as RiderCall['body']).before) }).toString()}`,
+        },
       });
       return adminResponse(shellPage(shell, RIDER_HEADING, body, true), 200, {
         ...HTML,
-        refresh: `${String(asked === 'email' ? EMAIL_PAGE_SECONDS : RIDER_PAGE_SECONDS)};url=${ADMIN_LANDING}`,
+        // Where the script runs it takes this over, and hides the address in its place.
+        refresh: `${String(asked === 'email' ? Math.min(EMAIL_SECONDS, closes) : closes)};url=${closed}`,
       });
+    }
+
+    /**
+     * Where one rider's page goes when it closes by itself (ADR 0132 D-7): it
+     * reads nothing and says nobody's name, and leads back to the page by the
+     * id in its own address. It does not restart the idle clock
+     * ({@link AdminRoute.byItself}): nobody pressed anything.
+     */
+    async function riderClosed(session: Session, id: string): Promise<Response> {
+      const shell = await shellOf('/admin/riders', session);
+      return adminResponse(shellPage(shell, RIDER_CLOSED_HEADING, riderClosedBody(id)), 200, HTML);
     }
 
     /** *Show* (#5119): through {@link gatedChange}, for the rider whose page the form is on and no other. */
@@ -3097,11 +3162,11 @@ export function createAdmin(options: AdminOptions): Admin {
           : riderId !== undefined
             ? rider?.[2] === undefined
               ? RIDER_PAGE
-              : '/admin/riders/{id}/email'
+              : `${RIDER_PAGE}/${rider[2]}`
             : path;
       const asked = `${request.method} ${route}`;
       if (asked === 'GET /admin/admin.css') {
-        return adminResponse(ADMIN_STYLE, 200, { 'content-type': 'text/css; charset=utf-8' });
+        return adminResponse(ADMIN_SHEET, 200, { 'content-type': 'text/css; charset=utf-8' });
       }
       if (asked === 'GET /admin/passkey.js') {
         return adminResponse(PASSKEY_SCRIPT, 200, {
@@ -3201,11 +3266,14 @@ export function createAdmin(options: AdminOptions): Admin {
         const refusal = await mayNotReadRiders(session, row, request.method === 'POST', riderId);
         if (refusal !== undefined) return refusal;
       }
-      await used(session);
+      if (row.byItself !== true) await used(session);
 
       if (request.method === 'GET') {
         if (path === '/admin') return seeOther(ADMIN_LANDING);
         const outside = request.headers.get('sec-fetch-site') === 'none';
+        if (route === '/admin/riders/{id}/closed') {
+          return riderClosed(session, riderId as string);
+        }
         const opened =
           riderId === undefined
             ? signedInPage(path, url, owner, session, client, seam, outside)
@@ -3308,6 +3376,8 @@ export function createAdmin(options: AdminOptions): Admin {
           now: seconds,
           idleSeconds: ADMIN_IDLE_SECONDS,
           readCheckSeconds: READ_CHECK_SECONDS,
+          consentsInForce:
+            options.consentsInForce ?? (() => Promise.resolve({ writeUps: false, tactics: false })),
         });
 
   return {

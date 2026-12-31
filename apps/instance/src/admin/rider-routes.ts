@@ -69,6 +69,16 @@ export interface RiderDataOptions {
   /** How long a session lives unused, and how long a passkey's answer lasts in it, in seconds. */
   readonly idleSeconds: number;
   readonly readCheckSeconds: number;
+  readonly consentsInForce: (athleteId: string) => Promise<ConsentsInForce>;
+}
+
+/**
+ * Whether a consent the store holds is for what is in use now. Each names a service or a model,
+ * and one for another counts for nothing until it is given again.
+ */
+export interface ConsentsInForce {
+  readonly writeUps: boolean;
+  readonly tactics: boolean;
 }
 
 export const isRiderState = (value: unknown): value is RiderState =>
@@ -156,17 +166,24 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');
+        // Before the entry: a page that cannot be read whole leaves none.
+        const inForce = await options.consentsInForce(id);
         if (path === RIDER_EMAIL_DATA_ROUTE) {
           const shown = await store.showRiderEmailToOwner(lookUp, id);
           if (shown === 'ask') return errorResponse('not_found');
           if (shown === 'unknown') return json({ gone: true }, 410);
-          return shown === 'limit' ? json({ limit: true }, 429) : json({ readAt: at, ...shown });
+          if (shown === 'many') return json({ many: true }, 409);
+          return shown === 'limit'
+            ? json({ limit: true }, 429)
+            : json({ readAt: at, inForce, ...shown });
         }
         const query = riderQueryOf(body);
         if (query === undefined) return errorResponse('validation_failed');
         const record = await store.readRiderForOwner(lookUp, id, query);
         if (record === 'ask') return errorResponse('not_found');
-        return record === 'unknown' ? json({ gone: true }, 410) : json({ readAt: at, record });
+        return record === 'unknown'
+          ? json({ gone: true }, 410)
+          : json({ readAt: at, inForce, record });
       } catch (error) {
         if (error instanceof NotTheOwnerError) return errorResponse('not_found');
         throw error;

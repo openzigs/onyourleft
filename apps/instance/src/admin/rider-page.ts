@@ -25,7 +25,9 @@ import {
   type ShownAddress,
 } from '../store/one-rider.ts';
 import type { LoggedActionKind } from '../store/sql-store.ts';
+import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { card, logCells, readableMoment, stepUpForm } from './pages.ts';
+import type { ConsentsInForce } from './rider-routes.ts';
 import { blockTable, inSeconds, riderFacts, riderText } from './rider-pages.ts';
 
 export interface RiderView {
@@ -34,24 +36,40 @@ export interface RiderView {
   /** Unix seconds. */
   readonly readAt: number;
   readonly record: RiderRecord;
+  readonly inForce: ConsentsInForce;
   /** The addresses, in the answer to *Show* alone. */
   readonly addresses: readonly ShownAddress[] | null;
   /** The list that goes on from an older row, if one does. */
   readonly older: RiderList | null;
+  /** When the page closes by itself, in seconds from now, and where to. */
+  readonly closing: {
+    readonly closes: number;
+    /** When it says so, and when an address on it is hidden. */
+    readonly warns: number;
+    readonly hides: number;
+    readonly closed: string;
+    /** The page again, for one press; `null` when the sign-in ends too soon for that to help. */
+    readonly stay: string | null;
+  };
 }
 
 export const RIDER_HEADING = 'One rider';
-export const RIDER_LOGGED_TEXT =
-  'Opening this page is logged, with this account’s id. The page goes back to Status by itself after 15 minutes.';
+const RIDER_LOGGED_TEXT = 'Opening this page is logged, with this account’s id.';
+const CLOSES_SOON_TEXT = 'This page closes in less than 2 minutes';
+export const RIDER_CLOSED_HEADING = 'One rider’s page was closed';
+const RIDER_CLOSED_TEXT =
+  'A page about a rider closes by itself after a while, so that it is not left on the screen. Nothing was changed.';
 export const EMAIL_HIDDEN_TEXT = 'asks for your passkey, and each address shown is logged.';
-export const EMAIL_SHOWN_TEXT =
-  'Shown this once. The page goes back to Status by itself after 2 minutes.';
+export const EMAIL_SHOWN_TEXT = 'Shown this once, and hidden again after 2 minutes.';
+export const EMAIL_HIDDEN_AGAIN_TEXT = 'Hidden again, because 2 minutes are over.';
 export const EMAIL_LIMIT_TEXT = `No more than ${String(EMAILS_AN_HOUR)} email addresses are shown in an hour. Try again later.`;
+export const EMAIL_MANY_TEXT = `This account has more than ${String(EMAILS_AN_HOUR)} email addresses. No more than ${String(EMAILS_AN_HOUR)} are shown in an hour, so they cannot be shown here.`;
 export const ROOM_REPORT_TEXT =
   'The room reported this itself: a riding figure looked implausible.';
 export const NO_DELETION_TEXT =
   'An account cannot be deleted here. A rider deletes it in the app, or writes to you.';
-export const NO_CONSENT_TEXT = 'None in force';
+const NO_CONSENT_TEXT = 'None in force';
+const NOT_KEPT = 'Not kept';
 const NOT_KEPT_HERE = 'Not kept here';
 
 /** The moderation log's actions, in the app's words (`ModerationView.tsx` §`ACTION_LABEL`). */
@@ -151,27 +169,31 @@ function part<Row>(
 const items = (rows: readonly string[]): string =>
   `<ul class="items">\n${rows.map((row) => `<li class="item">${row}</li>`).join('\n')}\n</ul>`;
 
-function emailPart({ record, addresses, csrf }: RiderView): string {
+function emailPart(view: RiderView): string {
+  const { record, addresses, csrf } = view;
   const { confirmed, waiting } = record.email;
   if (addresses !== null) {
     const shown =
       addresses.length === 0
         ? '<p>None</p>'
-        : `<ul>${addresses
+        : `<ul class="shown">${addresses
             .map(
               ({ address, confirmed: is }) =>
                 `<li>${riderText(address)} (${is ? 'confirmed' : 'not confirmed'})</li>`,
             )
             .join('')}</ul>`;
-    return `${shown}
-<p class="notice" role="status">${EMAIL_SHOWN_TEXT}</p>
-<p><a href="${pathOf(record.rider.id)}">Hide</a></p>`;
+    return `<div data-hides="${String(view.closing.hides)}">${shown}
+<p><a href="${pathOf(record.rider.id)}">Hide</a></p></div>
+<p class="notice" role="status" tabindex="-1" data-hidden-text="${EMAIL_HIDDEN_AGAIN_TEXT}">${EMAIL_SHOWN_TEXT}</p>`;
   }
   if (confirmed + waiting === 0) return '<p>None</p>';
   const states = [
     ...(confirmed === 0 ? [] : [`${String(confirmed)} confirmed`]),
     ...(waiting === 0 ? [] : [`${String(waiting)} not confirmed`]),
   ].join(', ');
+  if (confirmed + waiting > EMAILS_AN_HOUR) {
+    return `<p>Hidden: ${states}.</p>\n<p>${EMAIL_MANY_TEXT}</p>`;
+  }
   return `<p>Hidden: ${states}.</p>
 <p><em>Show</em> ${EMAIL_HIDDEN_TEXT}</p>
 ${stepUpForm(
@@ -190,51 +212,55 @@ const devicesPart = (view: RiderView): string =>
     blockTable(
       'devices-caption',
       'Devices',
-      ['Device key', 'Kind', 'Added', 'Last signed in', 'Revoked'],
-      rows.map(({ publicKey, addedAt, revokedAt }) => ({
+      ['Device key', 'Kind', 'Added', 'Last used', 'Revoked'],
+      rows.map(({ publicKey, addedAt, lastUsedAt, revokedAt }) => ({
         head: `<code>${escapeHtml(publicKey.slice(0, 8))}</code>`,
         cells: [
           NOT_KEPT_HERE,
           moment(addedAt),
-          NOT_KEPT_HERE,
+          lastUsedAt === null ? NOT_KEPT : moment(lastUsedAt),
           revokedAt === null ? 'No, it works' : moment(revokedAt),
         ],
       })),
     ),
   );
 
-function consentsPart({ consents }: RiderRecord): string {
-  const [inForce, ...earlier] = consents.health;
+function consentsPart(view: RiderView): string {
+  const { health, earlierHealth, writeUpsAt, tacticsAt } = view.record.consents;
   const version = (each: string | null): string =>
     each === null ? 'version not kept' : `version ${riderText(each)}`;
-  const current = inForce !== undefined && inForce.replacedAt === null ? inForce : undefined;
-  const before = current === undefined ? consents.health : earlier;
+  /** A consent that names what it is for, and never what it names. */
+  const naming = (at: number | null, inForce: boolean, what: string): string =>
+    at === null
+      ? NO_CONSENT_TEXT
+      : inForce
+        ? `Given ${moment(at)}`
+        : `${NO_CONSENT_TEXT}. One was given ${moment(at)}, for ${what} that is not in use now.`;
   return `${facts([
     [
       'Health data',
-      current === undefined
-        ? NO_CONSENT_TEXT
-        : `Given ${moment(current.at)}, ${version(current.version)}`,
+      health === null ? NO_CONSENT_TEXT : `Given ${moment(health.at)}, ${version(health.version)}`,
     ],
-    [
-      'AI write-ups',
-      consents.writeUpsAt === null ? NO_CONSENT_TEXT : `Given ${moment(consents.writeUpsAt)}`,
-    ],
-    [
-      'A model choosing bot tactics',
-      consents.tacticsAt === null ? NO_CONSENT_TEXT : `Given ${moment(consents.tacticsAt)}`,
-    ],
+    ['AI write-ups', naming(writeUpsAt, view.inForce.writeUps, 'a key or service')],
+    ['A model choosing bot tactics', naming(tacticsAt, view.inForce.tactics, 'a model')],
   ])}${
-    before.length === 0
+    earlierHealth.total === 0
       ? ''
       : `
-<h3>Earlier health data consents</h3>
-<ul>${before
-          .map(
-            ({ at, version: which, replacedAt }) =>
-              `<li>Given ${moment(at)}, ${version(which)}${replacedAt === null ? '' : `, replaced ${moment(replacedAt)}`}</li>`,
-          )
-          .join('')}</ul>`
+<h3 id="consents">Earlier health data consents</h3>
+${part(
+  view,
+  'consents',
+  earlierHealth,
+  '',
+  (rows) =>
+    `<ul>${rows
+      .map(
+        ({ at, version: which, replacedAt }) =>
+          `<li>Given ${moment(at)}, ${version(which)}, replaced ${moment(replacedAt)}</li>`,
+      )
+      .join('')}</ul>`,
+)}`
   }`;
 }
 
@@ -338,22 +364,54 @@ function storage(bytes: number): string {
   return bytes < 1_000 ? whole : `${whole} (${escapeHtml(bytesText(bytes))})`;
 }
 
+/** When the page closes, said before it is read. */
+function closesText({ closes, stay }: RiderView['closing']): string {
+  const minutes = Math.floor(closes / 60);
+  const after =
+    minutes < 1
+      ? 'in less than a minute'
+      : minutes === 1
+        ? 'after 1 minute'
+        : `after ${String(minutes)} minutes`;
+  return `This page closes by itself ${after}${stay === null ? ', because your sign-in ends' : ''}.`;
+}
+
+/**
+ * What the script shows when the page is about to close, wherever the reader is on it, and says
+ * to a screen reader. With the script blocked the sentence above it is what says so.
+ */
+const closingNote = ({ closes, warns, closed, stay }: RiderView['closing']): string =>
+  `<div class="closing" role="status" data-closes="${String(closes)}" data-warns="${String(warns)}" data-closed="${escapeHtml(closed)}"><p class="warning" hidden>${
+    stay === null
+      ? `${CLOSES_SOON_TEXT}, because your sign-in ends. To go on, sign out and sign in again.`
+      : `${CLOSES_SOON_TEXT}. <a href="${escapeHtml(stay)}">Stay on this page</a> You may be asked for your passkey.`
+  }</p></div>
+`;
+
+/** The page one rider's page closes to. */
+export const riderClosedBody = (id: string): string => `<p>${RIDER_CLOSED_TEXT}</p>
+${ATHLETE_ID.test(id) ? `<p><a class="action" href="${pathOf(id)}">Open that rider’s page again</a></p>\n` : ''}<p><a href="/admin/riders">Go to Riders</a></p>
+`;
+
 export function riderBody(view: RiderView): string {
   const { record } = view;
   const { rider, storedBytes } = record;
-  return `<p>${RIDER_LOGGED_TEXT}</p>
+  return `${closingNote(view.closing)}<p>${RIDER_LOGGED_TEXT} ${closesText(view.closing)}</p>
 <p><a href="/admin/riders">Back to Riders</a></p>
 ${card(`<h2>${riderText(rider.displayName)}</h2>
 <p class="count"><span class="hint">Read ${moment(view.readAt)}.</span></p>
 ${facts([
   ['Account id', `<code>${escapeHtml(rider.id)}</code>`],
   ['Username', rider.username === null ? 'None' : riderText(rider.username)],
-  ...riderFacts(rider),
+  ...riderFacts(rider, [
+    'A device last used',
+    rider.lastUsedAt === null ? NOT_KEPT : moment(rider.lastUsedAt),
+  ]),
 ])}`)}${card(`<h2 id="email">Email</h2>
 ${emailPart(view)}`)}${card(`<h2 id="devices">Devices</h2>
 ${devicesPart(view)}`)}${card(`<h2>Sign-ins</h2>
 <p>${NOT_KEPT_HERE}</p>`)}${card(`<h2>Consents</h2>
-${consentsPart(record)}`)}${card(`<h2>Storage used</h2>
+${consentsPart(view)}`)}${card(`<h2>Storage used</h2>
 <p>${storage(storedBytes)}</p>`)}${card(`<h2>Moderation history</h2>
 <h3 id="actions">Actions, from the moderation log</h3>
 ${actionsPart(view)}

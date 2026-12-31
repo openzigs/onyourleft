@@ -178,7 +178,7 @@ td p { margin: 0 0 var(--oyl-space-xs); }
   .blocks td::before { content: attr(data-label) ': ' / ''; }
 }
 
-h2, h3 { overflow-wrap: anywhere; }
+h2, h3, .shown { overflow-wrap: anywhere; }
 h4 { font-size: var(--oyl-font-size-md); font-weight: 700; margin: 0; }
 blockquote { max-width: 68ch; margin: 0; padding: var(--oyl-space-xs) var(--oyl-space-md); overflow-wrap: anywhere; border-left: 4px solid var(--oyl-color-border); }
 .whose { margin: var(--oyl-space-sm) 0 var(--oyl-space-xs); font-size: var(--oyl-font-size-sm); font-weight: 600; color: var(--oyl-color-ink-muted); }
@@ -223,8 +223,18 @@ details > code { display: block; padding: var(--oyl-space-sm); white-space: pre-
 }
 `;
 
-/** The whole of `/admin/admin.css`. */
+/** What every page the server draws shares: the public ones hold it inline (`html.ts`). */
 export const ADMIN_STYLE = `${TOKENS}${RULES}`;
+
+/** One rider's page says it is about to close wherever the reader is on it (#5119), and no other page does. */
+const CLOSING_RULES = `
+.closing { position: sticky; top: var(--oyl-space-sm); z-index: 5; }
+.closing a { display: inline-flex; align-items: center; min-height: var(--admin-target); }
+html:has(.closing > :not([hidden])) { scroll-padding-top: 8rem; }
+`;
+
+/** The whole of `/admin/admin.css`. */
+export const ADMIN_SHEET = `${ADMIN_STYLE}${CLOSING_RULES}`;
 
 /** One colour drawn on another, and the ratio WCAG 2.2 AA asks of the pair. */
 export interface AdminContrastPair {

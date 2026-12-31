@@ -259,6 +259,8 @@ let pages: AdminPages;
 /** `apps/instance` §`admin/rider-page.ts` (#5119), as far as it is used here. */
 interface OneRiderPage {
   riderBody(view: Readonly<Record<string, unknown>>): string;
+  riderClosedBody(id: string): string;
+  readonly RIDER_CLOSED_HEADING: string;
 }
 
 let riderPages: RiderPages;
@@ -550,11 +552,13 @@ const riderPage = (
       readAt: 1_763_110_000,
       addresses: null,
       older: null,
+      inForce: { writeUps: true, tactics: true },
+      closing: { closes: 720, warns: 600, hides: 120, closed: '/admin/riders/a/closed', stay: '/' },
       record: {
-        rider: { ...SCRIPTED_RIDER, username: null },
+        rider: { ...SCRIPTED_RIDER, username: null, lastUsedAt: null },
         storedBytes: 1_234_567,
         email: { confirmed: 0, waiting: 0 },
-        consents: { health: [], writeUpsAt: null, tacticsAt: null },
+        consents: { health: null, earlierHealth: none, writeUpsAt: null, tacticsAt: null },
         devices: none,
         reports: none,
         appeals: none,
@@ -570,18 +574,21 @@ const riderPage = (
 const AT = 1_763_110_000;
 const BY = { id: 'b', displayName: AWKWARD_NAME };
 const RIDER_HISTORY = {
-  rider: { ...SCRIPTED_RIDER, displayName: AWKWARD_NAME, username: AWKWARD_NAME },
+  rider: {
+    ...SCRIPTED_RIDER,
+    displayName: AWKWARD_NAME,
+    username: AWKWARD_NAME,
+    lastUsedAt: AT,
+  },
   email: { confirmed: 1, waiting: 1 },
   consents: {
-    health: [
-      { version: '2026-12-08', at: AT, replacedAt: null },
-      { version: null, at: AT, replacedAt: AT },
-    ],
+    health: { version: '2026-12-08', at: AT },
+    earlierHealth: { rows: [{ version: null, at: AT, replacedAt: AT }], total: 3, older: 1 },
     writeUpsAt: AT,
     tacticsAt: AT,
   },
   devices: {
-    rows: [{ publicKey: 'A'.repeat(43), addedAt: AT, revokedAt: AT }],
+    rows: [{ publicKey: 'A'.repeat(43), addedAt: AT, lastUsedAt: AT, revokedAt: AT }],
     total: 3,
     older: 2,
   },
@@ -624,7 +631,7 @@ const RIDER_HISTORY = {
         at: AT,
         source: 'admin_loopback',
         action: 'rider_opened',
-        detail: null,
+        detail: 'shown=3',
         outcome: 'done',
       },
       { id: 8, at: AT, source: 'x', action: 'x', detail: null, outcome: 'done' },
@@ -699,6 +706,21 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['a history, with more of each list', () => riderPage(RIDER_HISTORY, {}, AWKWARD_NAME)],
     ['older rows of one list', () => riderPage(RIDER_HISTORY, { older: 'reports' })],
     [
+      'consents not in force, more addresses than are ever shown, and about to close',
+      () =>
+        riderPage(
+          { ...RIDER_HISTORY, email: { confirmed: 2, waiting: 19 } },
+          {
+            inForce: { writeUps: false, tactics: false },
+            closing: { closes: 31, warns: 0, hides: 120, closed: '/', stay: null },
+          },
+        ).replace('<p class="warning" hidden>', '<p class="warning">'),
+    ],
+    [
+      'about to close, with a press to stay',
+      () => riderPage({}, {}).replace('<p class="warning" hidden>', '<p class="warning">'),
+    ],
+    [
       'the email address shown',
       () =>
         riderPage(RIDER_HISTORY, {
@@ -707,6 +729,21 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
             { address: 'b@example.org', confirmed: false },
           ],
         }),
+    ],
+  ],
+  '/admin/riders/{id}/closed': [
+    [
+      'closed by itself',
+      () =>
+        pages.shellPage(
+          {
+            ...shell('/admin/riders', AWKWARD_NAME, 'passkey'),
+            listener: 'loopback',
+            riderPages: true,
+          },
+          oneRiderPage.RIDER_CLOSED_HEADING,
+          oneRiderPage.riderClosedBody('a'),
+        ),
     ],
   ],
   '/admin/sign-in': [
@@ -1078,7 +1115,7 @@ describe.each(Object.entries(PAGES))('the admin page %s (#2645)', (path, states)
         expect(doc.querySelector('header nav[aria-label]')).not.toBeNull();
         const current = doc.querySelector('nav a[aria-current="page"]');
         // One rider's page stands under the section it is opened from.
-        expect(current?.getAttribute('href')).toBe(path.replace('/{id}', ''));
+        expect(current?.getAttribute('href')).toBe(path.replace(/\/\{id\}.*/, ''));
         expect(tabbable.map((each) => each.textContent)).toContain('Sign out');
         // Every link the shell draws is to a page the route table serves.
         for (const link of doc.querySelectorAll('nav a')) {

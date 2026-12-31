@@ -104,11 +104,14 @@ function madeOn(at: number): string {
 }
 
 /** The facts the list and a rider's own page both say, each with its label, but the name and the id. */
-export const riderFacts = (rider: ListedRider): readonly (readonly [string, string])[] => [
+export const riderFacts = (
+  rider: ListedRider,
+  used: readonly [string, string] = ['Last signed in', NOT_KEPT_HERE],
+): readonly (readonly [string, string])[] => [
   ['State', STATE_TEXT[rider.state]],
   ['Made on', madeOn(rider.createdAt)],
   ['How it joined', rider.joinedBy === null ? NOT_KEPT : JOINED_TEXT[rider.joinedBy]],
-  ['Last signed in', NOT_KEPT_HERE],
+  used,
   ['Working devices', String(rider.devices)],
   ['Open reports', String(rider.openReports)],
   ['18 or over', rider.adultConfirmed ? 'Confirmed' : 'Not confirmed'],

@@ -89,6 +89,12 @@ export interface AdminRoute {
    * a bookmark (#5119, ADR 0132 D-7), as every other page can be.
    */
   readonly fromPagesOnly?: true;
+  /**
+   * A page a browser goes to by itself, when another has been open too long
+   * (ADR 0132 D-7): opening it is no use of the session, whose idle clock
+   * goes on.
+   */
+  readonly byItself?: true;
 }
 
 /** Where a request came in, and whether `OYL_INSTANCE_ADMIN_RIDER_PAGES` is on. */
@@ -193,6 +199,16 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     page: '/admin/riders/{id}',
     loopbackOnly: true,
     riderPages: true,
+  },
+  // #5119: where one rider's page goes when it closes by itself. It reads nobody.
+  {
+    path: '/admin/riders/{id}/closed',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'nobody',
+    loopbackOnly: true,
+    riderPages: true,
+    byItself: true,
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
   {

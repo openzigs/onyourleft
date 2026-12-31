@@ -108,7 +108,10 @@ const RIDER_PAGES: readonly string[] = [
   'POST /admin/riders/search',
   'GET /admin/riders/{id}',
   'POST /admin/riders/{id}/email',
+  'GET /admin/riders/{id}/closed',
 ];
+/** The one of them that reads nobody: where one rider's page goes when it closes by itself (ADR 0132 D-7). */
+const CLOSED = 'GET /admin/riders/{id}/closed';
 
 /** The pages a typed address or a bookmark does not open (ADR 0132 D-7): this test's own copy. */
 const FROM_PAGES_ONLY: readonly string[] = ['GET /admin/riders/{id}'];
@@ -173,6 +176,7 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   'POST /admin/riders/search': { is: 'search' },
   'GET /admin/riders/{id}': { is: 'page', namesARider: true },
   'POST /admin/riders/{id}/email': { is: 'change', action: 'rider_email', namesARider: true },
+  [CLOSED]: { is: 'page', namesARider: false },
   'GET /admin/backups': { is: 'page', namesARider: false },
   'POST /admin/backups': { is: 'change', action: 'backup_now', namesARider: false },
   'GET /admin/analysis': { is: 'page', namesARider: false },
@@ -270,8 +274,13 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       behind.flatMap((route) => route.methods.map((method) => `${method} ${route.path}`)),
     ).toEqual(RIDER_PAGES);
     for (const route of behind) {
-      expect([route.loopbackOnly, route.names], route.path).toEqual([true, 'riders']);
+      const names = `GET ${route.path}` === CLOSED ? 'nobody' : 'riders';
+      expect([route.loopbackOnly, route.names], route.path).toEqual([true, names]);
     }
+    // Only the page nobody presses for may be opened without the session being used by it.
+    expect(
+      ADMIN_ROUTES.filter((route) => route.byItself === true).map(({ path }) => `GET ${path}`),
+    ).toEqual([CLOSED]);
     expect(
       ADMIN_ROUTES.filter((route) => route.fromPagesOnly === true).map(({ path }) => `GET ${path}`),
     ).toEqual(FROM_PAGES_ONLY);
@@ -310,7 +319,7 @@ const PREFIXES: readonly string[] = [
 /** The patterns that match an admin or a setup path. */
 const PATTERNS: readonly string[] = [
   String.raw`admin/admin.ts: /^\/admin\/passkeys\/([^/]+)\/revoke$/`,
-  String.raw`admin/admin.ts: /^\/admin\/riders\/([^/]+)(\/email)?$/`,
+  String.raw`admin/admin.ts: /^\/admin\/riders\/([^/]+)(?:\/(email|closed))?$/`,
   // What a log line may say the setup's address is: the log matches no request.
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
@@ -644,6 +653,10 @@ function namesNobody(text: string, what: string): void {
   }
 }
 
+/** A page's text; from the one a rider's page closes to, the one link to the address it was itself asked at is left out. */
+const beyondItsAddress = (key: string, text: string): string =>
+  key === CLOSED ? text.replace(`href="/admin/riders/${everybody.rider.athleteId}"`, '') : text;
+
 /** Callers with no live admin session on the listener they ask: what each sends. */
 const NOT_SIGNED_IN: Readonly<Record<string, (where: Where) => AdminRequestOptions>> = {
   'a rider, by their API token': () => bearer(everybody.rider.token),
@@ -913,7 +926,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
         } else if (decision.is === 'change') {
           expect(answer.status, route.key).toBe(403);
         }
-        namesNobody(answer.body, route.key);
+        namesNobody(beyondItsAddress(route.key, answer.body), route.key);
       }
       // Only the search is a form that reads with the session's answer, and it is there with its switch on.
       const forms = by !== 'stale' || (RIDER_PAGES_ON && where === 'loopback');
@@ -1431,7 +1444,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
   )('%s names a rider to the owner if it is said to', async (key, route) => {
     const answer = await ask(where, route, { cookie: everybody.owner[where].token });
     expect(answer.status, key).toBe(200);
-    expect(holdsARider(await answer.text()), key).toBe(said(route));
+    expect(holdsARider(beyondItsAddress(key, await answer.text())), key).toBe(said(route));
     asked.add(key);
   });
 

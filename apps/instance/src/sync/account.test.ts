@@ -143,6 +143,12 @@ describe('exporting an account (#35)', () => {
       `write-up for ${rider!.athleteId}`,
     );
     expect(exported.notIncluded.length).toBeGreaterThan(0);
+    // ADR 0130 D-6: that the operator’s look-ups are logged, and that they can be asked for.
+    expect(exported.notIncluded).toContainEqual(
+      expect.stringMatching(
+        /^The operator log: .*opening the page about you.*Ask the instance’s operator/,
+      ),
+    );
 
     for (const activity of exported.activities) {
       const answer = await authorised(world, rider!.token, 'GET', activity.file);

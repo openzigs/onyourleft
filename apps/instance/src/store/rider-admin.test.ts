@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { openDatabase } from './node-sqlite.ts';
-import { EMAILS_AN_HOUR, ROWS_SHOWN, type RiderQuery } from './one-rider.ts';
+import { EMAILS_AN_HOUR, LOG_ROWS_SHOWN, ROWS_SHOWN, type RiderQuery } from './one-rider.ts';
 import type { LookUp, RidersQuery } from './rider-admin.ts';
 import {
   ATHLETE_A,
@@ -214,7 +214,7 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
          insert into device_key (public_key, athlete_id, added_at) values ('key of ${id}', '${id}', ${String(n)});
          insert into earlier_health_data_consent (athlete_id, version, consented_at, superseded_at) values ('${id}', 'v of ${id}', 1, 2);
          insert into report (id, athlete_id, target_athlete_id, reason, created_at) values (${String(n)}, '${ATHLETE_B}', '${id}', 'report of ${id}', 1);
-         insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason) values (${String(n)}, 1, 'dismiss_report', '${ATHLETE_A}', '${id}', 'reason of ${id}');
+         insert into moderation_log (id, at, action, actor_athlete_id, report_id, reason) values (${String(n)}, 1, 'dismiss_report', '${ATHLETE_A}', ${String(n)}, 'reason of ${id}');
          insert into appeal (id, statement_log_id, appellant_athlete_id, grounds, filed_at) values (${String(n)}, ${String(n)}, '${id}', 'grounds of ${id}', 1);`,
       );
       addressOf(h, id, `${id}@example.org`);
@@ -279,7 +279,8 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
     expect(await rider(h, 'nobody')).toBe('unknown');
     expect(await email(h, 'nobody')).toBe('unknown');
     expect(about(h)).toEqual([
-      ['rider_opened', 'done', null, 'rider-one'],
+      // The page names the reporter and the moderator beside the rider.
+      ['rider_opened', 'done', 'shown=3', 'rider-one'],
       ['rider_opened', 'refused', null, null],
       ['rider_email_shown', 'refused', null, null],
     ]);
@@ -329,6 +330,7 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
         h,
         `pragma foreign_keys = off;
          insert into device_key (public_key, athlete_id, added_at) values ('key ${n}', 'rider-two', 1);
+         insert into earlier_health_data_consent (athlete_id, version, consented_at, superseded_at) values ('rider-two', 'v ${n}', 1, 2);
          insert into report (id, athlete_id, target_athlete_id, reason, created_at) values (${n}, '${ATHLETE_B}', 'rider-two', 'r', 1);
          insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason) values (${n}, 1, 'suspend', '${ATHLETE_A}', 'rider-two', 'r');
          insert into appeal (id, statement_log_id, appellant_athlete_id, grounds, filed_at) values (${n}, ${n}, 'rider-two', 'g', 1);
@@ -336,18 +338,24 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
       );
     }
     const first = await opened(h, 'rider-two');
-    for (const list of ['devices', 'reports', 'appeals', 'actions', 'log'] as const) {
-      const { older, rows, total } = first[list];
-      expect(rows, list).toHaveLength(ROWS_SHOWN);
+    const listsOf = (record: typeof first) => ({
+      ...record,
+      consents: record.consents.earlierHealth,
+    });
+    for (const list of ['devices', 'consents', 'reports', 'appeals', 'actions', 'log'] as const) {
+      const { older, rows, total } = listsOf(first)[list];
+      expect(rows, list).toHaveLength(list === 'log' ? LOG_ROWS_SHOWN : ROWS_SHOWN);
       if (older === null) throw new Error(`${list} has no older rows`);
-      const next = await opened(h, 'rider-two', { list, before: older });
+      const next = listsOf(await opened(h, 'rider-two', { list, before: older }));
       expect(next[list].older, list).toBeNull();
       const whole = [...rows, ...next[list].rows].map((row) => JSON.stringify(row));
       expect(whole, list).toHaveLength(total);
       expect(new Set(whole).size, list).toBe(total);
       // The others are where they were, but for the log, which each opening adds to.
-      for (const other of ['devices', 'reports', 'appeals', 'actions'] as const) {
-        if (other !== list) expect(next[other], `${list}, ${other}`).toEqual(first[other]);
+      for (const other of ['devices', 'consents', 'reports', 'appeals', 'actions'] as const) {
+        if (other !== list) {
+          expect(next[other], `${list}, ${other}`).toEqual(listsOf(first)[other]);
+        }
       }
     }
   });
@@ -430,12 +438,12 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
     expect(answers.filter((answer) => answer === 'limit')).toHaveLength(8);
   });
 
-  it('counts one rider for each page opened: in the session, which is asked at 200, and in the day', async () => {
+  it('counts each page opened by the riders it names: in the session, which is asked at 200, and in the day', async () => {
     const h = await threeRiders();
-    inFile(h, 'update admin_session set riders_shown = 198');
+    inFile(h, 'update admin_session set riders_shown = 194');
     inFile(
       h,
-      `insert into operator_log (at, source, action, detail, outcome) values (${String(OWNER.at)}, 'admin_loopback', 'riders_listed', 'shown=198', 'done')`,
+      `insert into operator_log (at, source, action, detail, outcome) values (${String(OWNER.at)}, 'admin_loopback', 'riders_listed', 'shown=194', 'done')`,
     );
     const answers = await h.write((store) =>
       Promise.all(
@@ -450,10 +458,78 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
       false,
     ]);
     expect(about(h).slice(1)).toEqual([
-      ['rider_opened', 'done', null, 'rider-one'],
-      ['rider_opened', 'done', null, 'rider-one'],
+      ['rider_opened', 'done', 'shown=3', 'rider-one'],
+      ['rider_opened', 'done', 'shown=3', 'rider-one'],
       ['riders_shown', 'done', expect.any(String), null],
     ]);
+  });
+
+  it('counts each other account the page names once, on the rows it shows and no others', async () => {
+    const h = await threeRiders();
+    const shownFor = async (query: RiderQuery): Promise<unknown> => {
+      await opened(h, 'rider-one', query);
+      return (about(h).at(-1) as unknown[])[2];
+    };
+    inFile(
+      h,
+      `pragma foreign_keys = off;
+       update report set closed_at = 5, closed_by_athlete_id = 'closer' where id = 1;
+       insert into report (id, athlete_id, target_athlete_id, reason, created_at) values (10, null, 'rider-one', 'x', 1), (11, 'rider-two', 'rider-one', 'x', 1);
+       insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason) values (10, 1, 'suspend', 'actor', 'rider-one', 'x'), (11, 1, 'suspend', 'closer', 'rider-one', 'x'), (12, 1, 'activate_moderator_key', 'rider-one', 'rider-one', 'x');`,
+    );
+    // The rider, two reporters, the one who closed a report and acted too, the owner who dismissed, one who acted.
+    expect(await shownFor(null)).toBe('shown=6');
+    expect(await shownFor({ list: 'reports', before: 11 })).toBe('shown=5');
+    expect(await shownFor({ list: 'actions', before: 1 })).toBe('shown=4');
+    // The 51st row is asked for, to know there is one, and is not on the page.
+    for (let index = 0; index < ROWS_SHOWN; index += 1) {
+      inFile(
+        h,
+        `pragma foreign_keys = off;
+         insert into report (athlete_id, target_athlete_id, reason, created_at) values (null, 'rider-three', 'x', 1);
+         insert into moderation_log (at, action, actor_athlete_id, target_athlete_id, reason) values (1, 'suspend', 'actor', 'rider-three', 'x');`,
+      );
+    }
+    await opened(h, 'rider-three');
+    expect((about(h).at(-1) as unknown[])[2]).toBe('shown=2');
+  });
+
+  it('has a dismissal by the report it is about, and not an entry about somebody else that says such a report’s number', async () => {
+    const h = await threeRiders();
+    inFile(
+      h,
+      `insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, report_id, reason) values (20, 1, 'refused_remove_from_room', '${ATHLETE_A}', '${ATHLETE_B}', 1, 'about another')`,
+    );
+    const { actions } = await opened(h, 'rider-one');
+    expect([actions.total, actions.rows.map(({ id, reportId }) => [id, reportId])]).toEqual([
+      1,
+      [[1, 1]],
+    ]);
+    expect((await opened(h, ATHLETE_B)).actions.rows.map(({ id }) => id)).toEqual([20]);
+  });
+
+  it('says when a device was last used, and of the rider the newest of theirs', async () => {
+    const h = await threeRiders();
+    inFile(
+      h,
+      `insert into device_key (public_key, athlete_id, added_at, last_used_at, revoked_at) values ('a', 'rider-one', 1, 7, 8), ('b', 'rider-one', 1, 5, null), ('c', 'rider-two', 1, 9, null)`,
+    );
+    const { devices, rider: one } = await opened(h, 'rider-one');
+    expect(devices.rows.map(({ lastUsedAt }) => lastUsedAt)).toEqual([5, 7, null]);
+    expect([one.lastUsedAt, one.devices]).toEqual([7, 2]);
+  });
+
+  it('refuses more than 20 addresses of one account as more than an hour ever shows, with one entry', async () => {
+    const h = await threeRiders();
+    for (let index = 1; index < EMAILS_AN_HOUR; index += 1) {
+      addressOf(h, 'rider-one', `more${String(index)}@example.org`);
+    }
+    // As many as an hour shows are shown.
+    expect(await email(h, 'rider-one')).toMatchObject({ addresses: { length: EMAILS_AN_HOUR } });
+    const before = about(h).length;
+    addressOf(h, 'rider-one', 'one.more@example.org');
+    expect(await email(h, 'rider-one')).toBe('many');
+    expect(about(h).slice(before)).toEqual([['rider_email_shown', 'refused', null, 'rider-one']]);
   });
 
   it('keeps the entries about a rider whose account is erased, and then has no page for them', async () => {
@@ -462,7 +538,7 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
     await h.write((store) => store.eraseAthlete(ATHLETE_B));
     expect(await rider(h, ATHLETE_B)).toBe('unknown');
     expect(about(h)).toEqual([
-      ['rider_opened', 'done', null, ATHLETE_B],
+      ['rider_opened', 'done', 'shown=1', ATHLETE_B],
       ['rider_opened', 'refused', null, null],
     ]);
   });

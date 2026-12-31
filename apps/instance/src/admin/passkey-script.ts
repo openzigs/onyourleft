@@ -17,6 +17,10 @@
  * - **step-up** (every form marked `data-step-up`): asks `/admin/step-up` for
  *   a challenge bound to the form's action and its fields, calls
  *   `navigator.credentials.get`, and submits the form with the assertion;
+ * - **one rider's page** (#5119, ADR 0132 D-7): takes the page's own clock
+ *   over from its `refresh` header, which it stops. It hides an email address
+ *   and leaves the reader where they are, says before the page closes, and
+ *   closes it. It counts by the wall clock too, for a computer that slept;
  * - **read check** (#5122, ADR 0130 D-6), on the page shown before one that
  *   names a rider: asks `/admin/read-check/options`, and submits the
  *   assertion alone. The server knows which page asked, so none is sent.
@@ -28,6 +32,41 @@
  */
 export const PASSKEY_SCRIPT = `'use strict';
 (function () {
+  var closing = document.querySelector('[data-closes]');
+  if (closing) {
+    var began = Date.now();
+    var ran = performance.now();
+    var left = false;
+    var look = function () {
+      var now = Math.max(Date.now() - began, performance.now() - ran) / 1000;
+      var due = function (node, name) {
+        return now >= Number(node.getAttribute(name));
+      };
+      var address = document.querySelector('[data-hides]');
+      if (address && due(address, 'data-hides')) {
+        var note = document.querySelector('[data-hidden-text]');
+        var held = address.contains(document.activeElement);
+        address.remove();
+        note.textContent = note.getAttribute('data-hidden-text');
+        if (held) note.focus({ preventScroll: true });
+      }
+      if (due(closing, 'data-warns')) closing.firstElementChild.hidden = false;
+      if (!left && due(closing, 'data-closes')) {
+        left = true;
+        document.querySelector('main').textContent = '';
+        window.location.replace(closing.getAttribute('data-closed'));
+      }
+    };
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        window.stop();
+        look();
+        setInterval(look, 1000);
+        document.addEventListener('visibilitychange', look);
+      }, 0);
+    });
+  }
+
   var supported =
     typeof window.PublicKeyCredential === 'function' &&
     !!navigator.credentials &&

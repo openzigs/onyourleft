@@ -35,13 +35,15 @@ import type { InstanceDatabase } from './schema.ts';
 
 /** How many rows of one list a page shows. */
 export const ROWS_SHOWN = 50;
+/** And of the operator log beside the other lists: the owner's own look-ups fill it, and would fill the page. */
+export const LOG_ROWS_SHOWN = 10;
 
 /** The email addresses the owner may be shown in {@link EMAIL_WINDOW_SECONDS}, over every session. */
 export const EMAILS_AN_HOUR = 20;
 export const EMAIL_WINDOW_SECONDS = 60 * 60;
 
 /** The lists of the page that can be longer than one page. */
-export const RIDER_LISTS = ['devices', 'reports', 'appeals', 'actions', 'log'] as const;
+export const RIDER_LISTS = ['devices', 'consents', 'reports', 'appeals', 'actions', 'log'] as const;
 export type RiderList = (typeof RIDER_LISTS)[number];
 
 /** Which list goes on, and from which row; `null` for the newest rows of each. */
@@ -63,24 +65,35 @@ export interface NamedAccount {
 
 /** Everything the page about one rider shows but the email addresses. Every time is Unix seconds. */
 export interface RiderRecord {
-  readonly rider: ListedRider & { readonly username: string | null };
+  readonly rider: ListedRider & {
+    readonly username: string | null;
+    /** The newest use of any of its keys, one revoked since included; `null`: none is kept. */
+    readonly lastUsedAt: number | null;
+  };
   readonly storedBytes: number;
   /** How many addresses there are, and never one of them. */
   readonly email: { readonly confirmed: number; readonly waiting: number };
   readonly consents: {
-    /** The one in force first, then each it replaced. */
-    readonly health: readonly {
+    /** The one in force, or `null`. */
+    readonly health: { readonly version: string | null; readonly at: number } | null;
+    /** Each it replaced. */
+    readonly earlierHealth: Rows<{
       readonly version: string | null;
       readonly at: number;
-      readonly replacedAt: number | null;
-    }[];
-    /** `null`: none is in force. Whether there was one is not kept. */
+      readonly replacedAt: number;
+    }>;
+    /**
+     * `null`: there is none, and whether there was one is not kept. ⚠️ One that is there may
+     * be for a service or a model that is not in use now: `rider-routes.ts` asks.
+     */
     readonly writeUpsAt: number | null;
     readonly tacticsAt: number | null;
   };
   readonly devices: Rows<{
     readonly publicKey: string;
     readonly addedAt: number;
+    /** When it last signed in or sent a request; `null`: not kept. */
+    readonly lastUsedAt: number | null;
     readonly revokedAt: number | null;
   }>;
   readonly reports: Rows<{
@@ -109,7 +122,7 @@ export interface RiderRecord {
       readonly sameModerator: boolean;
     } | null;
   }>;
-  /** The moderation log's entries about the rider. */
+  /** The moderation log's entries about the rider, or about a report of them. */
   readonly actions: Rows<{
     readonly id: number;
     readonly at: number;
@@ -165,7 +178,8 @@ export async function riderPage(
  * *Show*: every address of the account `id`, once, with the page drawn again
  * beside it. One `rider_email_shown` entry for each address. `'limit'`, with
  * one refused entry and no address read, when these would be more than
- * {@link EMAILS_AN_HOUR} in the last hour, over every session. That the
+ * {@link EMAILS_AN_HOUR} in the last hour, over every session; and `'many'`,
+ * the same, when the account alone has more than that. That the
  * passkey answered for this press is `admin.ts` §`gatedChange`'s.
  */
 export async function riderEmail(
@@ -179,6 +193,7 @@ export async function riderEmail(
   | 'unknown'
   | 'ask'
   | 'limit'
+  | 'many'
 > {
   await ownerIn(trx, lookUp.owner);
   if (!(await passkeyAnswered(trx, lookUp))) return 'ask';
@@ -187,6 +202,10 @@ export async function riderEmail(
     return 'unknown';
   }
   const { confirmed, waiting } = await emailState(trx, id, lookUp.at);
+  if (confirmed + waiting > EMAILS_AN_HOUR) {
+    await append(trx, entryOf(lookUp, 'rider_email_shown'), 'refused', null, id);
+    return 'many';
+  }
   const { shown } = await trx
     .selectFrom('operator_log')
     .select(sql<number>`count(*)`.as('shown'))
@@ -260,21 +279,48 @@ async function emailState(
   return { confirmed: Number(confirmed), waiting: Number(waiting) };
 }
 
-/** The first {@link ROWS_SHOWN} of `rows`, which was asked for one more than that. */
+/** How many rows of `list` the page for `query` shows. */
+const shownOf = (list: RiderList, query: RiderQuery): number =>
+  list === 'log' && query?.list !== 'log' ? LOG_ROWS_SHOWN : ROWS_SHOWN;
+
+/** The first `limit` of `found`, which was asked for one more than that. */
 function page<Found extends { readonly id: number }, Row>(
   found: readonly Found[],
+  limit: number,
   total: number,
   rowOf: (found: Found) => Row,
 ): Rows<Row> {
-  const shown = found.slice(0, ROWS_SHOWN);
+  const shown = found.slice(0, limit);
   return {
     rows: shown.map(rowOf),
     total,
-    older: found.length > ROWS_SHOWN ? (shown.at(-1)?.id ?? null) : null,
+    older: found.length > limit ? (shown.at(-1)?.id ?? null) : null,
   };
 }
 
-const named = (id: string, displayName: string | null): NamedAccount => ({ id, displayName });
+const account = (id: string, displayName: string | null): NamedAccount => ({ id, displayName });
+
+const reportsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
+  trx.selectFrom('report').where('report.target_athlete_id', '=', id);
+
+/**
+ * The moderation log's entries that name the account, and those that name nobody and are about
+ * a report of it: a dismissal is written with its report alone (`moderation.ts` §`dismiss`).
+ * ⚠️ One that names somebody else is not among them, whichever report it says: a refused
+ * removal from a room keeps the report's number as it was sent.
+ */
+const actionsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
+  trx
+    .selectFrom('moderation_log')
+    .where((row) =>
+      row.or([
+        row('moderation_log.target_athlete_id', '=', id),
+        row.and([
+          row('moderation_log.target_athlete_id', 'is', null),
+          row('moderation_log.report_id', 'in', reportsAbout(trx, id).select('report.id')),
+        ]),
+      ]),
+    );
 
 /** The entry, the counts after it, and then the page of an account that is there. */
 async function openedRider(
@@ -285,13 +331,33 @@ async function openedRider(
   id: string,
   query: RiderQuery,
 ): Promise<RiderRecord> {
-  await append(trx, entryOf(lookUp, 'rider_opened'), 'done', null, id);
-  await noteShown(trx, append, lookUp, 1);
-
   /** Only the list the query names goes on from a row; every other starts with its newest. */
   const from = (list: RiderList) => (query?.list === list ? query.before : Number.MAX_SAFE_INTEGER);
+  const reportsHere = reportsAbout(trx, id)
+    .where('report.id', '<', from('reports'))
+    .orderBy('report.id', 'desc')
+    .limit(ROWS_SHOWN + 1);
+  const actionsHere = actionsAbout(trx, id)
+    .where('moderation_log.id', '<', from('actions'))
+    .orderBy('moderation_log.id', 'desc')
+    .limit(ROWS_SHOWN + 1);
+
+  // Counted by their ids alone, before the entry that says how many, and before a name is read.
+  const named = new Set<string | null>([id]);
+  const reporters = await reportsHere
+    .select(['report.athlete_id', 'report.closed_by_athlete_id'])
+    .execute();
+  for (const each of reporters.slice(0, ROWS_SHOWN)) {
+    named.add(each.athlete_id).add(each.closed_by_athlete_id);
+  }
+  const actors = await actionsHere.select('moderation_log.actor_athlete_id').execute();
+  for (const each of actors.slice(0, ROWS_SHOWN)) named.add(each.actor_athlete_id);
+  named.delete(null);
+  await append(trx, entryOf(lookUp, 'rider_opened'), 'done', `shown=${String(named.size)}`, id);
+  await noteShown(trx, append, lookUp, named.size);
+
   const count = async (
-    table: 'device_key' | 'report' | 'appeal' | 'moderation_log' | 'operator_log',
+    table: 'device_key' | 'earlier_health_data_consent' | 'appeal' | 'operator_log',
     column: string,
   ): Promise<number> => {
     const { n } = await trx
@@ -318,22 +384,27 @@ async function openedRider(
     ])
     .where('athlete.id', '=', id)
     .executeTakeFirstOrThrow();
-  const { working } = await trx
+  const { working, lastUsedAt } = await trx
     .selectFrom('device_key')
-    .select(sql<number>`count(*)`.as('working'))
+    .select([
+      sql<number>`count(*) filter (where revoked_at is null)`.as('working'),
+      sql<number | null>`max(last_used_at)`.as('lastUsedAt'),
+    ])
     .where('athlete_id', '=', id)
-    .where('revoked_at', 'is', null)
     .executeTakeFirstOrThrow();
-  const { open } = await trx
-    .selectFrom('report')
-    .select(sql<number>`count(*)`.as('open'))
-    .where('target_athlete_id', '=', id)
-    .where('closed_at', 'is', null)
+  const { reported, open } = await reportsAbout(trx, id)
+    .select([
+      sql<number>`count(*)`.as('reported'),
+      sql<number>`count(*) filter (where closed_at is null)`.as('open'),
+    ])
+    .executeTakeFirstOrThrow();
+  const { acted } = await actionsAbout(trx, id)
+    .select(sql<number>`count(*)`.as('acted'))
     .executeTakeFirstOrThrow();
   // The key is the table's own; its row's number is in the order the keys were added.
   const devices = await trx
     .selectFrom('device_key')
-    .select([sql<number>`rowid`.as('id'), 'public_key', 'added_at', 'revoked_at'])
+    .select([sql<number>`rowid`.as('id'), 'public_key', 'added_at', 'last_used_at', 'revoked_at'])
     .where('athlete_id', '=', id)
     .where(sql<boolean>`rowid < ${from('devices')}`)
     .orderBy(sql`rowid`, 'desc')
@@ -341,10 +412,11 @@ async function openedRider(
     .execute();
   const earlier = await trx
     .selectFrom('earlier_health_data_consent')
-    .select(['version', 'consented_at', 'superseded_at'])
+    .select(['id', 'version', 'consented_at', 'superseded_at'])
     .where('athlete_id', '=', id)
+    .where('id', '<', from('consents'))
     .orderBy('id', 'desc')
-    .limit(ROWS_SHOWN)
+    .limit(ROWS_SHOWN + 1)
     .execute();
   const writeUps = await trx
     .selectFrom('athlete_hosted_consent')
@@ -356,8 +428,7 @@ async function openedRider(
     .select('recorded_at')
     .where('athlete_id', '=', id)
     .executeTakeFirst();
-  const reports = await trx
-    .selectFrom('report')
+  const reports = await reportsHere
     .leftJoin('athlete as reporter', 'reporter.id', 'report.athlete_id')
     .leftJoin('athlete as closer', 'closer.id', 'report.closed_by_athlete_id')
     .select([
@@ -374,10 +445,6 @@ async function openedRider(
         'words',
       ),
     ])
-    .where('report.target_athlete_id', '=', id)
-    .where('report.id', '<', from('reports'))
-    .orderBy('report.id', 'desc')
-    .limit(ROWS_SHOWN + 1)
     .execute();
   const appeals = await trx
     .selectFrom('appeal')
@@ -396,8 +463,7 @@ async function openedRider(
     .orderBy('id', 'desc')
     .limit(ROWS_SHOWN + 1)
     .execute();
-  const actions = await trx
-    .selectFrom('moderation_log')
+  const actions = await actionsHere
     .leftJoin('athlete as actor', 'actor.id', 'moderation_log.actor_athlete_id')
     .select([
       'moderation_log.id',
@@ -409,10 +475,6 @@ async function openedRider(
       'moderation_log.room_id',
       'actor.display_name as actor_name',
     ])
-    .where('moderation_log.target_athlete_id', '=', id)
-    .where('moderation_log.id', '<', from('actions'))
-    .orderBy('moderation_log.id', 'desc')
-    .limit(ROWS_SHOWN + 1)
     .execute();
   const log = await trx
     .selectFrom('operator_log')
@@ -420,7 +482,7 @@ async function openedRider(
     .where('account_id', '=', id)
     .where('id', '<', from('log'))
     .orderBy('id', 'desc')
-    .limit(ROWS_SHOWN + 1)
+    .limit(shownOf('log', query) + 1)
     .execute();
 
   return {
@@ -434,41 +496,37 @@ async function openedRider(
       openReports: Number(open),
       adultConfirmed: rider.adult_confirmed_at !== null,
       username: rider.username,
+      lastUsedAt,
     },
     storedBytes: await storedBytes(trx, id),
     email: await emailState(trx, id, lookUp.at),
     consents: {
-      health: [
-        ...(rider.health_data_consented_at === null
-          ? []
-          : [
-              {
-                version: rider.health_data_consent_version,
-                at: rider.health_data_consented_at,
-                replacedAt: null,
-              },
-            ]),
-        ...earlier.map((each) => ({
-          version: each.version,
-          at: each.consented_at,
-          replacedAt: each.superseded_at,
-        })),
-      ],
+      health:
+        rider.health_data_consented_at === null
+          ? null
+          : { version: rider.health_data_consent_version, at: rider.health_data_consented_at },
+      earlierHealth: page(
+        earlier,
+        ROWS_SHOWN,
+        await count('earlier_health_data_consent', 'athlete_id'),
+        (row) => ({ version: row.version, at: row.consented_at, replacedAt: row.superseded_at }),
+      ),
       writeUpsAt: writeUps?.recorded_at ?? null,
       tacticsAt: tactics?.recorded_at ?? null,
     },
-    devices: page(devices, await count('device_key', 'athlete_id'), (row) => ({
+    devices: page(devices, ROWS_SHOWN, await count('device_key', 'athlete_id'), (row) => ({
       publicKey: row.public_key,
       addedAt: row.added_at,
+      lastUsedAt: row.last_used_at,
       revokedAt: row.revoked_at,
     })),
-    reports: page(reports, await count('report', 'target_athlete_id'), (row) => ({
+    reports: page(reports, ROWS_SHOWN, Number(reported), (row) => ({
       id: row.id,
       at: row.created_at,
       by:
         row.athlete_id === null
           ? null
-          : { ...named(row.athlete_id, row.reporter_name), words: row.words ?? '' },
+          : { ...account(row.athlete_id, row.reporter_name), words: row.words ?? '' },
       roomId: row.room_id,
       closed:
         row.closed_at === null
@@ -478,11 +536,11 @@ async function openedRider(
               by:
                 row.closed_by_athlete_id === null
                   ? null
-                  : named(row.closed_by_athlete_id, row.closer_name),
+                  : account(row.closed_by_athlete_id, row.closer_name),
               outcome: row.outcome,
             },
     })),
-    appeals: page(appeals, await count('appeal', 'appellant_athlete_id'), (row) => ({
+    appeals: page(appeals, ROWS_SHOWN, await count('appeal', 'appellant_athlete_id'), (row) => ({
       id: row.id,
       at: row.filed_at,
       about: row.statement_log_id,
@@ -497,16 +555,16 @@ async function openedRider(
               sameModerator: row.moderator_conflict === 1,
             },
     })),
-    actions: page(actions, await count('moderation_log', 'target_athlete_id'), (row) => ({
+    actions: page(actions, ROWS_SHOWN, Number(acted), (row) => ({
       id: row.id,
       at: row.at,
       action: row.action,
-      by: named(row.actor_athlete_id, row.actor_name),
+      by: account(row.actor_athlete_id, row.actor_name),
       reason: row.reason,
       reportId: row.report_id,
       roomId: row.room_id,
     })),
-    log: page(log, await count('operator_log', 'account_id'), (row) => ({
+    log: page(log, shownOf('log', query), await count('operator_log', 'account_id'), (row) => ({
       id: row.id,
       at: row.at,
       source: row.source,

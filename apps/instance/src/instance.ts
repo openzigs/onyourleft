@@ -25,6 +25,7 @@ import {
   importSecretKey,
   ownHostedKeyState,
   pictureHostedKeyState,
+  hostedConsentInForce,
   jobHostedKeyState,
   jobKeyHolder,
   hostedOriginOf,
@@ -1449,6 +1450,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     // say so, naming the variable.
     if (server.adminPages) {
       const accounts = identity;
+      const asked = store;
       const pages = createAdmin({
         store,
         origin: server.origin,
@@ -1466,6 +1468,15 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         instanceKeys: keys,
         // #2781: the emergency kit's, offered on the loopback listener only.
         kitSecrets: options.kitSecrets ?? [],
+        // #5119: asked as a write-up and a bot's tactics ask.
+        consentsInForce: async (athleteId) => ({
+          writeUps: await hostedConsentInForce(
+            asked,
+            athleteId,
+            options.config.shareModelKey === true,
+          ),
+          tactics: (await tactics?.status({ athleteId }))?.consented === true,
+        }),
       });
       admin = pages;
       // Each minute: the coalesced refusals written, and the sign-in limits'

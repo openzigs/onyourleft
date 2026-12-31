@@ -431,6 +431,7 @@ export const EXPORT_LEAVES_OUT: readonly string[] = [
   'Invitations you minted as a moderator: the instance keeps only a hash of each code, and a hash is of no use to you.',
   'How a report you made was decided, and when: that is the moderators’ record, not the reporter’s.',
   'The moderation log: what moderators did, and to whom, is the instance’s audit trail and is kept even when an account is deleted. Ask the instance’s operator for what it says about you.',
+  'The operator log: what the instance’s operator did on its admin pages, such as opening the page about you or showing your email address there. It is the instance’s own record and is kept even when an account is deleted. Ask the instance’s operator for what it says about you.',
   'Reports other riders made about you: they are the reporters’, and naming them would tell you who they are.',
   'The history index’s passages and vectors: they are cut from the items above and worked out by the model named in historyIndex, so the same model can make them again from those items, and without it they mean nothing.',
   'A hosted model key: hostedModelKey says only whether one is held. The key is a secret whoever set it can set again, and this file is meant to be carried around.',

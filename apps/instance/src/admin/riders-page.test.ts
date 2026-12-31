@@ -1407,6 +1407,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       now: () => Math.floor(made.clock.ms / 1000) + later,
       idleSeconds: 9_000,
       readCheckSeconds: 900,
+      consentsInForce: () => Promise.resolve({ writeUps: false, tactics: false }),
     });
     const statusFor = async (caller: Caller) =>
       (await data.answer('POST', DATA, { caller, outside: false, body: ASKED })).status;
@@ -1566,6 +1567,7 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     'athlete_tactics_consent.recorded_at',
     'athlete_username.username',
     'device_key.added_at',
+    'device_key.last_used_at',
     'device_key.revoked_at',
     'earlier_health_data_consent.consented_at',
     'earlier_health_data_consent.superseded_at',

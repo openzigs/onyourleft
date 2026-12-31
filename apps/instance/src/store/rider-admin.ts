@@ -59,7 +59,7 @@ export const DAY_COUNTS = [
   { riders: 5_000, word: 'reached_5000' },
 ] as const;
 
-/** The entries the day's count adds up: each list's `shown=`, and one for each rider opened. */
+/** The entries the day's count adds up, each by its `shown=`. */
 const COUNTED: readonly OperatorAction[] = [
   'accounts_listed',
   'rooms_listed',
@@ -255,13 +255,10 @@ async function noteTheDaysCount(
   lookUp: LookUp,
 ): Promise<void> {
   const since = lookUp.at - LOOK_UP_WINDOW_SECONDS;
-  // `shown=` is written first (above), and a cast reads the digits after it up to the comma.
+  // `shown=` is written first (above, and in `one-rider.ts`), and a cast reads the digits after it up to the comma.
   const counted = await trx
     .selectFrom('operator_log')
-    .select(
-      sql<number>`coalesce(sum(case action when 'rider_opened' then 1
-        else cast(substr(detail, 7) as integer) end), 0)`.as('n'),
-    )
+    .select(sql<number>`coalesce(sum(cast(substr(detail, 7) as integer)), 0)`.as('n'))
     .where('action', 'in', COUNTED)
     .where('at', '>', since)
     .where('outcome', '=', 'done')

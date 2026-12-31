@@ -1468,8 +1468,9 @@ export const OPERATOR_DETAILS: {
   rooms_listed: { words: ['outside'], counts: ['shown'] },
   riders_listed: { words: ['searched', 'filtered', 'outside'], counts: ['shown'] },
   riders_shown: { words: DAY_COUNTS.map(({ word }) => word), counts: [], oneWord: true },
-  // The account is in a column of its own, which no route returns; never the address.
-  rider_opened: { words: [], counts: [] },
+  // The account is in a column of its own, which no route returns; never the address. An opened
+  // rider's page counts with every other account it names (ADR 0132 D-1).
+  rider_opened: { words: [], counts: ['shown'] },
   rider_email_shown: { words: [], counts: [] },
 };
 
@@ -3571,7 +3572,7 @@ export interface SqlStore {
   /**
    * The same, and the rider's email addresses, with one `rider_email_shown`
    * entry for each: `'limit'`, and none is read, past so many in an hour over
-   * every session.
+   * every session, and `'many'` where the account has more than that itself.
    */
   showRiderEmailToOwner(
     lookUp: LookUp,
@@ -3581,6 +3582,7 @@ export interface SqlStore {
     | 'unknown'
     | 'ask'
     | 'limit'
+    | 'many'
   >;
   /**
    * The entry of a page that shows riders and reads them through routes of its

@@ -128,7 +128,7 @@ const OWN = [
   'set-cookie',
   'allow',
   'retry-after',
-  // The sign-out's, and one rider's page, which goes back to Status (#5119).
+  // The sign-out's, and one rider's page, which closes by itself (#5119).
   'clear-site-data',
   'refresh',
 ];
@@ -160,6 +160,7 @@ describe('the admin route table (#2645)', () => {
       '/admin/accounts',
       '/admin/riders',
       '/admin/riders/{id}',
+      '/admin/riders/{id}/closed',
       '/admin/backups',
       '/admin/analysis',
       '/admin/rooms',
@@ -243,6 +244,7 @@ describe('a route served on the loopback listener only is, through the tunnel, a
       '/admin/riders/search',
       '/admin/riders/{id}',
       '/admin/riders/{id}/email',
+      '/admin/riders/{id}/closed',
       '/admin/keys/emergency-kit',
     ]);
     const made = await world();
