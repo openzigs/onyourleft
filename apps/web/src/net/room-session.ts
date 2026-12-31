@@ -352,8 +352,10 @@ export interface RoomSample {
 }
 
 /**
- * Where a RACE is, as this client knows it — #785. A group ride is always
- * `not-a-race`.
+ * Where a RACE is, as this client knows it — #785. A group ride is
+ * `not-a-race`, but for an upcoming one held on its start line (#5130), which
+ * is `waiting` or `counting` with `ride` set, until the room's first frame or
+ * until this rider rides on alone.
  *
  * ⚠️ **The room's word, never this client's clock.** `counting` holds the local
  * instant the room's countdown should end, computed from when its `countdown`
@@ -363,8 +365,8 @@ export interface RoomSample {
  */
 export type RoomRace =
   | { readonly kind: 'not-a-race' }
-  | { readonly kind: 'waiting' }
-  | { readonly kind: 'counting'; readonly endsAtLocalMs: number }
+  | { readonly kind: 'waiting'; readonly ride?: true }
+  | { readonly kind: 'counting'; readonly endsAtLocalMs: number; readonly ride?: true }
   | { readonly kind: 'running' }
   | {
       readonly kind: 'finished';
@@ -527,6 +529,12 @@ export interface RoomSessionOptions {
    * rides at what its seat is welcomed at.
    */
   readonly draftStrengthPercent?: number | undefined;
+  /**
+   * The room starts by its own clock — an event's (#5130, ADR 0128 D-1.5): the
+   * rider is on its line from before the room has said a word, so nothing is
+   * ridden first. Absent for every other room.
+   */
+  readonly startsByClock?: boolean | undefined;
 }
 
 /** Whether `value` is a draft strength a rider may ask for: a whole percent from 0 to 100. */
@@ -655,7 +663,7 @@ export class RoomSession {
 
   /** Where a race is, as the room has said — see {@link RoomRace}. */
   race(): RoomRace {
-    if (this.#kind !== 'race') return { kind: 'not-a-race' };
+    if (this.#kind !== 'race') return this.#rideStart();
     if (this.#finish !== undefined) {
       const order = this.#finish.order;
       const at = this.#riderId === undefined ? -1 : order.indexOf(this.#riderId);
@@ -667,6 +675,30 @@ export class RoomSession {
       return { kind: 'counting', endsAtLocalMs: countdown.atLocalMs + countdown.startsInMs };
     }
     return { kind: 'waiting' };
+  }
+
+  /**
+   * An upcoming group ride on its start line — #5130, ADR 0128 D-1.5: held
+   * there by the room's word until its first frame, as a race's rider is, and
+   * by nothing in any other ride. ⚠️ A room that refused this rider, or that
+   * they lost for good, holds nobody: they ride on alone, from the line.
+   */
+  #rideStart(): RoomRace {
+    const { kind } = this.#status;
+    if (this.#framed || kind === 'refused' || kind === 'gone' || kind === 'left') {
+      return { kind: 'not-a-race' };
+    }
+    const countdown = this.#countdown;
+    if (countdown !== undefined) {
+      return {
+        kind: 'counting',
+        endsAtLocalMs: countdown.atLocalMs + countdown.startsInMs,
+        ride: true,
+      };
+    }
+    return this.#options.startsByClock === true
+      ? { kind: 'waiting', ride: true }
+      : { kind: 'not-a-race' };
   }
 
   /**

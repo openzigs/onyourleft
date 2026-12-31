@@ -530,6 +530,23 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
     expect(rider.closed).toBeUndefined();
   });
 
+  it('lets a scheduled room go though the only socket it ever had said nothing — #5130', async () => {
+    const { host, url } = await hosted(
+      roomSettings({
+        kind: 'ride',
+        ridingPosition: 'hoods',
+        course: FLAT_COURSE,
+        startsAtMs: Date.now() + 600_000,
+        emptyGraceMs: 0,
+      }),
+      { helloDeadlineMs: 50 },
+    );
+    const silent = client(url);
+    await silent.open;
+    expect(host.holds('conformance')).toBe(true);
+    await until(() => !host.holds('conformance'), 'the host to let the room go', WAIT_MS);
+  });
+
   it('asks the ceiling beside the ticket, refuses a new seat it says no to, and gives back each yes', async () => {
     let room = 1;
     let released = 0;

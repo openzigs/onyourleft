@@ -432,7 +432,8 @@ export const MESSAGE_FIELDS = {
     },
   },
   countdown: {
-    // An hour at most: no room is configured with a longer countdown (#785).
+    // An hour at most: no room is configured with a longer countdown (#785), and an
+    // event's is made at most 30 minutes before its start (#5130).
     startsInMs: { shape: { kind: 'integer', minimum: 0, maximum: 3_600_000 } },
   },
   name: {

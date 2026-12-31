@@ -22,6 +22,9 @@ import {
   ROOM_RECORDING_PAUSED_TEXT,
   roomRideNotice,
   raceNotice,
+  raceNoticeLabel,
+  RACE_NOTICE_LABEL,
+  RIDE_NOTICE_LABEL,
   RACE_GO_SHOWN_MS,
   RACE_TEXT,
   riderEvents,
@@ -318,6 +321,23 @@ describe('a race on the HUD — #785', () => {
     expect(heldOnTheLine({ kind: 'finished', order: [], place: null })).toBe(false);
     expect(heldOnTheLine({ kind: 'not-a-race' })).toBe(false);
     expect(heldOnTheLine(undefined)).toBe(false);
+  });
+
+  it('says an upcoming group ride’s line in its own words, never a race’s — #5130', () => {
+    const counting = { kind: 'counting', endsAtLocalMs: 1_800_000, ride: true } as const;
+    expect(heldOnTheLine(counting)).toBe(true);
+    expect(raceNotice({ kind: 'waiting', ride: true }, 0, true)).toBe(RACE_TEXT.rideWaiting);
+    expect(raceNotice(counting, 0, false)).toBe('The ride starts in 30 minutes.');
+    expect(raceNotice(counting, 1_680_000, false)).toBe('The ride starts in 2 minutes.');
+    expect(raceNotice(counting, 1_680_001, false)).toBe('The ride starts in 2 minutes.');
+    expect(raceNotice(counting, 1_681_000, false)).toBe('The ride starts in 119 seconds.');
+    expect(raceNotice(counting, 1_799_500, false)).toBe('The ride starts in 1 second.');
+    expect(raceEvent(undefined, counting, 1_797_000).event?.text).toBe(
+      'The ride starts in 3 seconds.',
+    );
+    expect(raceNoticeLabel(counting)).toBe(RIDE_NOTICE_LABEL);
+    expect(raceNoticeLabel({ kind: 'counting', endsAtLocalMs: 1 })).toBe(RACE_NOTICE_LABEL);
+    expect(raceNoticeLabel(undefined)).toBe(RACE_NOTICE_LABEL);
   });
 
   it('counts the countdown down in whole seconds, on this device’s clock, never below nought', () => {

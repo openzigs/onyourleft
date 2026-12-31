@@ -25,8 +25,9 @@ import {
   sendEnvelope,
 } from '../sealed/sealed-testing.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import { createEventAdmissions } from './admissions.ts';
 import { createEvents, EVENT_READS_PER_ATHLETE, MAXIMUM_LISTED_EVENTS } from './events.ts';
-import { COURSE, eventFixture, EVENTS_ON, WORLD_STARTS } from './events-testing.ts';
+import { COURSE, eventFixture, EVENTS_ON, everyRow, WORLD_STARTS } from './events-testing.ts';
 import { EVENT_ROUTES } from './routes.ts';
 
 type Options = NonNullable<Parameters<typeof startIdentityInstance>[0]>;
@@ -61,26 +62,11 @@ async function riderIn(w: IdentityInstance, extra: Record<string, unknown> = {})
 
 const ID = 'e1'.repeat(16);
 const PATHS = ['/v1/events', `/v1/events/${ID}`];
-
-/** Every row of every table, on a connection the instance never used. */
-function everyRow(path: string): string {
-  const database = openDatabase(path);
-  try {
-    const tables = (
-      database
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
-        .all() as { name: string }[]
-    ).map((row) => row.name);
-    expect(tables).toContain('sealed_replay');
-    return JSON.stringify(
-      tables.map((table) => [table, database.prepare(`SELECT * FROM "${table}"`).all()]),
-      (_, value: unknown) =>
-        value instanceof Uint8Array ? Buffer.from(value).toString('hex') : value,
-    );
-  } finally {
-    database.close();
-  }
-}
+/** Every call the table serves: the two reads, and *Join* (#5130), which makes a room. */
+const CALLS = [
+  ...PATHS.map((path) => ['GET', path] as const),
+  ['POST', `/v1/events/${ID}/join`] as const,
+];
 
 const codeOf = (body: unknown): unknown => (body as { error?: { code?: unknown } }).error?.code;
 
@@ -234,12 +220,14 @@ describe('who is refused, before any event is read', () => {
     expect(EVENT_ROUTES.length).toBeGreaterThan(0);
     for (const route of EVENT_ROUTES) {
       expect(route, route.operationId).toMatchObject({
-        method: 'GET',
         auth: 'session',
         sealed: 'only',
         whileUnconfirmed: 'held',
-        leavesNoTrace: true,
       });
+      // A read leaves no trace; a *Join* makes a room, and so is not one (#5130).
+      expect(route.leavesNoTrace, route.operationId).toBe(
+        route.method === 'GET' ? true : undefined,
+      );
       expect(route.served, route.operationId).toBeTypeOf('function');
       expect(route.admitsPending, route.operationId).toBeUndefined();
       expect(route.admitsSuspended, route.operationId).toBeUndefined();
@@ -250,12 +238,13 @@ describe('who is refused, before any event is read', () => {
     const w = await start();
     const { device, token } = await riderIn(w);
     await w.freshRead((store) => store.putEvent(eventFixture()));
-    for (const path of [...PATHS, `/v1/events/${'0'.repeat(32)}`]) {
+    for (const [method, path] of [...CALLS, ['GET', `/v1/events/${'0'.repeat(32)}`] as const]) {
       const plain = await fetch(`${w.url}${path}`, {
+        method,
         headers: { authorization: `Bearer ${token}` },
       });
       expect([plain.status, codeOf(await plain.json())], path).toEqual([403, 'sealed_required']);
-      const signedOut = await sealedCall(w, { path, signer: device.signingKey });
+      const signedOut = await sealedCall(w, { method, path, signer: device.signingKey });
       expect(sealedCodeOf(signedOut), path).toBe('unauthenticated');
     }
   });
@@ -271,8 +260,8 @@ describe('who is refused, before any event is read', () => {
         .CURRENT_HEALTH_DATA_CONSENT_VERSION,
     });
     await w.freshRead((store) => store.putEvent(eventFixture()));
-    for (const path of [...PATHS, `/v1/events/${'0'.repeat(32)}`]) {
-      const answer = await w.call('GET', path, { token });
+    for (const [method, path] of [...CALLS, ['GET', `/v1/events/${'0'.repeat(32)}`] as const]) {
+      const answer = await w.call(method, path, { token });
       expect(codeOf(answer.body), path).toBe('account_unconfirmed');
     }
   });
@@ -290,8 +279,13 @@ describe('who is refused, before any event is read', () => {
       body: await leaving.device.statement(await w.nonceFor(leaving.device)),
     });
     const token = (opened.body as { sessionToken: string }).sessionToken;
-    for (const path of PATHS) {
-      const answer = await sealedCall(w, { path, token, signer: leaving.device.signingKey });
+    for (const [method, path] of CALLS) {
+      const answer = await sealedCall(w, {
+        method,
+        path,
+        token,
+        signer: leaving.device.signingKey,
+      });
       expect(sealedCodeOf(answer), path).toBe('account_suspended');
     }
     await w.close();
@@ -299,8 +293,8 @@ describe('who is refused, before any event is read', () => {
     const approving = await start({ registration: 'approval' });
     await approving.freshRead((store) => store.putEvent(eventFixture()));
     const waiting = await riderIn(approving);
-    for (const path of PATHS) {
-      const answer = await approving.call('GET', path, { token: waiting.token });
+    for (const [method, path] of CALLS) {
+      const answer = await approving.call(method, path, { token: waiting.token });
       expect(codeOf(answer.body), path).toBe('registration_pending');
     }
   });
@@ -316,9 +310,9 @@ describe('who is refused, before any event is read', () => {
       const nowhere = await w.call('GET', '/v1/no-such-route', { token });
       expect(nowhere.status).toBe(404);
       const plain = await (await fetch(`${w.url}/v1/no-such-route`)).text();
-      for (const path of PATHS) {
-        expect(await w.call('GET', path, { token }), path).toEqual(nowhere);
-        const outside = await fetch(`${w.url}${path}`);
+      for (const [method, path] of CALLS) {
+        expect(await w.call(method, path, { token }), path).toEqual(nowhere);
+        const outside = await fetch(`${w.url}${path}`, { method });
         expect([outside.status, await outside.text()], path).toEqual([404, plain]);
       }
       await w.close();
@@ -429,9 +423,16 @@ describe('how often one account may ask', () => {
     let now = 0;
     const limiters = createRateLimiters(() => now);
     const events = createEvents({
-      store: { listEvents: () => Promise.resolve([]), getEvent: () => Promise.resolve(undefined) },
+      store: {
+        listEvents: () => Promise.resolve([]),
+        getEvent: () => Promise.resolve(undefined),
+        openEventRoom: () => Promise.resolve(undefined),
+        hasOpenEventRoom: () => Promise.resolve(false),
+      },
       now: () => now,
       limiters,
+      admissions: createEventAdmissions(() => now),
+      saidAdult: () => Promise.resolve(true),
     });
     await events.list({ athleteId: 'a' } as Parameters<typeof events.list>[0]);
     expect(limiters.size).toBe(1);

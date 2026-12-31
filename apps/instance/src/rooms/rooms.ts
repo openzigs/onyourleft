@@ -451,6 +451,8 @@ export interface RoomsOptions {
    * `OYL_INSTANCE_PUBLIC_ROOMS`). Absent is OFF: the default an instance starts with.
    */
   readonly publicRooms?: boolean;
+  /** Whether an athlete's *Join* to an event still admits them (#5130): an event's room has no members list. */
+  readonly eventAdmits?: (athleteId: string, eventId: string) => boolean;
   /**
    * Whether the athlete may enter a public room — #775's predicate, through
    * the identity's own account read. Absent is nobody.
@@ -965,6 +967,12 @@ export function createRooms(options: RoomsOptions): Rooms {
       if (made === undefined) {
         return (await store.getRoom(roomId)) === undefined ? undefined : 'member';
       }
+      if (made.eventId !== null) {
+        // #5130: nobody hosts an event, and a rider in one may report another.
+        return made.closedAt === null && options.eventAdmits?.(caller.athleteId, made.eventId)
+          ? 'member'
+          : undefined;
+      }
       if ((await openRoomOf(caller, roomId)) === undefined) return undefined;
       return (await store.getRoomCreator(roomId)) === caller.athleteId ? 'host' : 'member';
     },
@@ -1072,7 +1080,9 @@ export function createRooms(options: RoomsOptions): Rooms {
       let ended = 0;
       let failed: { readonly error: unknown } | undefined;
       for (const room of await store.listOpenPrivateRooms()) {
-        if (!(room.raceStarted || !room.creatorPresent || room.createdAt <= oldest)) continue;
+        // #5130, ADR 0128 D-1.7: an event's room never had a creator to be gone.
+        const creatorGone = !room.creatorPresent && room.eventId === null;
+        if (!(room.raceStarted || creatorGone || room.createdAt <= oldest)) continue;
         // Held by a live worker — or placed on one from now until released.
         if (!guard.claim(room.roomId)) continue;
         try {

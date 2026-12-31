@@ -190,6 +190,7 @@ import {
   nextToFollow,
   placeAcrossOf,
   RACE_NOTICE_LABEL,
+  raceNoticeLabel,
   RACE_TEXT,
   raceEvent,
   raceFactOf,
@@ -963,6 +964,12 @@ export interface GameViewProps {
    * entered (`EnteredRoom.madeIt`, #948).
    */
   readonly madeTheRoom?: boolean | undefined;
+  /**
+   * The shell's {@link roomId} is an event's room, which starts by its own
+   * clock (#5130): the rider is on the line from the first frame drawn, before
+   * the room has answered. An event's own page will set it (#5132).
+   */
+  readonly roomStartsByClock?: boolean | undefined;
   /**
    * A rider's rooms — #784, #785: making one on your own route, joining one by
    * its code, starting a race and reading its result (`net/rooms-port.ts`).
@@ -5079,6 +5086,7 @@ function GameScreen({
         setVoiceNotice(undefined);
         roomRef.current = props.room.join({
           roomId,
+          startsByClock: roomId === props.roomId && props.roomStartsByClock === true,
           // #784: the room's `welcome.routeRef` must be the route this device
           // fetched and checked for it (`net/rooms-port.ts`), or it is left.
           routeSha256:
@@ -9177,7 +9185,7 @@ function GameScreen({
           // will; and it says what came of the press.
           raceWords === undefined ? undefined : (
             <div key="race" className="oyl-hud__race">
-              <StatusMessage tone="info" label={RACE_NOTICE_LABEL}>
+              <StatusMessage tone="info" label={raceNoticeLabel(race)}>
                 {raceWords}
                 {starting === 'refused'
                   ? ' The race could not be started from here: it may have been started already.'

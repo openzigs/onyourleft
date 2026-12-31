@@ -391,6 +391,8 @@ export interface OpenPrivateRoom {
   readonly raceStarted: boolean;
   /** Whether its creator still has an account here. */
   readonly creatorPresent: boolean;
+  /** An event's room (#5130): it never had a creator, so having none ends nothing. */
+  readonly eventId: string | null;
 }
 
 export interface Result {
@@ -425,6 +427,21 @@ export interface PrivateRoom {
    * store. A room that names one has no file there.
    */
   readonly builtInCourse: string | null;
+  /** The event the room was made from (#5130), whose start is then {@link startsAt}; `null` for a rider's own room. */
+  readonly eventId: string | null;
+}
+
+/** What an event's room is made with, if there is none open (#5130). */
+export interface NewEventRoom {
+  readonly eventId: string;
+  readonly roomId: string;
+  readonly physicsVersion: number;
+  readonly ridingPosition: RoomCourse['ridingPosition'];
+  /** The digest of no room code: an event's room is joined by its event alone. */
+  readonly codeSha256: string;
+  /** Unix seconds: now, and the latest start whose *Join* is open. */
+  readonly at: number;
+  readonly startsBy: number;
 }
 
 /** Everything one rider's new room is, written together (#784). */
@@ -2962,6 +2979,17 @@ export interface SqlStore {
    * has (ADR 0128 D-4.5). One that is over is in no answer.
    */
   listEvents(now: number, limit: number): Promise<readonly ListedEvent[]>;
+  /**
+   * #5130, ADR 0128 D-1.4: the id of the one open room of an event whose
+   * *Join* is open at `at`, made now if there is none — in one transaction,
+   * under the unique key of migration 0074. `undefined`, with nothing
+   * written, for an event that is not one a rider may join now.
+   */
+  openEventRoom(wanted: NewEventRoom): Promise<string | undefined>;
+  /** #5130: whether that event has a room that is not over. */
+  hasOpenEventRoom(eventId: string): Promise<boolean>;
+  /** #5130: the open rooms of events an operator cancelled, for the instance to end. */
+  listOpenRoomsOfCancelledEvents(): Promise<readonly string[]>;
   putRoom(room: Room): Promise<void>;
   getRoom(roomId: string): Promise<Room | undefined>;
   /** A room's course. A room is nobody's, so this is not athlete-scoped. */
@@ -5288,6 +5316,7 @@ const privateRoomFrom = (row: Selectable<PrivateRoomTable>): PrivateRoom => ({
   closedAt: row.closed_at,
   startsAt: row.starts_at,
   builtInCourse: row.built_in_course,
+  eventId: row.event_id,
 });
 
 /**
@@ -7542,6 +7571,101 @@ function storeOver(
         return rows.map(eventFrom);
       }),
 
+    openEventRoom: (wanted) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const event = await trx
+            .selectFrom('event')
+            .selectAll()
+            .where('id', '=', wanted.eventId)
+            .where('state', 'in', ['planned', 'moved'])
+            .where('starts_at', '<=', wanted.startsBy)
+            .where('ends_at', '>', wanted.at)
+            .executeTakeFirst();
+          if (event === undefined) return undefined;
+          const open = await trx
+            .selectFrom('private_room')
+            .innerJoin('room', 'room.id', 'private_room.room_id')
+            .select(['private_room.room_id', 'room.physics_version'])
+            .where('private_room.event_id', '=', event.id)
+            .where('private_room.closed_at', 'is', null)
+            .executeTakeFirst();
+          if (open?.physics_version === wanted.physicsVersion) return open.room_id;
+          if (open !== undefined) {
+            // Made by a release with other physics, which no worker here opens.
+            await trx
+              .updateTable('private_room')
+              .set({ closed_at: wanted.at })
+              .where('room_id', '=', open.room_id)
+              .execute();
+          }
+          await trx
+            .insertInto('room')
+            .values({
+              id: wanted.roomId,
+              kind: event.kind === 'ride' ? 'group' : 'race',
+              visibility: 'private',
+              route_sha256: event.route_sha256,
+              physics_version: wanted.physicsVersion,
+            })
+            .execute();
+          await trx
+            .insertInto('room_course')
+            .values({
+              room_id: wanted.roomId,
+              length_metres: event.length_metres,
+              grades: event.grades,
+              riding_position: wanted.ridingPosition,
+              capacity: event.seats,
+              countdown_ms: null,
+              rejoin_window_ms: null,
+              drafting: event.drafting,
+              draft_strength_percent: 100,
+              ...lapRaceColumns(undefined),
+              race_started_at: null,
+            })
+            .execute();
+          await trx
+            .insertInto('private_room')
+            .values({
+              room_id: wanted.roomId,
+              code_sha256: wanted.codeSha256,
+              route_loop: event.route_loop,
+              created_at: wanted.at,
+              closed_at: null,
+              starts_at: event.starts_at,
+              built_in_course: event.course,
+              event_id: event.id,
+            })
+            .execute();
+          return wanted.roomId;
+        }),
+      ),
+
+    hasOpenEventRoom: (eventId) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('private_room')
+          .select('room_id')
+          .where('event_id', '=', eventId)
+          .where('closed_at', 'is', null)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
+    listOpenRoomsOfCancelledEvents: () =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('private_room')
+          .innerJoin('event', 'event.id', 'private_room.event_id')
+          .select('private_room.room_id')
+          .where('private_room.closed_at', 'is', null)
+          .where('event.state', '=', 'cancelled')
+          .orderBy('private_room.room_id')
+          .execute();
+        return rows.map((row) => row.room_id);
+      }),
+
     putRoom: (room) =>
       exclusive(async () => {
         await db
@@ -7691,6 +7815,7 @@ function storeOver(
               closed_at: null,
               starts_at: created.startsAt ?? null,
               built_in_course: created.builtInCourse ?? null,
+              event_id: null,
             })
             .execute();
           await trx
@@ -7810,6 +7935,7 @@ function storeOver(
             .select([
               'private_room.room_id',
               'private_room.created_at',
+              'private_room.event_id',
               'room_course.race_started_at',
               'room_member.athlete_id',
             ])
@@ -7821,6 +7947,7 @@ function storeOver(
           createdAt: row.created_at,
           raceStarted: row.race_started_at !== null,
           creatorPresent: row.athlete_id !== null,
+          eventId: row.event_id,
         })),
       ),
 

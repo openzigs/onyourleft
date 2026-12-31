@@ -7289,6 +7289,121 @@
         }
       }
     },
+    "/v1/events/{eventId}/join": {
+      "post": {
+        "operationId": "joinEvent",
+        "summary": "Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. Refused about the caller first: `cannot_take_part`, then `adult_unconfirmed`. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "now": {
+                      "type": "integer"
+                    },
+                    "mayTakePart": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "guest",
+                        "no"
+                      ]
+                    },
+                    "roomId": {
+                      "type": "string"
+                    },
+                    "startsAt": {
+                      "type": "integer"
+                    },
+                    "ridingPosition": {
+                      "type": "string",
+                      "enum": [
+                        "upright",
+                        "hoods",
+                        "drops"
+                      ]
+                    },
+                    "drafting": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "now",
+                    "mayTakePart",
+                    "roomId",
+                    "startsAt",
+                    "ridingPosition",
+                    "drafting"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "description": "One of `sealed_required`, `account_unconfirmed`, `adult_unconfirmed`, `cannot_take_part`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/event_not_open"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "One of `unavailable`, `instance_full`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ghosts/{route}": {
       "get": {
         "operationId": "getRiderGhost",
@@ -16284,6 +16399,8 @@
                   "registration_pending",
                   "registration_refused",
                   "not_eligible",
+                  "adult_unconfirmed",
+                  "cannot_take_part",
                   "not_found",
                   "method_not_allowed",
                   "key_in_use",
@@ -16297,6 +16414,7 @@
                   "not_suspended",
                   "already_appealed",
                   "race_without_result",
+                  "event_not_open",
                   "job_running",
                   "picture_source_unavailable",
                   "hosted_unavailable",
@@ -16641,6 +16759,26 @@
           }
         }
       },
+      "adult_unconfirmed": {
+        "description": "`adult_unconfirmed` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "cannot_take_part": {
+        "description": "`cannot_take_part` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "not_found": {
         "description": "`not_found` (404), in the one error shape.",
         "content": {
@@ -16763,6 +16901,16 @@
       },
       "race_without_result": {
         "description": "`race_without_result` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "event_not_open": {
+        "description": "`event_not_open` (409), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

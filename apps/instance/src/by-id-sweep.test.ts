@@ -261,6 +261,12 @@ const SWEEP: Readonly<Record<string, Hidden | ByDesign>> = {
     reason:
       'a board ranks every rider’s shared efforts; each row is held to the choke point’s rule (segments/leaderboard.test.ts)',
   },
+  joinEvent: {
+    kind: 'byDesign',
+    reason:
+      'an event is an operator’s, for every rider who says they are an adult; its room is nobody’s (events/join.test.ts)',
+    values: () => ({ eventId: 'e1'.repeat(16) }),
+  },
   getEvent: {
     kind: 'byDesign',
     reason:

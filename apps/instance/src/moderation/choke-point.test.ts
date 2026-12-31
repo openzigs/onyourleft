@@ -155,6 +155,10 @@ const EXEMPT: Readonly<
     heldElsewhere:
       'names no athlete, and has none to name: an event is an operator’s, and its row holds nobody (#5129, events/events.test.ts)',
   },
+  joinEvent: {
+    heldElsewhere:
+      'answers an event’s room and its start, and never who is in it (#5130, events/join.test.ts)',
+  },
   getEvent: {
     heldElsewhere:
       'names an operator’s event, never an athlete, and its row holds nobody (#5129, events/events.test.ts)',

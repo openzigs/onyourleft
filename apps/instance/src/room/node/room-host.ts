@@ -1078,7 +1078,12 @@ export class RoomHost {
     // a finished race, or a lobby everybody left. A race still running keeps
     // ticking with nobody connected until its rejoin windows close (#781's
     // rule, the same on this adapter).
-    if (isTicking(phase)) return;
+    if (isTicking(phase)) {
+      // #5130: an event's room is counting down before any hello, so a socket
+      // that never said one must not leave it held with nothing to tick it.
+      this.#scheduleTick(hosted);
+      return;
+    }
     this.#stopTimer(hosted);
     this.#rooms.delete(hosted.roomId);
     this.#options.onRoomClosed?.(hosted.roomId, phase);

@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **Joining an upcoming group ride** (#5130, ADR 0128 D-1.4, D-3.6, D-16.4),
+ * through the routes a device calls, sealed, on a running listener — and what
+ * it left behind, read from the database on a connection of its own. The room
+ * itself, riding, is `event-room.running.test.ts`.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { PHYSICS_VERSION } from '@onyourleft/physics';
+
+import {
+  startIdentityInstance,
+  testDevice,
+  type IdentityInstance,
+} from '../auth/identity-testing.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
+import { EVENT_JOINS_PER_ATHLETE } from './events.ts';
+import { COURSE, eventFixture, EVENTS_ON, everyRow, WORLD_STARTS } from './events-testing.ts';
+import type { Participation } from './participation.ts';
+
+type Options = NonNullable<Parameters<typeof startIdentityInstance>[0]>;
+
+let world: IdentityInstance | undefined;
+afterEach(async () => {
+  await world?.close();
+  world = undefined;
+});
+
+const ID = 'e1'.repeat(16);
+const OTHER = 'e2'.repeat(16);
+const JOIN = `/v1/events/${ID}/join`;
+const MINUTE = 60_000;
+
+/** A world whose event starts in `minutes`, with nobody in it. */
+async function start(minutes = 20, options: Options = {}): Promise<IdentityInstance> {
+  const w = await startIdentityInstance({ ...EVENTS_ON, ...options });
+  world = w;
+  await w.freshRead(async (store) => {
+    for (const id of [ID, OTHER]) {
+      await store.putEvent(
+        eventFixture({
+          id,
+          startsAt: WORLD_STARTS + minutes * 60,
+          endsAt: WORLD_STARTS + (minutes + 60) * 60,
+        }),
+      );
+    }
+  });
+  return w;
+}
+
+async function riderIn(w: IdentityInstance, confirmsAdult = true) {
+  const signed = await w.signIn(await testDevice(), confirmsAdult ? { confirmsAdult } : {});
+  return {
+    token: signed.body.sessionToken as string,
+    athleteId: signed.body.athleteId as string,
+  };
+}
+
+const codeOf = (answer: { body: unknown }): unknown =>
+  (answer.body as { error?: { code?: unknown } }).error?.code;
+const roomOf = (answer: { body: unknown }): string => (answer.body as { roomId: string }).roomId;
+
+const ticketFor = (w: IdentityInstance, token: string, roomId: string) =>
+  w.call('POST', `/v1/rooms/${roomId}/ticket`, { token, body: { declaredMassKilograms: 72 } });
+
+function rooms(w: IdentityInstance): Record<string, unknown>[] {
+  const database = openDatabase(w.path);
+  try {
+    return database
+      .prepare('SELECT * FROM private_room JOIN room ON room.id = private_room.room_id')
+      .all();
+  } finally {
+    database.close();
+  }
+}
+
+describe('the first *Join* makes the event’s one room (D-1.4)', () => {
+  it('makes one room for two first joins at once, on the event’s course, seats and start', async () => {
+    const w = await start();
+    const riders = await Promise.all(Array.from({ length: 5 }, () => riderIn(w)));
+    const answers = await Promise.all(riders.map(({ token }) => w.call('POST', JOIN, { token })));
+    expect(answers.map((each) => each.status)).toEqual([200, 200, 200, 200, 200]);
+    const [first] = answers;
+    if (first === undefined) throw new Error('nobody joined');
+    expect(new Set(answers.map(roomOf)).size).toBe(1);
+    expect(first.body).toEqual({
+      now: WORLD_STARTS,
+      mayTakePart: 'member',
+      roomId: roomOf(first),
+      startsAt: WORLD_STARTS + 1_200,
+      ridingPosition: 'hoods',
+      drafting: true,
+    });
+    expect(rooms(w)).toHaveLength(1);
+    expect(rooms(w)[0]).toMatchObject({
+      room_id: roomOf(first),
+      event_id: ID,
+      kind: 'group',
+      visibility: 'private',
+      route_sha256: COURSE.routeSha256,
+      built_in_course: COURSE.course,
+      starts_at: WORLD_STARTS + 1_200,
+      closed_at: null,
+    });
+    const course = await w.freshRead((store) => store.getRoomCourse(roomOf(first)));
+    expect(course).toMatchObject({
+      lengthMetres: COURSE.lengthMetres,
+      grades: COURSE.grades,
+      capacity: 30,
+      drafting: true,
+    });
+  });
+
+  it('holds one open room to an event by a key of the table, not by care', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    await w.call('POST', JOIN, { token });
+    const database = openDatabase(w.path);
+    try {
+      const second = (closed: string) =>
+        database.exec(
+          `INSERT INTO room VALUES ('r${closed}', 'group', 'private', '${'a'.repeat(64)}', 1);
+           INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at, event_id)
+           VALUES ('r${closed}', '${closed === 'NULL' ? 'b'.repeat(64) : 'c'.repeat(64)}', 0, 1, ${closed}, '${ID}')`,
+        );
+      expect(() => second('NULL')).toThrow(/UNIQUE/);
+      expect(() => second('9')).not.toThrow();
+    } finally {
+      database.close();
+    }
+  });
+
+  it('makes another once the room has closed, and gives a second event its own', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    const first = roomOf(await w.call('POST', JOIN, { token }));
+    expect(roomOf(await w.call('POST', JOIN, { token }))).toBe(first);
+    expect(roomOf(await w.call('POST', `/v1/events/${OTHER}/join`, { token }))).not.toBe(first);
+    await w.rooms.roomLetGo(first, 'closed');
+    const next = await w.call('POST', JOIN, { token });
+    expect(next.status).toBe(200);
+    expect(roomOf(next)).not.toBe(first);
+  });
+
+  it('closes a room of another release’s physics, which nothing here could open, and makes one', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    const first = roomOf(await w.call('POST', JOIN, { token }));
+    const database = openDatabase(w.path);
+    database.exec(`UPDATE room SET physics_version = ${String(PHYSICS_VERSION + 1)}`);
+    database.close();
+    const next = roomOf(await w.call('POST', JOIN, { token }));
+    expect(next).not.toBe(first);
+    expect(rooms(w).filter((room) => room.closed_at === null)).toHaveLength(1);
+  });
+});
+
+describe('when *Join* is open', () => {
+  it('opens 30 minutes before the start, and closes when the planned length has passed', async () => {
+    const w = await start(45);
+    const { token } = await riderIn(w);
+    const at = async (minutes: number) => {
+      w.clock.ms = WORLD_STARTS * 1000 + minutes * MINUTE;
+      const answer = await w.call('POST', JOIN, { token });
+      return codeOf(answer) ?? answer.status;
+    };
+    expect(await at(0)).toBe('event_not_open');
+    expect(rooms(w)).toEqual([]);
+    expect(await at(14.9)).toBe('event_not_open');
+    expect(await at(15)).toBe(200);
+    expect(await at(104)).toBe(200);
+    expect(await at(105)).toBe('not_found');
+  });
+
+  it('is not open for a cancelled ride, nor for an id nobody made', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    await w.freshRead((store) => store.cancelEvent(ID, WORLD_STARTS));
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('event_not_open');
+    expect(codeOf(await w.call('POST', `/v1/events/${'0'.repeat(32)}/join`, { token }))).toBe(
+      'not_found',
+    );
+    expect(rooms(w)).toEqual([]);
+  });
+
+  it('is looked at again where the room is made: an event cancelled, early or over since gets none', async () => {
+    const w = await start();
+    const make = (at: number, startsBy: number) =>
+      w.freshRead((store) =>
+        store.openEventRoom({
+          eventId: ID,
+          roomId: 'd'.repeat(32),
+          physicsVersion: PHYSICS_VERSION,
+          ridingPosition: 'hoods',
+          codeSha256: 'd'.repeat(64),
+          at,
+          startsBy,
+        }),
+      );
+    const startsAt = WORLD_STARTS + 1_200;
+    expect(await make(WORLD_STARTS, startsAt - 1)).toBeUndefined();
+    expect(await make(startsAt + 3_600, startsAt)).toBeUndefined();
+    await w.freshRead((store) => store.cancelEvent(ID, WORLD_STARTS));
+    expect(await make(WORLD_STARTS, startsAt)).toBeUndefined();
+    expect(rooms(w)).toHaveLength(0);
+  });
+
+  it('makes no room where the instance runs as many as it may, and joins one that is there', async () => {
+    let full = false;
+    const w = await start(20, { eventRoomsFull: () => full });
+    const { token } = await riderIn(w);
+    full = true;
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('instance_full');
+    expect(rooms(w)).toEqual([]);
+    // A ride that is not open says so, and not that the instance is full.
+    await w.freshRead((store) => store.cancelEvent(OTHER, WORLD_STARTS));
+    const other = await w.call('POST', `/v1/events/${OTHER}/join`, { token });
+    expect(codeOf(other)).toBe('event_not_open');
+    full = false;
+    await w.call('POST', JOIN, { token });
+    full = true;
+    expect((await w.call('POST', JOIN, { token })).status).toBe(200);
+  });
+});
+
+describe('who may join', () => {
+  it('needs the rider to have said they are 18 or over', async () => {
+    const w = await start();
+    const { token } = await riderIn(w, false);
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('adult_unconfirmed');
+    expect(rooms(w)).toEqual([]);
+    await w.call('POST', '/v1/auth/adult', { token, body: { confirmed: true } });
+    expect((await w.call('POST', JOIN, { token })).status).toBe(200);
+  });
+
+  it.each(['guest', 'no'] as const)(
+    'refuses a rider the one question answers %s, the same for an event that is there and one that is not',
+    async (answer) => {
+      const w = await start(20, { mayTakePart: () => Promise.resolve(answer) });
+      const { token } = await riderIn(w);
+      const there = await w.call('POST', JOIN, { token });
+      const nowhere = await w.call('POST', `/v1/events/${'0'.repeat(32)}/join`, { token });
+      expect(codeOf(there)).toBe('cannot_take_part');
+      expect(nowhere).toEqual(there);
+      expect(rooms(w)).toEqual([]);
+    },
+  );
+
+  it('is limited for each account', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    const other = await riderIn(w);
+    for (let index = 0; index < EVENT_JOINS_PER_ATHLETE.limit; index += 1) {
+      expect((await w.call('POST', JOIN, { token })).status).toBe(200);
+    }
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('rate_limited');
+    expect((await w.call('POST', JOIN, { token: other.token })).status).toBe(200);
+  });
+});
+
+describe('the way in to the room (D-3.6)', () => {
+  it('is a *Join*, never the room’s id, and never a code', async () => {
+    const w = await start();
+    const ann = await riderIn(w);
+    const bob = await riderIn(w);
+    const roomId = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    expect((await ticketFor(w, ann.token, roomId)).status).toBe(200);
+    // Bob was told the id and did not join.
+    expect(codeOf(await ticketFor(w, bob.token, roomId))).toBe('not_found');
+    expect(codeOf(await w.call('GET', `/v1/rooms/${roomId}/route`, { token: bob.token }))).toBe(
+      'not_found',
+    );
+    // Once it is over, nobody.
+    await w.rooms.roomLetGo(roomId, 'closed');
+    expect(codeOf(await ticketFor(w, ann.token, roomId))).toBe('not_found');
+  });
+
+  it('lets a rider in it stand as a member, who may report another, and nobody as its host', async () => {
+    const w = await start();
+    const ann = await riderIn(w);
+    const bob = await riderIn(w);
+    const roomId = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    const standing = (athleteId: string) =>
+      w.rooms.standing({ athleteId } as Parameters<typeof w.rooms.standing>[0], roomId);
+    expect(await standing(ann.athleteId)).toBe('member');
+    expect(await standing(bob.athleteId)).toBeUndefined();
+    await w.rooms.roomLetGo(roomId, 'closed');
+    expect(await standing(ann.athleteId)).toBeUndefined();
+  });
+
+  it('writes no row that says who joined: with the room’s own rows set aside, nothing names them', async () => {
+    const w = await start();
+    const ann = await riderIn(w);
+    const before = everyRow(w.path).split(ann.athleteId).length;
+    const roomId = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    expect((await ticketFor(w, ann.token, roomId)).status).toBe(200);
+    // The control: the room is there, and her id was in the database already.
+    expect(everyRow(w.path)).toContain(roomId);
+    expect(before).toBeGreaterThan(1);
+    expect(everyRow(w.path).split(ann.athleteId)).toHaveLength(before);
+    expect(await w.freshRead((store) => store.isRoomMember(roomId, ann.athleteId))).toBe(false);
+  });
+});
+
+describe('coming back, and the one question (D-16.4)', () => {
+  /** A rider who joined, with her connection to the room, and how often she was asked. */
+  async function riding() {
+    const asked: string[] = [];
+    let answer: Participation = 'member';
+    const w = await start(20, {
+      mayTakePart: (caller) => {
+        asked.push(caller.athleteId);
+        return Promise.resolve(answer);
+      },
+    });
+    // A ride long enough to be away from for a day.
+    const database = openDatabase(w.path);
+    database.exec(`UPDATE event SET ends_at = ends_at + 200000`);
+    database.close();
+    const ann = await riderIn(w);
+    const roomId = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    w.eventAdmissions.connected('socket-1', ann.athleteId, roomId);
+    expect(asked).toHaveLength(1);
+    // From here the answer is no: her membership has ended.
+    answer = 'no';
+    /** Her session is renewed as the app renews it: a day outlives none of this. */
+    return { w, ann, roomId, asked };
+  }
+
+  it('asks nothing new 9 minutes after the connection went, and refuses at 11', async () => {
+    const { w, ann, roomId, asked } = await riding();
+    w.clock.ms += 90 * MINUTE;
+    w.eventAdmissions.left('socket-1');
+    w.clock.ms += 9 * MINUTE;
+    expect((await ticketFor(w, ann.token, roomId)).status).toBe(200);
+    expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+    expect(asked).toHaveLength(1);
+    w.clock.ms += 2 * MINUTE;
+    expect(codeOf(await ticketFor(w, ann.token, roomId))).toBe('not_found');
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('cannot_take_part');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('asks again when the last answer is 25 hours old, a minute after the connection went', async () => {
+    const { w, ann, roomId, asked } = await riding();
+    w.clock.ms += 25 * 60 * MINUTE;
+    // Nobody asked while she rode, and her place was not taken from her.
+    expect(asked).toHaveLength(1);
+    w.eventAdmissions.left('socket-1');
+    w.clock.ms += MINUTE;
+    expect(codeOf(await ticketFor(w, ann.token, roomId))).toBe('not_found');
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('cannot_take_part');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('always asks for another ride, and a refusal there takes nothing from this one', async () => {
+    const { w, ann, roomId, asked } = await riding();
+    expect(codeOf(await w.call('POST', `/v1/events/${OTHER}/join`, { token: ann.token }))).toBe(
+      'cannot_take_part',
+    );
+    expect(asked).toHaveLength(2);
+    expect((await ticketFor(w, ann.token, roomId)).status).toBe(200);
+  });
+});
+
+describe('the sweep of rooms nobody is riding (D-1.7)', () => {
+  const nothingHeld = { claim: () => true, release: () => undefined };
+
+  it('does not read a missing creator as one who is gone, and still ends one a day old', async () => {
+    const w = await start();
+    const { token } = await riderIn(w);
+    const roomId = roomOf(await w.call('POST', JOIN, { token }));
+    expect(await w.rooms.sweep(nothingHeld)).toBe(0);
+    w.clock.ms += 25 * 60 * MINUTE;
+    expect(await w.rooms.sweep(nothingHeld)).toBe(1);
+    expect((await w.freshRead((store) => store.getPrivateRoom(roomId)))?.closedAt).not.toBeNull();
+  });
+});

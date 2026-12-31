@@ -399,8 +399,10 @@ interface Seat {
 export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: MayTakeSeat): Room {
   const seats = new Map<string, Seat>();
   const byConnection = new Map<ConnectionId, Seat>();
-  let phase: RoomPhase = 'lobby';
-  let startsAtMs = 0;
+  /** #5130: started by its own clock alone, and waiting for it from the moment it is made. */
+  const scheduled = settings.startsAtMs !== undefined;
+  let phase: RoomPhase = scheduled ? 'countdown' : 'lobby';
+  let startsAtMs = settings.startsAtMs ?? 0;
   let tickNumber = 0;
   let nextRiderId = 0;
   let emptySinceMs: number | undefined;
@@ -445,13 +447,24 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
   function expireHeldSeats(nowMs: number): void {
     for (const seat of seated()) {
       if (seat.state === 'held' && nowMs - seat.heldSinceMs > settings.rejoinWindowMs) {
-        if (settings.kind === 'race') {
+        // #5130: before a scheduled start nobody has ridden, so nobody did not finish.
+        if (settings.kind === 'race' && phase !== 'countdown') {
           seat.state = 'dnf';
         } else {
           seats.delete(seat.athleteId);
         }
       }
     }
+  }
+
+  /**
+   * Whether the room closes once nobody has been connected for its grace: a
+   * group ride always, and a scheduled race (#5130) while nobody has a seat —
+   * one on its line that empties, or whose time comes with nobody in it. A
+   * race with a rider in it ends by its own rules.
+   */
+  function closesEmpty(): boolean {
+    return settings.kind === 'ride' || (scheduled && seats.size === 0);
   }
 
   function welcome(connection: ConnectionId, seat: Seat, protocol: number): Outbound[] {
@@ -534,12 +547,12 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
   }
 
   /**
-   * A race's countdown, to one connection, while there is one (#785): how long
+   * A race's countdown, or an event's (#5130), to one connection, while there is one (#785): how long
    * until the first tick, from NOW on the room's clock. A duration and never
    * an instant, so a client's own clock never enters it.
    */
   function countdownTo(connection: ConnectionId, nowMs: number): Outbound[] {
-    if (settings.kind !== 'race' || phase !== 'countdown') return [];
+    if (!(settings.kind === 'race' || scheduled) || phase !== 'countdown') return [];
     return [
       {
         kind: 'send',
@@ -1165,18 +1178,21 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       seat.pendingLane = undefined;
       seat.pendingUse = false;
       if (seat.state === 'connected') {
-        if (phase === 'lobby' || (phase === 'countdown' && settings.kind === 'race')) {
+        if (
+          phase === 'lobby' ||
+          (phase === 'countdown' && settings.kind === 'race' && !scheduled)
+        ) {
           // Nobody has ridden yet: a race's lobby gives the seat back at once.
+          // ⚠️ Not a scheduled room's (#5130, ADR 0128 D-1.5): its start waits
+          // for nobody, so a link that fails just before it keeps the seat
+          // for the rejoin window, across the start.
           seats.delete(seat.athleteId);
         } else {
           seat.state = 'held';
           seat.heldSinceMs = nowMs;
         }
       }
-      if (
-        settings.kind === 'ride' &&
-        ![...seats.values()].some((s) => s.connection !== undefined)
-      ) {
+      if (closesEmpty() && ![...seats.values()].some((s) => s.connection !== undefined)) {
         emptySinceMs ??= nowMs;
       }
       return [];
@@ -1193,12 +1209,15 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
 
     tick(nowMs) {
       expireHeldSeats(nowMs);
+      // #5130: a scheduled room ticks before anybody is seated, so one whose
+      // first socket never said a good hello closes as an emptied one does.
+      if (scheduled && closesEmpty() && byConnection.size === 0) emptySinceMs ??= nowMs;
       if (phase === 'countdown' && nowMs >= startsAtMs) {
         phase = 'running';
         startLapRace();
       }
       if (
-        settings.kind === 'ride' &&
+        closesEmpty() &&
         phase !== 'closed' &&
         emptySinceMs !== undefined &&
         // Set only while nobody is connected, and cleared by any attach.
@@ -1253,10 +1272,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       } else if (seat.state !== 'finished') {
         seats.delete(athleteId);
       }
-      if (
-        settings.kind === 'ride' &&
-        ![...seats.values()].some((other) => other.connection !== undefined)
-      ) {
+      if (closesEmpty() && ![...seats.values()].some((other) => other.connection !== undefined)) {
         emptySinceMs ??= nowMs;
       }
       return out;
