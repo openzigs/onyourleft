@@ -71,7 +71,7 @@
  * hold, held in the required suite by `delivery-waits-for-town.test.tsx`.
  */
 
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
 
 import { MOVING_CARS_MAX } from '../src/game/moving-cars';
 import {
@@ -106,6 +106,7 @@ import { fogFactor, MINIMUM_VIEW_END_OCCLUSION, thinnedFogDensity } from '../src
 
 import { NIGHTLY } from './nightly';
 import { REALISTIC_LOAD_BUDGET_MS, ride, SIXTEENTH_PAGE } from './realistic-ride';
+import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
 
 /**
  * #2453: the fewest pixels one house marker, or one pick-up point, may change
@@ -133,19 +134,12 @@ const SIGHTED = `?world=stylised&ladder=0&panel=0&seconds=1&at=${String(VILLAGE_
  * realistic world's dusk at its dimmer exposure; since PR #3409 rain and an
  * overcast dimmer too, the road wet in rain and the riders' silhouettes
  * lighter under cloud. Read off a load another case pays for, so it costs the shard
- * none, and on a sixteenth of the page: CI draws this world in software, and
+ * none, and on a sixteenth of the page, as it was loaded: CI draws this world in software, and
  * at 1280×800 a frame took seconds (the first run of this case, 38 frames,
  * ran out its case's time). The owner's photographs are taken off the same
  * hook at the tablet's size (`realistic.html?look=`), not in the gate.
  */
-async function looksOnThePage(page: Page): Promise<void> {
-  await page.setViewportSize(SIXTEENTH_PAGE);
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
+async function looksOnThePage(page: Page): Promise<Looks> {
   const looks = await page.evaluate(() => {
     const draw = window.__oylRealisticLooks;
     if (draw === undefined) throw new Error('the page published no looks');
@@ -210,8 +204,11 @@ async function looksOnThePage(page: Page): Promise<void> {
     REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE * GRADE_NEUTRAL_EXPOSURE,
     6,
   );
-  await lookAgainstSolved(page, looks);
+  return looks;
 }
+
+/** What the page's looks hook reads: each look's frame, and the light it is drawn in. */
+type Looks = Awaited<ReturnType<NonNullable<Window['__oylRealisticLooks']>>>;
 
 /**
  * #4639: each look read off the scene against the same frame drawn WITHOUT
@@ -222,10 +219,7 @@ async function looksOnThePage(page: Page): Promise<void> {
  * frame's but the exposure that undoes the grade's darkening. Read from the
  * lamp, the scene and the renderer, not from the shares the view was handed.
  */
-async function lookAgainstSolved(
-  page: Page,
-  looks: Awaited<ReturnType<NonNullable<Window['__oylRealisticLooks']>>>,
-): Promise<void> {
+async function lookAgainstSolved(page: Page, looks: Looks): Promise<void> {
   const solved = await page.evaluate(() => {
     const draw = window.__oylRealisticLooks;
     if (draw === undefined) throw new Error('the page published no looks');
@@ -272,9 +266,6 @@ async function lookAgainstSolved(
     (solved.clear.weather.readback?.fogDensity ?? 0) * 0.99,
   );
   expect(realisticSharesIn(rideWeatherOf('dusk')).sun).toBe(1);
-  // And the page is back in its look for whatever reads it next.
-  const again = await page.evaluate(() => window.__oylRealisticLooks?.());
-  expect(again?.clear.weather.readback?.lit?.graded).toBe(true);
 }
 
 async function seenFromAfar(page: Page, testInfo: TestInfo, world: string): Promise<void> {
@@ -329,7 +320,7 @@ const LEVEL_FRAME_OBSTACLES = 5;
  * with the twenty the triangle ceiling was measured with: the calls are the
  * same with cars as without, the triangles inside the ceiling, and the
  * instances never past {@link DELIVERY_OBSTACLE_INSTANCES_MAX}. Read off a
- * load another case pays for, at the sixteenth of the page the looks left it.
+ * load another case pays for.
  */
 async function trafficOnThePage(page: Page): Promise<void> {
   const read = await page.evaluate(
@@ -392,12 +383,70 @@ const MARKER_ON_STEP_METRES = 0.5;
 const LEVEL_HOLD_METRES = 1000;
 const ON_THE_LEVEL = `?ladder=0&panel=0&seconds=1&at=${String(LEVEL_HOLD_METRES)}&town=level&delivery=${String(PIECES)}&weather=rain-dusk`;
 
+type Ridden = Awaited<ReturnType<typeof ride>>;
+
+/** What each shared load published, and the looks once a case has read them: of the page held alone. */
+let village: Ridden | undefined;
+let level: { readonly ridden: Ridden; looks?: Looks } | undefined;
+
+/**
+ * The village hold with its round, loaded by the first case that asks and
+ * read by the rest — #5173.
+ *
+ * ⚠️ **On a sixteenth of the page** (`realistic-ride.ts` §`SIXTEENTH_PAGE`), and
+ * so is the level's: at 1280 × 720 a frame of either came near the second past
+ * which the page counts a stall and not a frame, so on an EPYC 7763 the village
+ * published after 14 s one night and 99 s another, of the 150 s a case has.
+ */
+async function villageLoad(browser: Browser, testInfo: TestInfo) {
+  const page = await sharedPage(
+    browser,
+    'delivering in the village',
+    async (page) => {
+      await page.setViewportSize(SIXTEENTH_PAGE);
+      village = await ride(page, DELIVERING);
+    },
+    testInfo,
+  );
+  if (village === undefined) throw new Error('the village was not loaded');
+  return { page, village };
+}
+
+/** The fixture level with its round, the same way. */
+async function levelLoad(browser: Browser, testInfo: TestInfo) {
+  const page = await sharedPage(
+    browser,
+    'delivering on the level',
+    async (page) => {
+      await page.setViewportSize(SIXTEENTH_PAGE);
+      level = { ridden: await ride(page, ON_THE_LEVEL) };
+    },
+    testInfo,
+  );
+  if (level === undefined) throw new Error('the level was not loaded');
+  return { page, level };
+}
+
+/**
+ * ⚠️ **Two loads, and a case for each thing read off one** — #5173. They were two
+ * cases, and the level's took 132 to 156 s of its 150 s on an EPYC 7763, most of
+ * it the looks drawn a second time without theirs. The limit is the one they
+ * had. A case that fails takes the page with it, and the next loads its own.
+ */
 test.describe('the realistic page’s village frame, delivering — #1815', { tag: NIGHTLY }, () => {
-  test('draws the decorated village hold with a Delivery round’s worst case inside DELIVERY_VILLAGE_DRAW_CALLS', async ({
-    page,
-  }, testInfo) => {
+  test.beforeEach(() => {
     test.setTimeout(REALISTIC_LOAD_BUDGET_MS);
-    const village = await ride(page, DELIVERING);
+  });
+  test.afterEach(async () => {
+    await attachSharedPageOnFailure(test.info());
+  });
+  test.afterAll(releaseSharedPage);
+
+  test('draws the decorated village hold with a Delivery round’s worst case inside DELIVERY_VILLAGE_DRAW_CALLS', async ({
+    browser,
+  }, testInfo) => {
+    const { village } = await villageLoad(browser, testInfo);
+    expect(village.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     console.log(
       `#1815 route=village at=${String(VILLAGE_HOLD_METRES)}, decorated, delivering ` +
         `${JSON.stringify(village.page.delivery)}: ${String(village.result.lastFrame.calls)} ` +
@@ -423,15 +472,20 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
     expect(village.result.lastFrame.calls).toBeGreaterThan(REALISTIC_VILLAGE_DRAW_CALLS);
     // A held frame's mean is its count (#1294).
     expect(village.result.drawCalls).toBe(village.result.lastFrame.calls);
-    // #2453: the same load in the realistic world, a marker and a pick-up point from 100 m.
+  });
+
+  test('shows a house marker and a pick-up point from 100 m on that load, in the realistic world — #2453', async ({
+    browser,
+  }, testInfo) => {
+    const { page } = await villageLoad(browser, testInfo);
     await seenFromAfar(page, testInfo, 'realistic');
   });
 
   test('draws a round on the fixture level, a parked car among the obstacles, in rain and at dusk, inside DELIVERY_VILLAGE_DRAW_CALLS — #2362, #2366', async ({
-    page,
-  }) => {
-    test.setTimeout(REALISTIC_LOAD_BUDGET_MS);
-    const level = await ride(page, ON_THE_LEVEL);
+    browser,
+  }, testInfo) => {
+    const { ridden: level } = (await levelLoad(browser, testInfo)).level;
+    expect(level.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     console.log(
       `#2362 town=level at=${String(LEVEL_HOLD_METRES)}, delivering ` +
         `${JSON.stringify(level.page.delivery)}: ${String(level.result.lastFrame.calls)} ` +
@@ -468,7 +522,12 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
     expect(back?.rainClearance ?? 0).toBeGreaterThanOrEqual(2.5);
     // #2968: and the lit rooms' windows were lit, in the one uniform every mapped facade reads.
     expect(back?.windowGlow).toEqual([...DUSK_WINDOW_GLOW]);
-    // #2513: the same load, a real round on it, sighted before each of its houses.
+  });
+
+  test('draws every house of a real round on that load, with its marker, where the HUD says — #2513', async ({
+    browser,
+  }, testInfo) => {
+    const { page } = await levelLoad(browser, testInfo);
     const { houses, sightings: sighted } = await page.evaluate((leads) => {
       const round = window.__oylRealisticRound;
       if (round === undefined) throw new Error('the page published no round');
@@ -500,9 +559,32 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
       );
       expect(each.markerSide, `${where}: the marker's side`).toBe(each.hud?.side);
     }
-    // #3281: the same load, its frame drawn as an ordinary ride in each look.
-    await looksOnThePage(page);
-    // #4554: and a round's frame, with no moving car and with the most one may carry.
+  });
+
+  test('draws that load’s frame as an ordinary ride in each look — #3281', async ({
+    browser,
+  }, testInfo) => {
+    const { page, level } = await levelLoad(browser, testInfo);
+    level.looks = await looksOnThePage(page);
+  });
+
+  test('draws each look against the same frame without it — #4639', async ({
+    browser,
+  }, testInfo) => {
+    const { page, level } = await levelLoad(browser, testInfo);
+    await lookAgainstSolved(page, level.looks ?? (await looksOnThePage(page)));
+  });
+
+  test('is back in its own look after that — #4639', async ({ browser }, testInfo) => {
+    const { page } = await levelLoad(browser, testInfo);
+    const again = await page.evaluate(() => window.__oylRealisticLooks?.());
+    expect(again?.clear.weather.readback?.lit?.graded).toBe(true);
+  });
+
+  test('draws a round’s frame with no moving car and with the most one may carry — #4554', async ({
+    browser,
+  }, testInfo) => {
+    const { page } = await levelLoad(browser, testInfo);
     await trafficOnThePage(page);
   });
 });

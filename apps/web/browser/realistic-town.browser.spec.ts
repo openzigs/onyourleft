@@ -37,6 +37,11 @@
  * combined PR that brought #1636 and #1689 together: with both, this file's
  * loads passed the 7 a shard may hold (`nightly-split.test.ts`, #1698).
  *
+ * ⚠️ **The nightly describes are on a sixteenth of the page since #5173**
+ * (`realistic-ride.ts` §`SIXTEENTH_PAGE`): they read counts, and at 1280 × 720
+ * a frame of the village came near the second past which the page counts a
+ * stall, so a load waited on chance, past the freeze's 150 s one night.
+ *
  * ⚠️ **Until #1698 these describes were in `realistic.browser.spec.ts`**,
  * which one nightly job ran alone until its loads outgrew the job's 840 s
  * stop. This file's nightly describes are a job of their own
@@ -62,9 +67,17 @@ import {
   VILLAGE_HOLD_METRES,
   villageRoute,
 } from '../src/demo/synthetic-road';
-import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from './realistic-ride';
+import {
+  FRAME_DRAW_CALLS_AT_2550,
+  HELD,
+  REALISTIC_LOAD_BUDGET_MS,
+  ride,
+  SIXTEENTH_PAGE,
+} from './realistic-ride';
 
 test.describe('the realistic page’s village road — #1559', { tag: NIGHTLY }, () => {
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('holds a church, a row of shops, pavements and furniture in frame, read off the frame it drew', async ({
     page,
   }) => {
@@ -176,6 +189,8 @@ test.describe('the realistic page’s holiday decorations, stylised — #1624', 
 const WINTER = `?ladder=0&panel=0&seconds=1&at=${String(VILLAGE_HOLD_METRES)}&route=village&date=2026-12-20`;
 
 test.describe('the realistic page’s holiday decorations — #1624', { tag: NIGHTLY }, () => {
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('draws Halloween’s pumpkins in ONE call, inside the frame’s calls and its own triangles, fetching nothing more', async ({
     page,
   }) => {
@@ -264,6 +279,8 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
 });
 
 test.describe('the realistic page’s village frame, frozen — #1689', { tag: NIGHTLY }, () => {
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('draws the decorated village hold in exactly REALISTIC_VILLAGE_DRAW_CALLS calls', async ({
     page,
   }) => {
@@ -297,6 +314,7 @@ test.describe('the realistic page’s village frame, frozen — #1689', { tag: N
     // lowers the number in the same pull request (the ruling's step 3).
     expect(village.result.lastFrame.calls).toBeLessThanOrEqual(REALISTIC_VILLAGE_DRAW_CALLS);
     expect(village.result.lastFrame.calls).toBe(REALISTIC_VILLAGE_DRAW_CALLS);
+    expect(village.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     // A held frame's mean is its count (#1294).
     expect(village.result.drawCalls).toBe(village.result.lastFrame.calls);
     // #4642: and the ground cover adds no call to it. The top rung draws the
@@ -314,6 +332,8 @@ test.describe('the realistic page’s village frame, frozen — #1689', { tag: N
 });
 
 test.describe('the realistic page’s village house models — #1566', { tag: NIGHTLY }, () => {
+  test.use({ viewport: SIXTEENTH_PAGE });
+
   test('draws the village hold’s houses as their kinds with -village-models, in more calls than the frozen figure', async ({
     page,
   }) => {
