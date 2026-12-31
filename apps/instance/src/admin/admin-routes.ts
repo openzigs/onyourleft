@@ -69,6 +69,25 @@ export interface AdminRoute {
    * even that it is there.
    */
   readonly loopbackOnly?: true;
+  /**
+   * One of the pages about riders, or a form of theirs, that
+   * `OYL_INSTANCE_ADMIN_RIDER_PAGES` turns on (#5122, ADR 0130 D-2.10). Off,
+   * it answers as a path with no route does. On, it is served on the loopback
+   * listener only, whether or not the row says {@link loopbackOnly} too.
+   */
+  readonly riderPages?: true;
+}
+
+/** Where a request came in, and whether `OYL_INSTANCE_ADMIN_RIDER_PAGES` is on. */
+export interface AdminPlace {
+  readonly listener: 'tunnel' | 'loopback';
+  readonly riderPages: boolean;
+}
+
+/** Whether `route` is there at all, at `place`: if not, it answers as a path with no route does. */
+export function isServed(route: AdminRoute, { listener, riderPages }: AdminPlace): boolean {
+  if (route.riderPages === true) return riderPages && listener === 'loopback';
+  return route.loopbackOnly !== true || listener === 'loopback';
 }
 
 /**
@@ -181,13 +200,15 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
 /** The page a sign-in lands on, and `/admin` sends a signed-in browser to. */
 export const ADMIN_LANDING = '/admin/status';
 
-/** The shell's section links: each built section's page, in {@link ADMIN_SECTIONS}' order. */
-export function sectionLinks(): readonly {
+/** The shell's section links: the page of each section served at `place`, in {@link ADMIN_SECTIONS}' order. */
+export function sectionLinks(place: AdminPlace): readonly {
   readonly section: AdminSection;
   readonly path: string;
 }[] {
   return ADMIN_SECTIONS.flatMap((section) => {
-    const route = ADMIN_ROUTES.find((each) => each.kind === 'page' && each.section === section);
+    const route = ADMIN_ROUTES.find(
+      (each) => each.kind === 'page' && each.section === section && isServed(each, place),
+    );
     return route === undefined ? [] : [{ section, path: route.path }];
   });
 }

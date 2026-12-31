@@ -468,6 +468,8 @@ export async function startIdentityInstance(
       readonly storeSeenBy?: (store: SqlStore) => SqlStore;
       /** The loopback listener's port (#2643): its origin is `http://<TEST_ADMIN_HOST>:<port>`. */
       readonly loopbackPort?: number;
+      /** `OYL_INSTANCE_ADMIN_RIDER_PAGES` (#5122). */
+      readonly riderPages?: boolean;
       /** `OYL_INSTANCE_ADMIN_ADDRESSES` (#2643). */
       readonly addresses?: readonly string[];
       /** The secrets read from the secrets folder (#2781): the emergency kit's. */
@@ -756,6 +758,7 @@ export async function startIdentityInstance(
       ownerKey: rest.moderators?.owner,
       secretKeySet: keyless !== true,
       mainServesAdmin: mainListenerServesAdmin(testConfig(config)),
+      riderPages: adminOptions.riderPages === true,
       roleOf: (athleteId) => identity.moderation.roleOf(athleteId),
       now: () => clock.ms,
       name: config?.name ?? null,

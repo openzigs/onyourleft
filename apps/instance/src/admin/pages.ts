@@ -283,6 +283,8 @@ export interface ShellView {
   readonly strength: 'code' | 'passkey';
   /** Which listener it was opened on. */
   readonly listener: 'tunnel' | 'loopback';
+  /** `OYL_INSTANCE_ADMIN_RIDER_PAGES`: off, no section of those pages is linked. */
+  readonly riderPages: boolean;
   /** The session's synchronizer token, for the Sign out form. */
   readonly csrf: string;
 }
@@ -312,7 +314,7 @@ const instanceName = (name: string | null): string => (name === null ? 'This ins
  * `script` links the passkey script, for a page with a passkey ceremony.
  */
 export function shellPage(view: ShellView, heading: string, body: string, script = false): string {
-  const links = sectionLinks()
+  const links = sectionLinks(view)
     .map(({ section, path }) => {
       const current = path === view.path ? ' aria-current="page"' : '';
       return `<li><a href="${escapeHtml(path)}"${current}>${escapeHtml(section)}</a></li>`;

@@ -16,6 +16,7 @@
 import type { OperateAnalysisAnswer } from '@onyourleft/operate-text';
 import { describe, expect, it } from 'vitest';
 
+import { behindTheSwitch } from './admin-testing.ts';
 import {
   accountsBody,
   analysisBody,
@@ -72,6 +73,7 @@ const shell = (name: string | null = null): ShellView => ({
   path: '/admin/keys',
   strength: 'passkey',
   listener: 'tunnel',
+  riderPages: false,
   csrf: 'a'.repeat(64),
 });
 
@@ -88,6 +90,18 @@ const dangerCards = (html: string): string[] =>
   );
 
 describe('the header: the mark, the instance’s name and the section links as tabs (#2771)', () => {
+  it('links a section behind OYL_INSTANCE_ADMIN_RIDER_PAGES only with it on, and only on the server machine’s listener (#5122)', async () => {
+    const linked = (listener: ShellView['listener'], riderPages: boolean): boolean =>
+      shellPage({ ...shell(), listener, riderPages }, 'Keys', '').includes('href="/admin/log"');
+    expect(linked('tunnel', false)).toBe(true);
+    await behindTheSwitch('/admin/log', () => {
+      expect(linked('loopback', true)).toBe(true);
+      expect(linked('loopback', false)).toBe(false);
+      expect(linked('tunnel', true)).toBe(false);
+      expect(linked('tunnel', false)).toBe(false);
+    });
+  });
+
   it('draws the mark with its arrow hidden from assistive technology, the name escaped, and the current tab marked', () => {
     const html = shellPage(shell('Ride <Club> & "friends"'), 'Keys', '<p>Body.</p>');
     expect(html).toMatch(

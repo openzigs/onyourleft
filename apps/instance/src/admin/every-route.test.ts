@@ -30,6 +30,12 @@
  * less: a one-time code's session, a passkey the host has not confirmed, one
  * that last answered too long ago, and a page opened from somewhere else.
  *
+ * **It runs twice** (ADR 0130 D-2.10): here with
+ * `OYL_INSTANCE_ADMIN_RIDER_PAGES` off, and with it on from
+ * `every-route-rider-pages-on.test.ts`, which imports this file. What the
+ * switch covers is held by a page and a form that exist in tests alone
+ * (`rider-pages-testing.ts`).
+ *
  * The hosted main listener over real TCP, with the VPS file's own settings, is
  * `main-listener-instance.test.ts`'s.
  */
@@ -38,6 +44,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+// Before anything that loads `admin.ts`, which reads the route table once.
+import { RIDER_FORM, RIDER_PAGE } from './rider-pages-testing.ts';
 import { sha256Hex } from '../auth/crypto.ts';
 import { TEST_ADMIN_HOST } from '../auth/identity-testing.ts';
 import type { Caller } from '../auth/identity.ts';
@@ -95,6 +103,12 @@ const NO_SESSION: readonly string[] = [
   'GET /admin/passkey.js',
 ];
 
+/** Whether this run has the pages about riders switched on. */
+export const RIDER_PAGES_ON = (globalThis as { riderPagesOn?: true }).riderPagesOn === true;
+
+/** What `OYL_INSTANCE_ADMIN_RIDER_PAGES` covers: this test's own copy. */
+const RIDER_PAGES: readonly string[] = [`GET ${RIDER_PAGE}`, `POST ${RIDER_FORM}`];
+
 /** A well-formed passkey id nobody holds. */
 const NO_PASSKEY = '0123456789abcdef';
 
@@ -107,6 +121,11 @@ type Decision =
   | { readonly is: 'page'; readonly namesARider: boolean }
   /** A signed-in form or ceremony that needs the session and its token, and no step-up. */
   | { readonly is: 'action' }
+  /**
+   * What the switch covers, held by a row with no handler: it names riders,
+   * and where the dispatcher lets a request through, a defect answers.
+   */
+  | { readonly is: 'behind the switch' }
   /**
    * A change, which needs a fresh passkey check made for `action`; and whether
    * the page it is answered with names a rider.
@@ -175,14 +194,17 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   // ADR 0130 D-6: the passkey check a page that names a rider asks for.
   'POST /admin/read-check/options': { is: 'action' },
   'POST /admin/read-check': { is: 'action' },
+  [`GET ${RIDER_PAGE}`]: { is: 'behind the switch' },
+  [`POST ${RIDER_FORM}`]: { is: 'behind the switch' },
 };
 
 /** Whether the page a route answers with names a rider: this test's own word on it. */
 const namesARider = ({ decision }: Asked): boolean =>
-  (decision.is === 'page' || decision.is === 'change') && decision.namesARider;
+  decision.is === 'behind the switch' ||
+  ((decision.is === 'page' || decision.is === 'change') && decision.namesARider);
 
 /** The routes served on the admin listener only (ADR 0080 D-4): this test's own copy, too. */
-const ADMIN_LISTENER_ONLY: readonly string[] = ['POST /admin/keys/emergency-kit'];
+const ADMIN_LISTENER_ONLY: readonly string[] = ['POST /admin/keys/emergency-kit', ...RIDER_PAGES];
 
 /** A page that ADR 0130 D-6 counts among those that name a rider, and that shows none today. */
 const NAMES_NONE_YET: readonly string[] = ['GET /admin/log'];
@@ -223,7 +245,17 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
       expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
     }
-    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(6);
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(8);
+  });
+
+  it('those behind OYL_INSTANCE_ADMIN_RIDER_PAGES are the ones named, each on the admin listener only (ADR 0130 D-2.1, D-2.10)', () => {
+    const behind = ADMIN_ROUTES.filter((route) => route.riderPages === true);
+    expect(
+      behind.flatMap((route) => route.methods.map((method) => `${method} ${route.path}`)),
+    ).toEqual(RIDER_PAGES);
+    for (const route of behind) {
+      expect([route.loopbackOnly, route.names], route.path).toEqual([true, 'riders']);
+    }
   });
 
   it('those served on the admin listener only are the ones named', () => {
@@ -365,6 +397,7 @@ beforeAll(async () => {
   const world = await startModerationWorld({
     admin: {
       loopbackPort: PORT,
+      riderPages: RIDER_PAGES_ON,
       limits: { perAddress: MANY, overall: MANY, stepUpPerSession: MANY },
       kitSecrets: [
         { variable: 'OYL_INSTANCE_SECRET_KEY', file: 'secret-key', text: 'k', generated: false },
@@ -639,7 +672,8 @@ const ask = (
   });
 
 const isHere = (where: Where, { key }: Asked): boolean =>
-  where === 'loopback' || !ADMIN_LISTENER_ONLY.includes(key);
+  (where === 'loopback' || !ADMIN_LISTENER_ONLY.includes(key)) &&
+  (RIDER_PAGES_ON || !RIDER_PAGES.includes(key));
 
 describe.each(WHERE)('on the %s listener of an instance that serves the pages on both', (where) => {
   it('nobody is sent to sign in by every path but the six’s, one that does not exist included', async () => {
@@ -866,6 +900,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
       let refusal: Whole | undefined;
       for (const route of ASKED) {
         if (route.method !== 'GET' || route.decision.is === 'open') continue;
+        if (!isHere(where, route)) continue;
         const answer = await whole(await ask(where, route, options));
         refusal ??= answer;
         expect(answer.status, route.key).toBe(403);
@@ -938,6 +973,47 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
       }
     }
     expect(seenAt(everybody.world.path)).toEqual(seen);
+  });
+
+  it('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers is a path that does not exist, to the owner’s own session and to every other, unless it is on and this is the admin listener (ADR 0130 D-2.10)', async () => {
+    const csrf = await csrfFor(where);
+    const served = RIDER_PAGES_ON && where === 'loopback';
+    const { fresh, code, unconfirmed, stale } = everybody.sessions[where];
+    const before = await loggedNow();
+    for (const cookie of [fresh, code, unconfirmed, stale]) {
+      for (const path of [RIDER_PAGE, RIDER_FORM]) {
+        for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
+          for (const site of ['same-origin', 'cross-site']) {
+            const options = {
+              cookie,
+              site,
+              ...(method === 'POST' ? { form: { csrf, reason: 'x' } } : {}),
+            };
+            const sent = async (to: string): Promise<Whole> =>
+              whole(await keepingSessions(() => ask(where, { method, path: to }, options)));
+            const missing = await sent('/admin/no-such-page');
+            expect(missing.status).toBe(404);
+            const answer = await sent(path);
+            if (served) expect(answer, `${method} ${path}`).not.toEqual(missing);
+            else expect(answer, `${method} ${path}`).toEqual(missing);
+          }
+        }
+      }
+    }
+    if (served) {
+      // The owner's own request is let through: to a defect, as neither row has a handler.
+      const options = { cookie: fresh };
+      const page = await ask(where, { method: 'GET', path: RIDER_PAGE }, options);
+      const form = await ask(
+        where,
+        { method: 'POST', path: RIDER_FORM },
+        { ...options, form: { csrf } },
+      );
+      expect([page.status, form.status]).toEqual([500, 500]);
+    } else {
+      // Nothing was logged or counted for it either.
+      expect(await loggedNow()).toBe(before);
+    }
   });
 
   it('the control: the owner, with a confirmed passkey just used, is shown the riders the pages name', async () => {
@@ -1149,6 +1225,31 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
       expect(codeOf(await answered.json()), route.operationId).not.toBe('not_found');
     }
   });
+
+  it('and it reaches three moderation routes, and refuses to suspend, to lift a suspension and to read what the Moderation screen reads (ADR 0069 D-9, ADR 0130 D-2.10)', async () => {
+    const moderation = ROUTES.filter(({ path }) => path.startsWith('/v1/moderation/'));
+    const reached = moderation.filter((route) => route.admin !== undefined);
+    expect(reached.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
+      'GET /v1/moderation/registrations',
+      'POST /v1/moderation/registrations/{athleteId}/approve',
+      'POST /v1/moderation/registrations/{athleteId}/refuse',
+    ]);
+    const others = moderation.filter((route) => route.admin === undefined);
+    expect(others.map(({ method, path }) => `${method} ${path}`)).toEqual(
+      expect.arrayContaining([
+        'POST /v1/moderation/athletes/{athleteId}/suspend',
+        'POST /v1/moderation/athletes/{athleteId}/unsuspend',
+      ]),
+    );
+    for (const route of others) {
+      const refused = await adminBrowser(
+        hosted(dispatching(route, { address: null, listener: 'loopback' })),
+        { loopback: PORT },
+      ).send('GET', '/admin');
+      expect(refused.status, route.operationId).toBe(404);
+      expect(codeOf(await refused.json()), route.operationId).toBe('not_found');
+    }
+  });
 });
 
 describe('inside a sealed request (#5122, ADR 0130 D-2.3)', () => {
@@ -1268,7 +1369,10 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
     !NAMES_NONE_YET.includes(key);
   const ON_IT = ASKED.filter(
     (route) =>
-      route.decision.is !== 'open' && route.decision.is !== 'redirect' && isHere(where, route),
+      route.decision.is !== 'open' &&
+      route.decision.is !== 'redirect' &&
+      route.decision.is !== 'behind the switch' &&
+      isHere(where, route),
   );
 
   it.each(

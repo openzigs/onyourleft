@@ -79,6 +79,8 @@ services:
       OYL_INSTANCE_METRICS_TOKEN: ${OYL_INSTANCE_METRICS_TOKEN:-}
       # #2641: the instance's own admin pages at /admin, off unless .env says on.
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
+      # #5122: the admin pages about riders, off unless .env says on.
+      OYL_INSTANCE_ADMIN_RIDER_PAGES: ${OYL_INSTANCE_ADMIN_RIDER_PAGES:-off}
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # #3992: refuse every re-plan on a hosted AI service, off unless .env says on.

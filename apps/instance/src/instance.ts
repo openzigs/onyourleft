@@ -1453,6 +1453,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         ownerKey: options.config.moderators.owner,
         secretKeySet: server.secretKey !== undefined,
         mainServesAdmin: mainListenerServesAdmin(options.config),
+        riderPages: server.adminRiderPages,
         roleOf:
           accounts === undefined ? undefined : (athleteId) => accounts.moderation.roleOf(athleteId),
         now,
