@@ -128,6 +128,8 @@ export interface OperateLastBackup {
   /** ISO 8601, UTC. */
   readonly at: string;
   readonly offBox: 'copied' | 'failed' | 'not-configured';
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   /** The backup service's interval, in seconds. */
   readonly intervalSeconds: number;
 }
@@ -342,6 +344,8 @@ export type OperateBackup =
 export interface OperateBackups {
   readonly kind: 'backups';
   readonly records: readonly OperateBackup[];
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   /** When the waiting "back up now" was asked, ISO 8601 — or `null`. */
   readonly pendingSince: string | null;
 }
@@ -598,20 +602,31 @@ function diskFrom(value: unknown): OperateDisk | undefined {
   return { holds: row.holds, freeBytes: row.freeBytes, totalBytes: row.totalBytes, low: row.low };
 }
 
+/**
+ * `offBoxSeparate` (#5117): `false` from an instance older than it, which
+ * sends none, and `undefined` for anything that is not a boolean.
+ */
+function offBoxSeparateFrom(value: unknown): boolean | undefined {
+  if (value === undefined) return false;
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 /** `null`, a backup record, or `undefined` when it is neither. */
 function lastBackupFrom(value: unknown): OperateLastBackup | null | undefined {
   if (value === null) return null;
   const row = record(value);
   const at = isoMoment(row?.at);
+  const offBoxSeparate = offBoxSeparateFrom(row?.offBoxSeparate);
   if (
     row === undefined ||
     at === undefined ||
+    offBoxSeparate === undefined ||
     !oneOf(row.offBox, ['copied', 'failed', 'not-configured'] as const) ||
     !whole(row.intervalSeconds)
   ) {
     return undefined;
   }
-  return { at, offBox: row.offBox, intervalSeconds: row.intervalSeconds };
+  return { at, offBox: row.offBox, offBoxSeparate, intervalSeconds: row.intervalSeconds };
 }
 
 /** A run's error as the instance records it: a name or Node's code, never a message. */
@@ -676,6 +691,8 @@ function backupFrom(value: unknown): OperateBackup | undefined {
 function backupsFrom(answer: InstanceAnswer): OperateBackups | undefined {
   const body = record(answer.body);
   if (body === undefined || !Array.isArray(body.backups)) return undefined;
+  const offBoxSeparate = offBoxSeparateFrom(body.offBoxSeparate);
+  if (offBoxSeparate === undefined) return undefined;
   let pendingSince: string | null = null;
   if (body.pending !== null) {
     const asked = isoMoment(record(body.pending)?.requestedAt);
@@ -684,7 +701,7 @@ function backupsFrom(answer: InstanceAnswer): OperateBackups | undefined {
   }
   const records = body.backups.map(backupFrom);
   if (records.some((each) => each === undefined)) return undefined;
-  return { kind: 'backups', records: records as OperateBackup[], pendingSince };
+  return { kind: 'backups', records: records as OperateBackup[], offBoxSeparate, pendingSince };
 }
 
 /**

@@ -118,6 +118,7 @@ export const LOGGED_CLOSE_REASONS: ReadonlySet<string> = new Set([
   'server-stopping',
   'room-lost',
   'too-slow',
+  'try-again',
 ]);
 
 /**
@@ -332,7 +333,8 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  *   write, a rooms sweep or a history catch-up that failed, a voice request
  *   that failed;
  * - a hosted-AI reservation of a job on the rider's own key that could not be
- *   released (#3991);
+ *   released (#3991), and a call on the project's key the service refused for
+ *   no credit (#4002);
  * - an analysis job that failed; the analysis model, the picture model, the
  *   routing engine (#2008) or
  *   the history index off for a reason other than not being set (#2859: each
@@ -340,7 +342,8 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  *   held with no secret or one that will not open; voice turned off by a
  *   refusal (not merely unset); a refusal to serve over migrations;
  * - a room socket closed for a server-side reason (`room-lost`);
- * - a mail the SMTP mailer could not send, or the day's budget refused (#3734).
+ * - a mail the SMTP mailer could not send, or the day's budget refused (#3734);
+ * - a push to the owner's phone that was not taken (#5124).
  *
  * `docs/operating-an-instance.md` has a sentence for each.
  */
@@ -357,6 +360,7 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'voice-failed':
     case 'refusing':
     case 'hosted-ai-release-failed':
+    case 'hosted-ai-no-credit':
       return true;
     case 'analysis-job':
       return state === 'failed';
@@ -377,6 +381,9 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'mail':
       // #3734: a recovery mail the transport failed, or the day's budget refused.
       return state === 'failed' || state === 'refused';
+    case 'phone-alert':
+      // #5124: a push to the owner's phone that was not taken.
+      return state === 'failed';
     case 'security-txt':
       // #3882: the file has expired and answers 404 until it is renewed.
       return state === 'expired';

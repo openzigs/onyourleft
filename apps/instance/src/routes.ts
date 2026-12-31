@@ -7,6 +7,7 @@ import { CAMERA_ROUTES } from './camera/routes.ts';
 import { MAIL_LINK_ROUTES } from './auth/mail-link-page.ts';
 import { IDENTITY_ROUTES } from './auth/routes.ts';
 import { INSTANCE_KEY_ROUTES } from './keys/routes.ts';
+import type { Config } from './config.ts';
 import { errorResponse } from './errors.ts';
 import { MODERATION_ROUTES } from './moderation/routes.ts';
 import { NOTICE_PAGE_PATH } from './moderation/notices.ts';
@@ -16,6 +17,9 @@ import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
 import { BUILT_DOCUMENTS } from './documents/built.ts';
 import { documentPage, PROJECT_DOCUMENTS, servedDocuments } from './documents/documents.ts';
+import { siteLinks } from './site/links.ts';
+import { siteResponse, WELCOME_PATH, type SiteLink } from './site/page.ts';
+import { welcomePage } from './site/welcome.ts';
 import { SECURITY_TXT_PATH, securityTxt, securityTxtExpired } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
@@ -67,10 +71,6 @@ function documentRoute(path: string, operationId: string, summary: string): Rout
   const known = PROJECT_DOCUMENTS.some((each) => each.path === path);
   const document = BUILT_DOCUMENTS.documents[path];
   if (!known || document === undefined) throw new Error(`${path} is not a built document.`);
-  // Built once each: with the Consumer Health Data page off, the page that
-  // does not link to it (#4052).
-  const page = documentPage(document);
-  const pageWithoutConsumerHealthData = documentPage(document, false);
   return {
     method: 'GET',
     path,
@@ -81,14 +81,41 @@ function documentRoute(path: string, operationId: string, summary: string): Rout
     response: { contentType: 'text/html' },
     handle: ({ config }) =>
       servedDocuments(config).some((each) => each.path === path)
-        ? pageResponse(
-            config.consumerHealthDataPage === true ? page : pageWithoutConsumerHealthData,
+        ? // With the Consumer Health Data page off, the page that does not link to it (#4052).
+          siteResponse(
+            documentPage(document, config.consumerHealthDataPage === true, siteLinks(config)),
           )
         : errorResponse('not_found'),
   };
 }
 
+/**
+ * `/legal` or `/terms` as this instance sends it (#5114): in the site's frame
+ * and with its headers on the project's hosted instance, and as `html.ts`
+ * draws and sends it on every other.
+ */
+function instancePage(
+  config: Config,
+  page: (footer?: readonly SiteLink[]) => string,
+): Response | Promise<Response> {
+  return config.projectDocuments === true
+    ? siteResponse(page(siteLinks(config)))
+    : pageResponse(page());
+}
+
 export const ROUTES: readonly Route[] = [
+  {
+    method: 'GET',
+    path: WELCOME_PATH,
+    operationId: 'getWelcomePage',
+    reaches: 'own',
+    served: (config) => config.projectDocuments === true,
+    head: true,
+    summary:
+      'The welcome page of the project’s own hosted instance (#5114): what On Your Left is, that this address is its server, and where the app and the documents are. Served only by that instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), which answers a `HEAD` here too; on every other this path has no route, and is `not_found`. HTML, with no script, from the settings alone.',
+    response: { contentType: 'text/html' },
+    handle: ({ config }) => siteResponse(welcomePage(config)),
+  },
   {
     method: 'GET',
     path: '/health',
@@ -169,7 +196,7 @@ export const ROUTES: readonly Route[] = [
       'The legal and contact page (#908): the single point of contact and the languages it reads (DSA Arts 11, 12), the notice page, the person accountable (OSA Codes ICU A2), any legal representative (Art. 13), and the documents — all from the operator’s settings. HTML, with no script.',
     response: { contentType: 'text/html' },
     handle: ({ config }) =>
-      pageResponse(
+      instancePage(config, (footer) =>
         legalPage({
           legal: config.legal,
           instanceName: config.name,
@@ -177,6 +204,7 @@ export const ROUTES: readonly Route[] = [
           noticePath: NOTICE_PAGE_PATH,
           termsPath: config.terms === null ? null : TERMS_PAGE_PATH,
           projectDocuments: servedDocuments(config),
+          footer,
         }),
       ),
   },
@@ -188,7 +216,8 @@ export const ROUTES: readonly Route[] = [
     summary:
       'The terms of service this instance publishes (#909), from the operator’s own file, with the date the version in force took effect — or a page saying it publishes none. HTML, with no script.',
     response: { contentType: 'text/html' },
-    handle: ({ config }) => pageResponse(termsPage(config.terms, config.name)),
+    handle: ({ config }) =>
+      instancePage(config, (footer) => termsPage(config.terms, config.name, footer)),
   },
   documentRoute(
     '/privacy',

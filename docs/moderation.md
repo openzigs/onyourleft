@@ -190,7 +190,7 @@ The same rules hold for **making** a public room and for **seeing** the listing 
 
 | Action | What happens |
 |---|---|
-| **Block** a rider | Neither rider can see or reach the other, whoever blocked whom. The blocked rider is not told: every request they make about the blocker gets exactly the answer a request about nobody gets. A block is kept for any well-formed id, whether or not anybody holds it, so a rider's own list of blocks says nothing about who exists. A rider can hold at most 1,000 blocks. |
+| **Block** a rider | Neither rider can see or reach the other, whoever blocked whom. The blocked rider is not told: every request they make about the blocker gets exactly the answer a request about nobody gets. A block is kept for any well-formed id, whether or not anybody holds it, so a rider's own list of blocks says nothing about who exists. `GET /v1/blocks` lists only the ids the rider gave. A rider can hold at most 1,000 blocks. |
 | **Unblock** | Removes the rider's own block. It cannot remove a block the other rider made. In the app, the Instance screen lists the rider's blocks and undoes one (#1529), by a handle the instance makes for each block, never the blocked rider's id. A block made from a race's result is listed with the name the result showed the rider; one made by id, one made before the instance kept names, or one of a rider who has since deleted their account is listed with no name. |
 | **Report** a rider | Sends the rider's id and a reason (up to 1,000 characters) to your queue. A rider can make at most **5 reports an hour**, and a report about an id nobody holds counts toward the 5 like any other. It is kept, closed as `no_such_athlete`, and never reaches your queue. A rider can report someone they have blocked. The answer is the same whether or not that rider exists. |
 
@@ -412,7 +412,7 @@ A room is a group ride or a race (#784, #785). Moderation reaches into rooms in 
 | Who | Can | How | Written to the log as |
 |---|---|---|---|
 | A rider in the room | report another rider, by their seat, with one of three fixed reasons: an offensive display name, cheating, or something else about how they rode | `POST /v1/rooms/{roomId}/reports` | not logged: it is a report, and it reaches your queue with the room's id and the second of the ride it was made in. It counts toward the rider's 5 reports an hour. No screenshot and no position are ever sent |
-| A rider in a race, once it is over | block another rider from the race's result, by the row it names them on (#1516): the same block as *Block* above, for a rider the app knows only by name. Only a row the result names to them blocks anybody, so it never hands a rider an id they were not already shown a name for. The answer names nobody, and the blocked rider is not told | `POST /v1/rooms/{roomId}/blocks` | not logged: a block is the rider's own row |
+| A rider in a race, once it is over | block another rider from the race's result, by the row it names them on (#1516): the same block as *Block* above, for a rider the app knows only by name. Only a row the result names to them blocks anybody. No list or export of the rider's blocks carries that rider's id: it is listed, exported and undone by its handle and the name shown. The answer names nobody, and the blocked rider is not told | `POST /v1/rooms/{roomId}/blocks` | not logged: a block is the rider's own row |
 | The room itself | file a **plausibility flag** as a report, once for each power ceiling a rider breaches (ADR 0028 D-2) | the room's worker, on its own | not logged: a report with **no reporter**, the ceiling's duration and W/kg in it, and never the power trace |
 | The **host** of a private room (the rider who made it) | remove a rider from their own room | `POST /v1/rooms/{roomId}/remove`, by seat, with a reason | `host_remove_from_room`, with the room |
 | **You**, the moderator | remove a rider from **any** room, deciding a report if you name it, with a statement of reasons the rider is shown (#1384) | `POST /v1/moderation/rooms/{roomId}/athletes/{athleteId}/remove` | `remove_from_room`, with the room |
@@ -453,8 +453,12 @@ before anything is sent. It is not on the ride's screen, where a phone on its si
 for it, and not in a group ride, which names nobody. The app lists and undoes a rider's blocks
 on the Instance screen (#1529): it never holds another rider's athlete id, so it reads them from
 `GET /v1/blocks/handles`, each by an opaque handle and the name the result showed, and undoes one
-with `DELETE /v1/blocks/handles/{handle}`. The instance keeps that name only for the blocker's
-list, and forgets it if the blocked rider deletes their account; the block itself is kept (#899).
+with `DELETE /v1/blocks/handles/{handle}`. The account export lists them the same way, with the
+blocked rider's id only where the rider gave it themselves, and a report made from inside a room by
+the room and never by whom it was about. A block made before migration 0070 is listed by its handle
+alone, since nothing recorded how it was made; it still holds, and either the handle or the id
+undoes it. The instance keeps that name only for the blocker's list, and forgets it if the blocked
+rider deletes their account; the block itself is kept (#899).
 
 ## What you cannot do, yet
 

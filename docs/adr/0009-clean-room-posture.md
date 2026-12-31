@@ -541,3 +541,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the link and the sentences that follow a press
   ([#5064](https://github.com/openzigs/onyourleft/issues/5064)). Accepted 2026-12-30.
   Every other limb of L1, R3's four points and L2 to L5 stand either way.
+
+- **2026-12-30** — **[ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md) supersedes part of this ADR, for linking a
+  rider's Strava account** ([#5106](https://github.com/openzigs/onyourleft/issues/5106)). It is accepted for
+  building the link and testing it against a stand-in, and nothing more. From now, a client for the
+  **documented addresses of Strava's API** may be in the source (**L4**), and the link's own screens may
+  name Strava as a plain word and say that they connect to it (**L1**, **R3** point 3).
+  **R3** point 2 is read there as ADR 0125 D-1 reads it, the name no more often than it is needed, and not only in a
+  sentence about files. **D1's premise is
+  not superseded yet**: nobody has signed up for the API, and nothing calls it. It is superseded on the day
+  somebody signs up, which is a separate decision of the maintainer's. **R5** and *"There will never be a one-click
+  Strava sync"* stay true until a release offers the link. No scraping, no logo, R3's other points, L2, L3,
+  L5, R1, R2 and R4 stand.

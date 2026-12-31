@@ -2081,7 +2081,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         earlier ride loaded, and holds one scheme's maps.
                         ⚠️ Everybody untinted wears it, a room's riders with
                         the rider, and no room is told it
-                        (`privacy/calorie-inputs-stay-here.test.ts`). The
+                        (`privacy/calorie-inputs-stay-here.test.ts`). Settings'
+                        picture of the rider (#5170, `rider-preview.ts`,
+                        `three-renderer.ts` §`createRiderPreview`) is these same
+                        belts on a small scene: a new part of a rider needs
+                        nothing there, a new FILE of one a line in
+                        `RiderPreviewModels`, and `realistic-textures.test.ts`
+                        §"the rider in Settings" compares the two mesh by mesh. The
                         shape is held by
                         `aero-bike.test.ts`, the rider's hands, feet, saddle
                         and knees by `aero-bike-contact.test.ts`, both on the

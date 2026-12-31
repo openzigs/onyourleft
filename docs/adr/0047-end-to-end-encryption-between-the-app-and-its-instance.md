@@ -1695,3 +1695,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `emailRecoveryPerRequester` and `emailRecoveryPerAddress`). A billing mail by address or username
   (`POST /v1/billing/mail`) has the same two limits, counted apart. The body above is not edited.
   (#4201)
+- **2026-12-30** — **[ADR 0130](0130-administering-riders-from-a-computer.md) supersedes D-7 in part**
+  ([#5121](https://github.com/openzigs/onyourleft/issues/5121)), **Accepted** by the maintainer on that date, but for its published words. Every sealed route stays
+  sealed-only for an app. An instance's admin listener is to show its owner some of the same facts through
+  routes of its own, over the operator's private connection. **Nothing of it is built yet, so what the app and
+  an instance do today is unchanged.** This entry only points there. The body above is not edited. (#5121)

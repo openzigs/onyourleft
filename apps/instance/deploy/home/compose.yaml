@@ -83,6 +83,9 @@ services:
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # #3992: refuse every re-plan on a hosted AI service, off unless .env says on.
       OYL_INSTANCE_REFUSE_HOSTED_REPLANS: ${OYL_INSTANCE_REFUSE_HOSTED_REPLANS:-off}
+      # #5117: `backup` below makes the off-box copy itself (--copy-to), so a
+      # backup without one is a fault to warn of. Off, and not from .env.
+      OYL_INSTANCE_OFFBOX_SEPARATE: 'off'
       # #2643: the admin pages on the server machine, at http://localhost:8788,
       # on a listener of their own; the `ports:` line below publishes it.
       # #2784 (ADR 0080 D-1): 8788 unless .env says otherwise, the same as that
@@ -219,6 +222,8 @@ services:
       # D-6.7). A home instance is never that one, so OYL_INSTANCE_HOSTED is
       # not passed here, and OYL_INSTANCE_SHARED_MODEL=on is a refusal to start.
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-}
+      # #4002: the shared key's extra request fields, so a refusal to start here too.
+      OYL_INSTANCE_SHARED_MODEL_REQUEST: ${OYL_INSTANCE_SHARED_MODEL_REQUEST:-}
       # #4318: what one rider may keep and make. All empty is no limit, which
       # is what a home instance wants (ADR 0105 D-3.3). The hosted one sets them.
       OYL_INSTANCE_STORAGE_PER_RIDER_MB: ${OYL_INSTANCE_STORAGE_PER_RIDER_MB:-}

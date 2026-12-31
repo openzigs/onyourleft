@@ -37,6 +37,14 @@ import {
   type InstanceKeys,
 } from '../keys/instance-keys.ts';
 import { ADMIN_CODE_LIFETIME_SECONDS, newAdminCode } from '../admin/code.ts';
+import { PHONE_ALERT_TEST } from '../alerts/phone-alerts.ts';
+import {
+  NTFY_URL_FILE,
+  pushToNtfy,
+  readPhoneTopic,
+  type PushFailure,
+  type SendPush,
+} from '../alerts/phone-push.ts';
 import { clearAnalysisSettings, saveAnalysisSettings } from '../analysis/settings.ts';
 import { randomHex, xwingAvailable } from '../auth/crypto.ts';
 import { recoveryCodeSha256 } from '../auth/identity.ts';
@@ -74,6 +82,7 @@ import { createSync } from '../sync/sync.ts';
  * | `load-accounts add` | an APPROVED throwaway account, `Load N`, for each public key on standard input — what `tools/race-load.ts keys` printed — marked as the load run's (#1383) |
  * | `load-accounts erase` | every account `load-accounts add` made, erased as a rider's own erasure does it, and how many |
  * | `owner-claim reset` | the owner key the owner's claim recorded cleared, every claim code voided and every admin session ended (#2782, ADR 0080 D-3): the instance is unclaimed again. `OYL_INSTANCE_OWNER_KEY`, when set, still wins |
+ * | `phone-alerts test` | one test push to the owner's phone, to the topic the instance's own alerts go to (#5124) |
  * | `rider-tokens revoke` | every rider session ended and every unused invite and link code voided, in one transaction (#3886, #3889): what follows a restore from a compromise, since a token or invite code read on the old box still works on the restored copy. Riders sign in again with their device keys |
  * | `account-erase [--confirm]` | ONE rider's account, found by a recovery code on standard input: its id and counts, and with `--confirm` erased as their own erasure does it (#1802) |
  *
@@ -97,8 +106,9 @@ import { createSync } from '../sync/sync.ts';
  * the log is the whole record, the CLI's and the app's. Its actor is
  * `{ source: 'cli' }` and NO athlete: the CLI runs on the host as whoever can
  * reach the data, which is not an athlete, so it names none rather than
- * borrowing the owner's. `verify`, `model-key status`, `instance-key show`
- * and `account-erase` without `--confirm` change nothing and log nothing.
+ * borrowing the owner's. `verify`, `model-key status`, `instance-key show`,
+ * `phone-alerts test` and `account-erase` without `--confirm` change nothing
+ * and log nothing.
  *
  * - **A change to rows** (`room-open`, `model-key set|clear`, the
  *   `instance-key` changes, `load-accounts`, `account-erase --confirm`) runs
@@ -1086,6 +1096,21 @@ export async function restore(
   return { ...value, logged };
 }
 
+/**
+ * Every file SQLite reads as part of the database at `path`: itself, its
+ * write-ahead log and that log's index, and its rollback journal. ⚠️ A journal
+ * left beside a restored copy is played back into it at the first open
+ * (#5124), whatever mode the database is in. SQLite reads no other file by
+ * name: a super-journal is named only from inside a journal.
+ */
+const DATABASE_SUFFIXES = ['', '-journal', '-wal', '-shm'] as const;
+
+/** Remove the database at `path` and each of those: a link itself, never what it points at. */
+async function removeDatabase(path: string): Promise<void> {
+  for (const suffix of DATABASE_SUFFIXES)
+    await rm(`${path}${suffix}`, { recursive: true, force: true });
+}
+
 async function placeRestore(
   paths: DataPaths,
   snapshot: string,
@@ -1111,8 +1136,7 @@ async function placeRestore(
   await mkdir(dirname(paths.database), { recursive: true });
   const stagedDatabase = `${paths.database}.restoring`;
   const stagedBlobs = `${paths.blobs}.restoring`;
-  for (const suffix of ['', '-wal', '-shm'])
-    await rm(`${stagedDatabase}${suffix}`, { force: true });
+  await removeDatabase(stagedDatabase);
   await rm(stagedBlobs, { recursive: true, force: true });
   await cp(source, stagedDatabase);
   const blobSource = join(snapshot, BLOBS_DIRECTORY, 'objects');
@@ -1133,8 +1157,7 @@ async function placeRestore(
   const rowsMatch = JSON.stringify(rows) === JSON.stringify(manifest.rows);
   const blobsMatch = blobs.length === manifest.blobs && mismatched.length === 0;
   if (!integrity || !rowsMatch || !blobsMatch) {
-    for (const suffix of ['', '-wal', '-shm'])
-      await rm(`${stagedDatabase}${suffix}`, { force: true });
+    await removeDatabase(stagedDatabase);
     await rm(stagedBlobs, { recursive: true, force: true });
     throw new CommandError(
       `The restore does not match its snapshot: integrity ${String(integrity)}, rows ${String(rowsMatch)}, blobs ${String(blobsMatch)}. Nothing in place was changed.`,
@@ -1142,8 +1165,7 @@ async function placeRestore(
   }
   // Into place: the database by a rename, and the blob directory REPLACED —
   // not merged, so a blob the snapshot does not hold is not left behind.
-  for (const suffix of ['', '-wal', '-shm'])
-    await rm(`${paths.database}${suffix}`, { force: true });
+  await removeDatabase(paths.database);
   await rename(stagedDatabase, paths.database);
   await rm(paths.blobs, { recursive: true, force: true });
   await rename(stagedBlobs, paths.blobs);
@@ -1612,6 +1634,48 @@ export async function riderTokensRevoke(paths: DataPaths, now?: () => Date) {
   } finally {
     await store.close();
   }
+}
+
+/** What the operator does about each {@link PushFailure}, in words that hold no topic and no address. */
+const PUSH_FAILURE_SENTENCES: Readonly<Record<PushFailure, string>> = {
+  timeout: 'the push server did not answer in time',
+  connection: 'the instance could not connect to the push server',
+  tls: 'the push server’s certificate was not accepted',
+  quota: 'the push server’s quota is used up for now',
+  'refused-by-server': 'the push server refused it: check the topic',
+  'topic-file': `the file ${NTFY_URL_FILE} could not be used`,
+  stopping: 'the instance was stopping',
+};
+
+/**
+ * `phone-alerts test` (#5124): one test push, from here, to the topic the
+ * running instance reads and by the same way. `taken` says that the push
+ * server took it, which is not that a phone showed it. It opens no database.
+ */
+export async function phoneAlertsTest(
+  options: { readonly secretsDirectory?: string | undefined; readonly send?: SendPush } = {},
+) {
+  const directory = options.secretsDirectory?.trim() ?? '';
+  const topic = directory === '' ? { kind: 'unset' as const } : await readPhoneTopic(directory);
+  if (topic.kind === 'unset') {
+    throw new CommandError(
+      `Phone alerts are off: there is no file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR. Nothing was sent.`,
+    );
+  }
+  if (topic.kind !== 'set') {
+    throw new CommandError(
+      topic.kind === 'unreadable'
+        ? `The file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR could not be read: it must be readable by the user the instance runs as. Nothing was sent.`
+        : `The file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR does not hold an address a push can be sent to: put the https address of a topic, alone, on its first line. Nothing was sent.`,
+    );
+  }
+  const result = await (options.send ?? pushToNtfy())(topic.url, PHONE_ALERT_TEST);
+  if (!result.taken) {
+    throw new CommandError(
+      `The test push was not taken (${result.code}): ${PUSH_FAILURE_SENTENCES[result.code]}.`,
+    );
+  }
+  return { command: 'phone-alerts test', taken: true };
 }
 
 /**

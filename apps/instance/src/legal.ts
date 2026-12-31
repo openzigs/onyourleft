@@ -40,7 +40,8 @@
  * page never shows a default or a placeholder, because there is none to show.
  */
 
-import { escapeHtml, htmlPage } from './html.ts';
+import { escapeHtml } from './html.ts';
+import { framedPage, type SiteLink } from './site/page.ts';
 import { EMAIL } from './moderation/notices.ts';
 
 /** What the legal page names, from the operator's settings. */
@@ -188,10 +189,12 @@ export interface LegalPageContext {
    * documents, the privacy policy only where the operator names no other.
    */
   readonly projectDocuments?: readonly { readonly path: string; readonly name: string }[];
+  /** The site's footer, on the project's hosted instance alone (#5114, `site/links.ts`). */
+  readonly footer?: readonly SiteLink[] | undefined;
 }
 
 /** The privacy policy's path among the project's documents (#4006). */
-const PROJECT_PRIVACY_PATH = '/privacy';
+export const PROJECT_PRIVACY_PATH = '/privacy';
 
 /** The legal and contact page. */
 export function legalPage(context: LegalPageContext): string {
@@ -224,7 +227,7 @@ export function legalPage(context: LegalPageContext): string {
         : '<li>This instance has published no privacy policy.</li>'
       : `<li>${link(legal.privacyPolicyUrl, 'Privacy policy')}</li>`;
   const documents = served.map((each) => `<li>${link(each.path, each.name)}</li>`).join('\n');
-  return htmlPage(
+  return framedPage(
     `${LEGAL_PAGE_HEADING} — ${context.instanceName ?? 'On Your Left instance'}`,
     `<h1>${escapeHtml(LEGAL_PAGE_HEADING)}</h1>
 <p>Who runs ${escapeHtml(name)}, how to reach them, and where to report content.</p>
@@ -245,5 +248,6 @@ ${
 ${privacy}${documents}
 <li>${link(context.sourceUrl, 'The source code of this instance')}, under the GNU Affero General Public License, version 3 or later.</li>
 </ul>`,
+    context.footer,
   );
 }

@@ -29,6 +29,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GUIDE="${HERE}/../../../../docs/self-hosting/vps.md"
 # The real restic is for the last block only; every other case is the stub's.
 REAL_RESTIC="${OYL_TEST_RESTIC:-}"
 unset OYL_TEST_RESTIC
@@ -72,13 +73,14 @@ new_case() {
   [ -n "${sha}" ] || sha="$(sha256sum "${F}/tarball" | cut -d ' ' -f 1)"
   sed -E "s/^(RUN printf '%s  %s\\\\n' )[0-9a-f]{64} /\1${sha} /" "${HERE}/restic/Dockerfile" > "${V}/restic/Dockerfile"
   for script in verify-dhi-image check-build-provenance check-image-layers scan-image-cves; do
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\ncat "%s/say-%s" >&2 2> /dev/null\n[ ! -e "%s/fail-%s" ]\n' \
-      "${script}" "${F}" "${F}" "${script}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
+    printf '#!/usr/bin/env bash\n{ : <&9; } 2> /dev/null && printf "fd9-open\\n" >> "%s/fd9"\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\ncat "%s/say-%s" >&2 2> /dev/null\n[ ! -e "%s/fail-%s" ]\n' \
+      "${F}" "${script}" "${F}" "${F}" "${script}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
   done
   # verify-dhi-image.sh keeps a VEX document where --vex-dir says, and fails
   # for the compiler (golang) or the final base (static) on its own flag.
   cat > "${REPO}/scripts/verify-dhi-image.sh" << STANDIN
 #!/usr/bin/env bash
+{ : <&9; } 2> /dev/null && printf 'fd9-open\\n' >> "${F}/fd9"
 printf 'verify-dhi-image %s\\n' "\$*" >> "${F}/calls"
 case "\$*" in *dhi/golang:*) which=golang ;; *) which=static ;; esac
 [ ! -e "${F}/fail-verify-\${which}" ] || exit 1
@@ -92,6 +94,7 @@ STANDIN
   )
   COMMIT="$(git -C "${REPO}" rev-parse HEAD)"
   printf 'tag=v1\ncommit=%s\nimage=onyourleft-instance:v1\n' "${COMMIT}" > "${V}/.deployed"
+  : > "${V}/.deployed.lock"
   printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_BACKUP_DIR=/srv/backups\n' > "${V}/.env"
   # The backup service's folder, under the test root: two complete local
   # snapshots, one being written, and deploy.sh's pre-deploy copies (one,
@@ -123,6 +126,15 @@ write_fakes() {
   cat > "${tmp}/bin/fake" << 'FAKE'
 #!/usr/bin/env bash
 F="${OYL_FAKE_FIX}"
+# The build's lock is fd 9 in restic.sh: nothing it starts may be given it.
+{ : <&9; } 2> /dev/null && printf 'fd9-open %s\n' "$(basename "$0")" >> "${F}/fd9"
+# Nor a copy of it under another number, as bash 3.2 can make (#5159).
+file_id() { PATH="${OYL_FAKE_PATH}" stat -c '%d:%i' - 2> /dev/null || PATH="${OYL_FAKE_PATH}" stat -f '%d:%i'; }
+lock="${F%/*}/repo/apps/instance/deploy/vps/.deployed.lock"
+for fd in 10 11 12 13 14 15 16 17 18 19; do
+  [ -e "/dev/fd/${fd}" ] && [ -f "${lock}" ] || continue
+  [ "$(file_id <&"${fd}")" != "$(file_id < "${lock}")" ] || printf 'copy-open %s\n' "$(basename "$0")" >> "${F}/fd9"
+done
 case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
@@ -131,6 +143,13 @@ case "$(basename "$0")" in
       ps\ -aq\ *) cat "${F}/leftovers" 2> /dev/null ;;
       buildx\ build*)
         [ -e "${F}/fail-build" ] && exit 1
+        # The case's first build is still running until the case says
+        # otherwise. Only the first: a second that got this far goes on, so a
+        # lock that did not hold is a red case and not a suite that hangs.
+        if [ -e "${F}/hold-build" ] && [ ! -e "${F}/building" ]; then
+          printf '%s %s\n' "$$" "${PPID}" > "${F}/building"
+          while [ -e "${F}/hold-build" ]; do sleep 0.1; done
+        fi
         args=("$@")
         n="${#args[@]}"
         ls -A "${args[n - 1]}" > "${F}/context"
@@ -174,6 +193,23 @@ case "$(basename "$0")" in
     # mode, that the suite cannot make with chown.
     line="$(grep -F "${*: -1}|" "${F}/stat-as" 2> /dev/null | head -n 1)"
     if [ -n "${line}" ]; then printf '%s\n' "${line#*|}"; exit 0; fi
+    # The open .env, which vps_set_env asks about by its descriptor: with
+    # env-as, its real identity and another "uid gid mode"; with
+    # env-swaps, once, .env is a link by the time its name is looked at.
+    case "$*" in
+      *'%d:%i %u'*)
+        real="$(PATH="${OYL_FAKE_PATH}" stat "$@")" || exit 1
+        [ ! -e "${F}/env-as" ] || real="${real%% *} $(cat "${F}/env-as")"
+        printf '%s\n' "${real}"
+        if [ -e "${F}/env-swaps" ]; then
+          PATH="${OYL_FAKE_PATH}"
+          mv .env "${F}/env-moved"
+          ln -s "${F}/env-moved" .env
+          rm "${F}/env-swaps"
+        fi
+        exit 0
+        ;;
+    esac
     PATH="${OYL_FAKE_PATH}" exec stat "$@"
     ;;
   curl)
@@ -194,6 +230,34 @@ case "$(basename "$0")" in
   systemctl)
     printf 'systemctl %s\n' "$*" >> "${F}/calls"
     ;;
+  chown)
+    # `chown-as-root`: succeeds, as root's does, and changes nothing.
+    printf 'chown %s\n' "$*" >> "${F}/calls"
+    # Run in the private folder the new .env is made in, with .env beside it:
+    # it becomes a link to a folder just before the move.
+    if [ -e "${F}/chown-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      mv ../.env "${F}/env-moved"
+      ln -s "${F}/a-folder" ../.env
+    fi
+    [ ! -e "${F}/chown-as-root" ] || exit 0
+    PATH="${OYL_FAKE_PATH}" exec chown "$@"
+    ;;
+  # Linked by a case only: the folder the new .env is made in is swapped for
+  # a link to another as soon as it is there.
+  mktemp)
+    PATH="${OYL_FAKE_PATH}"
+    made="$(mktemp "$@")" || exit 1
+    case "${made}" in
+      */.env.*)
+        mv "${made}" "${F}/made-moved"
+        ln -s "${F}/a-folder" "${made}"
+        ;;
+    esac
+    printf '%s\n' "${made}"
+    ;;
+  # The real git, past the look at fd 9 above.
+  git) PATH="${OYL_FAKE_PATH}" exec git "$@" ;;
   # Linked by a case only (#3998): the real find, then pre-deploy/ swapped
   # for a symlink to a whole copy of itself, between the prune's listing and
   # its rm. The listing is printed after the swap, so every name the prune
@@ -228,7 +292,17 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker curl systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker curl git systemctl stat date chown; do ln -s fake "${tmp}/bin/${name}"; done
+  if ! command -v flock > /dev/null 2>&1; then
+    # macOS has no flock(1): the same flock(2) call on the same open file, for
+    # the one form restic.sh uses, `flock -n <fd>`.
+    cat > "${tmp}/bin/flock" << 'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = -n ] || exit 64
+exec perl -e 'use Fcntl qw(:flock); open(my $fh, "<&=", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0' "$2"
+FAKE
+    chmod +x "${tmp}/bin/flock"
+  fi
 }
 
 run() {
@@ -277,6 +351,12 @@ expect() {
 }
 
 calls() { cat "${F}/calls" 2> /dev/null; }
+
+# working_names: the name each build so far gave its image while making it, one
+# a line. One that is not of the expected form is left out (#5159).
+working_names() {
+  sed -nE "s/^docker buildx build .* -t (onyourleft-restic:${COMMIT:0:12}-candidate-[A-Za-z0-9]{6,}) .*/\\1/p" "${F}/calls"
+}
 
 # --- backup, forget, check ------------------------------------------------------
 
@@ -860,10 +940,11 @@ guard
 if [ "${code}" -eq 0 ] && [ -z "${out}" ]; then ok "guard: passes the clone as installed"; else bad "guard: passes the clone as installed"; fi
 chmod o+w "${V}/restic.sh"
 guard
-if [ "${code}" -eq 1 ] && grep -q '^FAIL timers -- the clone is not owned by root' <<< "${out}"; then
-  ok "guard: refuses a restic.sh others can write to"
+GUARD_SAYS="FAIL timers -- not run as root: not there, not owned by root or the clone's installer, or others can write to it"
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: apps/instance/deploy/vps/restic.sh" ]; then
+  ok "guard: refuses a restic.sh others can write to, and names it"
 else
-  bad "guard: refuses a restic.sh others can write to"
+  bad "guard: refuses a restic.sh others can write to, and names it"
 fi
 chmod o-w "${V}/restic.sh"
 for path in "${V}/.env" "${REPO}/apps" "${REPO}/apps/instance/deploy"; do
@@ -878,17 +959,32 @@ if [ "${code}" -eq 1 ]; then ok "guard: refuses a lib.sh owned by another user";
 read -r own_uid own_gid _ <<< "$(stat -c '%u %g %a' "${REPO}" 2> /dev/null || stat -f '%u %g %Lp' "${REPO}")"
 printf '%s|%s 4242 775\n' "${REPO}/.git" "${own_uid}" > "${F}/stat-as"
 guard
-if [ "${code}" -eq 1 ]; then ok "guard: refuses a .git a foreign group can write to"; else bad "guard: refuses a .git a foreign group can write to"; fi
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: .git" ]; then ok "guard: refuses a .git a foreign group can write to"; else bad "guard: refuses a .git a foreign group can write to"; fi
 printf '%s|0 %s 775\n' "${REPO}/.git" "${own_gid}" > "${F}/stat-as"
 guard
 if [ "${code}" -eq 0 ]; then ok "guard: accepts root's, group-writable by the owner's own group"; else bad "guard: accepts root's, group-writable by the owner's own group"; fi
+rm "${F}/stat-as"
+mv "${V}/lib.sh" "${V}/lib.sh.away"
+guard
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: apps/instance/deploy/vps/lib.sh" ]; then
+  ok "guard: refuses a path that is not there, and names it"
+else
+  bad "guard: refuses a path that is not there, and names it"
+fi
+mv "${V}/lib.sh.away" "${V}/lib.sh"
 
 new_case
-chmod o+w "${V}"
+chmod o+w "${V}" "${REPO}"
 run install-timers
-expect "timers: not installed over a clone others can write to" 1 '^FAIL timers -- the clone is not owned by root or its owner'
+expect "timers: not installed over a clone others can write to" 1 '^FAIL timers -- not run as root: '
+# #5115: which path, by where it is in the clone and never by where the clone is.
+if [ "${out}" = "${GUARD_SAYS}: the clone's folder, apps/instance/deploy/vps" ]; then
+  ok "timers: install-timers names every path it refused"
+else
+  bad "timers: install-timers names every path it refused"
+fi
 if ! grep -q '^systemctl' <<< "$(calls)"; then ok "timers: nothing enabled over such a clone"; else bad "timers: nothing enabled over such a clone"; fi
-chmod o-w "${V}"
+chmod o-w "${V}" "${REPO}"
 
 # --- build ------------------------------------------------------------------------
 
@@ -907,26 +1003,28 @@ if [ "$(cat "${F}/context" 2> /dev/null)" = restic-0.20.0.tar.gz ]; then
 else
   bad "build: the build context holds the source tarball and nothing else"
 fi
-if grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
+name="$(working_names)"
+if [ -n "${name}" ] && grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
   ! grep -qE '^verify-dhi-image --vex-dir .*golang' <<< "$(calls)" &&
   grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
   grep -q '^check-build-provenance ' <<< "$(calls)" &&
-  grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}-candidate$" <<< "$(calls)" &&
-  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12}-candidate " <<< "$(calls)"; then
+  grep -qE "^scan-image-cves --vex .*base\.vex\.json ${name}$" <<< "$(calls)" &&
+  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t ${name} " <<< "$(calls)"; then
   ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 else
   bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 fi
 if [ "$(grep -E '^(check-image-layers|scan-image-cves) ' <<< "$(calls)" | cut -d ' ' -f 1 | tr '\n' ' ')" = 'check-image-layers scan-image-cves ' ] &&
-  grep -qxF "check-image-layers onyourleft-restic:${COMMIT:0:12}-candidate" <<< "$(calls)"; then
+  grep -qxF "check-image-layers ${name}" <<< "$(calls)"; then
   ok "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 else
   bad "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 fi
+if [ ! -e "${F}/fd9" ]; then ok "build: nothing it runs is given the lock's fd"; else bad "build: nothing it runs is given the lock's fd"; fi
 # The name `.env` holds is given last, and the working name taken away.
-if [ "$(tail -n 3 "${F}/calls")" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
-docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
-docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+if [ "$(grep -v '^chown ' "${F}/calls" | tail -n 3)" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") ${name}
+docker tag ${name} onyourleft-restic:${COMMIT:0:12}
+docker image rm ${name}" ]; then
   ok "build: the image gets the name .env holds only after the scan"
 else
   bad "build: the image gets the name .env holds only after the scan"
@@ -936,6 +1034,104 @@ if [ "$(grep -c '^OYL_RESTIC_IMAGE=' "${V}/.env")" = 1 ]; then
   ok "build: a second build replaces the line rather than adding one"
 else
   bad "build: a second build replaces the line rather than adding one"
+fi
+
+# scan-instance-image.yml's own use: no .env, and it reads the name from one.
+new_case
+rm "${V}/.env"
+run build
+expect "build: with no .env, as CI's scan job runs it, one is made" 0 '^PASS build -- \.env names the new image$'
+if [ "$(cat "${V}/.env")" = "OYL_RESTIC_IMAGE=onyourleft-restic:${COMMIT:0:12}" ]; then
+  ok "build: and it names the image, and nothing else"
+else
+  bad "build: and it names the image, and nothing else"
+fi
+
+# #5115: `.env` keeps its owner and mode. This runs as root on the box, and it
+# used to leave root's file in a clone that is not root's.
+new_case
+chmod 640 "${V}/.env"
+: > "${F}/chown-as-root"
+printf '4242 4343 640\n' > "${F}/env-as"
+run build
+expect "build: over a .env another user owns, as root" 0 '^PASS build -- \.env names the new image$'
+mode="$(stat -c '%a' "${V}/.env" 2> /dev/null || stat -f '%Lp' "${V}/.env")"
+if grep -qxF 'chown -h 4242:4343 new.env' <<< "$(calls)" && [ "${mode}" = 640 ] && [ -z "$(find "${V}" -name '.env.*')" ]; then
+  ok "build: .env is given back to its owner and group, with its mode, and nothing is left beside it"
+else
+  bad "build: .env is given back to its owner and group, with its mode, and nothing is left beside it (${mode})"
+fi
+if [ "$(id -u)" != 0 ]; then
+  # Without root, a file that cannot be given back is left as it was.
+  new_case
+  printf '4242 4343 644\n' > "${F}/env-as"
+  before="$(cat "${V}/.env")"
+  run build
+  expect "build: a .env that cannot be given back to its owner is not replaced" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+  if [ "$(cat "${V}/.env")" = "${before}" ] && [ -z "$(find "${V}" -name '.env.*')" ]; then
+    ok "build: and .env is as it was, with nothing left beside it"
+  else
+    bad "build: and .env is as it was, with nothing left beside it"
+  fi
+  # But root's own, which an earlier build left, becomes the caller's.
+  new_case
+  printf '0 0 644\n' > "${F}/env-as"
+  run build
+  expect "build: a .env an earlier build left root's becomes the caller's" 0 '^PASS build -- \.env names the new image$'
+fi
+
+# A .env that is a link is refused before anything is fetched or built, with
+# the reason; one that leads nowhere is no "no .env" either.
+for to in file nowhere; do
+  new_case
+  [ "${to}" = nowhere ] || cp "${V}/.env" "${F}/env-elsewhere"
+  rm "${V}/.env"
+  ln -s "${F}/env-elsewhere" "${V}/.env"
+  run build
+  expect "build: a .env that is a symbolic link is refused (${to})" 1 '^FAIL build -- \.env is a symbolic link'
+  if [ -z "$(calls)" ] && [ -L "${V}/.env" ] && ! grep -q OYL_RESTIC_IMAGE "${F}/env-elsewhere" 2> /dev/null; then
+    ok "build: and nothing is fetched, built or written (${to})"
+  else
+    bad "build: and nothing is fetched, built or written (${to})"
+  fi
+done
+
+# The folder is not root's, so a name in it may change while root works there.
+# .env becomes a link between its opening and the look at its name:
+new_case
+: > "${F}/env-swaps"
+run build
+expect "build: a .env that is not the file that was opened is refused" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+if [ -L "${V}/.env" ] && ! grep -q OYL_RESTIC_IMAGE "${F}/env-moved" && [ -z "$(find "${V}" -name '.env.*')" ]; then
+  ok "build: and neither the link nor its file is written"
+else
+  bad "build: and neither the link nor its file is written"
+fi
+# the folder the new one is made in becomes a link to another:
+new_case
+mkdir "${F}/a-folder"
+chmod 700 "${F}/a-folder"
+: > "${F}/a-folder/new.env"
+before="$(cat "${V}/.env")"
+ln -s fake "${tmp}/bin/mktemp"
+run build
+rm "${tmp}/bin/mktemp"
+expect "build: nothing is written through a link in place of the new file's folder" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+if [ "$(cat "${V}/.env")" = "${before}" ] && ! grep -q '^chown' <<< "$(calls)" && [ "$(ls -A "${F}/a-folder")" = new.env ] && [ ! -s "${F}/a-folder/new.env" ]; then
+  ok "build: and .env is as it was"
+else
+  bad "build: and .env is as it was"
+fi
+# and .env becomes a link to a folder just before the move, which replaces it:
+new_case
+mkdir "${F}/a-folder"
+: > "${F}/chown-swaps"
+run build
+expect "build: a link to a folder is replaced by the new .env" 0 '^PASS build -- \.env names the new image$'
+if [ -f "${V}/.env" ] && [ ! -L "${V}/.env" ] && [ -z "$(ls -A "${F}/a-folder")" ]; then
+  ok "build: and nothing is moved into that folder"
+else
+  bad "build: and nothing is moved into that folder"
 fi
 
 new_case
@@ -1012,6 +1208,207 @@ new_case
 run build
 expect "build: a compiler image that does not verify is refused before the build" 1 '^FAIL compiler image -- '
 if ! grep -q '^docker buildx' <<< "$(calls)"; then ok "build: nothing built with an unverified compiler"; else bad "build: nothing built with an unverified compiler"; fi
+
+# --- one build at a time, and nothing left behind (#5110) -------------------------
+
+# Two builds at one commit: the first still building, the second refused before
+# it fetches or builds anything, and the first then done as if it were alone.
+new_case
+: > "${F}/hold-build"
+(
+  run build
+  printf '%s\n%s\n' "${code}" "${out}" > "${F}/first"
+) &
+first=$!
+waited=0
+while [ ! -e "${F}/building" ] && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+before="$(calls)"
+run build
+expect "build: refused while another build runs" 1 '^FAIL build -- another restic\.sh build, or a deploy\.sh, is running on this box'
+if [ -e "${F}/building" ] && [ "$(calls)" = "${before}" ] && [ ! -e "${F}/first" ]; then
+  ok "build: the refused one fetches, builds and removes nothing"
+else
+  bad "build: the refused one fetches, builds and removes nothing"
+fi
+rm "${F}/hold-build"
+wait "${first}"
+out="$(cat "${F}/first")"
+if [ "$(head -n 1 "${F}/first")" = 0 ] && grep -qxF "OYL_RESTIC_IMAGE=onyourleft-restic:${COMMIT:0:12}" "${V}/.env" &&
+  [ "$(grep -c '^docker buildx build ' <<< "$(calls)")" = 1 ]; then
+  ok "build: and the first one ends as it would have alone"
+else
+  bad "build: and the first one ends as it would have alone"
+fi
+run build
+expect "build: the lock goes with the run that held it" 0 '^PASS build -- \.env names the new image$'
+
+# A script stopped with kill leaves its `docker buildx build` running, and the
+# lock is free (#5159). The next build shares no name with it, and removes only
+# its own: the first one's may still be in use.
+new_case
+: > "${F}/hold-build"
+run build &
+first=$!
+waited=0
+while [ ! -s "${F}/building" ] && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+read -r left_running script < "${F}/building"
+kill "${script}"
+wait "${first}"
+run build
+expect "build: runs beside one that outlived its stopped script" 0 '^PASS build -- \.env names the new image$'
+kill -0 "${left_running}" 2> /dev/null && [ -e "${F}/hold-build" ]
+outlived=$?
+own="$(working_names | tail -n 1)"
+other="$(working_names | head -n 1)"
+if [ "${outlived}" -eq 0 ] && [ "$(working_names | wc -l | tr -d ' ')" = 2 ] && [ "${own}" != "${other}" ]; then
+  ok "build: and its working image name is its own"
+else
+  bad "build: and its working image name is its own"
+fi
+# The first line is the stopped script's own way out, before the next began.
+if [ "$(grep -E '^docker (image|tag|rmi|system|builder)' "${F}/calls")" = "docker image rm ${other}
+docker tag ${own} onyourleft-restic:${COMMIT:0:12}
+docker image rm ${own}" ]; then
+  ok "build: and it names and removes only the image it built"
+else
+  bad "build: and it names and removes only the image it built"
+fi
+# The guide finds what is left by these two patterns.
+pattern="$(sed -nE "s/^pgrep -af '(onyourleft-restic[^']*)'.*/\\1/p" "${GUIDE}")"
+listed="$(sed -nE "s/^sudo docker image ls .* \\| grep '(onyourleft-restic[^']*)'.*/\\1/p" "${GUIDE}")"
+if [ -n "${pattern}" ] && [ "$(grep -c "^docker buildx build .*${pattern}" "${F}/calls")" = 2 ] &&
+  [ -n "${listed}" ] && grep -q "${listed}" <<< "${other}" &&
+  ! grep -q "${listed}" "${V}/.env"; then
+  ok "build: and the guide's patterns find it, and not the image .env names"
+else
+  bad "build: and the guide's patterns find it, and not the image .env names"
+fi
+rm "${F}/hold-build"
+waited=0
+while kill -0 "${left_running}" 2> /dev/null && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+
+# deploy.sh's own lock, as a deploy holds it: opened to append. Partway through
+# one the clone and `.deployed` name different commits, so a build that read
+# `.deployed` before it took the lock would refuse for that instead.
+new_case
+printf 'commit=%s\n' 0000000000000000000000000000000000000000 > "${V}/.deployed"
+exec 8>> "${V}/.deployed.lock"
+PATH="${tmp}/bin:${PATH}" flock -n 8
+run build
+exec 8>&-
+expect "build: refused while a deploy.sh runs" 1 '^FAIL build -- another restic\.sh build, or a deploy\.sh, is running on this box'
+if [ -z "$(calls)" ]; then ok "build: nothing fetched, built or removed beside a deploy"; else bad "build: nothing fetched, built or removed beside a deploy"; fi
+# shellcheck disable=SC2016 # deploy.sh's own text
+if grep -qxF 'LOCK="${HERE}/.deployed.lock"' "${HERE}/deploy.sh"; then
+  ok "build: and that is the file deploy.sh locks"
+else
+  bad "build: and that is the file deploy.sh locks"
+fi
+
+new_case
+rm "${V}/.deployed.lock"
+run build
+expect "build: refused with no lock file to hold" 1 '^FAIL build -- there is no \.deployed\.lock to hold'
+if [ -z "$(calls)" ] && [ ! -e "${V}/.deployed.lock" ]; then ok "build: and root does not make one"; else bad "build: and root does not make one"; fi
+
+# A link to a file that could be locked: not followed, and not replaced.
+new_case
+mv "${V}/.deployed.lock" "${F}/lock-elsewhere"
+ln -s "${F}/lock-elsewhere" "${V}/.deployed.lock"
+run build
+expect "build: refused when the lock file is a symbolic link" 1 '^FAIL build -- \.deployed\.lock is a symbolic link'
+if [ -z "$(calls)" ] && [ -L "${V}/.deployed.lock" ]; then ok "build: and the link is left, with nothing fetched or built"; else bad "build: and the link is left, with nothing fetched or built"; fi
+
+# Every refusal after the build takes the image it built off the disk, and says
+# what it said before.
+for refusal in 'fail-check-build-provenance|build --' 'fail-check-image-layers|image layers --' \
+  'fail-scan-image-cves|CVE scan --' 'fail-tag-image|build --'; do
+  new_case
+  : > "${F}/${refusal%%|*}"
+  run build
+  expect "build: ${refusal%%|*} is refused, as before" 1 "^FAIL ${refusal#*|}"
+  if [ "$(tail -n 1 "${F}/calls")" = "docker image rm $(working_names)" ]; then
+    ok "build: and its candidate image is removed (${refusal%%|*})"
+  else
+    bad "build: and its candidate image is removed (${refusal%%|*})"
+  fi
+done
+new_case
+printf 'commit=%s\n' 0000000000000000000000000000000000000000 > "${V}/.deployed"
+run build
+if [ "${code}" -eq 1 ] && ! grep -q 'image rm' <<< "$(calls)"; then
+  ok "build: a refusal before the build removes no image"
+else
+  bad "build: a refusal before the build removes no image"
+fi
+
+# --- the guide's own commands (#5159) ---------------------------------------------
+
+# Section 6.3 is followed from the clone's root: each `sed` that reads the
+# deploy's record there finds it.
+new_case
+mkdir -p "${F}/root/apps/instance/deploy/vps"
+printf 'tag=v2\ncommit=c2\nimage=i2\nprevious_tag=v1\nprevious_commit=c1\nprevious=i1\n' > "${F}/root/apps/instance/deploy/vps/.deployed"
+section="$(sed -n '/^### 6\.3 /,/^### 6\.4 /p' "${GUIDE}" | tr -s ' \n' '  ')"
+found=0
+empty=0
+while IFS= read -r command; do
+  [ -n "${command}" ] || continue
+  found=$((found + 1))
+  [ -n "$(cd "${F}/root" && bash -c "${command}" 2> /dev/null)" ] || empty=$((empty + 1))
+done <<< "$(grep -oE "sed -n 's/\^[a-z_]+=//p' [^])\`\" ]+" <<< "${section}")"
+if [ "${found}" -ge 3 ] && [ "${empty}" -eq 0 ]; then
+  ok "guide: each sed of section 6.3 reads .deployed from the clone's root"
+else
+  bad "guide: each sed of section 6.3 reads .deployed from the clone's root (${found} found, ${empty} print nothing)"
+fi
+
+# The comparison with a fresh clone: silent over what only a box has, and not
+# over a released file that differs or one that is not released.
+compare="$(sed -nE "s/^ *(diff -rq .*) \. <the clone's folder>\$/\\1/p" "${GUIDE}")"
+git clone -q "${REPO}" "${F}/fresh" 2> /dev/null
+mkdir "${V}/secrets" "${V}/secrets-alloy"
+printf 'not released\n' | tee "${V}/secrets/one" > "${V}/secrets-alloy/one"
+compared() { (cd "${F}/fresh" && bash -c "${compare} . \"\$1\"" _ "${REPO}" 2>&1); }
+same="$(compared)"
+status=$?
+if [ -n "${compare}" ] && [ "${status}" -eq 0 ] && [ -z "${same}" ]; then
+  ok "guide: the comparison says nothing of settings, secrets and the deploy's record"
+else
+  bad "guide: the comparison says nothing of settings, secrets and the deploy's record"
+fi
+printf '# changed\n' >> "${V}/restic.sh"
+: > "${V}/compose.override.yaml"
+if [ "$(compared | grep -cE 'restic\.sh differ$|^Only in .*: compose\.override\.yaml$')" = 2 ]; then
+  ok "guide: and names a file that differs and one that is not released"
+else
+  bad "guide: and names a file that differs and one that is not released"
+fi
+# A link in a released file's place, to a copy that is the same for now.
+cp "${V}/restic.compose.yaml" "${F}/elsewhere"
+ln -sf "${F}/elsewhere" "${V}/restic.compose.yaml"
+if grep -qE 'restic\.compose\.yaml .*symbolic link' <<< "$(compared)"; then
+  ok "guide: and a link in a released file's place"
+else
+  bad "guide: and a link in a released file's place"
+fi
+# No released file has a name the comparison leaves out.
+left_out="$(grep -oE -- '--exclude=[^ ]+' <<< "${compare}" | sed 's/^--exclude=//')"
+if [ -n "${left_out}" ] && released="$(git -C "${HERE}/../../../.." ls-files | tr / '\n')" && [ -n "${released}" ] &&
+  ! grep -qxF "${left_out}" <<< "${released}"; then
+  ok "guide: and leaves out no released file"
+else
+  bad "guide: and leaves out no released file"
+fi
 
 # --- usage ------------------------------------------------------------------------
 

@@ -547,6 +547,20 @@ describe('rejoin — #16’s epic criterion', () => {
     expect(distanceOf(room, 2)).toBe(0);
   });
 
+  it('ends a connection as one that dropped: refused and closed, its seat held for the rider to come back to', () => {
+    const room = runningRace(['ann', 'bob']);
+    second(room, 0, { 1: 300, 2: 200 });
+    const out = room.end(1, 1 * SECOND);
+    expect(out.map((o) => o.connection)).toEqual([1, 1]);
+    expect(sentTo(out, 1)).toEqual([{ type: 'refuse', reason: 'ticket-refused' }]);
+    expect(closed(out)).toEqual([1]);
+    expect(room.view().seats.map((seat) => seat.state)).toEqual(['held', 'connected']);
+    // Ended once, and one it never seated not at all.
+    expect([room.end(1, 1 * SECOND), room.end(7, 1 * SECOND)]).toEqual([[], []]);
+    const back = room.receive(9, helloText('ticket-ann'), 2 * SECOND);
+    expect(sentTo(back, 9)[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+  });
+
   it('closes the older socket when the same athlete connects twice', () => {
     const room = runningRace(['ann']);
     const out = room.receive(5, helloText('ticket-ann'), 100);
@@ -710,6 +724,8 @@ describe('who can be in a room — ruling Q18', () => {
   it('has no way to add a rider but a hello: no bot pacer, no ghost', () => {
     expect(Object.keys(testRoom()).sort()).toEqual([
       'disconnect',
+      // Closes a rider's connection, as `disconnect` does; it seats nobody.
+      'end',
       'receive',
       // #789: takes a rider OUT; it adds nobody.
       'remove',

@@ -65,6 +65,8 @@ export interface StatusSources {
   disk(): Promise<readonly DiskSpace[]>;
   tunnel(): Promise<TunnelState>;
   keys(): Promise<KeysState>;
+  /** The off-box copy is made outside the instance: `OYL_INSTANCE_OFFBOX_SEPARATE` (#5117). */
+  readonly offBoxSeparate: boolean;
 }
 
 /**
@@ -200,11 +202,14 @@ export function keysState(keys: Pick<InstanceKeys, 'show'>): () => Promise<KeysS
 
 /**
  * Every source Status reads, as `instance.ts` builds them. Handed only the
- * three settings it reads — never the secret key, the metrics token or the
+ * four settings it reads — never the secret key, the metrics token or the
  * Discord bot's token, which the same `ServerConfig` holds.
  */
 export function statusSources(options: {
-  readonly server: Pick<ServerConfig, 'databasePath' | 'blobsPath' | 'tunnelReadyUrl'>;
+  readonly server: Pick<
+    ServerConfig,
+    'databasePath' | 'blobsPath' | 'tunnelReadyUrl' | 'offBoxSeparate'
+  >;
   /**
    * `OYL_INSTANCE_REMOTE_PATH` (#2859): on the tailnet or Funnel no
    * `cloudflared` runs, so its address — which the home template sets
@@ -237,5 +242,6 @@ export function statusSources(options: {
       fetch: options.fetch,
     }),
     keys: keysState(options.keys),
+    offBoxSeparate: server.offBoxSeparate,
   };
 }

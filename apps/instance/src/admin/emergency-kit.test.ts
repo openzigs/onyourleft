@@ -10,13 +10,14 @@
  * (`pages.test.ts` holds that for every loopback-only route).
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { secretText } from '../analysis/hosted-key-testing.ts';
 import { TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { escapeHtml } from '../html.ts';
 import { startModerationWorld, type ModerationWorld } from '../moderation/moderation-testing.ts';
 import { adminCode } from '../operator/commands.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import {
@@ -216,6 +217,53 @@ describe('no kit without a passkey session and a step-up made for it (#2781, ADR
     }
     expect(await kitEntries(made)).toEqual([]);
   });
+});
+
+describe('a passkey used elsewhere between a change’s check and its write (#5124)', () => {
+  // One change for each place that writes the counter: the AI page's, the one
+  // every other page's change goes through, and the kit's.
+  it.each([
+    ['/admin/analysis/offer', 'analysis_offer', { offer: 'others', on: 'on' }],
+    ['/admin/backups', 'backup_now', {}],
+    ['/admin/keys/emergency-kit', 'emergency_kit', {}],
+  ] as const)(
+    '%s: refused, and counted as the session’s, never as a sign-in’s',
+    async (path, action, fields) => {
+      const made = await world();
+      const browser = loopback(made);
+      const session = await passkeySession(made, browser);
+      const form = await steppedUpForm(browser, session, action, fields, { page: '/admin/keys' });
+      // The check has read the passkey; another connection moves its counter
+      // before the change writes it.
+      const verify = crypto.subtle.verify.bind(crypto.subtle);
+      let moved = 0;
+      const spy = vi.spyOn(crypto.subtle, 'verify').mockImplementation(async (...given) => {
+        const database = openDatabase(made.path);
+        try {
+          moved += Number(
+            database.prepare('update admin_passkey set sign_count = sign_count + 50').run().changes,
+          );
+        } finally {
+          database.close();
+        }
+        return verify(...given);
+      });
+      let answer: Response;
+      try {
+        answer = await browser.send('POST', path, { cookie: session.token, form });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(moved).toBe(1);
+      expect(answer.status, await answer.clone().text()).toBe(409);
+      await made.admin?.flushRefusals();
+      expect(
+        (await ownersLog(made)).entries
+          .filter((entry) => entry.action === 'admin_refused')
+          .map((entry) => entry.detail),
+      ).toEqual(['step_up_counter,refused=1']);
+    },
+  );
 });
 
 describe('with every secret in .env there is no kit (#2781)', () => {

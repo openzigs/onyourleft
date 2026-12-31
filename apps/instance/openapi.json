@@ -9,6 +9,39 @@
     }
   },
   "paths": {
+    "/": {
+      "get": {
+        "operationId": "getWelcomePage",
+        "summary": "The welcome page of the project’s own hosted instance (#5114): what On Your Left is, that this address is its server, and where the app and the documents are. Served only by that instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), which answers a `HEAD` here too; on every other this path has no route, and is `not_found`. HTML, with no script, from the settings alone.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/.well-known/security.txt": {
       "get": {
         "operationId": "getSecurityTxt",
@@ -838,7 +871,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "`onyourleft.instance-account` version 1: `athlete`, `earlierHealthDataConsents` (each consent to health data a later wording superseded, with its version and when it was given and superseded, #3982), `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks`, `reports`, `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `analysisSent` (what each write-up job the instance still keeps sent a hosted service, after masking, #1741), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`."
+                  "description": "`onyourleft.instance-account` version 1: `athlete`, `earlierHealthDataConsents` (each consent to health data a later wording superseded, with its version and when it was given and superseded, #3982), `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks` (each by its handle and the name shown; `blockedAthleteId` is `null` unless you gave that id), `reports` (`targetAthleteId` is `null` for one made from inside a room, which `roomId` names), `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `analysisSent` (what each write-up job the instance still keeps sent a hosted service, after masking, #1741), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`."
                 }
               }
             }
@@ -6521,7 +6554,7 @@
     "/v1/blocks": {
       "get": {
         "operationId": "listBlocks",
-        "summary": "The athletes this athlete has blocked.",
+        "summary": "The athlete ids this athlete gave to block, by `POST /v1/blocks/{athleteId}`. A block made from a race’s result is not here, nor is one made before the instance recorded which it was: `GET /v1/blocks/handles` lists every block.",
         "security": [
           {
             "session": []
@@ -10618,7 +10651,7 @@
     "/v1/operate/backups": {
       "get": {
         "operationId": "getOperateBackups",
-        "summary": "The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); and the “back up now” still waiting, if any. No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "summary": "The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); the “back up now” still waiting, if any; and whether the off-box copy is made outside the instance, which cannot see how it went (#5117). No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
         "security": [
           {
             "session": []
@@ -10754,6 +10787,9 @@
                         "additionalProperties": false
                       }
                     },
+                    "offBoxSeparate": {
+                      "type": "boolean"
+                    },
                     "pending": {
                       "type": [
                         "object",
@@ -10772,6 +10808,7 @@
                   },
                   "required": [
                     "backups",
+                    "offBoxSeparate",
                     "pending"
                   ],
                   "additionalProperties": false
@@ -11666,6 +11703,9 @@
                             "not-configured"
                           ]
                         },
+                        "offBoxSeparate": {
+                          "type": "boolean"
+                        },
                         "intervalSeconds": {
                           "type": "integer"
                         }
@@ -11673,6 +11713,7 @@
                       "required": [
                         "at",
                         "offBox",
+                        "offBoxSeparate",
                         "intervalSeconds"
                       ],
                       "additionalProperties": false
@@ -12307,7 +12348,7 @@
     "/v1/rooms/{roomId}/blocks": {
       "post": {
         "operationId": "blockFromRaceResult",
-        "summary": "Block another rider from a race’s result, by their row, counted from 1 (#1516): the same block as `POST /v1/blocks/{athleteId}`, for a rider the app knows only by the name on that row. `not_found` unless the caller may read the result (`GET /v1/rooms/{roomId}/results`) and the row is in it. A row with no name for the caller, or their own, blocks nobody. The blocked rider is not told, and the answer never names who it was.",
+        "summary": "Block another rider from a race’s result, by their row, counted from 1 (#1516): the same block as `POST /v1/blocks/{athleteId}`, for a rider the app knows only by the name on that row. `not_found` unless the caller may read the result (`GET /v1/rooms/{roomId}/results`) and the row is in it. A row with no name for the caller, or their own, blocks nobody. The blocked rider is not told, and neither the answer nor any list or export of the caller’s blocks carries that rider’s id: `GET /v1/blocks/handles` lists the block, and its handle undoes it.",
         "parameters": [
           {
             "name": "roomId",

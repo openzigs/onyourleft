@@ -63,7 +63,8 @@ NOT_SECRET_FILES='DATABASE_FILE DEFAULT_DATABASE_PATH DEFAULT_BLOBS_PATH EMERGEN
 # Paths into a secrets folder that a deploy file names and that are no secret
 # of their own, each with why.
 #   secrets-alloy/.metrics-token.new  alerting.sh's copy in flight, renamed onto secrets-alloy/metrics-token
-NOT_SECRET_PATHS='secrets-alloy/.metrics-token.new'
+#   secrets.ntfy-url.XXXXXX/ntfy-url  alerting.sh's copy in flight, renamed onto secrets/ntfy-url
+NOT_SECRET_PATHS='secrets-alloy/.metrics-token.new secrets.ntfy-url.XXXXXX/ntfy-url'
 
 # Routes in apps/instance/src whose path names secrets and that are no file,
 # each with why. The catch-all below reads past them.
@@ -653,7 +654,7 @@ for known in secrets/instance-secret-key secrets/metrics-token secrets/smtp-pass
   secrets-alloy/remote-write-token secrets-alloy/metrics-token \
   secrets-restic/repository secrets-restic/restic-password secrets-restic/b2-credentials \
   secrets-restic/ping-backup secrets-restic/ping-forget secrets-restic/ping-check secrets-restic/ping-drill \
-  /etc/onyourleft/ntfy-url /etc/onyourleft/healthchecks-url; do
+  /etc/onyourleft/ntfy-url /etc/onyourleft/ntfy-url-instance /etc/onyourleft/healthchecks-url; do
   grep -qxF "${known}" <<< "${derived}" || missing="${missing} ${known}"
 done
 if [ -z "${missing}" ]; then

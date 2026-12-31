@@ -201,6 +201,8 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
       expect(ruleFor(metric).threshold, metric).toEqual({ type: 'gt', params: [0] });
       expect(ALLOWED).toContain(metric);
     }
+    // A push the instance could not send (#5124): told by another way, since the phone was not.
+    expect(ruleFor('oyl_phone_alerts_failed_total').threshold).toEqual({ type: 'gt', params: [0] });
     // The host's numbers going stale is an alert of its own.
     expect(ruleFor('oyl_host_metrics_written_seconds').rule).toBeDefined();
   });
@@ -237,6 +239,8 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
         /\)\s*\/\s*max\(oyl_hosted_ai_spend_ceiling_dollars\)$/,
       );
     }
+    // #4002: the refusals for no credit leave the box too, though no rule reads them yet.
+    expect(ALLOWED).toContain('oyl_hosted_ai_no_credit_total');
     // At 100%: the instance's own word that the ceiling refuses now.
     expect(ruleFor('oyl_hosted_ai_ceiling_reached').threshold).toEqual({ type: 'gt', params: [0] });
     // And a metric that stops arriving alerts, as every rule does: a dead instance cannot hide spend.

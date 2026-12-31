@@ -61,15 +61,20 @@ import {
   aiUseButton,
   BACK_UP_NOW_STEP_BUTTON,
   BACKUPS_EXPERT_LINES,
+  BACKUPS_FOLDER_TEXT,
   BACKUPS_FOLDERS_TEXT,
   BACKUPS_LAST_COPIED_TEXT,
   BACKUPS_LAST_COPY_FAILED_TEXT,
   BACKUPS_LAST_FAILED_TEXT,
   BACKUPS_LAST_NOT_CONFIGURED_TEXT,
+  BACKUPS_LAST_SEPARATE_TEXT,
   BACKUPS_BEFORE_CLAIM_TEXT,
   BACKUPS_LAST_RAN_TEXT,
+  BACKUPS_NONE_YET_SEPARATE_TEXT,
   BACKUPS_NONE_YET_TEXT,
+  BACKUPS_SEPARATE_EXPERT_LINES,
   BACKUPS_STEP_LEAD,
+  BACKUPS_STEP_SEPARATE_LEAD,
   BACKUPS_TOO_SOON_TEXT,
   BACKUPS_WAITING_TEXT,
   bytesText,
@@ -115,6 +120,7 @@ import {
   KIT_STEP_LEAD,
   KIT_TAKEN_TEXT,
   OFFBOX_RULE_TEXT,
+  OFFBOX_SEPARATE_CHECK_TEXT,
   PASSKEY_STEP_LATER,
   PASSKEY_STEP_LEAD,
   passkeyStepHow,
@@ -662,43 +668,71 @@ export interface BackupStepRecord {
 export interface BackupsStepView {
   /** The newest record, or `null`: none yet. */
   readonly last: BackupStepRecord | null;
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   /** A "back up now" waits for the backup service: the page says so, with the button that checks again. */
   readonly waiting: boolean;
   /** What the last "back up now" here came to. */
   readonly notice: 'asked' | 'too-soon' | null;
 }
 
-/** The last backup's outcome, in the box its tone draws: a success only when both folders worked. */
-function lastBackupResult(last: BackupStepRecord): string {
+/**
+ * The last backup's outcome, in the box its tone draws: a success only when
+ * both folders worked. Where the copy is made separately (#5117), one this
+ * backup did not make is neither a fault nor a success: said, unalarmed.
+ */
+function lastBackupResult(last: BackupStepRecord, offBoxSeparate: boolean): string {
   if (last.outcome === 'failed') {
     return `<p class="problem">${escapeHtml(BACKUPS_LAST_FAILED_TEXT)}</p>`;
   }
   if (last.offBox === 'copied') {
     return `<p class="notice" role="status">${escapeHtml(BACKUPS_LAST_COPIED_TEXT)}</p>`;
   }
+  if (last.offBox === 'not-configured' && offBoxSeparate) {
+    return `<p class="notice">${escapeHtml(BACKUPS_LAST_SEPARATE_TEXT)}</p>`;
+  }
   const text =
     last.offBox === 'failed' ? BACKUPS_LAST_COPY_FAILED_TEXT : BACKUPS_LAST_NOT_CONFIGURED_TEXT;
   return `<p class="warning">${escapeHtml(text)}</p>`;
 }
 
+/** The step's fixed words where the backup service makes the copy itself. */
+const BACKUPS_COPIED_WORDS = {
+  lead: BACKUPS_STEP_LEAD,
+  noneYet: BACKUPS_NONE_YET_TEXT,
+  folders: BACKUPS_FOLDERS_TEXT,
+  offBox: OFFBOX_RULE_TEXT,
+  expert: BACKUPS_EXPERT_LINES,
+} as const;
+
+/** And where the copy is made outside the instance (#5117). */
+const BACKUPS_SEPARATE_WORDS = {
+  lead: BACKUPS_STEP_SEPARATE_LEAD,
+  noneYet: BACKUPS_NONE_YET_SEPARATE_TEXT,
+  folders: BACKUPS_FOLDER_TEXT,
+  offBox: OFFBOX_SEPARATE_CHECK_TEXT,
+  expert: BACKUPS_SEPARATE_EXPERT_LINES,
+} as const;
+
 export function backupsBody(view: BackupsStepView, csrf: string): string {
+  const words = view.offBoxSeparate ? BACKUPS_SEPARATE_WORDS : BACKUPS_COPIED_WORDS;
   const button = buttonForm('/setup/backups/now', csrf, BACK_UP_NOW_STEP_BUTTON);
   // While a backup waits, the wait is the whole state: no "none yet", no button.
   const state = view.waiting
     ? `<p class="notice">${escapeHtml(BACKUPS_WAITING_TEXT)}</p>\n${checkAgain('/setup/backups', SETUP_CHECK_NOW_BUTTON)}`
     : view.last === null
-      ? `<p>${escapeHtml(BACKUPS_NONE_YET_TEXT)}</p>\n${button}`
+      ? `<p>${escapeHtml(words.noneYet)}</p>\n${button}`
       : `<p>${escapeHtml(BACKUPS_LAST_RAN_TEXT)} <time datetime="${escapeHtml(view.last.at)}">${escapeHtml(ranAgoText(view.last.secondsAgo))}</time>.</p>
-${lastBackupResult(view.last)}
+${lastBackupResult(view.last, view.offBoxSeparate)}
 ${view.last.beforeClaim ? `<p class="warning">${escapeHtml(BACKUPS_BEFORE_CLAIM_TEXT)}</p>\n` : ''}${button}`;
   const tooSoon =
     view.notice === 'too-soon' && !view.waiting
       ? `<p class="problem" role="alert">${escapeHtml(BACKUPS_TOO_SOON_TEXT)}</p>\n`
       : '';
-  return `<p>${escapeHtml(BACKUPS_STEP_LEAD)}</p>
-${tooSoon}${card(state)}<p>${escapeHtml(BACKUPS_FOLDERS_TEXT)}</p>
-<p class="warning">${escapeHtml(OFFBOX_RULE_TEXT)}</p>
-${expertDetails(howList(BACKUPS_EXPERT_LINES, 'ul'))}`;
+  return `<p>${escapeHtml(words.lead)}</p>
+${tooSoon}${card(state)}<p>${escapeHtml(words.folders)}</p>
+<p class="warning">${escapeHtml(words.offBox)}</p>
+${expertDetails(howList(words.expert, 'ul'))}`;
 }
 
 // --- registration

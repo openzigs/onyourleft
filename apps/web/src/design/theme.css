@@ -3891,6 +3891,194 @@ a.oyl-button {
 }
 
 /*
+ * THE RIDER BESIDE THE CHOICES THAT DRESS THEM — #5170, Settings → You. The
+ * picture stays in view while a rider chooses: over the choices on an upright
+ * phone, beside them wherever there is room for two columns — a tablet either
+ * way up, and a phone on its side, which is too short for a picture on top.
+ * Where large text leaves the choices too little room, it does not stay.
+ *
+ * It sticks under the status bar's band where the page scrolls, and at the
+ * pane's own edge where the pane does (`.oyl-list-detail--two`). The header
+ * sticks only in windows that have two panes, so it is never over the picture.
+ */
+.oyl-rider-look {
+  --oyl-rider-look-picture: clamp(9rem, 30vh, 16rem);
+  border-top: 1px solid var(--oyl-color-border);
+  margin-block: var(--oyl-space-md);
+  padding-top: var(--oyl-space-md);
+}
+
+.oyl-rider-look__picture {
+  margin: 0;
+  border-bottom: 1px solid var(--oyl-color-border);
+  background: var(--oyl-color-surface-raised);
+}
+
+.oyl-rider-look__stage {
+  position: relative;
+  display: grid;
+  grid-template: var(--oyl-rider-look-picture) auto / auto auto;
+  justify-content: stretch;
+  border-radius: var(--oyl-radius-card);
+  overflow: hidden;
+  /*
+   * The menus' own sky over their own road. The road is the one token of a
+   * middle lightness in both palettes, so the bicycle, black or white, is on it.
+   */
+  background: linear-gradient(var(--oyl-color-illo-sky), var(--oyl-color-illo-road) 62%);
+}
+
+/*
+ * A finger across it turns the rider, and one up or down it still scrolls the
+ * page. It asks for no width: drawing gives a canvas new pixels, and it asked
+ * the grid for the width that their height and width together give it at this
+ * height, so the buttons' columns moved.
+ */
+.oyl-rider-look__stage > canvas {
+  display: block;
+  grid-area: 1 / 1 / auto / -1;
+  inline-size: 0;
+  min-inline-size: 100%;
+  block-size: 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.oyl-rider-look__stage > canvas:active {
+  cursor: grabbing;
+}
+
+/* Under the wheels: nowhere in a square picture is clear of the rider's head. */
+.oyl-rider-look__stage > .oyl-button {
+  justify-self: start;
+  margin: 0 var(--oyl-space-sm) var(--oyl-space-sm);
+  padding-inline: var(--oyl-space-sm);
+}
+
+.oyl-rider-look__stage > .oyl-button + .oyl-button {
+  justify-self: end;
+}
+
+/* Over the choices the picture is wide and height is dear: the two top corners, which a rider leaves empty. */
+@container oyl-pane (min-width: 16rem) and (max-width: 29.99rem) {
+  .oyl-rider-look__stage > .oyl-button {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: var(--oyl-space-sm);
+  }
+
+  .oyl-rider-look__stage > .oyl-button + .oyl-button {
+    left: auto;
+    right: 0;
+  }
+}
+
+/* Where the rider will be, and never over the buttons: they are there already. */
+.oyl-rider-look__loading {
+  grid-area: 1 / 1 / auto / -1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  background: var(--oyl-color-surface-raised);
+  color: var(--oyl-color-ink);
+}
+
+.oyl-rider-look__picture > figcaption {
+  padding-block: var(--oyl-space-xs);
+}
+
+.oyl-rider-look__note > .oyl-status {
+  margin-block: var(--oyl-space-sm) 0;
+}
+
+/* `.oyl-settings-card > section + section`'s rule, for the sections in here. */
+.oyl-rider-look__choices > section {
+  border-top: 1px solid var(--oyl-color-border);
+  margin-top: var(--oyl-space-md);
+  padding-top: var(--oyl-space-md);
+}
+
+/*
+ * It stays in view only where `RiderPreview.tsx` has measured that the choices
+ * keep room beside it (`rider-preview.ts` §`pictureStays`): the picture, its
+ * buttons and its words all grow with the text, and at 200 % on a phone they
+ * covered every choice. Elsewhere it scrolls with the page. A control that
+ * focus reaches is scrolled clear of what it does cover (WCAG 2.2 SC 2.4.11),
+ * with its ring and room for two more lines: the arrow keys choose as they
+ * move, and a longer name wraps the picture's words after the scroll.
+ */
+.oyl-rider-look__picture {
+  top: var(--oyl-safe-top);
+}
+
+.oyl-rider-look[data-oyl-rider-stays='true'] > .oyl-rider-look__picture {
+  position: sticky;
+  z-index: 2;
+}
+
+.oyl-rider-look__choices :is(a, button, input, select, summary) {
+  scroll-margin-top: calc(var(--oyl-rider-look-covers, 0px) + 4.5rem);
+}
+
+/*
+ * A phone on its side: the picture alone, with the room its caption takes given
+ * to the choices, whose own marks say the same. It is still the picture's name.
+ */
+@media (max-height: 30rem) {
+  .oyl-rider-look__picture > figcaption {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container oyl-pane (min-width: 30rem) {
+  .oyl-rider-look {
+    --oyl-rider-look-picture: clamp(11rem, 48vh, 23rem);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--oyl-space-lg);
+    align-items: start;
+  }
+
+  /* With no picture to be had, the choices keep the width. */
+  .oyl-rider-look[data-oyl-rider-look='none'] {
+    display: block;
+  }
+
+  .oyl-rider-look__picture {
+    border-bottom: 0;
+  }
+
+  .oyl-rider-look__stage {
+    grid-template-rows: auto auto;
+  }
+
+  .oyl-rider-look__stage > canvas {
+    block-size: auto;
+    max-block-size: var(--oyl-rider-look-picture);
+    aspect-ratio: 1;
+  }
+
+  .oyl-rider-look__choices > section:first-child {
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+}
+
+/* The pane scrolls by itself there (#723), under everything the page's top holds. */
+@media (min-height: 40rem) {
+  .oyl-list-detail--two .oyl-rider-look__picture {
+    top: 0;
+  }
+}
+
+/*
  * A status message carries its meaning in three places: the glyph, the word
  * before the message, and the colour. Remove the colour and the message still
  * reads correctly, which is the whole of criterion 6. Its box and its tone's

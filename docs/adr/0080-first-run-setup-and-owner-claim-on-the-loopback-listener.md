@@ -529,3 +529,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   host's file system, and without it the owner must set `COMPOSE_PROFILES`, run `ollama pull` and
   edit `.env` by hand, which is what this ADR exists to remove. *Maintainer decision on the pull
   request for #2792 (a dispatched run, no owner present); it awaits the owner's acceptance.*
+- **2026-12-30** — **[ADR 0130](0130-administering-riders-from-a-computer.md) supersedes D-1 and D-7 in part**
+  ([#5121](https://github.com/openzigs/onyourleft/issues/5121)), **Accepted** by the maintainer on that date, but for its published words. The setup stays
+  at `localhost`. The admin pages on the same listener are to move to a name of the instance's own under
+  `localhost`, and the passkey step is to give the owner that address. A passkey not yet confirmed on the host is
+  to read only the pages that name no rider. ADR 0130 D-10 has the exact clauses. **Nothing of it is built yet,
+  so what the setup does today is unchanged.** This entry only points there; nothing else in this ADR changes.

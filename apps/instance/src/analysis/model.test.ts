@@ -542,6 +542,63 @@ describe('the hosted model on the instance’s key (#1097)', () => {
     const connection = createHostedModel({ baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch });
     expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'refused' });
   });
+
+  it('adds the shared key’s extra fields to every request, and changes no other field of it (#4002)', async () => {
+    const model = await fake(
+      { kind: 'text', text: 'one' },
+      { kind: 'text', text: 'two' },
+      { kind: 'text', text: 'three' },
+    );
+    const { seen, fetch } = hostedFetch(model);
+    const base = { baseUrl: HOSTED, model: 'hosted-model', apiKey: KEY, fetch };
+    const fields = { provider: { some_option: 'value' }, reasoning: { another_option: false } };
+    await createHostedModel(base).turn(request());
+    await createHostedModel({ ...base, shared: { request: fields } }).turn(request());
+    const [plain, extra] = model.requests;
+    expect(plain).not.toHaveProperty('provider');
+    expect(plain).not.toHaveProperty('reasoning');
+    expect(extra).toStrictEqual({ ...plain, ...fields });
+    expect(seen[1]).toStrictEqual(seen[0]);
+    // Even a value the setting's own check should have refused replaces nothing.
+    const hostile = { model: 'other', messages: [], tools: [], max_tokens: 9 } as never;
+    await createHostedModel({ ...base, shared: { request: hostile } }).turn(request());
+    expect(model.requests[2]).toStrictEqual(plain);
+  });
+
+  it('says no-credit for a 402 on the shared key alone, and says so to its caller; anywhere else it is refused (#4002)', async () => {
+    const status = (code: number) => ({
+      kind: 'status' as const,
+      status: code,
+      body: JSON.stringify({ error: { message: `no credit for ${KEY}` } }),
+    });
+    const model = await fake(status(402), status(402), status(429), {
+      kind: 'text',
+      text: 'ok',
+    });
+    const { fetch } = hostedFetch(model);
+    const base = { baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch };
+    let told = 0;
+    const answered = vi.fn();
+    const shared = {
+      answered,
+      noCredit: () => {
+        told += 1;
+      },
+    };
+    const refused = { ok: false, failure: 'refused' };
+    expect(await createHostedModel(base).turn(request())).toStrictEqual(refused);
+    expect(told).toBe(0);
+    const connection = createHostedModel({ ...base, shared });
+    expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'no-credit' });
+    expect(told).toBe(1);
+    expect(await connection.turn(request())).toStrictEqual(refused);
+    expect(told).toBe(1);
+    // Told of an answer too, and of no failure as one.
+    expect(answered).not.toHaveBeenCalled();
+    expect((await connection.turn(request())).ok).toBe(true);
+    expect(answered).toHaveBeenCalledOnce();
+    expect(told).toBe(1);
+  });
 });
 
 describe('the two picture model builders hold what the text ones hold (#1106)', () => {

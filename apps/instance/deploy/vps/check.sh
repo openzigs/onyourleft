@@ -1268,6 +1268,7 @@ check_mail_links_off() {
 # box's; the suites point the files at a scratch folder through ${R}.
 ALERTING_LIB=/usr/local/lib/onyourleft
 NTFY_URL_FILE=/etc/onyourleft/ntfy-url
+INSTANCE_NTFY_URL_FILE=/etc/onyourleft/ntfy-url-instance
 HEALTHCHECKS_URL_FILE=/etc/onyourleft/healthchecks-url
 HOST_METRICS_FILE=/var/lib/onyourleft/host-metrics/onyourleft.prom
 ALERTING_TIMERS="onyourleft-daily-check.timer onyourleft-host-metrics.timer"
@@ -1346,6 +1347,40 @@ check_alerting_timers() {
   fi
 }
 
+# The instance's own pushes (#5124): off, which is a PASS that says so, or to a
+# topic that is not the box's, in a root-only file, of which the instance holds
+# a copy. The box's topic carries the login and sudo pushes, so a container
+# that knew it could read them and send its own. The copy is in a folder the
+# container can write to, so it is read as vps_read_untrusted does.
+check_instance_topic() {
+  local name="inside: the instance pushes to a topic of its own, not the box's" source copy box bad=0
+  source="$(secrets_source)"
+  copy="${R}${source}/ntfy-url"
+  if [ ! -e "${R}${INSTANCE_NTFY_URL_FILE}" ]; then
+    if [ -n "${source}" ] && { [ -e "${copy}" ] || [ -L "${copy}" ]; }; then
+      vps_fail "${name}" "it has a topic and there is no ${INSTANCE_NTFY_URL_FILE}; run alerting.sh"
+    else
+      vps_pass "inside: the instance's phone pushes are off: there is no ${INSTANCE_NTFY_URL_FILE}"
+    fi
+    return
+  fi
+  root_only "${INSTANCE_NTFY_URL_FILE}" || bad=$((bad + 1))
+  vps_topic_names "${R}${INSTANCE_NTFY_URL_FILE}" > /dev/null || bad=$((bad + 1))
+  # With no topic of the box's, check_login_pushes has said so.
+  if box="$(vps_topic_name "${R}${NTFY_URL_FILE}")" && vps_names_topic "${R}${INSTANCE_NTFY_URL_FILE}" "${box}"; then
+    bad=$((bad + 1))
+  fi
+  # With no stack running, check_stack_secrets has said so.
+  if [ -n "${source}" ] && ! vps_read_untrusted "${copy}" | cmp -s "${R}${INSTANCE_NTFY_URL_FILE}" -; then
+    bad=$((bad + 1))
+  fi
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
 # alloy_secrets_source: the host folder alloy mounts at ALLOY_SECRETS_TARGET.
 alloy_secrets_source() {
   local id service rest
@@ -1376,7 +1411,7 @@ check_alloy_secrets() {
   done < <(find "${R}${source}" -type f 2> /dev/null)
   [ -f "${R}${source}/remote-write-token" ] || bad=$((bad + 1))
   instance_source="$(secrets_source)"
-  if [ -z "${instance_source}" ] || ! cmp -s "${R}${source}/metrics-token" "${R}${instance_source}/metrics-token"; then
+  if [ -z "${instance_source}" ] || ! vps_read_untrusted "${R}${instance_source}/metrics-token" | cmp -s "${R}${source}/metrics-token" -; then
     bad=$((bad + 1))
   fi
   for id in $(docker ps -aq 2> /dev/null); do
@@ -1397,7 +1432,8 @@ check_alloy_secrets() {
 # 6 hours, so one missed run is a FAIL here within the hour.
 RESTIC_MAX_AGE_SECONDS=$((7 * 3600))
 # B2's native sign-in, which answers what a key may do. The S3 API cannot say.
-B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+# v4 (#5115): B2 answers 400 to v2 and v3 for a key made in its present format.
+B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v4/b2_authorize_account'
 
 # deploy_dir: the deploy folder on the box (no test root in front), from the
 # compose file a stack container was started from.
@@ -1461,12 +1497,26 @@ check_restic_snapshot() {
 # What it hides, the bucket keeps for VPS_B2_HIDDEN_DAYS days, and the second
 # line reads that rule back. Asked of B2 itself, with the key from its file.
 # The key and the session token reach curl on its standard input, never its
-# arguments, and nothing B2 answered is printed: the answers hold the token.
+# arguments, and of what B2 answered only an HTTP status is printed: the
+# answers hold the token.
 B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
+
+# b2_ask <url>: one call to B2, its curl configuration (with the key or the
+# token) on stdin. Prints the HTTP status, 000 when nothing answered, a space,
+# and the body with its white space closed up. For check_b2 only: the body
+# holds the token.
+b2_ask() {
+  local answer status
+  answer="$(curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - -w '\n%{http_code}' "$1" 2> /dev/null)"
+  status="${answer##*$'\n'}"
+  [[ "${status}" =~ ^[0-9]{3}$ ]] || status=000
+  printf '%s %s' "${status}" "$(printf '%s' "${answer%$'\n'*}" | tr -d ' \t\r\n')"
+}
+
 check_b2() {
   local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
   local rule_name="inside: the B2 bucket deletes a hidden file after ${VPS_B2_HIDDEN_DAYS_MIN} to ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
-  local deploy file id key answer capabilities account bucket api token buckets rules days
+  local deploy file id key answer status storage allowed capabilities account bucket among api token buckets rules days
   deploy="$(deploy_dir)"
   file="${R}${deploy}/secrets-restic/b2-credentials"
   if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
@@ -1483,14 +1533,35 @@ check_b2() {
       return
       ;;
   esac
-  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
-    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
+  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" | b2_ask "${B2_AUTHORIZE}")"
   key=''
-  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1 |
+  status="${answer%% *}"
+  answer="${answer#* }"
+  # A refused sign-in is not an answer that leaves the key's rights out
+  # (#5115): the first says to look at the key or at this check, the second
+  # that B2's answer has changed shape.
+  if [ "${status}" != 200 ]; then
+    if [ "${status}" = 000 ]; then
+      vps_fail "${key_name}" "B2 did not answer the sign-in"
+    else
+      vps_fail "${key_name}" "B2 refused the sign-in: HTTP ${status}"
+    fi
+    vps_fail "${rule_name}" "there was no sign-in to B2 to read it with"
+    return
+  fi
+  # What the key may do is in apiInfo.storageApi.allowed, its buckets a list
+  # (null for every bucket). Another suite's own `capabilities` (groupsApi's)
+  # is not this key's.
+  case "${answer}" in *'"storageApi":{'*) storage="${answer#*'"storageApi":{'}" ;; *) storage='' ;; esac
+  allowed="$(grep -oE '"allowed":\{([^{}]|\{[^{}]*\})*\}' <<< "${storage}" | head -n 1)"
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${allowed}" | head -n 1 |
     sed 's/^"capabilities":\[//; s/\]$//; s/"//g' | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
-  bucket="$(grep -oE '"bucketId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  among="$(grep -oE '"buckets":\[[^]]*\]' <<< "${allowed}" | head -n 1)"
+  bucket=''
+  [ "$(grep -o '{' <<< "${among}" | wc -l | tr -d ' ')" = 1 ] &&
+    bucket="$(grep -oE '"id":"[A-Za-z0-9]+"' <<< "${among}" | head -n 1 | cut -d '"' -f 4)"
   if [ -z "${capabilities}" ]; then
-    vps_fail "${key_name}" "B2 did not say what the key may do"
+    vps_fail "${key_name}" "B2 signed the key in and did not say what it may do"
   elif [ "${capabilities}" != "${B2_CAPABILITIES}" ]; then
     vps_fail "${key_name}" "the key's capabilities are not exactly those four; make one as docs/self-hosting/vps.md section 8.1 says"
   elif [ -z "${bucket}" ]; then
@@ -1502,20 +1573,24 @@ check_b2() {
   # The lifecycle rule, from b2_list_buckets with the session the sign-in
   # gave. Its API host must be B2's own, so the token goes nowhere else.
   account="$(grep -oE '"accountId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
-  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${storage}" | head -n 1 | cut -d '"' -f 4)"
   token="$(grep -oE '"authorizationToken":"[^"\\]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
-  answer=''
+  answer='' storage=''
   if [ -z "${account}" ] || [ -z "${bucket}" ] || [ -z "${api}" ] || [ -z "${token}" ]; then
     vps_fail "${rule_name}" "B2's sign-in gave no session for one bucket"
     return
   fi
   buckets="$(printf 'header = "Authorization: %s"\ndata = "{\\"accountId\\":\\"%s\\",\\"bucketId\\":\\"%s\\"}"\n' \
-    "${token}" "${account}" "${bucket}" |
-    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${api}/b2api/v2/b2_list_buckets" 2> /dev/null | tr -d ' \t\r\n')"
+    "${token}" "${account}" "${bucket}" | b2_ask "${api}/b2api/v4/b2_list_buckets")"
   token=''
+  status="${buckets%% *}"
   rules="$(grep -oE '"lifecycleRules":\[[^]]*\]' <<< "${buckets}" | head -n 1)"
   days="$(grep -oE '"daysFromHidingToDeleting":[0-9]+' <<< "${rules}" | head -n 1 | cut -d : -f 2)"
-  if [ -z "${rules}" ]; then
+  if [ "${status}" = 000 ]; then
+    vps_fail "${rule_name}" "B2 did not answer when asked for the bucket"
+  elif [ "${status}" != 200 ]; then
+    vps_fail "${rule_name}" "B2 refused to list the bucket: HTTP ${status}"
+  elif [ -z "${rules}" ]; then
     vps_fail "${rule_name}" "B2 did not give the bucket's lifecycle rules"
   elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
     ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
@@ -1661,6 +1736,7 @@ inside() {
   check_mail_links_off
   check_no_trackers
   check_login_pushes
+  check_instance_topic
   check_alerting_timers
   check_alloy_secrets
   check_restic_snapshot
