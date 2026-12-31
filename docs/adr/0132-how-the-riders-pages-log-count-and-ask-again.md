@@ -186,8 +186,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 - **2026-12-31** — **Of two decisions in one second by one moderator that say the same report number, only the newer
   is about the report that is there** (D-7). A refused action in the second its report was made shows no number.
 - **2026-12-31** — **An account is suspended, or let back in, on a page of its own, and what is typed there can be lost**
-  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). It opens from the rider's page. **Proposed** on that date
-  and not yet accepted.
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). It opens from the rider's page. **Accepted** by the
+  maintainer on that date.
   - It shows what is needed to decide about the right person: the name, the account id, the state, and the number of the
     report it answers. It shows no email address, no device and no history. It has every lock of a rider's page, its
     entry and its count.
