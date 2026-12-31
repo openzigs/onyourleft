@@ -6,6 +6,10 @@
  * its raw rows, and what the release itself read from them. Here the rows are put
  * back, today's store opens them, and today's reads must say the same.
  *
+ * A comparison notices only what the device had, so the file also has `fields`:
+ * every field of that release's store, from its own types (`fields.ts`). Each must
+ * have a value somewhere, or be one of {@link NOT_ON_THE_DEVICE}.
+ *
  * ⚠️ What it does not show: the rows are IndexedDB's, held by `fake-indexeddb`, so
  * how a phone's WebView stores them on disk is not in it, nor is the app being
  * installed over the old one. The device's own two keys cannot leave the engine
@@ -26,6 +30,13 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LOCAL_ATHLETE } from '../../src/local-athlete';
+import type { AudioMix } from '../../src/game/audio-mix';
+import { cueBus, readCuePreference, type CuePreference } from '../../src/game/cue-preference';
+import {
+  effectsBus,
+  readMenuSoundPreference,
+  type MenuSoundPreference,
+} from '../../src/shell/menu-sound-preference';
 import { scriptedAppFiles } from '../../src/testing/app-files';
 import { unzip } from '../../src/testing/unzip';
 import { exportArchive } from '../../src/transfer/export-archive';
@@ -41,6 +52,62 @@ interface OldDevice {
   readonly database: SavedDatabase;
   readonly localStorage: Readonly<Record<string, string>>;
   readonly read: { readonly store: unknown; readonly settings: unknown };
+  readonly fields: readonly string[];
+}
+
+const RIDDEN_BLOCKS = [
+  'recentlyDeleted[].summary.rideFacts',
+  'recordings.sessions[]',
+  'recovered[]',
+  'ridePages[].ride.rideFacts',
+  'rides[].rideFacts',
+  'routeAttempts[][].rideFacts',
+];
+
+/** What the types allow and a device in good order never has. */
+const NOT_ON_THE_DEVICE = [
+  // Only a document has a name, and the type is one for all three kinds of text.
+  'goals[].name',
+  'ridePages[].note.name',
+  // Rows the store could not read whole.
+  'recordings.sessions[].damaged',
+  'recordings.unreadable[].id',
+  'workoutGoals.fault',
+  // v0.10.0 writes a ridden block without its cadence cue. A workout keeps it.
+  ...RIDDEN_BLOCKS.flatMap((where) =>
+    ['cadence', 'easyCadence', 'hardCadence'].flatMap((cue) =>
+      ['', '.high', '.low'].map((end) => `${where}.workoutBlocks[].block.${cue}${end}`),
+    ),
+  ),
+];
+
+type Row = Readonly<Record<string, unknown>>;
+
+const isRow = (value: unknown): value is Row =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Whether `field` (`rides[].name`) has a value anywhere in what {@link toJson} wrote. */
+function hasValue(read: unknown, field: string): boolean {
+  let found: readonly unknown[] = [read];
+  for (const step of field.split(/\.|(?=\[\])/)) {
+    found = found.flatMap((each) => {
+      if (step === '[]') return Array.isArray(each) ? (each as unknown[]) : [];
+      return isRow(each) ? [each[step]] : [];
+    });
+  }
+  return found.some(
+    (each) => each !== undefined && each !== null && !(isRow(each) && '$undefined' in each),
+  );
+}
+
+/** The settings of `kept` that say what `fresh` says, field by field. */
+function sameAs(fresh: unknown, kept: unknown, path = ''): string[] {
+  if (isRow(fresh) && isRow(kept)) {
+    return Object.keys(kept).flatMap((key) =>
+      sameAs(fresh[key], kept[key], path === '' ? key : `${path}.${key}`),
+    );
+  }
+  return JSON.stringify(fresh) === JSON.stringify(kept) ? [path] : [];
 }
 
 const FILES = readdirSync(HERE).filter((name) => /^v\d.*\.json$/.test(name));
@@ -82,6 +149,30 @@ describe.each(FILES)('%s', (file) => {
     expect(await toJson(readSettings(memoryStorage(old.localStorage)))).toEqual(old.read.settings);
   });
 
+  it('has a value for every field that release could keep', () => {
+    expect(old.fields.filter((field) => !hasValue(old.read.store, field)).sort()).toEqual(
+      [...NOT_ON_THE_DEVICE].sort(),
+    );
+  });
+
+  it('has no setting that a device with nothing kept would read', async () => {
+    const fresh = readSettings(memoryStorage(), () => ({
+      effects: effectsBus(readMenuSoundPreference(undefined)),
+      cues: cueBus(readCuePreference(undefined)),
+    }));
+    expect(sameAs(await toJson(fresh), old.read.settings)).toEqual([]);
+  });
+
+  it('has a sound mix of its own, not the one the two sound settings write', () => {
+    const settings = readSettings(memoryStorage(old.localStorage)) as unknown as {
+      readonly audioMix: AudioMix;
+      readonly menuSounds: MenuSoundPreference;
+      readonly cues: CuePreference;
+    };
+    expect(settings.audioMix.effects).not.toEqual(effectsBus(settings.menuSounds));
+    expect(settings.audioMix.cues).not.toEqual(cueBus(settings.cues));
+  });
+
   it('exports the whole library, with a file for each ride', async () => {
     vi.stubGlobal('document', { visibilityState: 'visible' });
     const store = await openToday(old.database);
@@ -101,18 +192,20 @@ describe.each(FILES)('%s', (file) => {
     expect(names.filter((name) => name.endsWith('.fit'))).toHaveLength(rides.length);
   });
 
-  it('still verifies the ride that release signed', async () => {
+  it('still verifies the rides that release signed', async () => {
     const store = await openToday(old.database);
     const signed = await Promise.all(
       (await store.listActivitySummaries(LOCAL_ATHLETE)).map(async ({ id }) =>
         store.getActivityRecord(LOCAL_ATHLETE, id),
       ),
     );
-    const [row, ...more] = signed.filter((each) => each !== undefined);
-    expect(more).toEqual([]);
-    await expect(verifyRecordSignature(row?.record, webCryptoVerifier)).resolves.toMatchObject({
-      status: 'verified',
-    });
+    const rows = signed.filter((each) => each !== undefined);
+    expect(rows).toHaveLength(2);
+    for (const { record } of rows) {
+      await expect(verifyRecordSignature(record, webCryptoVerifier)).resolves.toMatchObject({
+        status: 'verified',
+      });
+    }
   });
 
   // The comparisons above are worth what they notice: with one table's rows, or

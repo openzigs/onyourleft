@@ -468,15 +468,17 @@ node scripts/check-cost-model.mjs --print
 bash scripts/check-cost-model.test.sh
 
 # The app's versionCode (#5101). Fails when build.gradle has a code that a `v*`
-# tag of another version used, or that VERSION_CODES keeps for another version.
+# tag of another version used, or that VERSION_CODES keeps for another version,
+# or a pair with no row there.
 # Reads the tags from `origin` in a throwaway clone, so it needs the network and
 # git, no install, and no tags here; not seeing them is a failure.
 node apps/mobile/tools/version-codes.mjs
 
 # The store fixture of an app version (#5171): apps/web/tools/old-store/<tag>.json,
 # written by that tag's own code from made-up data, and opened with today's code
-# by old-store.test.ts. It installs the tag in a temporary folder. Two runs
-# differ in the keys and signatures alone.
+# by old-store.test.ts. It installs the tag in a temporary folder and lists every
+# field that tag's store types have, which the test holds content.ts to filling.
+# Two runs differ in the keys and signatures alone.
 bash apps/web/tools/old-store/make.sh v0.10.0
 
 # Commit identity (#3205). Fails when a commit in the range carries a private
