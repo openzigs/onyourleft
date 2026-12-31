@@ -125,7 +125,7 @@ import type {
  *   nothing to rejoin, and is refused `instance-full` before it is placed. A
  *   place freed for it is freed only once its worker is ready, so a socket
  *   answered `503` has cost nobody theirs; and a probation socket that is
- *   seated gives its place up at once ({@link FromWorker} `probation-seated`),
+ *   seated gives its place up at once ({@link FromWorker} `socket-seated`),
  *   so a rider who is back does not stand in the next one's way.
  * - A ticket that is missing, wrong or spent is the ROOM's refusal, at hello
  *   (`room-host.ts`, `close-codes.ts`).
@@ -214,8 +214,20 @@ export interface RouterOptions {
   readonly workers: number;
   readonly worker: Omit<WorkerSettings, 'index'>;
   readonly lookup: (roomId: string) => Promise<RoomLookup>;
-  /** The HTTP process's ticket book (`auth/tickets.ts`), asked once per hello. */
-  readonly admit: (roomId: string, ticket: string) => Admission | undefined;
+  /**
+   * The HTTP process's ticket book (`auth/tickets.ts`), asked once per hello
+   * of a socket it still holds. `undefined` refuses it; a
+   * rejection says it could not be looked up, and the socket is closed `1013`.
+   */
+  readonly admit: (
+    roomId: string,
+    ticket: string,
+    socketId: string,
+  ) => Admission | undefined | Promise<Admission | undefined>;
+  /** A room has seated a socket, by the ticket {@link admit} last answered for it. */
+  readonly onSocketSeated?: (socketId: string) => void;
+  /** A socket handed to a worker is gone, or its worker is. */
+  readonly onSocketGone?: (socketId: string) => void;
   /**
    * The same book's reading of a rejoin token (#3793, `auth/tickets.ts`
    * §`holderOf`): the athlete whose unspent ticket for `roomId` it was minted
@@ -595,6 +607,12 @@ export class RoomRouter {
       this.#startsWaiting.set(id, { slot, resolve });
       this.#post(slot, { type: 'remove', id, roomId, athleteId });
     });
+  }
+
+  /** Closes a seated socket whose session has ended (`core/room.ts` §`end`). `false` when no worker could be told. */
+  disconnect(socketId: string): boolean {
+    const slot = this.#slots.find((each) => each.sockets.has(socketId));
+    return slot !== undefined && this.#post(slot, { type: 'disconnect', socketId });
   }
 
   /**
@@ -1003,7 +1021,8 @@ export class RoomRouter {
    * on its way there (#3749's review: a placement is a running room).
    */
   #forget(slot: Slot, socketId: string, unheldRoom?: string): void {
-    slot.sockets.delete(socketId);
+    // Told once: a worker may say it twice.
+    if (slot.sockets.delete(socketId)) this.#options.onSocketGone?.(socketId);
     slot.socketRooms.delete(socketId);
     for (const place of this.#probation) {
       if (place.slot === slot && place.socketId === socketId) this.#probation.delete(place);
@@ -1097,11 +1116,9 @@ export class RoomRouter {
       case 'ready':
         readied();
         return;
-      case 'admit': {
-        const admission = this.#options.admit(message.roomId, message.ticket) ?? null;
-        this.#post(slot, { type: 'admitted', id: message.id, admission });
+      case 'admit':
+        void this.#admit(slot, message);
         return;
-      }
       case 'result':
         this.#track(this.#options.onResult?.(message.roomId, message.result));
         return;
@@ -1125,9 +1142,10 @@ export class RoomRouter {
           message.holders.map(([roomId, athleteId]) => holderKey(roomId, athleteId)),
         );
         return;
-      case 'probation-seated':
-        // #3793: a rider is back in their seat. Their socket stays counted;
-        // the probation place it took is the next rejoiner's.
+      case 'socket-seated':
+        this.#options.onSocketSeated?.(message.socketId);
+        // #3793: a rider on probation is back in their seat. Their socket stays
+        // counted; the probation place it took is the next rejoiner's.
         for (const place of this.#probation) {
           if (place.slot === slot && place.socketId === message.socketId) {
             this.#probation.delete(place);
@@ -1206,6 +1224,20 @@ export class RoomRouter {
     }
   }
 
+  async #admit(slot: Slot, asked: Extract<FromWorker, { type: 'admit' }>): Promise<void> {
+    let admission: Admission | null | 'unread' = null;
+    try {
+      // A socket already gone is let in to nothing.
+      if (slot.sockets.has(asked.socketId)) {
+        admission = (await this.#options.admit(asked.roomId, asked.ticket, asked.socketId)) ?? null;
+      }
+    } catch {
+      // `admit` logs its own.
+      admission = 'unread';
+    }
+    this.#post(slot, { type: 'admitted', id: asked.id, admission });
+  }
+
   #track(write: Promise<void> | undefined): void {
     if (write === undefined) return;
     const tracked = write
@@ -1219,6 +1251,7 @@ export class RoomRouter {
     // A socket waiting for it to be ready is answered, not left waiting (#3749's review).
     slot.settle();
     for (const place of this.#probation) if (place.slot === slot) this.#probation.delete(place);
+    for (const socketId of slot.sockets.keys()) this.#options.onSocketGone?.(socketId);
     for (const [id, waiting] of this.#startsWaiting) {
       if (waiting.slot !== slot) continue;
       this.#startsWaiting.delete(id);
@@ -1272,8 +1305,11 @@ export class RoomRouter {
     }
   }
 
-  #post(slot: Slot, message: ToWorker): void {
-    if (slot.alive && slot.child.connected) slot.child.send(message);
+  /** `false` when the worker, or its channel, is gone. */
+  #post(slot: Slot, message: ToWorker): boolean {
+    if (!slot.alive || !slot.child.connected) return false;
+    slot.child.send(message);
+    return true;
   }
 
   /**

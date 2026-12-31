@@ -483,6 +483,36 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('keeps every block made before 0070 with its handle and name, and says of none that its id was given, up and down again', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0069-room-draft-strength');
+    seedEveryTable(path);
+    const rows = (columns: string) => {
+      const database = openDatabase(path);
+      try {
+        return database.prepare(`SELECT ${columns} FROM block ORDER BY blocked_athlete_id`).all();
+      } finally {
+        database.close();
+      }
+    };
+    const database = openDatabase(path);
+    try {
+      database.exec(
+        `INSERT INTO block (athlete_id, blocked_athlete_id, created_at, shown_name) VALUES ('a', 'c', 11, 'Cy')`,
+      );
+    } finally {
+      database.close();
+    }
+    const held = 'athlete_id, blocked_athlete_id, created_at, handle, shown_name';
+    const before = rows(held);
+    expect(before).toHaveLength(2);
+    await withKysely(path, (db) => migrateUpOne(db));
+    expect(rows(held)).toEqual(before);
+    expect(rows('by_id')).toEqual([{ by_id: 0 }, { by_id: 0 }]);
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(rows('*')).toEqual(before);
+  });
+
   it('holds 0069’s draft strength to a whole percent’s range, full for a room that says none, as a CHECK (#4591)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
@@ -801,9 +831,9 @@ describe('the migrations (#769)', () => {
     });
   });
 
-  it('lets 0075’s account-change log take what the operator did, with no key and no address, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#5119)', async () => {
+  it('lets 0076’s account-change log take what the operator did, with no key and no address, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#5119)', async () => {
     const path = await freshPath();
-    await migratedThrough(path, '0074-admin-read-account');
+    await migratedThrough(path, '0075-admin-read-account');
     const seed = openDatabase(path);
     try {
       seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
@@ -1173,9 +1203,9 @@ describe('the migrations (#769)', () => {
     });
   });
 
-  it('makes room for the admin pages’ locks with 0070, carrying a ceremony under way across, down and up again (#5122)', async () => {
+  it('makes room for the admin pages’ locks with 0071, carrying a ceremony under way across, down and up again (#5122)', async () => {
     const path = await freshPath();
-    await migratedThrough(path, '0069-room-draft-strength');
+    await migratedThrough(path, '0070-block-by-id');
     seedEveryTable(path);
     const before = snapshot(path);
     expect(before.rows).toMatchObject({ admin_session: 1, admin_challenge: 1 });
@@ -1217,9 +1247,9 @@ describe('the migrations (#769)', () => {
     expect(snapshot(path)).toEqual(before);
   });
 
-  it('gives the operator log’s entries a passkey with 0071, append-only as before, and refuses to undo it while one names one (#5122)', async () => {
+  it('gives the operator log’s entries a passkey with 0072, append-only as before, and refuses to undo it while one names one (#5122)', async () => {
     const path = await freshPath();
-    await migratedThrough(path, '0070-admin-page-locks');
+    await migratedThrough(path, '0071-admin-page-locks');
     seedEveryTable(path);
     const before = snapshot(path);
     await withKysely(path, (db) => migrateUpOne(db));

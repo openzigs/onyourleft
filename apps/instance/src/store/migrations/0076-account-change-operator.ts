@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0075 (#5119, ADR 0132 D-7): **the account-change log takes what
+ * Migration 0076 (#5119, ADR 0132 D-7): **the account-change log takes what
  * the instance's operator did**, on one rider's page: `key_revoked_by_operator`
  * and, for a recovery address that went with the key,
  * `address_cleared_by_operator`.
@@ -81,14 +81,14 @@ async function createAccountChange(db: Kysely<unknown>, withOperator: boolean): 
 async function rebuildAccountChange(db: Kysely<unknown>, withOperator: boolean): Promise<void> {
   const sequence = await sql<{ seq: number }>`select seq from sqlite_sequence
     where name = 'account_change'`.execute(db);
-  await sql`create table account_change_0075_copy as select * from account_change`.execute(db);
+  await sql`create table account_change_0076_copy as select * from account_change`.execute(db);
   // Drops its index with it.
   await sql`drop table account_change`.execute(db);
   await createAccountChange(db, withOperator);
   await sql`insert into account_change (id, athlete_id, at, kind, actor_key, subject_key, via, address)
     select id, athlete_id, at, kind, actor_key, subject_key, via, address
-    from account_change_0075_copy order by id`.execute(db);
-  await sql`drop table account_change_0075_copy`.execute(db);
+    from account_change_0076_copy order by id`.execute(db);
+  await sql`drop table account_change_0076_copy`.execute(db);
   const seq = sequence.rows[0]?.seq;
   if (seq !== undefined) {
     // The copy set it to the highest id kept; an erased athlete's entries may have been higher.

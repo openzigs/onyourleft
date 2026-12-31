@@ -119,7 +119,6 @@ import {
   type OwnerClaim,
   type OwnerClaimLimits,
 } from './owner-claim.ts';
-import type { Admit } from '../room/core/room.ts';
 import {
   InviteRefusedError,
   OwnershipConflictError,
@@ -163,6 +162,7 @@ import {
 } from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
 import { clientKey, createRateLimiters, type RateLimit } from './rate-limit.ts';
+import { createRoomSessions, type RoomSessions } from './room-sessions.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
 
 /** A challenge's life: #772's "+60 s". */
@@ -860,8 +860,8 @@ export interface Identity {
   profile(athleteId: string): Promise<Outcome<PublicAthlete>>;
   rename(caller: Caller, displayName: unknown): Promise<Outcome<PublicAthlete>>;
   ticket(caller: Caller, roomId: string, declaredMass: unknown): Promise<Outcome<MintedTicket>>;
-  /** The room core's admission for one room. */
-  admitterFor(roomId: string): Admit;
+  /** Who is let into a room by their ticket, and which connections end with their session (`room-sessions.ts`). */
+  readonly roomSessions: RoomSessions;
   /** Whose unspent ticket for `roomId` a rejoin token stands for (#3793, `tickets.ts`). Spends nothing. */
   rejoinerOf(roomId: string, rejoinToken: string): string | undefined;
   devices(caller: Caller): Promise<DevicesView>;
@@ -2090,23 +2090,27 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (athlete === undefined) return refuse('not_found');
       return {
         ok: true,
-        value: tickets.mint(roomId, {
-          athleteId: caller.athleteId,
-          declaredMassKilograms: declaredMass,
-          displayName: publicAthlete(athlete).displayName,
-          // #789: a race names neither of two riders with a block between
-          // them, either way round, to the other.
-          blocks: [
-            ...new Set([
-              ...(await store.listBlocks(caller.athleteId)).map((each) => each.blockedAthleteId),
-              ...(await store.listBlockedBy(caller.athleteId)),
-            ]),
-          ],
-        }),
+        value: tickets.mint(
+          roomId,
+          {
+            athleteId: caller.athleteId,
+            declaredMassKilograms: declaredMass,
+            displayName: publicAthlete(athlete).displayName,
+            // #789: a race names neither of two riders with a block between
+            // them, either way round, to the other.
+            blocks: [
+              ...new Set([
+                ...(await store.listBlocks(caller.athleteId)).map((each) => each.blockedAthleteId),
+                ...(await store.listBlockedBy(caller.athleteId)),
+              ]),
+            ],
+          },
+          caller.tokenSha256,
+        ),
       };
     },
 
-    admitterFor: (roomId) => tickets.admitterFor(roomId),
+    roomSessions: createRoomSessions({ tickets, store, log: options.log }),
 
     rejoinerOf: (roomId, rejoinToken) => tickets.holderOf(roomId, rejoinToken),
 

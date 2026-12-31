@@ -880,6 +880,12 @@ export interface Block {
    * or of an athlete since erased.
    */
   readonly shownName: string | null;
+  /**
+   * Whether the blocker gave {@link blockedAthleteId} themselves. `false` for
+   * a block made from a race's result, and for every block made before
+   * migration 0070: that id is the instance's, and is never answered to them.
+   */
+  readonly byId: boolean;
 }
 
 /**
@@ -1961,7 +1967,7 @@ export interface OperatorChange<T> {
   readonly outcome: Exclude<OperatorOutcome, 'failed'>;
   /** Held to the action's vocabulary ({@link OPERATOR_DETAILS}), or `null`. */
   readonly detail?: string | null;
-  /** For an entry about one rider alone (migration 0072): the account, which must have been found. */
+  /** For an entry about one rider alone (migration 0073): the account, which must have been found. */
   readonly accountId?: string;
   readonly value: T;
 }
@@ -1992,7 +1998,7 @@ export type AccountChangeKind =
   | 'key_revoked'
   // #3931, migration 0063: a username set or changed, by `actorKey`; the name is in no column.
   | 'username_set'
-  // #5119, migration 0075: what the instance's operator did, which no key of the athlete's authorised.
+  // #5119, migration 0076: what the instance's operator did, which no key of the athlete's authorised.
   | 'key_revoked_by_operator'
   | 'address_cleared_by_operator';
 
@@ -2837,6 +2843,8 @@ export interface SqlStore {
   putSession(session: Session): Promise<void>;
   /** Authentication: the token names the athlete, so this is not athlete-scoped. */
   findSession(tokenSha256: string): Promise<Session | undefined>;
+  /** Which of these sessions are held and not revoked, expired ones among them. Authentication, as {@link findSession}. */
+  unrevokedSessions(tokenSha256s: readonly string[]): Promise<ReadonlySet<string>>;
   listSessions(athleteId: string): Promise<readonly Session[]>;
   /** Revoke one of this athlete's sessions. `false` when the athlete holds no such session. */
   revokeSession(athleteId: string, tokenSha256: string, at: number): Promise<boolean>;
@@ -3051,15 +3059,17 @@ export interface SqlStore {
   listRoomResults(roomId: string): Promise<readonly Result[]>;
 
   /**
-   * Block (#83). Idempotent: blocking twice keeps the first row. `shownName`
-   * is the name a race's result showed the blocker (#1529); a block by id has
-   * none.
+   * Block (#83). Idempotent: blocking twice keeps the first row, its handle
+   * and its name. `shownName` is the name a race's result showed the blocker
+   * (#1529), or `null` for a row that showed none; left out, the blocker gave
+   * the id themselves, which a row already held then records
+   * ({@link Block.byId}).
    */
   putBlock(
     athleteId: string,
     blockedAthleteId: string,
     at: number,
-    shownName?: string,
+    shownName?: string | null,
   ): Promise<void>;
   /** Unblock. `false` when this athlete had no such block. */
   deleteBlock(athleteId: string, blockedAthleteId: string): Promise<boolean>;
@@ -4438,6 +4448,7 @@ const blockFrom = (row: Selectable<BlockTable>): Block => ({
   createdAt: row.created_at,
   handle: row.handle,
   shownName: row.shown_name,
+  byId: row.by_id === 1,
 });
 
 const reportFrom = (row: Selectable<ReportTable>): Report => ({
@@ -6742,6 +6753,22 @@ function storeOver(
         return row === undefined ? undefined : sessionFrom(row);
       }),
 
+    unrevokedSessions: (tokenSha256s) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('session')
+          .select('token_sha256')
+          // One parameter however many there are: SQLite bounds a statement's.
+          .where(
+            'token_sha256',
+            'in',
+            sql<string>`(select value from json_each(${JSON.stringify(tokenSha256s)}))`,
+          )
+          .where('revoked_at', 'is', null)
+          .execute();
+        return new Set(rows.map((row) => row.token_sha256));
+      }),
+
     listSessions: (athleteId) =>
       exclusive(async () =>
         (
@@ -7977,10 +8004,13 @@ function storeOver(
             blocked_athlete_id: blockedAthleteId,
             created_at: at,
             shown_name: shownName ?? null,
+            by_id: shownName === undefined ? 1 : 0,
           })
-          .onConflict((conflict) =>
-            conflict.columns(['athlete_id', 'blocked_athlete_id']).doNothing(),
-          )
+          .onConflict((conflict) => {
+            const held = conflict.columns(['athlete_id', 'blocked_athlete_id']);
+            // A block from a row never takes back that the id was given.
+            return shownName === undefined ? held.doUpdateSet({ by_id: 1 }) : held.doNothing();
+          })
           .execute();
       }),
 
