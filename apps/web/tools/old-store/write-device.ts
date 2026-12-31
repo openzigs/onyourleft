@@ -3,10 +3,13 @@
 /**
  * Run by `make.sh` inside a checkout of a release, as a test file because that is
  * what the release's own tools can run. It writes a device with the release's
- * code, closes it, and saves the raw rows and what the release reads from them.
+ * code, closes it, and saves the raw rows and what the release reads from them,
+ * beside itself in `device.json`. `make.sh` left the release's tag in `release.txt`.
  */
 
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { openActivityStore } from '@onyourleft/store';
 import { createStoreHarness } from '@onyourleft/store/testing';
@@ -16,9 +19,10 @@ import { fillDevice, readSettings, readStore } from './content';
 import { saveDatabase, toJson } from './rows';
 import { entriesOf, memoryStorage } from './storage';
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+
 it('writes the device', async () => {
-  const output = process.env['OYL_OLD_STORE_OUTPUT'];
-  if (output === undefined) throw new Error('OYL_OLD_STORE_OUTPUT names no file');
+  const release = readFileSync(join(HERE, 'release.txt'), 'utf8').trim();
 
   // The name the app opens, read from the store itself.
   const store = openActivityStore();
@@ -43,7 +47,7 @@ it('writes the device', async () => {
   reopened.close();
 
   writeFileSync(
-    output,
-    `${JSON.stringify({ release: process.env['OYL_OLD_STORE_TAG'], database, localStorage, read })}\n`,
+    join(HERE, 'device.json'),
+    `${JSON.stringify({ release, database, localStorage, read })}\n`,
   );
 });

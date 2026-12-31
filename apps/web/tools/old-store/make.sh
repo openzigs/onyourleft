@@ -29,14 +29,14 @@ tool="${work}/apps/web/tools/old-store"
 mkdir -p "${tool}"
 cp "${here}/content.ts" "${here}/rows.ts" "${here}/storage.ts" "${tool}/"
 cp "${here}/write-device.ts" "${tool}/write-device.test.ts"
+echo "${tag}" > "${tool}/release.txt"
 
 (
   cd "${work}"
   pnpm install --frozen-lockfile --ignore-scripts --prefer-offline >&2
-  OYL_OLD_STORE_TAG="${tag}" OYL_OLD_STORE_OUTPUT="${work}/device.json" \
-    pnpm exec vitest run --project web apps/web/tools/old-store/write-device.test.ts >&2
+  pnpm exec vitest run --project web apps/web/tools/old-store/write-device.test.ts >&2
 )
 (cd "${root}" && pnpm exec prettier --parser json --stdin-filepath "${here}/${tag}.json") \
-  < "${work}/device.json" > "${work}/formatted.json"
+  < "${tool}/device.json" > "${work}/formatted.json"
 mv "${work}/formatted.json" "${here}/${tag}.json"
 echo "Wrote apps/web/tools/old-store/${tag}.json"
