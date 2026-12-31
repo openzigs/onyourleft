@@ -225,6 +225,12 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
     expect(RIDER_PAGES_ON).toBe(ran.endsWith('-rider-pages-on.test.ts'));
   });
 
+  it('a change that does not wait for the answer reading needs is one of three', () => {
+    const own = ADMIN_ROUTES.filter((route) => route.ownAnswer === true).map(({ path }) => path);
+    expect(own).toEqual(['/admin/accounts/approve', '/admin/accounts/refuse', '/admin/rooms/end']);
+    for (const path of own) expect(DECISIONS[`POST ${path}`]?.is, path).toBe('change');
+  });
+
   it('and every decision a route: one added to the router’s table with none is refused here', () => {
     expect(KEYS.map(({ key }) => key).sort()).toEqual(Object.keys(DECISIONS).sort());
   });

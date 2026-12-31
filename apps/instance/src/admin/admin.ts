@@ -1619,7 +1619,8 @@ export function createAdmin(options: AdminOptions): Admin {
           return await listing(view)(action, shown);
         } catch (error) {
           if (!(error instanceof PasskeyNeededError)) return 'failed';
-          await store.noteAdminReadPage(session.record.tokenSha256, page);
+          // The change is made: where the check leads back to may not turn its page into an error.
+          await store.noteAdminReadPage(session.record.tokenSha256, page).catch(() => undefined);
           return 'ask';
         }
       };

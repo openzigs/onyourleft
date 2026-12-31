@@ -2368,7 +2368,7 @@ first asks for your passkey, which needs the page's one script.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
   through 1,000 riders.
   **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
-  anyway, so it is made even when the 15 minutes or the 200 riders are used up. The page then says what came of it,
+  anyway, so it is made even when the 15 minutes or the 200 riders are used up. The page then says at its top what came of it,
   shows no rider, and asks for the passkey before it shows the list again. On a long queue that is often:
   with 40 waiting, from the sixth decision on, and with 200 or more waiting, after every one. If a change is
   refused, what you typed is not kept, and the page says so.

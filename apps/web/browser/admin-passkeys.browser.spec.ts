@@ -323,10 +323,15 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       const form = page.getByRole('form', { name: `Approve ${rider}` });
       await form.getByLabel(`Reason for approving ${rider}`).fill('Known to the club');
       await form.getByRole('button', { name: 'Approve' }).click();
-      await expect(page.getByText('Approved.', { exact: true })).toBeVisible();
+      // In sight at once, above whatever list follows, and what a screen reader is put on.
+      const outcome = page.getByText('Approved.', { exact: true });
+      await expect(outcome).toBeInViewport({ ratio: 1 });
+      await expect(outcome).toBeFocused();
       if (rider.endsWith('000')) {
         await expect(page.getByText('Example Rider')).toHaveCount(0);
-        await page.getByRole('button', { name: 'Use your passkey' }).click();
+        const use = page.getByRole('button', { name: 'Use your passkey' });
+        await expect(use).toBeInViewport({ ratio: 1 });
+        await use.click();
         await expect(page).toHaveURL(`${own.origin}/admin/accounts`);
         await expect(page.getByRole('heading', { name: rider })).toHaveCount(0);
       }

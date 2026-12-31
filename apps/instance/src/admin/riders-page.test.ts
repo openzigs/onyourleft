@@ -970,7 +970,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
         const answer = await decide(made, session, decision, rider);
         expect(answer.status).toBe(200);
         expect(answer.body).toContain(
-          `<p class="notice" role="status">${decision === 'approve' ? 'Approved.' : 'Refused.'}</p>`,
+          `<h1>Accounts</h1>\n<p class="notice" role="status" tabindex="-1" autofocus>${decision === 'approve' ? 'Approved.' : 'Refused.'}</p>\n<div class="panel">\n<p>${ASKS}`,
         );
         showsNobodyAndAsks(answer.body);
         expect(stateOf(made, rider)).toBe(decision === 'approve' ? 'active' : 'refused');
@@ -1063,7 +1063,9 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
         const answer = await end(roomId.slice(0, 6));
         const body = await answer.text();
         expect(answer.status).toBe(200);
-        expect(body).toContain('The room was ended.');
+        expect(body).toContain(
+          `<h1>Rooms</h1>\n<p class="notice" role="status" tabindex="-1" autofocus>The room was ended.</p>\n<div class="panel">\n<p>${ASKS}`,
+        );
         showsNobodyAndAsks(body);
         expect(
           (await made.freshRead((store) => store.getPrivateRoom(roomId)))?.closedAt,
@@ -1072,6 +1074,25 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
       }
     },
   );
+
+  it('and where the check leads back to cannot be kept: the decision stands, and its page says so', async () => {
+    const made = await world(approval);
+    manyRiders(made, 200, 'pending');
+    const session = await signedIn(made);
+    await read(local(made), session, '/admin/accounts');
+    const database = openDatabase(made.path);
+    try {
+      database.exec(`create trigger not_kept before update of read_page on admin_session
+        begin select raise(abort, 'not kept'); end`);
+    } finally {
+      database.close();
+    }
+    const answer = await decide(made, session, 'approve', 'many0000');
+    expect(answer.status).toBe(200);
+    expect(answer.body).toContain('Approved.');
+    showsNobodyAndAsks(answer.body);
+    expect(stateOf(made, 'many0000')).toBe('active');
+  });
 
   it('lets nobody without the passkey decide or read on, and its answer to a read or to another change is none', async () => {
     const router = fakeRoomRouter();
@@ -1215,7 +1236,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     expect(answer.status).toBe(200);
     expect(body).not.toContain('Still Waiting');
     expect(body).not.toContain('was not made');
-    expect(body).toContain('<p class="notice" role="status">Approved.</p>');
+    expect(body).toContain('autofocus>Approved.</p>');
     expect(listings(made)).toEqual([]);
     expect(
       inFile(made, 'select registration_state from athlete where id = ?', rider.athleteId),

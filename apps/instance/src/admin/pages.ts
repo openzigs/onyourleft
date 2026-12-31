@@ -1301,14 +1301,21 @@ const NOTICE_PROBLEM_TEXT: Readonly<Record<NonNullable<AccountsNotice['problem']
 export const DECISION_NOT_SHOWN_TEXT =
   'The instance did not show the decision when the queue was read again, so it may not have been made.';
 
+/**
+ * What a change came to, first on the page after its title: with a long list
+ * under it, it would be out of sight anywhere else. It takes the focus when the
+ * page opens, which is what a screen reader then says: a `status` that is there
+ * from the start is said by none.
+ */
+const outcomeHtml = (done: boolean, text: string): string =>
+  `<p class="${done ? 'notice' : 'problem'}" role="${done ? 'status' : 'alert'}" tabindex="-1" autofocus>${escapeHtml(text)}</p>\n`;
+
 function accountsNotice(notice: AccountsNotice | null): string {
   if (notice === null) return '';
-  if (notice.ok) {
-    return `<p class="notice" role="status">${escapeHtml(DECISION_TEXT[notice.decision].done)}</p>\n`;
-  }
+  if (notice.ok) return outcomeHtml(true, DECISION_TEXT[notice.decision].done);
   const text =
     notice.problem === null ? DECISION_NOT_SHOWN_TEXT : NOTICE_PROBLEM_TEXT[notice.problem];
-  return `<p class="problem" role="alert">${escapeHtml(text)}</p>\n`;
+  return outcomeHtml(false, text);
 }
 
 function registrationItem(
@@ -1353,17 +1360,15 @@ function registrationsPart(view: AccountsView): string {
   const heading = `<h2>${escapeHtml(REGISTRATIONS_HEADING)}</h2>\n`;
   const reads =
     view.strength === 'passkey' ? '' : `<p>${escapeHtml(ACCOUNTS_READS_ONLY_TEXT)}</p>\n`;
-  const notice = accountsNotice(view.notice);
-  if (view.asks === true) return `${card(`${heading}${notice}`)}${readCheckForm(view.csrf)}`;
+  // The check stands at the top of the page then, and would only be named twice.
+  if (view.asks === true) return '';
   if (view.registrations === undefined) {
-    return card(
-      `${heading}${notice}<p class="problem">${escapeHtml(REGISTRATIONS_UNREADABLE_TEXT)}</p>`,
-    );
+    return card(`${heading}<p class="problem">${escapeHtml(REGISTRATIONS_UNREADABLE_TEXT)}</p>`);
   }
   if (view.registrations.length === 0) {
-    return card(`${heading}${notice}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
+    return card(`${heading}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
   }
-  return card(`${heading}${notice}${reads}<ul class="registrations items">
+  return card(`${heading}${reads}<ul class="registrations items">
 ${view.registrations.map((each, index) => registrationItem(view, each, index)).join('\n')}
 </ul>`);
 }
@@ -1401,7 +1406,7 @@ function tile(line: string): string {
  * behind a fresh step-up.
  */
 export function accountsBody(view: AccountsView): string {
-  const top = `<p>${escapeHtml(ACCOUNTS_PAGE_LINE)}</p>\n`;
+  const top = `${accountsNotice(view.notice)}${view.asks === true ? readCheckForm(view.csrf) : ''}<p>${escapeHtml(ACCOUNTS_PAGE_LINE)}</p>\n`;
   const elsewhere = `<p>${escapeHtml(ACCOUNTS_ELSEWHERE_TEXT)}</p>`;
   const counted =
     view.status === undefined
@@ -1678,18 +1683,18 @@ export function roomsBody(view: RoomsView): string {
     view.notice === null
       ? ''
       : view.notice.ended
-        ? `<p class="notice" role="status">${escapeHtml(ROOM_ENDED_TEXT)}</p>\n`
-        : `<p class="problem" role="alert">${escapeHtml(ROOM_NOT_ENDED_TEXT)}</p>\n`;
-  if (view.asks === true) return `${top}${notice}${readCheckForm(view.csrf)}`;
+        ? outcomeHtml(true, ROOM_ENDED_TEXT)
+        : outcomeHtml(false, ROOM_NOT_ENDED_TEXT);
+  if (view.asks === true) return `${notice}${readCheckForm(view.csrf)}${top}`;
   if (view.rooms === undefined) {
-    return `${top}${notice}<p class="problem">${escapeHtml(ROOMS_UNREADABLE_TEXT)}</p>`;
+    return `${notice}${top}<p class="problem">${escapeHtml(ROOMS_UNREADABLE_TEXT)}</p>`;
   }
-  if (view.rooms.length === 0) return `${top}${notice}<p>${escapeHtml(NO_ROOM_TEXT)}</p>`;
+  if (view.rooms.length === 0) return `${notice}${top}<p>${escapeHtml(NO_ROOM_TEXT)}</p>`;
   const table = scrollTable('rooms-caption', 'Open rooms', ROOM_COLUMNS, view.rooms.map(roomRow));
   if (view.strength !== 'passkey') {
-    return `${top}${notice}${card(`${table}<p>${escapeHtml(ROOMS_READS_ONLY_TEXT)}</p>`)}`;
+    return `${notice}${top}${card(`${table}<p>${escapeHtml(ROOMS_READS_ONLY_TEXT)}</p>`)}`;
   }
-  return `${top}${notice}${card(table)}${card(
+  return `${notice}${top}${card(table)}${card(
     `<h2>${escapeHtml(END_ROOM_BUTTON)}</h2>
 <p>${escapeHtml(END_ROOM_CONFIRM_TEXT)}</p>
 <ul class="items">
