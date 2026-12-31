@@ -2385,10 +2385,11 @@ first asks for your passkey, which needs the page's one script.
   no file of it to download.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
-  key, and when it was last used), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
+  key, when it was added, and whether it was revoked), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
   decided about them, and what an admin did with this account, your own look-ups included. Reports, appeals and
   decisions are in the words they were written in, and each says whose words they are. Of a report a room made
-  by itself, it says so and shows no figure. It shows no ride, no place and nothing else about health. A
+  by itself, it says so and shows no figure. When a reporter's account is erased, their reports go with it, and so
+  does a dismissal of one, which says only which report it was about. A decision shows the number of its report only while that report is there. It shows no ride, no place and nothing else about health. A
   consent that was withdrawn and one never given both say *None in force*. So does one given for an AI service or a model that
   is not in use now, with the time it was given. Long lists show 50 at a time, and what an admin did shows the newest 10 first.
   An email address is hidden until you press **Show**, which asks for your passkey each time. It is on that one
@@ -2396,7 +2397,7 @@ first asks for your passkey, which needs the page's one script.
   account with more than 20 cannot be shown them here. After 2 minutes the address is hidden again and you stay where you are.
   The page closes by itself after 12 minutes. It says so 2 minutes before, and one press on **Stay on this page** opens it
   again, which is logged and may ask for your passkey. If you press nothing, it goes to a page that names nobody and leads back to
-  that rider. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again. Nothing can be changed here,
+  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again. Nothing can be changed here,
   and an account cannot be deleted here.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,

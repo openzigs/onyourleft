@@ -1567,7 +1567,6 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     'athlete_tactics_consent.recorded_at',
     'athlete_username.username',
     'device_key.added_at',
-    'device_key.last_used_at',
     'device_key.revoked_at',
     'earlier_health_data_consent.consented_at',
     'earlier_health_data_consent.superseded_at',
@@ -1576,7 +1575,6 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     'moderation_log.at',
     'moderation_log.id',
     'moderation_log.reason',
-    'moderation_log.report_id',
     'moderation_log.room_id',
     // Of the operator log nothing: an entry with a planted action is not in its own words.
     'report.closed_at',

@@ -533,6 +533,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   touchAdminSession: { notAScopedRead: 'a write, by the token (#2641)' },
   noteAdminReadPage: { notAScopedRead: 'a write, by the token (#5122)' },
+  forgetAdminPasskeyAnswer: { notAScopedRead: 'a write, by the token (#5119)' },
   recordAdminReadCheck: {
     notAScopedRead: 'a write, by the token and the passkey that opened its session (#5122)',
   },

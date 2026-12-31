@@ -166,16 +166,15 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');
-        // Before the entry: a page that cannot be read whole leaves none.
-        const inForce = await options.consentsInForce(id);
         if (path === RIDER_EMAIL_DATA_ROUTE) {
+          // Here and below, what is in force is asked only once the store has let the page through.
           const shown = await store.showRiderEmailToOwner(lookUp, id);
           if (shown === 'ask') return errorResponse('not_found');
           if (shown === 'unknown') return json({ gone: true }, 410);
           if (shown === 'many') return json({ many: true }, 409);
-          return shown === 'limit'
-            ? json({ limit: true }, 429)
-            : json({ readAt: at, inForce, ...shown });
+          return 'wait' in shown
+            ? json(shown, 429)
+            : json({ readAt: at, inForce: await options.consentsInForce(id), ...shown });
         }
         const query = riderQueryOf(body);
         if (query === undefined) return errorResponse('validation_failed');
@@ -183,7 +182,7 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         if (record === 'ask') return errorResponse('not_found');
         return record === 'unknown'
           ? json({ gone: true }, 410)
-          : json({ readAt: at, inForce, record });
+          : json({ readAt: at, inForce: await options.consentsInForce(id), record });
       } catch (error) {
         if (error instanceof NotTheOwnerError) return errorResponse('not_found');
         throw error;

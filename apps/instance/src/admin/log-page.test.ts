@@ -99,6 +99,7 @@ describe('the words of an entry’s detail (#5119)', () => {
     ['riders_listed', 'shown=50,searched', '50 riders shown, by search'],
     ['riders_listed', 'shown=1,filtered', '1 rider shown, by state'],
     ['riders_listed', 'shown=0,outside', 'No riders shown, opened by its address or a bookmark'],
+    ['rider_opened', 'shown=3', '3 riders shown'],
     ['accounts_listed', 'shown=1200', '1,200 riders shown'],
     ['rooms_listed', 'shown=2,outside', '2 riders shown, opened by its address or a bookmark'],
     ['riders_shown', 'reached_200', '200 riders shown in a day'],

@@ -226,15 +226,19 @@ details > code { display: block; padding: var(--oyl-space-sm); white-space: pre-
 /** What every page the server draws shares: the public ones hold it inline (`html.ts`). */
 export const ADMIN_STYLE = `${TOKENS}${RULES}`;
 
-/** One rider's page says it is about to close wherever the reader is on it (#5119), and no other page does. */
-const CLOSING_RULES = `
-.closing { position: sticky; top: var(--oyl-space-sm); z-index: 5; }
-.closing a { display: inline-flex; align-items: center; min-height: var(--admin-target); }
-html:has(.closing > :not([hidden])) { scroll-padding-top: 8rem; }
+/**
+ * One rider's page alone (#5119): its two links that stand by themselves, and the note that it is
+ * about to close, in sight wherever the reader is. A note that would take up much of a small
+ * screen, which the script marks, stays at the top of the page and covers nothing.
+ */
+const RIDER_PAGE_RULES = `
+.closing:not([data-tall]) { position: sticky; top: var(--oyl-space-sm); z-index: 5; }
+.closing a, .reach a { display: inline-flex; align-items: center; min-height: var(--admin-target); }
+html:has(.closing:not([data-tall]) > :not([hidden])) { scroll-padding-top: 8rem; }
 `;
 
 /** The whole of `/admin/admin.css`. */
-export const ADMIN_SHEET = `${ADMIN_STYLE}${CLOSING_RULES}`;
+export const ADMIN_SHEET = `${ADMIN_STYLE}${RIDER_PAGE_RULES}`;
 
 /** One colour drawn on another, and the ratio WCAG 2.2 AA asks of the pair. */
 export interface AdminContrastPair {

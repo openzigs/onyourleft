@@ -58,7 +58,7 @@ const RIDER_LOGGED_TEXT = 'Opening this page is logged, with this account’s id
 const CLOSES_SOON_TEXT = 'This page closes in less than 2 minutes';
 export const RIDER_CLOSED_HEADING = 'One rider’s page was closed';
 const RIDER_CLOSED_TEXT =
-  'A page about a rider closes by itself after a while, so that it is not left on the screen. Nothing was changed.';
+  'A page about a rider closes by itself after a while, so that it is not left on the screen. Nothing was changed. Your passkey is needed before a page shows information about riders again.';
 export const EMAIL_HIDDEN_TEXT = 'asks for your passkey, and each address shown is logged.';
 export const EMAIL_SHOWN_TEXT = 'Shown this once, and hidden again after 2 minutes.';
 export const EMAIL_HIDDEN_AGAIN_TEXT = 'Hidden again, because 2 minutes are over.';
@@ -69,7 +69,6 @@ export const ROOM_REPORT_TEXT =
 export const NO_DELETION_TEXT =
   'An account cannot be deleted here. A rider deletes it in the app, or writes to you.';
 const NO_CONSENT_TEXT = 'None in force';
-const NOT_KEPT = 'Not kept';
 const NOT_KEPT_HERE = 'Not kept here';
 
 /** The moderation log's actions, in the app's words (`ModerationView.tsx` §`ACTION_LABEL`). */
@@ -173,17 +172,15 @@ function emailPart(view: RiderView): string {
   const { record, addresses, csrf } = view;
   const { confirmed, waiting } = record.email;
   if (addresses !== null) {
-    const shown =
-      addresses.length === 0
-        ? '<p>None</p>'
-        : `<ul class="shown">${addresses
-            .map(
-              ({ address, confirmed: is }) =>
-                `<li>${riderText(address)} (${is ? 'confirmed' : 'not confirmed'})</li>`,
-            )
-            .join('')}</ul>`;
+    if (addresses.length === 0) return '<p>None</p>';
+    const shown = `<ul class="shown">${addresses
+      .map(
+        ({ address, confirmed: is }) =>
+          `<li>${riderText(address)} (${is ? 'confirmed' : 'not confirmed'})</li>`,
+      )
+      .join('')}</ul>`;
     return `<div data-hides="${String(view.closing.hides)}">${shown}
-<p><a href="${pathOf(record.rider.id)}">Hide</a></p></div>
+<p class="reach"><a href="${pathOf(record.rider.id)}">Hide</a></p></div>
 <p class="notice" role="status" tabindex="-1" data-hidden-text="${EMAIL_HIDDEN_AGAIN_TEXT}">${EMAIL_SHOWN_TEXT}</p>`;
   }
   if (confirmed + waiting === 0) return '<p>None</p>';
@@ -212,13 +209,13 @@ const devicesPart = (view: RiderView): string =>
     blockTable(
       'devices-caption',
       'Devices',
-      ['Device key', 'Kind', 'Added', 'Last used', 'Revoked'],
-      rows.map(({ publicKey, addedAt, lastUsedAt, revokedAt }) => ({
+      ['Device key', 'Kind', 'Added', 'Last signed in', 'Revoked'],
+      rows.map(({ publicKey, addedAt, revokedAt }) => ({
         head: `<code>${escapeHtml(publicKey.slice(0, 8))}</code>`,
         cells: [
           NOT_KEPT_HERE,
           moment(addedAt),
-          lastUsedAt === null ? NOT_KEPT : moment(lastUsedAt),
+          NOT_KEPT_HERE,
           revokedAt === null ? 'No, it works' : moment(revokedAt),
         ],
       })),
@@ -397,16 +394,13 @@ export function riderBody(view: RiderView): string {
   const { record } = view;
   const { rider, storedBytes } = record;
   return `${closingNote(view.closing)}<p>${RIDER_LOGGED_TEXT} ${closesText(view.closing)}</p>
-<p><a href="/admin/riders">Back to Riders</a></p>
+<p class="reach"><a href="/admin/riders">Back to Riders</a></p>
 ${card(`<h2>${riderText(rider.displayName)}</h2>
 <p class="count"><span class="hint">Read ${moment(view.readAt)}.</span></p>
 ${facts([
   ['Account id', `<code>${escapeHtml(rider.id)}</code>`],
   ['Username', rider.username === null ? 'None' : riderText(rider.username)],
-  ...riderFacts(rider, [
-    'A device last used',
-    rider.lastUsedAt === null ? NOT_KEPT : moment(rider.lastUsedAt),
-  ]),
+  ...riderFacts(rider),
 ])}`)}${card(`<h2 id="email">Email</h2>
 ${emailPart(view)}`)}${card(`<h2 id="devices">Devices</h2>
 ${devicesPart(view)}`)}${card(`<h2>Sign-ins</h2>

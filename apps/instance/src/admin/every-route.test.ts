@@ -114,7 +114,10 @@ const RIDER_PAGES: readonly string[] = [
 const CLOSED = 'GET /admin/riders/{id}/closed';
 
 /** The pages a typed address or a bookmark does not open (ADR 0132 D-7): this test's own copy. */
-const FROM_PAGES_ONLY: readonly string[] = ['GET /admin/riders/{id}'];
+const FROM_PAGES_ONLY: readonly string[] = [
+  'GET /admin/riders/{id}',
+  'GET /admin/riders/{id}/closed',
+];
 
 /** A well-formed passkey id nobody holds. */
 const NO_PASSKEY = '0123456789abcdef';
@@ -653,9 +656,19 @@ function namesNobody(text: string, what: string): void {
   }
 }
 
-/** A page's text; from the one a rider's page closes to, the one link to the address it was itself asked at is left out. */
+/**
+ * A page's text, without the one link back to the rider in the address it was itself asked at:
+ * from the page a rider's page closes to, and from a *Show* that is refused.
+ */
 const beyondItsAddress = (key: string, text: string): string =>
-  key === CLOSED ? text.replace(`href="/admin/riders/${everybody.rider.athleteId}"`, '') : text;
+  key === CLOSED || key === 'POST /admin/riders/{id}/email'
+    ? text.replace(
+        new RegExp(
+          `<a (class="action" )?href="/admin/riders/${everybody.rider.athleteId}"( class="action")?>(Open|Go back to) that rider’s page( again)?</a>`,
+        ),
+        '',
+      )
+    : text;
 
 /** Callers with no live admin session on the listener they ask: what each sends. */
 const NOT_SIGNED_IN: Readonly<Record<string, (where: Where) => AdminRequestOptions>> = {
@@ -697,16 +710,38 @@ const cookies = (value: string): AdminRequestOptions => ({ headers: { cookie: va
 const aboutTheRider = (path: string): string =>
   path.replace(`/admin/riders/${NO_PASSKEY}`, `/admin/riders/${everybody.rider.athleteId}`);
 
+/** When each session's passkey last answered; or, given that, each put back to it. */
+function answersOf(back?: readonly Record<string, string>[]): readonly Record<string, string>[] {
+  const database = openDatabase(everybody.world.path);
+  try {
+    const put = database.prepare(
+      'update admin_session set passkey_answered_at = ? where token_sha256 = ?',
+    );
+    for (const row of back ?? []) put.run(row.passkey_answered_at ?? null, row.token_sha256 ?? '');
+    return database
+      .prepare('select token_sha256, passkey_answered_at from admin_session')
+      .all() as Record<string, string>[];
+  } finally {
+    database.close();
+  }
+}
+
 /** One route, as `options` asks it: a form with no token for a `POST`. */
-const ask = (
+const ask = async (
   where: Where,
   { method, path }: { readonly method: string; readonly path: string },
   options: AdminRequestOptions = {},
-): Promise<Response> =>
-  everybody.browser[where].send(method, aboutTheRider(path), {
+): Promise<Response> => {
+  // The page a rider's page closes to takes the session's answer away (ADR 0132 D-7), and the next
+  // route is asked with the session too.
+  const before = path.endsWith('/closed') ? answersOf() : undefined;
+  const answer = await everybody.browser[where].send(method, aboutTheRider(path), {
     ...(method === 'POST' ? { form: {} } : {}),
     ...options,
   });
+  if (before !== undefined) answersOf(before);
+  return answer;
+};
 
 const isHere = (where: Where, { key }: Asked): boolean =>
   (where === 'loopback' || !ADMIN_LISTENER_ONLY.includes(key)) &&
@@ -1473,7 +1508,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
         const text = await answer.text();
         const what = `${key} with a check for ${action}`;
         if (everythingKept() === before) {
-          expect(holdsARider(text), what).toBe(false);
+          expect(holdsARider(beyondItsAddress(key, text)), what).toBe(false);
           continue;
         }
         // The change itself, and not a check that was used up or an entry for one that failed.

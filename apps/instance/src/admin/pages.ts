@@ -809,6 +809,7 @@ const DETAIL_WORDS: {
   accounts_listed: RIDERS_SHOWN_WORDS,
   rooms_listed: RIDERS_SHOWN_WORDS,
   riders_listed: { ...RIDERS_SHOWN_WORDS, searched: 'by search', filtered: 'by state' },
+  rider_opened: { shown: RIDERS_SHOWN_WORDS.shown },
   riders_shown: Object.fromEntries(
     DAY_COUNTS.map(({ riders, word }) => [
       word,

@@ -163,12 +163,7 @@ import type {
   OperatorChange,
   SqlStore,
 } from '../store/sql-store.ts';
-import {
-  EMAIL_WINDOW_SECONDS,
-  type RiderList,
-  type RiderRecord,
-  type ShownAddress,
-} from '../store/one-rider.ts';
+import { type RiderList, type RiderRecord, type ShownAddress } from '../store/one-rider.ts';
 import type { RidersPage, RidersQuery } from '../store/rider-admin.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
@@ -674,6 +669,7 @@ const RIDER_PATH = /^\/admin\/riders\/([^/]+)(?:\/(email|closed))?$/;
 /** The page an address leads back to with an account's id in it. */
 const RIDER_PAGE = '/admin/riders/{id}';
 const GO_TO_RIDERS = { path: '/admin/riders', label: 'Go to Riders' } as const;
+const BACK_TO_RIDER = 'Go back to that rider’s page';
 /**
  * How long one rider's page stays open (ADR 0132 D-7): short of the session's idle time, so that the
  * page it closes to is still a signed-in one, with a way back.
@@ -1757,6 +1753,7 @@ export function createAdmin(options: AdminOptions): Admin {
       asked: RiderCall['body'] | 'email' | undefined,
     ): Promise<Response> {
       if (asked === undefined) return noSuchList();
+      const page = `/admin/riders/${encodeURIComponent(id)}`;
       const answer = await view.seam.riders(
         'POST',
         asked === 'email' ? RIDER_EMAIL_DATA_ROUTE : RIDER_DATA_ROUTE,
@@ -1788,7 +1785,7 @@ export function createAdmin(options: AdminOptions): Admin {
               title: 'Not shown',
               heading: 'The email addresses were not shown',
               text: `<p>${EMAIL_MANY_TEXT}</p>`,
-              next: GO_TO_RIDERS,
+              next: { path: page, label: BACK_TO_RIDER },
             },
             409,
           );
@@ -1798,10 +1795,10 @@ export function createAdmin(options: AdminOptions): Admin {
               title: 'Not shown',
               heading: 'The email address was not shown',
               text: `<p>${EMAIL_LIMIT_TEXT}</p>`,
-              next: GO_TO_RIDERS,
+              next: { path: page, label: BACK_TO_RIDER },
             },
             429,
-            { 'retry-after': String(EMAIL_WINDOW_SECONDS) },
+            { 'retry-after': String(((await answer.json()) as { readonly wait: number }).wait) },
           );
         default:
           await askIfNeeded(session);
@@ -1829,7 +1826,6 @@ export function createAdmin(options: AdminOptions): Admin {
         RIDER_PAGE_SECONDS,
         Math.max(left - BEFORE_THE_END_SECONDS, Math.ceil(left / 2)),
       );
-      const page = `/admin/riders/${encodeURIComponent(id)}`;
       const closed = `${page}/closed`;
       const body = riderBody({
         csrf: shell.csrf,
@@ -1862,9 +1858,12 @@ export function createAdmin(options: AdminOptions): Admin {
      * Where one rider's page goes when it closes by itself (ADR 0132 D-7): it
      * reads nothing and says nobody's name, and leads back to the page by the
      * id in its own address. It does not restart the idle clock
-     * ({@link AdminRoute.byItself}): nobody pressed anything.
+     * ({@link AdminRoute.byItself}): nobody pressed anything. ⚠️ Whoever is at
+     * the screen now may not be who was: before the page is drawn, the session's
+     * passkey is made to answer again for every page that names a rider.
      */
     async function riderClosed(session: Session, id: string): Promise<Response> {
+      await store.forgetAdminPasskeyAnswer(session.record.tokenSha256);
       const shell = await shellOf('/admin/riders', session);
       return adminResponse(shellPage(shell, RIDER_CLOSED_HEADING, riderClosedBody(id)), 200, HTML);
     }
@@ -1882,7 +1881,9 @@ export function createAdmin(options: AdminOptions): Admin {
         form,
         owner,
         'rider_email',
-        { path: '/admin/riders', what: 'Riders' },
+        ATHLETE_ID.test(id)
+          ? { path: `/admin/riders/${id}`, what: 'that rider’s page' }
+          : { path: '/admin/riders', what: 'Riders' },
         (fields) => fields.athleteId === id,
       );
       return gated instanceof Response ? gated : riderPage(view, session, id, 'email');

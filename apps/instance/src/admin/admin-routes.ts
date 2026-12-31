@@ -208,6 +208,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     names: 'nobody',
     loopbackOnly: true,
     riderPages: true,
+    fromPagesOnly: true,
     byItself: true,
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.

@@ -111,6 +111,31 @@ const show = async (
     }),
   );
 
+/** Answers the check that is asked now, and says where it leads. */
+const checked = async (made: ModerationWorld, session: PasskeySession): Promise<string | null> => {
+  const browser = local(made);
+  const page = await got(await browser.send('GET', '/admin/status', { cookie: session.token }));
+  const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec(page.body)?.[1] ?? '';
+  const asked = await browser.send('POST', '/admin/read-check/options', {
+    cookie: session.token,
+    form: { csrf },
+  });
+  const { rpId, challenge } = (await asked.json()) as CeremonyOptions;
+  const answer = await session.authenticator.assert({ rpId, origin: browser.origin, challenge });
+  const done = await browser.send('POST', '/admin/read-check', {
+    cookie: session.token,
+    form: {
+      csrf,
+      credential: answer.credentialId,
+      clientDataJSON: answer.clientDataJSON,
+      authenticatorData: answer.authenticatorData,
+      signature: answer.signature,
+    },
+  });
+  expect(done.status).toBe(303);
+  return done.headers.get('location');
+};
+
 /** The part under the heading `name`, up to the next part of its level. */
 const under = (body: string, name: string, level = 2): string => {
   const after = body.split(new RegExp(`<h${String(level)}[^>]*>${name}</h${String(level)}>`))[1];
@@ -147,7 +172,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
       '[State] Active',
       '[Made on] 2026-',
       '[How it joined] Not kept',
-      '[A device last used] 2026-',
+      '[Last signed in] Not kept here',
       '[Working devices] 1',
       '[Open reports] 0',
       '[18 or over] Not confirmed',
@@ -156,7 +181,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     }
     expect(said(under(body, 'Email'))).toBe('None');
     expect(said(under(body, 'Devices'))).toMatch(
-      /^1 in all\. .* Not kept here (2026-\S+ \S+ UTC) \1 No, it works$/,
+      /^1 in all\. .* Not kept here 2026-\S+ \S+ UTC Not kept here No, it works$/,
     );
     expect(said(under(body, 'Sign-ins'))).toBe('Not kept here');
     expect(said(under(body, 'Consents'))).toBe(
@@ -224,6 +249,10 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     );
     expect(actions).toContain('Hid a display name');
     expect(actions).toContain('The moderator’s words So it is');
+    expect(actions).toContain(`[Report] ${second} The moderator’s words Named after an insult`);
+    expect(said(under(body, 'What an admin has done, from the operator log'))).toMatch(
+      /One rider’s page opened .* done 3 riders shown/,
+    );
     const reports = said(under(body, 'Reports about this rider', 3));
     expect(reports).toMatch(/^2 in all\./);
     expect(reports).toContain(`[By] Ben ${ben.athleteId} [State] Closed`);
@@ -243,6 +272,61 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(his).not.toMatch(/her bell|shouted/);
   });
 
+  it('never shows a decision about one rider on the page of another whose report was given its number', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const ben = await made.rider('Ben');
+    const cat = await made.rider('Cat');
+    const dan = await made.rider('Dan');
+    const { deputy } = made;
+    const report = async (by: typeof ada, about: typeof ada): Promise<string> => {
+      made.clock.ms += 60_000;
+      await made.as(by, 'POST', '/v1/reports', { athleteId: about.athleteId, reason: 'Look' });
+      const open = await made.as(deputy, 'GET', '/v1/moderation/reports');
+      return String((open.body as { reports: { reportId: number }[] }).reports.at(-1)?.reportId);
+    };
+    const suspended = await report(ben, ada);
+    expect(
+      (
+        await made.as(deputy, 'POST', `/v1/moderation/athletes/${ada.athleteId}/suspend`, {
+          reason: 'Suspended Ada',
+          reportId: Number(suspended),
+          statement: TEST_STATEMENT,
+        })
+      ).status,
+    ).toBe(200);
+    const dismissed = await report(ben, ada);
+    const dismiss = async (id: string, reason: string): Promise<void> => {
+      const { status } = await made.as(deputy, 'POST', `/v1/moderation/reports/${id}/dismiss`, {
+        reason,
+      });
+      expect(status).toBe(200);
+    };
+    await dismiss(dismissed, 'About Ada alone');
+    const session = await signedIn(made);
+    const actionsOf = async (rider: typeof ada): Promise<string> =>
+      said(
+        under(
+          (await open(made, session, rider.athleteId)).body,
+          'Actions, from the moderation log',
+          3,
+        ),
+      );
+    expect(await actionsOf(ada)).toMatch(
+      new RegExp(`^2 in all.*\\[Report\\] ${dismissed} .*\\[Report\\] ${suspended} `),
+    );
+    await made.freshRead((store) => store.eraseAthlete(ben.athleteId));
+    // The dismissal says nobody, and what it was about is gone with who reported it.
+    expect(await actionsOf(ada)).toMatch(/^1 in all\. Suspended an account/);
+    const numbers = [await report(cat, dan), await report(cat, dan)];
+    expect(numbers).toEqual([suspended, dismissed]);
+    expect(await actionsOf(dan)).toBe('No action has been taken.');
+    expect(await actionsOf(ada)).not.toContain('[Report]');
+    await dismiss(dismissed, 'About Dan alone');
+    expect(await actionsOf(dan)).toMatch(/^1 in all\..* About Dan alone$/);
+    expect(await actionsOf(ada)).toMatch(/^1 in all\..* Suspended Ada$/);
+  });
+
   it('says of an account with a history what happened, when, by whom and in whose words', async () => {
     const made = await world();
     const { athleteId: id } = await made.rider('Ada');
@@ -254,7 +338,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
        insert into athlete_username (athlete_id, username, set_at) values ('${id}', 'ada', 1);
        insert into earlier_health_data_consent (athlete_id, version, consented_at, superseded_at) values ('${id}', null, 1780000000, 1790000000);
        insert into athlete_tactics_consent (athlete_id, model_address, recorded_at) values ('${id}', 'http://127.0.0.1:1/v1', 1790000060);
-       insert into device_key (public_key, athlete_id, added_at, revoked_at, last_used_at) values ('${'0a1b2c3d4e5f6071'.repeat(4)}', '${id}', 1790000000, 1790003600, 1790000060), ('${'fedcba9876543210'.repeat(4)}', '${id}', 1790000000, null, null);
+       insert into device_key (public_key, athlete_id, added_at, revoked_at, last_used_at) values ('${'0a1b2c3d4e5f6071'.repeat(4)}', '${id}', 1790000000, 1790003600, 1790000060), ('${'fedcba9876543210'.repeat(4)}', '${id}', 1790000000, null, 1791000000);
        insert into report (id, athlete_id, target_athlete_id, reason, created_at, closed_at, closed_by_athlete_id, outcome) values
          (41, '${other}', '${id}', 'He shouted', 1790000000, 1790003600, '${deputy}', 'suspend'),
          (43, '${other}', '${id}', 'He pushed', 1790000000, null, null, null),
@@ -283,11 +367,14 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
       expect(facts).toContain(fact);
     }
     expect(said(under(body, 'Devices'))).toContain(
-      '[ 0a1b2c3d ] Not kept here 2026-09-21 14:13 UTC 2026-09-21 14:14 UTC 2026-09-21 15:13 UTC',
+      '[ 0a1b2c3d ] Not kept here 2026-09-21 14:13 UTC Not kept here 2026-09-21 15:13 UTC',
     );
     expect(said(under(body, 'Devices'))).toContain(
-      '[ fedcba98 ] Not kept here 2026-09-21 14:13 UTC Not kept No, it works',
+      '[ fedcba98 ] Not kept here 2026-09-21 14:13 UTC Not kept here No, it works',
     );
+    // When a key was last used is not said, of a key or of the rider (ADR 0130 D-3).
+    expect(body).toMatch(/2026-09-21/);
+    expect(body).not.toMatch(/2026-10-03|2026-09-21 14:14 UTC<[^.]*<\/td>/);
     expect(body).not.toContain('0a1b2c3d4');
     expect(said(under(body, 'Consents'))).toBe(
       '[Health data] Given 2026-09-21 14:13 UTC , version 2026-12-08 [AI write-ups] None in force [A model choosing bot tactics] None in force. One was given 2026-09-21 14:14 UTC , for a model that is not in use now.',
@@ -522,12 +609,37 @@ describe('when one rider’s page closes by itself (ADR 0132 D-7)', () => {
     expect(closed.page.body).not.toContain('Ada');
     expect(closed.page.headers.get('refresh')).toBeNull();
     expect(entries(made)).toHaveLength(logged);
-    const back = await send(
-      made,
-      session,
-      linkIn(closed.page.body, 'Open that rider’s page again'),
-    );
-    expect([back.status, back.body.includes('<bdi>Ada</bdi>')]).toEqual([200, true]);
+    const again = linkIn(closed.page.body, 'Open that rider’s page again');
+    expect(again).toBe(`/admin/riders/${id}`);
+    // The passkey answered 12 minutes ago, and has to again, for this and for every such page.
+    for (const path of [again, '/admin/riders', '/admin/accounts', '/admin/rooms', '/admin/log']) {
+      const asked = await send(made, session, path);
+      expect([asked.status, asked.body.includes('data-passkey="read"')], path).toEqual([403, true]);
+      expect(asked.body, path).not.toMatch(/Ada|Owner/);
+    }
+    expect(entries(made)).toHaveLength(logged);
+    await send(made, session, again);
+    expect(await checked(made, session)).toBe(again);
+    expect((await send(made, session, again)).body).toContain('<bdi>Ada</bdi>');
+  });
+
+  it('asks for no passkey and ends nothing when somebody else’s page or a typed address leads there', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    for (const site of ['cross-site', 'same-site', 'none', null]) {
+      const answer = await local(made).send('GET', `/admin/riders/${id}/closed`, {
+        cookie: session.token,
+        site,
+      });
+      expect(answer.status, String(site)).toBe(403);
+    }
+    expect((await open(made, session, id)).status).toBe(200);
+    // Nor does another session's page closing ask this one.
+    const second = await signedIn(made);
+    await send(made, second, `/admin/riders/${id}/closed`);
+    expect((await open(made, session, id)).status).toBe(200);
+    expect((await open(made, second, id)).status).toBe(403);
   });
 
   it('that page does not keep the sign-in: it ends when it would have, unless somebody presses', async () => {
@@ -542,7 +654,7 @@ describe('when one rider’s page closes by itself (ADR 0132 D-7)', () => {
     expect([over.status, over.headers.get('location')]).toEqual([303, '/admin/sign-in']);
   });
 
-  it('leads to Riders for what is no id, and is not there for a session with a code to read', async () => {
+  it('leads to Riders for what is no id', async () => {
     const made = await world();
     const session = await signedIn(made);
     const { status, body } = await send(made, session, '/admin/riders/a%2Fb/closed');
@@ -609,6 +721,33 @@ describe('when one rider’s page closes by itself (ADR 0132 D-7)', () => {
 
 describe('a consent that names a service or a model (#5119, ADR 0132 D-5)', () => {
   const LOCAL = 'http://127.0.0.1:11434/v1';
+
+  it('is asked about only once the locks have let the page through', async () => {
+    let asked = 0;
+    const made = await world({
+      tactics: {
+        local: () => {
+          asked += 1;
+          return Promise.resolve({ offered: true, model: { baseUrl: new URL(LOCAL), model: 'm' } });
+        },
+      },
+    });
+    const { athleteId: id } = await made.rider('Ada');
+    emailed(made, id, 'ada@example.org');
+    const session = await signedIn(made);
+    const during = async (what: () => Promise<Got>): Promise<readonly [number, boolean]> => {
+      const before = asked;
+      const { status } = await what();
+      return [status, asked > before];
+    };
+    expect(await during(() => open(made, session, id))).toEqual([200, true]);
+    expect(await during(() => show(made, session, id))).toEqual([200, true]);
+    expect(await during(() => open(made, session, 'nobody'))).toEqual([404, false]);
+    expect(await during(() => show(made, session, 'nobody'))).toEqual([404, false]);
+    inFile(made, 'update admin_session set passkey_answered_at = null');
+    expect(await during(() => open(made, session, id))).toEqual([403, false]);
+  });
+
   it('is in force for the one in use now alone, and names it in neither case', async () => {
     const made = await world({
       tactics: {
@@ -680,6 +819,14 @@ describe('Show (#5119, ADR 0130 D-7)', () => {
     ]);
   });
 
+  it('says *None* of an account that has none any more, and nothing of what was shown', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const shown = await show(made, await signedIn(made), id);
+    expect([shown.status, said(under(shown.body, 'Email'))]).toEqual([200, 'None']);
+    expect(shown.body).not.toContain('>Hide<');
+  });
+
   it('shows nothing to the same answer sent again, to one made for another rider, or to none', async () => {
     const made = await world();
     const { athleteId: id } = await made.rider('Ada');
@@ -708,6 +855,9 @@ describe('Show (#5119, ADR 0130 D-7)', () => {
     ]);
     for (const { body } of [again, crossed, changed, bare]) {
       expect(body).not.toMatch(/@example\.org|Ada|Ben/);
+      expect(body).toContain(
+        `<a href="/admin/riders/${id}" class="action">Go back to that rider’s page</a>`,
+      );
     }
     expect(entries(made).filter((entry) => (entry as string[])[0] === 'rider_email_shown')).toEqual(
       [['rider_email_shown', 'done', id]],
@@ -729,6 +879,9 @@ describe('Show (#5119, ADR 0130 D-7)', () => {
     const refused = await show(made, await signedIn(made), id);
     expect(refused.status).toBe(429);
     expect(refused.headers.get('retry-after')).toBe('3600');
+    expect(refused.body).toContain(
+      `<a href="/admin/riders/${id}" class="action">Go back to that rider’s page</a>`,
+    );
     expect(refused.body).toContain('No more than 20 email addresses are shown in an hour.');
     expect(refused.body).not.toMatch(/ada@|Ada/);
   });
@@ -754,37 +907,13 @@ it('says of an account with more than 20 addresses that they cannot be shown, an
   const { status, body, headers } = await show(made, session, id);
   expect([status, headers.get('retry-after')]).toEqual([409, null]);
   expect(body).toContain('so they cannot be shown here.');
+  expect(body).toContain(
+    `<a href="/admin/riders/${id}" class="action">Go back to that rider’s page</a>`,
+  );
   expect(body).not.toMatch(/Ada|@example/);
 });
 
 describe('the passkey check one rider’s page asks for (ADR 0130 D-6)', () => {
-  /** Answers the check that is asked now, and says where it leads. */
-  const checked = async (
-    made: ModerationWorld,
-    session: PasskeySession,
-  ): Promise<string | null> => {
-    const browser = local(made);
-    const page = await got(await browser.send('GET', '/admin/status', { cookie: session.token }));
-    const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec(page.body)?.[1] ?? '';
-    const asked = await browser.send('POST', '/admin/read-check/options', {
-      cookie: session.token,
-      form: { csrf },
-    });
-    const { rpId, challenge } = (await asked.json()) as CeremonyOptions;
-    const answer = await session.authenticator.assert({ rpId, origin: browser.origin, challenge });
-    const done = await browser.send('POST', '/admin/read-check', {
-      cookie: session.token,
-      form: {
-        csrf,
-        credential: answer.credentialId,
-        clientDataJSON: answer.clientDataJSON,
-        authenticatorData: answer.authenticatorData,
-        signature: answer.signature,
-      },
-    });
-    expect(done.status).toBe(303);
-    return done.headers.get('location');
-  };
   const lapse = (made: ModerationWorld): void =>
     inFile(made, 'update admin_session set passkey_answered_at = passkey_answered_at - 900');
 

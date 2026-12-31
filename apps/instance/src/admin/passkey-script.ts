@@ -50,7 +50,10 @@ export const PASSKEY_SCRIPT = `'use strict';
         note.textContent = note.getAttribute('data-hidden-text');
         if (held) note.focus({ preventScroll: true });
       }
-      if (due(closing, 'data-warns')) closing.firstElementChild.hidden = false;
+      if (due(closing, 'data-warns')) {
+        closing.firstElementChild.hidden = false;
+        closing.toggleAttribute('data-tall', closing.offsetHeight * 3 > window.innerHeight);
+      }
       if (!left && due(closing, 'data-closes')) {
         left = true;
         document.querySelector('main').textContent = '';

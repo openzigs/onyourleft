@@ -81,7 +81,8 @@ The page a decision or an ended room is answered with shows riders too, so it ha
 
 **D-4. The count, the entry and the rows are one transaction, in that order.** First the owner and the passkey's answer are checked again,
 then the riders are counted, then the entry is written, and only then is a rider read. If any step fails there is
-no page and no entry. Accounts and Rooms read through routes of their own, so there the rows are read first, and
+no page and no entry. Which AI service and model are in use now is asked last. If that fails there is an entry and
+no page. Accounts and Rooms read through routes of their own, so there the rows are read first, and
 the entry is written before the page is drawn. If it cannot be written after a decision that was already made, the
 page says the decision's outcome only as far as it knows it, and shows no rider.
 
@@ -106,11 +107,23 @@ the page points to the app.
 - **A name a moderator hid from other riders** is shown to the owner as it is.
 - **A page about one rider closes by itself after 12 minutes, and says so 2 minutes before.** One press on *Stay on this
   page* opens it again, with every lock, a new entry, and the passkey if its answer is too old. If nothing is pressed
-  the page goes to one that names nobody, says why, and leads back to that rider. It is 12 minutes and not the 15 first
+  the page goes to one that names nobody, says why, and leads back to that rider. Before that page is drawn the
+  server drops the session's passkey answer, so the way back, and every other page about riders, asks for the
+  passkey first. Whoever is at the screen by then may not be the owner. That page opens only from the admin pages, so
+  no other site can cause it, and it touches no other session. It is 12 minutes and not the 15 first
   drafted because a session ends after 15 without use: the page would have ended at the sign-in, with no word why.
-  Within 13 minutes of the sign-in's own end, 2 hours after it began, the page closes a minute before that end. It
+  Within 13 minutes of the sign-in's own end, 2 hours after it began, the page closes a minute before that end, and
+  with less than 2 minutes left, at half of what is left. It
   then says that the sign-in ends, and offers no press, because none would help. The page it closes to does not count as
   use of the session: nobody pressed anything.
+- **The note that the page is about to close stays in sight as the reader scrolls**, unless it would take up more than
+  a third of the screen, as large text on a small one does. Then it stays at the top of the page and covers nothing.
+- **When a key was last used is on no page about riders**, as ADR 0130 D-3 says. *Last signed in* says *Not kept here*.
+- **A dismissal leaves the page when its reporter's account is erased.** Its entry names a report and nobody else, and
+  the report goes with the reporter. The server can give a later report the same number, about somebody else. So an
+  entry is taken to be about a report only when that report is about this rider and was closed with the entry, at the
+  same time and by the same moderator, or, for a refused action, was already there. Where it is not, no report number
+  is shown.
 - **An email address is hidden after 2 minutes, and the reader stays where they are.** The pages' own script does it,
   under the content policy they already have. A `Refresh` header does the same work where the script does not run: it leads
   to the closed page after 12 minutes, or after 2 with an address on it. The script stops that header once the page has

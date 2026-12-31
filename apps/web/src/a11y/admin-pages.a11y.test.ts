@@ -555,7 +555,7 @@ const riderPage = (
       inForce: { writeUps: true, tactics: true },
       closing: { closes: 720, warns: 600, hides: 120, closed: '/admin/riders/a/closed', stay: '/' },
       record: {
-        rider: { ...SCRIPTED_RIDER, username: null, lastUsedAt: null },
+        rider: { ...SCRIPTED_RIDER, username: null },
         storedBytes: 1_234_567,
         email: { confirmed: 0, waiting: 0 },
         consents: { health: null, earlierHealth: none, writeUpsAt: null, tacticsAt: null },
@@ -578,7 +578,6 @@ const RIDER_HISTORY = {
     ...SCRIPTED_RIDER,
     displayName: AWKWARD_NAME,
     username: AWKWARD_NAME,
-    lastUsedAt: AT,
   },
   email: { confirmed: 1, waiting: 1 },
   consents: {
@@ -588,7 +587,7 @@ const RIDER_HISTORY = {
     tacticsAt: AT,
   },
   devices: {
-    rows: [{ publicKey: 'A'.repeat(43), addedAt: AT, lastUsedAt: AT, revokedAt: AT }],
+    rows: [{ publicKey: 'A'.repeat(43), addedAt: AT, revokedAt: AT }],
     total: 3,
     older: 2,
   },

@@ -65,11 +65,7 @@ export interface NamedAccount {
 
 /** Everything the page about one rider shows but the email addresses. Every time is Unix seconds. */
 export interface RiderRecord {
-  readonly rider: ListedRider & {
-    readonly username: string | null;
-    /** The newest use of any of its keys, one revoked since included; `null`: none is kept. */
-    readonly lastUsedAt: number | null;
-  };
+  readonly rider: ListedRider & { readonly username: string | null };
   readonly storedBytes: number;
   /** How many addresses there are, and never one of them. */
   readonly email: { readonly confirmed: number; readonly waiting: number };
@@ -89,11 +85,10 @@ export interface RiderRecord {
     readonly writeUpsAt: number | null;
     readonly tacticsAt: number | null;
   };
+  /** ⚠️ Never when a key was last used: it is close to a record of daily use (ADR 0130 D-3). */
   readonly devices: Rows<{
     readonly publicKey: string;
     readonly addedAt: number;
-    /** When it last signed in or sent a request; `null`: not kept. */
-    readonly lastUsedAt: number | null;
     readonly revokedAt: number | null;
   }>;
   readonly reports: Rows<{
@@ -129,6 +124,7 @@ export interface RiderRecord {
     readonly action: string;
     readonly by: NamedAccount;
     readonly reason: string;
+    /** The report it is about, while that report is there; otherwise `null`. */
     readonly reportId: number | null;
     readonly roomId: string | null;
   }>;
@@ -176,10 +172,10 @@ export async function riderPage(
 
 /**
  * *Show*: every address of the account `id`, once, with the page drawn again
- * beside it. One `rider_email_shown` entry for each address. `'limit'`, with
- * one refused entry and no address read, when these would be more than
- * {@link EMAILS_AN_HOUR} in the last hour, over every session; and `'many'`,
- * the same, when the account alone has more than that. That the
+ * beside it. One `rider_email_shown` entry for each address. `wait`, with one
+ * refused entry and no address read, when these would be more than
+ * {@link EMAILS_AN_HOUR} in the last hour, over every session: the seconds
+ * until they would not. And `'many'`, the same, when the account alone has more than that. That the
  * passkey answered for this press is `admin.ts` §`gatedChange`'s.
  */
 export async function riderEmail(
@@ -192,7 +188,7 @@ export async function riderEmail(
   | { readonly record: RiderRecord; readonly addresses: readonly ShownAddress[] }
   | 'unknown'
   | 'ask'
-  | 'limit'
+  | { readonly wait: number }
   | 'many'
 > {
   await ownerIn(trx, lookUp.owner);
@@ -206,16 +202,19 @@ export async function riderEmail(
     await append(trx, entryOf(lookUp, 'rider_email_shown'), 'refused', null, id);
     return 'many';
   }
-  const { shown } = await trx
+  const shown = await trx
     .selectFrom('operator_log')
-    .select(sql<number>`count(*)`.as('shown'))
+    .select('at')
     .where('action', '=', 'rider_email_shown')
     .where('at', '>', lookUp.at - EMAIL_WINDOW_SECONDS)
     .where('outcome', '=', 'done')
-    .executeTakeFirstOrThrow();
-  if (Number(shown) + confirmed + waiting > EMAILS_AN_HOUR) {
+    .orderBy('at')
+    .execute();
+  const over = shown.length + confirmed + waiting - EMAILS_AN_HOUR;
+  if (over > 0) {
     await append(trx, entryOf(lookUp, 'rider_email_shown'), 'refused', null, id);
-    return 'limit';
+    // That many of the oldest have to leave the hour first, and `over` is never more than there are.
+    return { wait: (shown[over - 1]?.at ?? lookUp.at) + EMAIL_WINDOW_SECONDS - lookUp.at };
   }
   for (let each = 0; each < confirmed + waiting; each += 1) {
     await append(trx, entryOf(lookUp, 'rider_email_shown'), 'done', null, id);
@@ -304,10 +303,27 @@ const reportsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
   trx.selectFrom('report').where('report.target_athlete_id', '=', id);
 
 /**
+ * Whether the report an entry says is still there, and is about the account.
+ * ⚠️ Its number alone does not say so: a report goes with its reporter's
+ * account, and a later one, about anybody, can be given the number again. What
+ * an entry decided closed its report in the same step, with the same time and
+ * moderator; and a refusal closed none, and is not older than its report.
+ */
+const itsReport = (id: string) =>
+  sql<boolean>`exists (select 1 from report as its
+    where its.id = moderation_log.report_id
+      and its.target_athlete_id = ${id}
+      and its.created_at <= moderation_log.at
+      and (moderation_log.action like 'refused%'
+        or (its.closed_at = moderation_log.at
+          and its.closed_by_athlete_id = moderation_log.actor_athlete_id)))`;
+
+/**
  * The moderation log's entries that name the account, and those that name nobody and are about
  * a report of it: a dismissal is written with its report alone (`moderation.ts` §`dismiss`).
- * ⚠️ One that names somebody else is not among them, whichever report it says: a refused
- * removal from a room keeps the report's number as it was sent.
+ * ⚠️ So a dismissal is on no page once its reporter's account is erased, and the report with it.
+ * One that names somebody else is not among them, whichever report it says: a refused removal
+ * from a room keeps the report's number as it was sent.
  */
 const actionsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
   trx
@@ -315,10 +331,7 @@ const actionsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
     .where((row) =>
       row.or([
         row('moderation_log.target_athlete_id', '=', id),
-        row.and([
-          row('moderation_log.target_athlete_id', 'is', null),
-          row('moderation_log.report_id', 'in', reportsAbout(trx, id).select('report.id')),
-        ]),
+        row.and([row('moderation_log.target_athlete_id', 'is', null), itsReport(id)]),
       ]),
     );
 
@@ -384,13 +397,11 @@ async function openedRider(
     ])
     .where('athlete.id', '=', id)
     .executeTakeFirstOrThrow();
-  const { working, lastUsedAt } = await trx
+  const { working } = await trx
     .selectFrom('device_key')
-    .select([
-      sql<number>`count(*) filter (where revoked_at is null)`.as('working'),
-      sql<number | null>`max(last_used_at)`.as('lastUsedAt'),
-    ])
+    .select(sql<number>`count(*)`.as('working'))
     .where('athlete_id', '=', id)
+    .where('revoked_at', 'is', null)
     .executeTakeFirstOrThrow();
   const { reported, open } = await reportsAbout(trx, id)
     .select([
@@ -404,7 +415,7 @@ async function openedRider(
   // The key is the table's own; its row's number is in the order the keys were added.
   const devices = await trx
     .selectFrom('device_key')
-    .select([sql<number>`rowid`.as('id'), 'public_key', 'added_at', 'last_used_at', 'revoked_at'])
+    .select([sql<number>`rowid`.as('id'), 'public_key', 'added_at', 'revoked_at'])
     .where('athlete_id', '=', id)
     .where(sql<boolean>`rowid < ${from('devices')}`)
     .orderBy(sql`rowid`, 'desc')
@@ -471,7 +482,9 @@ async function openedRider(
       'moderation_log.action',
       'moderation_log.actor_athlete_id',
       'moderation_log.reason',
-      'moderation_log.report_id',
+      sql<number | null>`case when ${itsReport(id)} then moderation_log.report_id end`.as(
+        'report_id',
+      ),
       'moderation_log.room_id',
       'actor.display_name as actor_name',
     ])
@@ -496,7 +509,6 @@ async function openedRider(
       openReports: Number(open),
       adultConfirmed: rider.adult_confirmed_at !== null,
       username: rider.username,
-      lastUsedAt,
     },
     storedBytes: await storedBytes(trx, id),
     email: await emailState(trx, id, lookUp.at),
@@ -517,7 +529,6 @@ async function openedRider(
     devices: page(devices, ROWS_SHOWN, await count('device_key', 'athlete_id'), (row) => ({
       publicKey: row.public_key,
       addedAt: row.added_at,
-      lastUsedAt: row.last_used_at,
       revokedAt: row.revoked_at,
     })),
     reports: page(reports, ROWS_SHOWN, Number(reported), (row) => ({

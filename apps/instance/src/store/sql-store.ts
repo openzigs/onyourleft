@@ -3251,6 +3251,11 @@ export interface SqlStore {
    */
   noteAdminReadPage(tokenSha256: string, page: string, account: string | null): Promise<void>;
   /**
+   * The session's passkey has to answer again before it shows a rider (ADR 0132
+   * D-7). Nothing else of the session is changed, its idle clock included.
+   */
+  forgetAdminPasskeyAnswer(tokenSha256: string): Promise<void>;
+  /**
    * A read check answered (#5122, ADR 0130 D-6): in ONE transaction, the
    * passkey's use recorded as {@link recordAdminPasskeyUse} does — only while
    * it is confirmed — and the time set in THIS session, which that passkey
@@ -3571,8 +3576,8 @@ export interface SqlStore {
   ): Promise<RiderRecord | 'unknown' | 'ask'>;
   /**
    * The same, and the rider's email addresses, with one `rider_email_shown`
-   * entry for each: `'limit'`, and none is read, past so many in an hour over
-   * every session, and `'many'` where the account has more than that itself.
+   * entry for each: `wait` in seconds, and none is read, past so many in an hour
+   * over every session, and `'many'` where the account has more than that itself.
    */
   showRiderEmailToOwner(
     lookUp: LookUp,
@@ -3581,7 +3586,7 @@ export interface SqlStore {
     | { readonly record: RiderRecord; readonly addresses: readonly ShownAddress[] }
     | 'unknown'
     | 'ask'
-    | 'limit'
+    | { readonly wait: number }
     | 'many'
   >;
   /**
@@ -8709,6 +8714,15 @@ function storeOver(
         await db
           .updateTable('admin_session')
           .set({ read_page: page, read_account: account })
+          .where('token_sha256', '=', tokenSha256)
+          .execute();
+      }),
+
+    forgetAdminPasskeyAnswer: (tokenSha256) =>
+      exclusive(async () => {
+        await db
+          .updateTable('admin_session')
+          .set({ passkey_answered_at: null })
           .where('token_sha256', '=', tokenSha256)
           .execute();
       }),

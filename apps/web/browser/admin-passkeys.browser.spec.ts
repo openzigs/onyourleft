@@ -589,6 +589,36 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       window.scrollTo(0, document.documentElement.scrollHeight);
     });
     await page.clock.runFor(40_000);
+    // Where large text makes it most of a small screen, it covers nothing that has the focus.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await page.clock.runFor(1_000);
+    const warning = page.locator('.closing');
+    expect(await warning.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThan(
+      640 / 3,
+    );
+    const back = page.getByRole('link', { name: 'Back to Riders' });
+    await back.focus();
+    expect(
+      await back.evaluate((node) => {
+        node.scrollIntoView({ block: 'start' });
+        const { left, top, height } = node.getBoundingClientRect();
+        return {
+          // 3rem, at twice the text.
+          height,
+          seen: document.elementFromPoint(left + 5, top + height / 2) === node,
+        };
+      }),
+    ).toEqual({ height: 96, seen: true });
+    if (size !== null) await page.setViewportSize(size);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await page.clock.runFor(1_000);
     // Wherever the reader is on the page, and said to a screen reader.
     await expect(stay).toBeInViewport({ ratio: 1 });
     await expect(
@@ -604,7 +634,12 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await page.clock.fastForward(13 * 60_000);
     await expect(page).toHaveURL(`${own.origin}/admin/riders/example/closed`);
     await expect(page.getByText('Example Rider')).toHaveCount(0);
+    // The passkey answered moments ago by the server's clock, and still has to again.
     await page.getByRole('link', { name: 'Open that rider’s page again' }).click();
+    await expect(page.getByText('This page shows information about riders.')).toBeVisible();
+    await expect(page.getByText('Example Rider')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Use your passkey' }).click();
     await expect(page.getByRole('heading', { name: 'Example Rider' })).toBeVisible();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example`);
   });
 });
