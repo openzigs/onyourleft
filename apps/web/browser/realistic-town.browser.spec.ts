@@ -49,7 +49,7 @@
  * `realistic-ride.ts` is the load it shares with the page's other two files.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Browser, type TestInfo } from '@playwright/test';
 
 import {
   MAPPED_BUILDING_TRIANGLES,
@@ -74,6 +74,25 @@ import {
   ride,
   SIXTEENTH_PAGE,
 } from './realistic-ride';
+import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
+
+/** What the frozen village's one load published. */
+let frozen: Awaited<ReturnType<typeof ride>> | undefined;
+
+/** #1689's frame, loaded by the first case that asks and read by both — #5173. */
+async function frozenVillage(browser: Browser, testInfo: TestInfo) {
+  const page = await sharedPage(
+    browser,
+    'the frozen village',
+    async (page) => {
+      await page.setViewportSize(SIXTEENTH_PAGE);
+      frozen = await ride(page, DECORATED);
+    },
+    testInfo,
+  );
+  if (frozen === undefined) throw new Error('the village was not loaded');
+  return { page, village: frozen };
+}
 
 test.describe('the realistic page’s village road — #1559', { tag: NIGHTLY }, () => {
   test.use({ viewport: SIXTEENTH_PAGE });
@@ -279,17 +298,22 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
 });
 
 test.describe('the realistic page’s village frame, frozen — #1689', { tag: NIGHTLY }, () => {
-  test.use({ viewport: SIXTEENTH_PAGE });
+  test.beforeEach(() => {
+    test.setTimeout(REALISTIC_LOAD_BUDGET_MS);
+  });
+  test.afterEach(async () => {
+    await attachSharedPageOnFailure(test.info());
+  });
+  test.afterAll(releaseSharedPage);
 
   test('draws the decorated village hold in exactly REALISTIC_VILLAGE_DRAW_CALLS calls', async ({
-    page,
-  }) => {
-    test.setTimeout(REALISTIC_LOAD_BUDGET_MS);
+    browser,
+  }, testInfo) => {
     // #1624's frame: the village hold, the ladder held at the top rung, on
     // Halloween — since #1625 with the product's own pumpkins in reach rather
     // than the probe — so the decoration belt's one call is inside the
     // figure, as the owner's ruling counts it.
-    const village = await ride(page, DECORATED);
+    const { village } = await frozenVillage(browser, testInfo);
     console.log(
       `#1689 route=village at=${String(VILLAGE_HOLD_METRES)}, decorated: ` +
         `${String(village.result.lastFrame.calls)} draw calls a frame (the page's mean ` +
@@ -323,7 +347,14 @@ test.describe('the realistic page’s village frame, frozen — #1689', { tag: N
     // and the belt is hidden (`realistic-budget.ts`
     // §`REALISTIC_GROUND_COVER_DRAW_CALLS`).
     expect(village.page.groundCover).toEqual({ pieces: 0, triangles: 0 });
-    // #3282, on the same load: the decorated hold at every realistic rung,
+  });
+
+  // Its own case since #5173: the walk is most of what the two took together.
+  test('sheds what each realistic rung names on that load — #3282', async ({
+    browser,
+  }, testInfo) => {
+    const { page } = await frozenVillage(browser, testInfo);
+    // The decorated hold at every realistic rung,
     // each shedding triangles the one above draws — the litter (2), the
     // decorations and the far people (3), the trees (4) and the scenery
     // budget (5); rung 1 gives up sharpness and none of them (#4933). @see realistic-rungs.ts

@@ -1286,7 +1286,8 @@ to add one): 1 480 s of case time under coverage on the 7763, about 300 s of job
 **The realistic page's cases** waited for a second of frames under a second each at 1280×720, in
 software, and one passed its own time on the 7763. They load the page at 320×180
 (`SIXTEENTH_PAGE`), as the others did already; a draw call or a triangle does not depend on the size. The Delivery round's two
-loads are shared by eight cases (`shared-load.ts`), a case a thing read.
+loads are shared by eight cases (`shared-load.ts`), a case a thing read, and the frozen village's by
+two: the freeze, and the walk down the rungs.
 
 **Measured** on this change's own runs, as §"Coverage in a job of its own — #1701" defines the
 figures. **This is the table `nightly-split.test.ts` reads** (between the `nightly-measurements`
@@ -1304,7 +1305,8 @@ The three are of commit 7a3dabceb with one experiment-only change, the `report` 
 that a measurement run on a branch opens no nightly issue. Each was red on one case only,
 `nightly-split.test.ts` reading this table before it had these rows, which `coverage` says again as it
 merges. The slowest part is `coverage-5`, 789 s on an EPYC 7763: 44 % of its 1 800 s. They ran on every
-CPU this file has met but the Xeon 6973P-C.
+CPU this file has met but the Xeon 6973P-C. After them the frozen village's walk became a
+case of its own, on the same load, and two coverage cases were made shorter.
 
 ⚠️ **Before a case is added to a file that rides, look at its time under coverage on CI, not
 here.** The 7763 takes about 2.7 times what a quiet Mac does, so a case over about 0.9 s under
