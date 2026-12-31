@@ -148,6 +148,8 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['rooms_listed', 'Rooms page opened'],
   ['riders_listed', 'Riders looked up'],
   ['riders_shown', 'Many riders shown in a day'],
+  ['rider_opened', 'One rider’s page opened'],
+  ['rider_email_shown', 'Email address shown'],
 ]);
 
 /** An action in words; one this build does not know — a newer instance's — is shown by its own name. */

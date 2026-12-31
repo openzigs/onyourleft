@@ -45,7 +45,7 @@ export type AdminRouteKind =
   | 'action';
 
 export interface AdminRoute {
-  /** The path; `{id}` stands for a passkey's id, as `admin.ts` matches it. */
+  /** The path; `{id}` stands for a passkey's or an account's id, as `admin.ts` matches it. */
   readonly path: string;
   readonly methods: readonly ('GET' | 'POST')[];
   readonly kind: AdminRouteKind;
@@ -84,6 +84,11 @@ export interface AdminRoute {
    * listener only, whether or not the row says {@link loopbackOnly} too.
    */
   readonly riderPages?: true;
+  /**
+   * A page opened from one of the pages alone, and not by a typed address or
+   * a bookmark (#5119, ADR 0132 D-7), as every other page can be.
+   */
+  readonly fromPagesOnly?: true;
 }
 
 /** Where a request came in, and whether `OYL_INSTANCE_ADMIN_RIDER_PAGES` is on. */
@@ -167,6 +172,25 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     kind: 'action',
     names: 'riders',
     page: '/admin/riders',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  // #5119: one rider, and their email address, which is in the answer to its form alone.
+  {
+    path: '/admin/riders/{id}',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    loopbackOnly: true,
+    riderPages: true,
+    fromPagesOnly: true,
+  },
+  {
+    path: '/admin/riders/{id}/email',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders/{id}',
     loopbackOnly: true,
     riderPages: true,
   },

@@ -11210,7 +11210,9 @@
                               "accounts_listed",
                               "rooms_listed",
                               "riders_listed",
-                              "riders_shown"
+                              "riders_shown",
+                              "rider_opened",
+                              "rider_email_shown"
                             ]
                           },
                           "detail": {

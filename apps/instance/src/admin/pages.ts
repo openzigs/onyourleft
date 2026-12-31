@@ -748,6 +748,8 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   rooms_listed: 'Rooms page opened',
   riders_listed: 'Riders looked up',
   riders_shown: 'Many riders shown in a day',
+  rider_opened: 'One rider’s page opened',
+  rider_email_shown: 'Email address shown',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */
@@ -849,8 +851,10 @@ function detailHtml(action: OperatorAction, detail: string): string {
 /** The log table's columns (#2771). */
 const LOG_COLUMNS = ['When', 'Action', 'Source', 'Outcome', 'Detail'] as const;
 
-/** One entry's row, or a row with the sentence that it could not be shown. */
-function entryLine(entry: LogEntryAnswer): string {
+/** An entry's five cells, in the order of {@link LOG_COLUMNS}, or `undefined` when it is not in the log's own words. */
+export function logCells(
+  entry: LogEntryAnswer,
+): readonly [string, string, string, string, string] | undefined {
   const at = isoMoment(entry.at);
   const { action, source, detail, outcome } = entry;
   const fits =
@@ -859,11 +863,24 @@ function entryLine(entry: LogEntryAnswer): string {
     isSource(source) &&
     OUTCOMES.includes(outcome) &&
     (detail === null || (typeof detail === 'string' && operatorDetailFits(action, detail)));
-  if (!fits) {
+  if (!fits) return undefined;
+  return [
+    readableMoment(at),
+    `<strong>${escapeHtml(ACTION_LABEL[action])}</strong>`,
+    escapeHtml(SOURCE_TEXT[source]),
+    escapeHtml(outcome as string),
+    detail === null ? '' : detailHtml(action, detail),
+  ];
+}
+
+/** One entry's row, or a row with the sentence that it could not be shown. */
+function entryLine(entry: LogEntryAnswer): string {
+  const cells = logCells(entry);
+  if (cells === undefined) {
     return `<tr><td colspan="${String(LOG_COLUMNS.length)}">${escapeHtml(LOG_ENTRY_NOT_SHOWN_TEXT)}</td></tr>`;
   }
-  const said = detail === null ? '' : detailHtml(action, detail);
-  return `<tr><td class="when">${readableMoment(at)}</td><td><strong>${escapeHtml(ACTION_LABEL[action])}</strong></td><td>${escapeHtml(SOURCE_TEXT[source])}</td><td>${escapeHtml(outcome as string)}</td><td>${said}</td></tr>`;
+  const [when, ...rest] = cells;
+  return `<tr><td class="when">${when}</td>${rest.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
 }
 
 /** The log page's body: a page of entries, newest first, and the links to older and newest. */
@@ -992,7 +1009,7 @@ const TONE_CLASS: Readonly<Record<Tone, string>> = {
 };
 
 /** A form that makes one change behind a fresh step-up: the session's token, its fields, its button. */
-function stepUpForm(
+export function stepUpForm(
   action: string,
   change: string,
   csrf: string,

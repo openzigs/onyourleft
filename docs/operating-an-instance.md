@@ -2383,6 +2383,17 @@ first asks for your passkey, which needs the page's one script.
   in* always says *Not kept here*. You can show one state, order by name, and search for a part of a name or a
   whole account id. What you search for is in no address and no log. The page changes nothing and there is
   no file of it to download.
+- **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
+  does not open it. It says what the list says and the username, the devices (the first 8 characters of each
+  key), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
+  decided about them, and what an admin did with this account, your own look-ups included. Reports, appeals and
+  decisions are in the words they were written in, and each says whose words they are. Of a report a room made
+  by itself, it says so and shows no figure. It shows no ride, no place and nothing else about health. A
+  consent that was withdrawn and one never given both say *None in force*. Long lists show 50 at a time.
+  An email address is hidden until you press **Show**, which asks for your passkey each time. It is on that one
+  answer and on no other, and at most 20 addresses are shown in an hour, over all your sessions. The page goes
+  back to Status by itself after 15 minutes, and after 2 with an address on it. Nothing can be changed here,
+  and an account cannot be deleted here.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,
   and nothing is read. So is a browser that does not say where a page was opened from.
@@ -2425,9 +2436,12 @@ first asks for your passkey, which needs the page's one script.
   **Opening a page that shows riders is logged too**
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
   `riders_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
-  address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for. An
-  entry that cannot be written shows no rider. The riders shown in the last 24 hours are
-  added up over every session. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
+  address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for.
+  `rider_opened` is one rider's page, and `rider_email_shown` each email address shown. These two name the
+  account they are about, by its id, on that rider's page and nowhere else: the Log page and the app show the
+  entry without it. They stay when the account is erased. `refused` is an id that no account has, or an
+  address past the 20 of an hour. An entry that cannot be written shows no rider. The riders shown in the last 24 hours are
+  added up over every session, and a rider's own page counts as one. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
   day for each, and your phone is told if you set that up. The Log page writes these details in words
   (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has
   words. The app shows the codes. `migrate … down` refuses to undo the migration that

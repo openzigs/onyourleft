@@ -25,6 +25,7 @@ import type { Caller } from '../auth/identity.ts';
 import { errorResponse } from '../errors.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { json } from '../route-kit.ts';
+import { RIDER_LISTS, type RiderQuery } from '../store/one-rider.ts';
 import {
   NotTheOwnerError,
   RIDER_SORTS,
@@ -38,6 +39,10 @@ import type { SqlStore } from '../store/sql-store.ts';
 
 /** The list of riders, and a search in it. */
 export const RIDERS_DATA_ROUTE = '/admin-data/riders';
+
+/** One rider, and the same with their email addresses. The id is in the call, never in this path. */
+export const RIDER_DATA_ROUTE = '/admin-data/riders/{id}';
+export const RIDER_EMAIL_DATA_ROUTE = '/admin-data/riders/{id}/email';
 
 /** The longest search, in characters. */
 export const MAXIMUM_SEARCH_LENGTH = 100;
@@ -71,6 +76,12 @@ export const isRiderState = (value: unknown): value is RiderState =>
 export const isRiderSort = (value: unknown): value is RiderSort =>
   (RIDER_SORTS as readonly unknown[]).includes(value);
 
+const PATHS: ReadonlySet<string> = new Set([
+  RIDERS_DATA_ROUTE,
+  RIDER_DATA_ROUTE,
+  RIDER_EMAIL_DATA_ROUTE,
+]);
+
 /** What the list is asked for, or `undefined` when the call is not one of it. */
 function queryOf(body: RiderCall['body']): RidersQuery | undefined {
   const { state, sort, search, after } = body;
@@ -82,6 +93,15 @@ function queryOf(body: RiderCall['body']): RidersQuery | undefined {
   }
   if (after !== null && (typeof after !== 'string' || !ATHLETE_ID.test(after))) return undefined;
   return { state, sort, search, after };
+}
+
+/** The list that goes on, and its row, or `undefined` when the call names neither rightly. */
+function riderQueryOf({ list, before }: RiderCall['body']): RiderQuery | undefined {
+  if (list === null && before === null) return null;
+  const known = RIDER_LISTS.find((each) => each === list);
+  if (known === undefined || typeof before !== 'number') return undefined;
+  if (!Number.isSafeInteger(before) || before < 1) return undefined;
+  return { list: known, before };
 }
 
 export function createRiderData(options: RiderDataOptions): RiderData {
@@ -114,11 +134,9 @@ export function createRiderData(options: RiderDataOptions): RiderData {
 
   return {
     async answer(method, path, { caller, outside, body }) {
-      if (method !== 'POST' || path !== RIDERS_DATA_ROUTE) return errorResponse('not_found');
+      if (method !== 'POST' || !PATHS.has(path)) return errorResponse('not_found');
       const at = options.now();
       if (!(await mayRead(caller, at))) return errorResponse('not_found');
-      const query = queryOf(body);
-      if (query === undefined) return errorResponse('validation_failed');
       const lookUp: LookUp = {
         owner: { athleteId: caller.athleteId, ownerKey: caller.deviceKey },
         tokenSha256: caller.tokenSha256,
@@ -128,10 +146,27 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         answerLasts: options.readCheckSeconds,
       };
       try {
-        const page = await store.listRidersForOwner(lookUp, query);
-        // The page reads its session again, and asks for the passkey.
-        if (page === 'ask') return errorResponse('not_found');
-        return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
+        // An 'ask' below is not_found: the page reads its session again, and asks for the passkey.
+        if (path === RIDERS_DATA_ROUTE) {
+          const query = queryOf(body);
+          if (query === undefined) return errorResponse('validation_failed');
+          const page = await store.listRidersForOwner(lookUp, query);
+          if (page === 'ask') return errorResponse('not_found');
+          return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
+        }
+        const { id } = body;
+        if (typeof id !== 'string') return errorResponse('validation_failed');
+        if (path === RIDER_EMAIL_DATA_ROUTE) {
+          const shown = await store.showRiderEmailToOwner(lookUp, id);
+          if (shown === 'ask') return errorResponse('not_found');
+          if (shown === 'unknown') return json({ gone: true }, 410);
+          return shown === 'limit' ? json({ limit: true }, 429) : json({ readAt: at, ...shown });
+        }
+        const query = riderQueryOf(body);
+        if (query === undefined) return errorResponse('validation_failed');
+        const record = await store.readRiderForOwner(lookUp, id, query);
+        if (record === 'ask') return errorResponse('not_found');
+        return record === 'unknown' ? json({ gone: true }, 410) : json({ readAt: at, record });
       } catch (error) {
         if (error instanceof NotTheOwnerError) return errorResponse('not_found');
         throw error;

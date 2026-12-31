@@ -387,6 +387,8 @@ describe('the Operate area over a scripted instance — #2603', () => {
     ['rooms_listed', 'Rooms page opened'],
     ['riders_listed', 'Riders looked up'],
     ['riders_shown', 'Many riders shown in a day'],
+    ['rider_opened', 'One rider’s page opened'],
+    ['rider_email_shown', 'Email address shown'],
   ])('names the admin passkeys’ action %s in words (#2642)', (action, label) => {
     expect(operatorActionLabel(action)).toBe(label);
   });

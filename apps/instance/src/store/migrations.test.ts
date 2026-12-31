@@ -1277,6 +1277,37 @@ describe('the migrations (#769)', () => {
     expect(snapshot(path)).toEqual(earlier);
   });
 
+  it('keeps which account a session’s passkey check is asked about with the admin-read-account migration, in the shape of an id, and drops that alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('admin-read-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT read_account FROM admin_session').all()).toEqual([
+        { read_account: null },
+      ]);
+      const keep = (value: string) =>
+        database.exec(`UPDATE admin_session SET read_account = ${value}`);
+      for (const bad of [
+        `''`,
+        `'a/b'`,
+        `'a b'`,
+        `'a?x'`,
+        `'${'a'.repeat(129)}'`,
+        `'a' || char(0)`,
+      ]) {
+        expect(() => keep(bad), bad).toThrow(/CHECK constraint failed/);
+      }
+      for (const good of [`'Some_id-9'`, `'${'a'.repeat(128)}'`]) keep(good);
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+  });
+
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));

@@ -163,6 +163,12 @@ import type {
   OperatorChange,
   SqlStore,
 } from '../store/sql-store.ts';
+import {
+  EMAIL_WINDOW_SECONDS,
+  type RiderList,
+  type RiderRecord,
+  type ShownAddress,
+} from '../store/one-rider.ts';
 import type { RidersPage, RidersQuery } from '../store/rider-admin.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
@@ -215,11 +221,14 @@ import {
   type SignInNotice,
 } from './pages.ts';
 import { PASSKEY_SCRIPT } from './passkey-script.ts';
+import { EMAIL_LIMIT_TEXT, RIDER_HEADING, riderBody } from './rider-page.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
 import {
   createRiderData,
   isRiderSort,
   isRiderState,
+  RIDER_DATA_ROUTE,
+  RIDER_EMAIL_DATA_ROUTE,
   RIDERS_DATA_ROUTE,
   type RiderCall,
   type RiderData,
@@ -648,6 +657,15 @@ function labelFrom(form: URLSearchParams): string | undefined {
 /** A passkey id as {@link randomHex} writes 8 bytes. */
 const PASSKEY_ID = /^[0-9a-f]{16}$/;
 const REVOKE_PATH = /^\/admin\/passkeys\/([^/]+)\/revoke$/;
+/** One rider's page and its form (#5119). The id is used as it stands in the address, never decoded. */
+const RIDER_PATH = /^\/admin\/riders\/([^/]+)(\/email)?$/;
+
+/** The page an address leads back to with an account's id in it. */
+const RIDER_PAGE = '/admin/riders/{id}';
+const GO_TO_RIDERS = { path: '/admin/riders', label: 'Go to Riders' } as const;
+/** How long one rider's page stays open before it goes to Status, and one with an email address on it. */
+const RIDER_PAGE_SECONDS = 15 * 60;
+const EMAIL_PAGE_SECONDS = 2 * 60;
 
 /** The admin route table, by path. */
 const ROWS: ReadonlyMap<string, AdminRoute> = new Map(
@@ -1493,11 +1511,12 @@ export function createAdmin(options: AdminOptions): Admin {
      * Whether a signed-in `GET` was opened by the pages, by a typed address or
      * by a bookmark (#5122, ADR 0130 D-2.8), by the header every browser the
      * pages work in sends. Absent or anything else is another site, another
-     * port of this computer, or no browser.
+     * port of this computer, or no browser. One rider's page is opened by the
+     * pages alone (`admin-routes.ts` §`fromPagesOnly`).
      */
-    function openedHere(request: Request): boolean {
+    function openedHere(request: Request, row: AdminRoute): boolean {
       const site = request.headers.get('sec-fetch-site');
-      return site === 'same-origin' || site === 'none';
+      return site === 'same-origin' || (site === 'none' && row.fromPagesOnly !== true);
     }
 
     /** Whether the passkey that opened the session is confirmed on the host NOW (ADR 0130 D-2.6). */
@@ -1539,33 +1558,49 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       row: AdminRoute,
       posted: boolean,
+      account?: string,
     ): Promise<Response | undefined> {
       if (!confirmed(session)) {
         refuse('read_locked');
         return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
-      if (row.ownAnswer !== true && !fresh(session)) return askForPasskey(session, row, posted);
+      if (row.ownAnswer !== true && !fresh(session)) {
+        return askForPasskey(session, row, posted, account);
+      }
       return reads.allow(session.record.tokenSha256)
         ? undefined
         : tooManyPages(row.ownAnswer === true);
     }
 
-    /** The page that asks for the passkey, in place of the one `row` names, which is where it leads back to. */
+    /**
+     * The page that asks for the passkey, in place of the one `row` names,
+     * which is where it leads back to: for one rider's page, with the id of
+     * `account`, kept only when it has the shape of one.
+     */
     async function askForPasskey(
       session: Session,
       row: AdminRoute,
       posted: boolean,
+      account?: string,
     ): Promise<Response> {
       refuse('read_locked');
-      await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
+      await store.noteAdminReadPage(
+        session.record.tokenSha256,
+        row.page ?? row.path,
+        account !== undefined && ATHLETE_ID.test(account) ? account : null,
+      );
       return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, posted), 403, true);
     }
 
     /** {@link askForPasskey}, for a page that learnt it only where it was to be logged. */
-    const orAsk = (session: Session, row: AdminRoute, posted: boolean) => (error: unknown) => {
-      if (error instanceof PasskeyNeededError) return askForPasskey(session, row, posted);
-      throw error;
-    };
+    const orAsk =
+      (session: Session, row: AdminRoute, posted: boolean, account?: string) =>
+      (error: unknown) => {
+        if (error instanceof PasskeyNeededError) {
+          return askForPasskey(session, row, posted, account);
+        }
+        throw error;
+      };
 
     /** `change`: a change was sent, with a reason or a code that somebody typed. */
     const tooManyPages = (change = false): Response =>
@@ -1620,7 +1655,7 @@ export function createAdmin(options: AdminOptions): Admin {
         } catch (error) {
           if (!(error instanceof PasskeyNeededError)) return 'failed';
           // The change is made: where the check leads back to may not turn its page into an error.
-          await store.noteAdminReadPage(session.record.tokenSha256, page).catch(() => undefined);
+          await store.noteAdminReadPage(session.record.tokenSha256, page, null).catch(() => undefined);
           return 'ask';
         }
       };
@@ -1660,6 +1695,134 @@ export function createAdmin(options: AdminOptions): Admin {
       return { state: state === '' ? null : state, sort, search, after: fields.get('after') };
     }
 
+    const noSuchList = (): Response =>
+      plainAnswer(
+        {
+          title: 'Not a list of riders',
+          heading: 'There is no such list',
+          text: '<p>This address or form does not ask for a list this page can show.</p>',
+          next: GO_TO_RIDERS,
+        },
+        400,
+      );
+
+    /** After a refusal at the riders' own seam: when the session's passkey no longer answers for it, that is why. */
+    async function askIfNeeded(session: Session): Promise<void> {
+      const now = await store.findAdminSession(session.record.tokenSha256);
+      if (now !== undefined && !fresh({ ...session, record: now })) throw new PasskeyNeededError();
+    }
+
+    /** Which list one rider's page goes on in, and from where; `undefined` for any other query. */
+    function riderAsked(query: URLSearchParams): RiderCall['body'] | undefined {
+      const names = [...query.keys()];
+      if (names.length === 0) return { list: null, before: null };
+      if (names.length !== 2 || !query.has('list') || !query.has('before')) return undefined;
+      const before = query.get('before') ?? '';
+      return /^[1-9][0-9]{0,15}$/.test(before)
+        ? { list: query.get('list'), before: Number(before) }
+        : undefined;
+    }
+
+    /**
+     * One rider (#5119, ADR 0130 D-7), or, for `email`, the same page with
+     * their addresses on it, in this one answer. Every id with no account has
+     * the same answer. The page goes back to Status by itself: after 15
+     * minutes, and after 2 with an address on it.
+     */
+    async function riderPage(
+      view: PageCall,
+      session: Session,
+      id: string,
+      asked: RiderCall['body'] | 'email' | undefined,
+    ): Promise<Response> {
+      if (asked === undefined) return noSuchList();
+      const answer = await view.seam.riders(
+        'POST',
+        asked === 'email' ? RIDER_EMAIL_DATA_ROUTE : RIDER_DATA_ROUTE,
+        view.client,
+        {
+          caller: view.caller,
+          outside: false,
+          body: { ...(asked === 'email' ? {} : asked), id },
+        },
+      );
+      switch (answer.status) {
+        case 200:
+          break;
+        case 400:
+          return noSuchList();
+        case 410:
+          return plainAnswer(
+            {
+              title: 'No such account',
+              heading: 'There is no such account',
+              text: '<p>No account on this server has the id in this address.</p>',
+              next: GO_TO_RIDERS,
+            },
+            404,
+          );
+        case 429:
+          return plainAnswer(
+            {
+              title: 'Not shown',
+              heading: 'The email address was not shown',
+              text: `<p>${EMAIL_LIMIT_TEXT}</p>`,
+              next: GO_TO_RIDERS,
+            },
+            429,
+            { 'retry-after': String(EMAIL_WINDOW_SECONDS) },
+          );
+        default:
+          await askIfNeeded(session);
+          return plainAnswer(
+            {
+              title: 'Not read',
+              heading: 'This rider could not be read',
+              text: '<p>Nothing was changed. Try again.</p>',
+              next: GO_TO_RIDERS,
+            },
+            503,
+          );
+      }
+      const shell = await shellOf('/admin/riders', session);
+      const { readAt, record, addresses } = (await answer.json()) as {
+        readonly readAt: number;
+        readonly record: RiderRecord;
+        readonly addresses?: readonly ShownAddress[];
+      };
+      const older = asked === 'email' ? null : (asked.list as RiderList | null);
+      const body = riderBody({
+        csrf: shell.csrf,
+        readAt,
+        record,
+        addresses: addresses ?? null,
+        older,
+      });
+      return adminResponse(shellPage(shell, RIDER_HEADING, body, true), 200, {
+        ...HTML,
+        refresh: `${String(asked === 'email' ? EMAIL_PAGE_SECONDS : RIDER_PAGE_SECONDS)};url=${ADMIN_LANDING}`,
+      });
+    }
+
+    /** *Show* (#5119): through {@link gatedChange}, for the rider whose page the form is on and no other. */
+    async function riderEmailShown(
+      view: PageCall,
+      session: Session,
+      form: URLSearchParams,
+      owner: Owner,
+      id: string,
+    ): Promise<Response> {
+      const gated = await gatedChange(
+        session,
+        form,
+        owner,
+        'rider_email',
+        { path: '/admin/riders', what: 'Riders' },
+        (fields) => fields.athleteId === id,
+      );
+      return gated instanceof Response ? gated : riderPage(view, session, id, 'email');
+    }
+
     /**
      * Riders (#5119, ADR 0130 D-7): one page of the list, read through the
      * riders' own seam, which writes its entry before it reads a rider. The
@@ -1670,29 +1833,14 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       query: RidersQuery | undefined,
     ): Promise<Response> {
-      const notAsked = (): Response =>
-        plainAnswer(
-          {
-            title: 'Not a list of riders',
-            heading: 'There is no such list',
-            text: '<p>This address or form does not ask for a list this page can show.</p>',
-            next: { path: '/admin/riders', label: 'Go to Riders' },
-          },
-          400,
-        );
-      if (query === undefined) return notAsked();
+      if (query === undefined) return noSuchList();
       const answer = await view.seam.riders('POST', RIDERS_DATA_ROUTE, view.client, {
         caller: view.caller,
         outside: view.outside === true,
         body: { ...query },
       });
-      if (answer.status === 400) return notAsked();
-      if (answer.status === 404) {
-        // Refused at its own seam. When the session's passkey no longer answers for it, that is why.
-        const now = await store.findAdminSession(session.record.tokenSha256);
-        if (now !== undefined && !fresh({ ...session, record: now }))
-          throw new PasskeyNeededError();
-      }
+      if (answer.status === 400) return noSuchList();
+      if (answer.status === 404) await askIfNeeded(session);
       const shell = await shellOf('/admin/riders', session);
       const shown: RidersView['shown'] =
         answer.status === 200
@@ -2432,7 +2580,14 @@ export function createAdmin(options: AdminOptions): Admin {
           row.names === 'riders' &&
           isServed(row, here),
       );
-      return seeOther(back?.path ?? ADMIN_LANDING);
+      if (back?.path !== RIDER_PAGE) return seeOther(back?.path ?? ADMIN_LANDING);
+      // The one page whose address holds an id: its own route's path, with the id checked again.
+      const { account } = recorded;
+      return seeOther(
+        account !== null && ATHLETE_ID.test(account)
+          ? RIDER_PAGE.replace('{id}', account)
+          : '/admin/riders',
+      );
     }
 
     async function revoke(
@@ -2933,7 +3088,17 @@ export function createAdmin(options: AdminOptions): Admin {
       const url = new URL(request.url);
       const path = url.pathname;
       const revokeId = REVOKE_PATH.exec(path)?.[1];
-      const route = revokeId === undefined ? path : '/admin/passkeys/{id}/revoke';
+      // A path the table has as it is, such as the search, is never an id.
+      const rider = ROWS.has(path) ? null : RIDER_PATH.exec(path);
+      const riderId = rider?.[1];
+      const route =
+        revokeId !== undefined
+          ? '/admin/passkeys/{id}/revoke'
+          : riderId !== undefined
+            ? rider?.[2] === undefined
+              ? RIDER_PAGE
+              : '/admin/riders/{id}/email'
+            : path;
       const asked = `${request.method} ${route}`;
       if (asked === 'GET /admin/admin.css') {
         return adminResponse(ADMIN_STYLE, 200, { 'content-type': 'text/css; charset=utf-8' });
@@ -3029,11 +3194,11 @@ export function createAdmin(options: AdminOptions): Admin {
           refuse(ours ? 'csrf' : 'origin');
           return refusalOf(scripted, 'refused', 403, refusedForm);
         }
-      } else if (!openedHere(request)) {
+      } else if (!openedHere(request, row)) {
         return notOpenedHere();
       }
       if (row.names === 'riders') {
-        const refusal = await mayNotReadRiders(session, row, request.method === 'POST');
+        const refusal = await mayNotReadRiders(session, row, request.method === 'POST', riderId);
         if (refusal !== undefined) return refusal;
       }
       await used(session);
@@ -3041,9 +3206,16 @@ export function createAdmin(options: AdminOptions): Admin {
       if (request.method === 'GET') {
         if (path === '/admin') return seeOther(ADMIN_LANDING);
         const outside = request.headers.get('sec-fetch-site') === 'none';
-        return signedInPage(path, url, owner, session, client, seam, outside).catch(
-          orAsk(session, row, false),
-        );
+        const opened =
+          riderId === undefined
+            ? signedInPage(path, url, owner, session, client, seam, outside)
+            : riderPage(
+                { caller: callerOf(owner, session), client, seam },
+                session,
+                riderId,
+                riderAsked(url.searchParams),
+              );
+        return opened.catch(orAsk(session, row, false, riderId));
       }
       const analysisAction = ANALYSIS_ACTIONS.get(route);
       if (analysisAction !== undefined) {
@@ -3061,6 +3233,14 @@ export function createAdmin(options: AdminOptions): Admin {
             session,
             searchAsked(form),
           ).catch(orAsk(session, row, true));
+        case '/admin/riders/{id}/email':
+          return riderEmailShown(
+            { caller: callerOf(owner, session), client, seam },
+            session,
+            form,
+            owner,
+            riderId as string,
+          ).catch(orAsk(session, row, true, riderId));
         case '/admin/backups':
           return backupChange(session, form, owner, client, seam);
         case '/admin/rooms/end':

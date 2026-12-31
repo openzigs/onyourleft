@@ -128,8 +128,9 @@ const OWN = [
   'set-cookie',
   'allow',
   'retry-after',
-  // The sign-out's (#5119).
+  // The sign-out's, and one rider's page, which goes back to Status (#5119).
   'clear-site-data',
+  'refresh',
 ];
 
 function heldToAdminHeaders(answer: Response, what: string): void {
@@ -158,6 +159,7 @@ describe('the admin route table (#2645)', () => {
       '/admin/status',
       '/admin/accounts',
       '/admin/riders',
+      '/admin/riders/{id}',
       '/admin/backups',
       '/admin/analysis',
       '/admin/rooms',
@@ -174,6 +176,7 @@ describe('the admin route table (#2645)', () => {
       '/admin/accounts/approve',
       '/admin/accounts/refuse',
       '/admin/riders/search',
+      '/admin/riders/{id}/email',
       '/admin/backups',
       '/admin/rooms/end',
       '/admin/keys/rotate',
@@ -238,6 +241,8 @@ describe('a route served on the loopback listener only is, through the tunnel, a
     expect([...LOOPBACK_ONLY]).toEqual([
       '/admin/riders',
       '/admin/riders/search',
+      '/admin/riders/{id}',
+      '/admin/riders/{id}/email',
       '/admin/keys/emergency-kit',
     ]);
     const made = await world();

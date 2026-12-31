@@ -256,19 +256,26 @@ interface RiderPages {
 }
 
 let pages: AdminPages;
+/** `apps/instance` §`admin/rider-page.ts` (#5119), as far as it is used here. */
+interface OneRiderPage {
+  riderBody(view: Readonly<Record<string, unknown>>): string;
+}
+
 let riderPages: RiderPages;
+let oneRiderPage: OneRiderPage;
 let routes: AdminRoutes;
 let style: AdminStyle;
 let tokens: AdminTokens;
 
 beforeAll(async () => {
-  [pages, riderPages, routes, style, tokens] = (await Promise.all([
+  [pages, riderPages, oneRiderPage, routes, style, tokens] = (await Promise.all([
     import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
+    import(/* @vite-ignore */ join(ADMIN, 'rider-page.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'admin-routes.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'style.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'tokens.ts')),
-  ])) as [AdminPages, RiderPages, AdminRoutes, AdminStyle, AdminTokens];
+  ])) as [AdminPages, RiderPages, OneRiderPage, AdminRoutes, AdminStyle, AdminTokens];
 });
 
 const NOW = Date.parse('2026-11-14T21:00:00.000Z');
@@ -375,6 +382,7 @@ const passkeysPage = (
 const SCRIPTED = new Set([
   '/admin/sign-in',
   '/admin/passkeys',
+  '/admin/riders/{id}',
   '/admin/analysis',
   '/admin/accounts',
   '/admin/backups',
@@ -527,6 +535,104 @@ const SCRIPTED_RIDER = {
   openReports: 1,
   adultConfirmed: true,
 };
+/** One rider's page (#5119), as the list's is. */
+const riderPage = (
+  record: Readonly<Record<string, unknown>>,
+  view: Readonly<Record<string, unknown>>,
+  name: string | null = null,
+): string => {
+  const none = { rows: [], total: 0, older: null };
+  return pages.shellPage(
+    { ...shell('/admin/riders', name, 'passkey'), listener: 'loopback', riderPages: true },
+    'One rider',
+    oneRiderPage.riderBody({
+      csrf: 'a'.repeat(64),
+      readAt: 1_763_110_000,
+      addresses: null,
+      older: null,
+      record: {
+        rider: { ...SCRIPTED_RIDER, username: null },
+        storedBytes: 1_234_567,
+        email: { confirmed: 0, waiting: 0 },
+        consents: { health: [], writeUpsAt: null, tacticsAt: null },
+        devices: none,
+        reports: none,
+        appeals: none,
+        actions: none,
+        log: none,
+        ...record,
+      },
+      ...view,
+    }),
+    true,
+  );
+};
+const AT = 1_763_110_000;
+const BY = { id: 'b', displayName: AWKWARD_NAME };
+const RIDER_HISTORY = {
+  rider: { ...SCRIPTED_RIDER, displayName: AWKWARD_NAME, username: AWKWARD_NAME },
+  email: { confirmed: 1, waiting: 1 },
+  consents: {
+    health: [
+      { version: '2026-12-08', at: AT, replacedAt: null },
+      { version: null, at: AT, replacedAt: AT },
+    ],
+    writeUpsAt: AT,
+    tacticsAt: AT,
+  },
+  devices: {
+    rows: [{ publicKey: 'A'.repeat(43), addedAt: AT, revokedAt: AT }],
+    total: 3,
+    older: 2,
+  },
+  reports: {
+    rows: [
+      { id: 3, at: AT, by: null, roomId: 'room', closed: null },
+      {
+        id: 2,
+        at: AT,
+        by: { ...BY, words: AWKWARD_NAME },
+        roomId: null,
+        closed: { at: AT, by: { id: 'gone', displayName: null }, outcome: 'suspend' },
+      },
+    ],
+    total: 4,
+    older: 2,
+  },
+  appeals: {
+    rows: [
+      {
+        id: 1,
+        at: AT,
+        about: 5,
+        grounds: AWKWARD_NAME,
+        decided: { at: AT, outcome: 'upheld', answer: AWKWARD_NAME, sameModerator: true },
+      },
+    ],
+    total: 1,
+    older: null,
+  },
+  actions: {
+    rows: [{ id: 5, at: AT, action: 'suspend', by: BY, reason: 'x', reportId: 2, roomId: 'room' }],
+    total: 1,
+    older: null,
+  },
+  log: {
+    rows: [
+      {
+        id: 9,
+        at: AT,
+        source: 'admin_loopback',
+        action: 'rider_opened',
+        detail: null,
+        outcome: 'done',
+      },
+      { id: 8, at: AT, source: 'x', action: 'x', detail: null, outcome: 'done' },
+    ],
+    total: 2,
+    older: null,
+  },
+};
 const RIDERS_LISTED = {
   kind: 'page',
   readAt: 1_763_110_000,
@@ -587,6 +693,21 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['nobody yet', () => ridersPage({ ...RIDERS_LISTED, riders: [], total: 0, next: null })],
     ['a next page that is gone', () => ridersPage({ kind: 'gone' }, { after: 'a' })],
     ['unreadable', () => ridersPage({ kind: 'unreadable' })],
+  ],
+  '/admin/riders/{id}': [
+    ['a new account', () => riderPage({}, {})],
+    ['a history, with more of each list', () => riderPage(RIDER_HISTORY, {}, AWKWARD_NAME)],
+    ['older rows of one list', () => riderPage(RIDER_HISTORY, { older: 'reports' })],
+    [
+      'the email address shown',
+      () =>
+        riderPage(RIDER_HISTORY, {
+          addresses: [
+            { address: `"<Club>"@example.org`, confirmed: true },
+            { address: 'b@example.org', confirmed: false },
+          ],
+        }),
+    ],
   ],
   '/admin/sign-in': [
     ['the form', () => pages.signInPage(null, null)],
@@ -956,7 +1077,8 @@ describe.each(Object.entries(PAGES))('the admin page %s (#2645)', (path, states)
         expect(doc.getElementById('main')?.tagName).toBe('MAIN');
         expect(doc.querySelector('header nav[aria-label]')).not.toBeNull();
         const current = doc.querySelector('nav a[aria-current="page"]');
-        expect(current?.getAttribute('href')).toBe(path);
+        // One rider's page stands under the section it is opened from.
+        expect(current?.getAttribute('href')).toBe(path.replace('/{id}', ''));
         expect(tabbable.map((each) => each.textContent)).toContain('Sign out');
         // Every link the shell draws is to a page the route table serves.
         for (const link of doc.querySelectorAll('nav a')) {

@@ -70,6 +70,8 @@ export async function startAdminInstance({
   readonly riders?: readonly (Athlete & {
     readonly joinedBy?: JoinedBy;
     readonly adultConfirmedAt?: number;
+    /** A recovery address, confirmed. */
+    readonly email?: string;
   })[];
 } = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
@@ -78,7 +80,8 @@ export async function startAdminInstance({
   await migrateForDeploy(path);
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
-  for (const { joinedBy, adultConfirmedAt, ...athlete } of riders) {
+  for (const rider of riders) {
+    const { joinedBy, adultConfirmedAt, ...athlete } = rider;
     await store.registerAthlete({
       ...registrationFixture(athlete.id),
       athlete,
@@ -87,6 +90,17 @@ export async function startAdminInstance({
     });
   }
   await store.close();
+  const file = openDatabase(path);
+  try {
+    for (const { id, email } of riders) {
+      if (email === undefined) continue;
+      file
+        .prepare('insert into recovery_email (athlete_id, address, confirmed_at) values (?, ?, 1)')
+        .run(id, email);
+    }
+  } finally {
+    file.close();
+  }
   // The origin names a port held for the whole test, across the restart: the
   // instance listens on 0 behind it (#3939).
   const held = await heldLoopbackPort();

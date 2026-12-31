@@ -572,6 +572,8 @@ export interface AdminSessionTable {
   readonly riders_shown: number;
   /** The route table's path of the page that asked for a read check, or `NULL`. */
   readonly read_page: string | null;
+  /** The account that page is about, or `NULL` (#5119, migration `admin-read-account`). */
+  readonly read_account: string | null;
 }
 
 /** The one name the admin listener's pages are served at (#5122, migration 0070, ADR 0130 D-2.9). */

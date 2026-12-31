@@ -95,45 +95,66 @@ export function riderText(text: string): string {
   return `<bdi>${drawn}</bdi>`;
 }
 
-const seconds = (at: number): string => new Date(at * 1000).toISOString();
+export const inSeconds = (at: number): string => new Date(at * 1000).toISOString();
 
 /** The day, and the time under it: both in sight, so nobody needs a pointer for either. */
 function madeOn(at: number): string {
-  const iso = seconds(at);
+  const iso = inSeconds(at);
   return `<time datetime="${iso}">${iso.slice(0, 10)} <small>${iso.slice(11, 16)} ${ADMIN_TIME_ZONE}</small></time>`;
 }
 
-/**
- * One rider, on a line of the table or, where the screen is narrow, as a block
- * whose lines the stylesheet labels with `data-label`. The roles are written
- * out because a browser drops the ones a table has by itself once the
- * stylesheet draws it as blocks.
- */
-const row = (rider: ListedRider): string => {
-  const cells = [
-    STATE_TEXT[rider.state],
-    madeOn(rider.createdAt),
-    rider.joinedBy === null ? NOT_KEPT : JOINED_TEXT[rider.joinedBy],
-    NOT_KEPT_HERE,
-    String(rider.devices),
-    String(rider.openReports),
-    rider.adultConfirmed ? 'Confirmed' : 'Not confirmed',
-  ].map((cell, index) => `<td role="cell" data-label="${COLUMNS[index + 1] ?? ''}">${cell}</td>`);
-  return `<tr role="row"><th scope="row" role="rowheader">${riderText(rider.displayName)} <code>${escapeHtml(rider.id)}</code></th>${cells.join('')}</tr>`;
-};
+/** The facts the list and a rider's own page both say, each with its label, but the name and the id. */
+export const riderFacts = (rider: ListedRider): readonly (readonly [string, string])[] => [
+  ['State', STATE_TEXT[rider.state]],
+  ['Made on', madeOn(rider.createdAt)],
+  ['How it joined', rider.joinedBy === null ? NOT_KEPT : JOINED_TEXT[rider.joinedBy]],
+  ['Last signed in', NOT_KEPT_HERE],
+  ['Working devices', String(rider.devices)],
+  ['Open reports', String(rider.openReports)],
+  ['18 or over', rider.adultConfirmed ? 'Confirmed' : 'Not confirmed'],
+];
 
-/** The table of riders. Its caption is for a screen reader: the page's heading says it to the eye. */
-const table = (riders: readonly ListedRider[]): string =>
-  `<div class="scroll" role="region" aria-labelledby="riders-caption" tabindex="0">
-<table class="riders" role="table">
-<caption id="riders-caption" class="unseen">Riders</caption>
-<thead role="rowgroup"><tr role="row">${COLUMNS.map((head) => `<th scope="col" role="columnheader">${head}</th>`).join('')}</tr></thead>
+/**
+ * A table whose rows are blocks where the screen is narrow, with lines the
+ * stylesheet labels by `data-label`. The roles are written out because a
+ * browser drops the ones a table has by itself once the stylesheet draws it as
+ * blocks. The caption is for a screen reader: a heading says it to the eye.
+ * Every cell is markup the caller escaped.
+ */
+export const blockTable = (
+  id: string,
+  caption: string,
+  heads: readonly string[],
+  rows: readonly { readonly head: string; readonly cells: readonly string[] }[],
+  kind = '',
+): string =>
+  `<div class="scroll" role="region" aria-labelledby="${id}" tabindex="0">
+<table class="blocks${kind}" role="table">
+<caption id="${id}" class="unseen">${caption}</caption>
+<thead role="rowgroup"><tr role="row">${heads.map((head) => `<th scope="col" role="columnheader">${head}</th>`).join('')}</tr></thead>
 <tbody role="rowgroup">
-${riders.map(row).join('\n')}
+${rows
+  .map(
+    ({ head, cells }) =>
+      `<tr role="row"><th scope="row" role="rowheader">${head}</th>${cells.map((cell, index) => `<td role="cell" data-label="${heads[index + 1] ?? ''}">${cell}</td>`).join('')}</tr>`,
+  )
+  .join('\n')}
 </tbody>
 </table>
 </div>
 `;
+
+const table = (riders: readonly ListedRider[]): string =>
+  blockTable(
+    'riders-caption',
+    'Riders',
+    COLUMNS,
+    riders.map((rider) => ({
+      head: `<a href="/admin/riders/${encodeURIComponent(rider.id)}">${riderText(rider.displayName)}</a> <code>${escapeHtml(rider.id)}</code>`,
+      cells: riderFacts(rider).map(([, value]) => value),
+    })),
+    ' riders',
+  );
 
 const option = (value: string, label: string, chosen: boolean): string =>
   `<option value="${value}"${chosen ? ' selected' : ''}>${escapeHtml(label)}</option>`;
@@ -177,7 +198,7 @@ function list(view: RidersView): string {
   const first = '<p><a href="/admin/riders">First page</a></p>';
   if (shown.kind === 'unreadable') return `<p class="problem">${RIDERS_UNREADABLE_TEXT}</p>`;
   if (shown.kind === 'gone') return `<p class="problem">${RIDERS_MOVED_TEXT}</p>\n${first}`;
-  const read = `<span class="hint">Read ${readableMoment(seconds(shown.readAt))}.</span>`;
+  const read = `<span class="hint">Read ${readableMoment(inSeconds(shown.readAt))}.</span>`;
   const narrowed = query.search !== null || query.state !== null;
   if (shown.total === 0) {
     return `<p class="count">${narrowed ? NO_RIDER_MATCHES_TEXT : NO_RIDERS_TEXT} ${read}</p>`;

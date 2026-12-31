@@ -102,6 +102,9 @@ the page points to the app.
 - **A page about one rider returns to Status by itself after 15 minutes**, and the answer that holds an email
   address after 2. Signing out tells the browser to clear its stored copies.
 - **A page about one rider opens only from the admin pages.** A typed address or a bookmark does not open it.
+- **The answer to *Show* is the rider's page with the address on it**, so it counts as one rider more, and has an
+  entry for the page beside one for each address. An account can have several addresses. If showing all of them
+  would pass the 20 of an hour, none is shown, and one entry says `refused`.
 - **Suspending from a page has shorter texts than in the app**: 300 characters for the reason, 800 for the facts and
   300 for each ground, because a form is at most 4 KiB. A longer statement is written in the app.
 - **A rider whose device the operator revoked is told in the app's list of account changes.** An app installed

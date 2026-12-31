@@ -103,7 +103,15 @@ const NO_SESSION: readonly string[] = [
 export const RIDER_PAGES_ON = (globalThis as { riderPagesOn?: true }).riderPagesOn === true;
 
 /** What `OYL_INSTANCE_ADMIN_RIDER_PAGES` covers: this test's own copy. */
-const RIDER_PAGES: readonly string[] = ['GET /admin/riders', 'POST /admin/riders/search'];
+const RIDER_PAGES: readonly string[] = [
+  'GET /admin/riders',
+  'POST /admin/riders/search',
+  'GET /admin/riders/{id}',
+  'POST /admin/riders/{id}/email',
+];
+
+/** The pages a typed address or a bookmark does not open (ADR 0132 D-7): this test's own copy. */
+const FROM_PAGES_ONLY: readonly string[] = ['GET /admin/riders/{id}'];
 
 /** A well-formed passkey id nobody holds. */
 const NO_PASSKEY = '0123456789abcdef';
@@ -136,6 +144,7 @@ const SAMPLES: Samples = {
   analysis_clear: {},
   registration_approve: { athleteId: 'waiting', reason: 'Known to the club' },
   registration_refuse: { athleteId: 'waiting', reason: 'Not known to the club' },
+  rider_email: { athleteId: 'nobody' },
   backup_now: {},
   room_end: { roomId: 'room', reason: 'stuck', confirm: 'code' },
   key_rotate: { confirm: 'rotate' },
@@ -162,6 +171,8 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   'POST /admin/accounts/refuse': { is: 'change', action: 'registration_refuse', namesARider: true },
   'GET /admin/riders': { is: 'page', namesARider: true },
   'POST /admin/riders/search': { is: 'search' },
+  'GET /admin/riders/{id}': { is: 'page', namesARider: true },
+  'POST /admin/riders/{id}/email': { is: 'change', action: 'rider_email', namesARider: true },
   'GET /admin/backups': { is: 'page', namesARider: false },
   'POST /admin/backups': { is: 'change', action: 'backup_now', namesARider: false },
   'GET /admin/analysis': { is: 'page', namesARider: false },
@@ -250,7 +261,7 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
       expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
     }
-    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(8);
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(10);
   });
 
   it('those behind OYL_INSTANCE_ADMIN_RIDER_PAGES are the ones named, each on the admin listener only (ADR 0130 D-2.1, D-2.10)', () => {
@@ -261,6 +272,9 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
     for (const route of behind) {
       expect([route.loopbackOnly, route.names], route.path).toEqual([true, 'riders']);
     }
+    expect(
+      ADMIN_ROUTES.filter((route) => route.fromPagesOnly === true).map(({ path }) => `GET ${path}`),
+    ).toEqual(FROM_PAGES_ONLY);
   });
 
   it('those served on the admin listener only are the ones named', () => {
@@ -296,6 +310,7 @@ const PREFIXES: readonly string[] = [
 /** The patterns that match an admin or a setup path. */
 const PATTERNS: readonly string[] = [
   String.raw`admin/admin.ts: /^\/admin\/passkeys\/([^/]+)\/revoke$/`,
+  String.raw`admin/admin.ts: /^\/admin\/riders\/([^/]+)(\/email)?$/`,
   // What a log line may say the setup's address is: the log matches no request.
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
@@ -330,7 +345,7 @@ describe('no admin or setup path is served outside the tables this file reads (#
     );
   });
 
-  it('and one pattern matches a request for such a path: the one for a passkey’s id', () => {
+  it('and two patterns match a request for such a path: the ones for a passkey’s id and an account’s', () => {
     const patterns = sources.flatMap(({ name, text }) =>
       [
         ...text.matchAll(
@@ -665,13 +680,17 @@ const bearer = (token: string): AdminRequestOptions => ({
 });
 const cookies = (value: string): AdminRequestOptions => ({ headers: { cookie: value } });
 
+/** The path of a route about one rider names one who is there: {@link filled} did not know them yet. */
+const aboutTheRider = (path: string): string =>
+  path.replace(`/admin/riders/${NO_PASSKEY}`, `/admin/riders/${everybody.rider.athleteId}`);
+
 /** One route, as `options` asks it: a form with no token for a `POST`. */
 const ask = (
   where: Where,
   { method, path }: { readonly method: string; readonly path: string },
   options: AdminRequestOptions = {},
 ): Promise<Response> =>
-  everybody.browser[where].send(method, path, {
+  everybody.browser[where].send(method, aboutTheRider(path), {
     ...(method === 'POST' ? { form: {} } : {}),
     ...options,
   });
@@ -930,11 +949,14 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
     },
   );
 
-  it('a typed address or a bookmark, which a browser marks `none`, opens every page', async () => {
+  it('a typed address or a bookmark, which a browser marks `none`, opens every page but one rider’s', async () => {
     const options = { cookie: everybody.sessions[where].fresh, site: 'none' };
     for (const route of ASKED) {
       if (route.decision.is !== 'page' || route.method !== 'GET' || !isHere(where, route)) continue;
-      expect((await ask(where, route, options)).status, route.key).toBe(200);
+      const answer = await ask(where, route, options);
+      const opens = !FROM_PAGES_ONLY.includes(route.key);
+      expect(answer.status, route.key).toBe(opens ? 200 : 403);
+      if (!opens) expect(await answer.text()).toContain('Open this page from the admin pages.');
     }
   });
 
@@ -994,7 +1016,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
     const { fresh, code, unconfirmed, stale } = everybody.sessions[where];
     const before = await loggedNow();
     for (const cookie of [fresh, code, unconfirmed, stale]) {
-      for (const path of RIDER_PAGES.map((key) => key.split(' ')[1] ?? '')) {
+      for (const path of RIDER_PAGES.map((key) => filled(key.split(' ')[1] ?? ''))) {
         for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
           for (const site of ['same-origin', 'cross-site']) {
             const options = {
@@ -1043,6 +1065,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
     expect(await shown('/admin/rooms')).toContain(HOST_NAME);
     if (RIDER_PAGES_ON && where === 'loopback') {
       expect(await shown('/admin/riders')).toContain(HOST_NAME);
+      expect(await shown(`/admin/riders/${everybody.rider.athleteId}`)).toContain(HOST_NAME);
     }
   });
 });
@@ -1340,6 +1363,7 @@ async function entriesBy(where: Where): Promise<readonly OperatorLogEntry[]> {
  * two riders who wait, a room that is open and a passkey to revoke. The one
  * that cannot succeed here is the check of a model, which needs a server to
  * ask: it says that there is none, and changes nothing else.
+ * *Show* changes nothing of a rider's: what is new is its entries.
  */
 async function realSamples(where: Where): Promise<Samples> {
   const { world, rider } = everybody;
@@ -1354,6 +1378,12 @@ async function realSamples(where: Where): Promise<Samples> {
   const database = openDatabase(world.path);
   try {
     database.prepare('delete from backup_request').run();
+    // For *Show*: an address to show.
+    database
+      .prepare(
+        `insert or ignore into recovery_email (athlete_id, address, confirmed_at) values (?, 'marked@example.org', 1)`,
+      )
+      .run(rider.athleteId);
   } finally {
     database.close();
   }
@@ -1362,6 +1392,7 @@ async function realSamples(where: Where): Promise<Samples> {
     passkey_revoke: { id },
     registration_approve: { athleteId: approved.athleteId, reason: 'Known to the club' },
     registration_refuse: { athleteId: refused.athleteId, reason: 'Not known to the club' },
+    rider_email: { athleteId: rider.athleteId },
     room_end: { roomId, reason: 'stuck', confirm: roomShortCode(roomId) },
   };
 }
@@ -1411,7 +1442,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
     async (key, route) => {
       const { token, authenticator } = everybody.owner[where];
       const { decision } = route;
-      const path = route.path.replace(NO_PASSKEY, samples.passkey_revoke.id ?? '');
+      const path = aboutTheRider(route.path).replace(NO_PASSKEY, samples.passkey_revoke.id ?? '');
       const takes: AdminChange[] = [];
       for (const action of Object.keys(ADMIN_CHANGES) as AdminChange[]) {
         const form = await steppedUpForm(
@@ -1436,7 +1467,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
         const entries = (await entriesBy(where)).slice(logged.length);
         expect(
           entries.map((entry) =>
-            entry.action.endsWith('_listed')
+            entry.action.endsWith('_listed') || entry.action === 'rider_opened'
               ? entry.action
               : entry.outcome === 'done'
                 ? entry.outcome
@@ -1448,6 +1479,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
           // The page it is answered with shows riders, so that look-up is an entry too (#5119).
           ...(route.path.startsWith('/admin/accounts/') ? ['accounts_listed'] : []),
           ...(route.path.startsWith('/admin/rooms/') ? ['rooms_listed'] : []),
+          ...(action === 'rider_email' ? ['rider_opened'] : []),
         ]);
         expect(holdsARider(text), what).toBe(said(route));
         takes.push(action);
@@ -1458,11 +1490,15 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
     },
   );
 
-  it('the control: every route was asked, and every change there is was made by one of them, but for the one the tunnel has not', () => {
+  it('the control: every route was asked, and every change there is was made by one of them, but for those that are not here', () => {
     expect([...asked].sort()).toEqual(ON_IT.map(({ key }) => key).sort());
     expect(made.sort()).toEqual(
       Object.keys(ADMIN_CHANGES)
-        .filter((action) => where === 'loopback' || action !== 'emergency_kit')
+        .filter(
+          (action) =>
+            (where === 'loopback' || action !== 'emergency_kit') &&
+            (action !== 'rider_email' || (where === 'loopback' && RIDER_PAGES_ON)),
+        )
         .sort(),
     );
   });

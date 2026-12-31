@@ -32,7 +32,8 @@
  * How many riders the look-ups of the last day showed is added up from the
  * log's own entries, over every session, so that neither a restart nor a new
  * sign-in starts it again. A rider shown twice counts twice, here and above: a
- * list's entry says how many it showed and not whom. At each of
+ * list's entry says how many it showed and not whom. One rider opened counts as
+ * one (`one-rider.ts`). At each of
  * {@link DAY_COUNTS} an entry says so, once a day, which is what the owner's
  * phone is told of. It stops nobody: the session's own number does.
  */
@@ -58,8 +59,13 @@ export const DAY_COUNTS = [
   { riders: 5_000, word: 'reached_5000' },
 ] as const;
 
-/** The entries whose `shown=` the day's count adds up. */
-const COUNTED: readonly OperatorAction[] = ['accounts_listed', 'rooms_listed', 'riders_listed'];
+/** The entries the day's count adds up: each list's `shown=`, and one for each rider opened. */
+const COUNTED: readonly OperatorAction[] = [
+  'accounts_listed',
+  'rooms_listed',
+  'riders_listed',
+  'rider_opened',
+];
 
 /** The owner a page about riders is for: whose session it is, and the key that makes them the owner. */
 export interface RiderOwner {
@@ -135,6 +141,8 @@ export type AppendEntry = (
   entry: OperatorEntry,
   outcome: OperatorOutcome,
   detail: string | null,
+  /** The account an entry about one rider is about, which an account must have. */
+  accountId?: string,
 ) => Promise<unknown>;
 
 /**
@@ -142,7 +150,10 @@ export type AppendEntry = (
  * that makes it the owner's, unrevoked, and is active. Whether that key IS the
  * owner's is the caller's to say (`admin.ts` §`ownerNow`).
  */
-async function ownerIn(trx: Transaction<InstanceDatabase>, owner: RiderOwner): Promise<void> {
+export async function ownerIn(
+  trx: Transaction<InstanceDatabase>,
+  owner: RiderOwner,
+): Promise<void> {
   const held = await trx
     .selectFrom('device_key')
     .innerJoin('athlete', 'athlete.id', 'device_key.athlete_id')
@@ -162,7 +173,7 @@ async function ownerIn(trx: Transaction<InstanceDatabase>, owner: RiderOwner): P
  * transaction that shows the riders: a page that asked before it began may
  * have been one of many sent together.
  */
-async function passkeyAnswered(
+export async function passkeyAnswered(
   trx: Transaction<InstanceDatabase>,
   lookUp: LookUp,
 ): Promise<boolean> {
@@ -180,7 +191,7 @@ async function passkeyAnswered(
   return ago >= 0 && ago < lookUp.answerLasts;
 }
 
-const entryOf = (lookUp: LookUp, action: OperatorAction): OperatorEntry => ({
+export const entryOf = (lookUp: LookUp, action: OperatorAction): OperatorEntry => ({
   actor: { source: lookUp.source, athleteId: lookUp.owner.athleteId },
   action,
   at: lookUp.at,
@@ -203,7 +214,7 @@ export async function recordListing(
   return 'logged';
 }
 
-/** The entry of a look-up that shows `shown` riders, and its session's number and the day's after it. */
+/** The entry of a list that shows `shown` riders, and {@link noteShown} after it. */
 async function logListing(
   trx: Transaction<InstanceDatabase>,
   append: AppendEntry,
@@ -214,6 +225,16 @@ async function logListing(
 ): Promise<void> {
   const parts = [`shown=${String(shown)}`, ...words, ...(lookUp.outside ? ['outside'] : [])];
   await append(trx, entryOf(lookUp, action), 'done', parts.join(','));
+  await noteShown(trx, append, lookUp, shown);
+}
+
+/** After a look-up's entry: its session's number, and what the day's count has reached. */
+export async function noteShown(
+  trx: Transaction<InstanceDatabase>,
+  append: AppendEntry,
+  lookUp: LookUp,
+  shown: number,
+): Promise<void> {
   await trx
     .updateTable('admin_session')
     .set({
@@ -237,7 +258,10 @@ async function noteTheDaysCount(
   // `shown=` is written first (above), and a cast reads the digits after it up to the comma.
   const counted = await trx
     .selectFrom('operator_log')
-    .select(sql<number>`coalesce(sum(cast(substr(detail, 7) as integer)), 0)`.as('n'))
+    .select(
+      sql<number>`coalesce(sum(case action when 'rider_opened' then 1
+        else cast(substr(detail, 7) as integer) end), 0)`.as('n'),
+    )
     .where('action', 'in', COUNTED)
     .where('at', '>', since)
     .where('outcome', '=', 'done')
@@ -259,7 +283,7 @@ async function noteTheDaysCount(
   }
 }
 
-const STATE = sql<RiderState>`case
+export const STATE = sql<RiderState>`case
   when athlete.suspended_at is not null then 'suspended'
   when athlete.registration_state = 'pending' then 'waiting'
   when athlete.registration_state = 'refused' then 'refused'

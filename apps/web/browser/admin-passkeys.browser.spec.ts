@@ -43,6 +43,7 @@ interface AdminBrowserTesting {
       readonly displayName: string;
       readonly createdAt: number;
       readonly registrationState: string;
+      readonly email?: string;
     }[];
   }): Promise<AdminBrowserInstance>;
 }
@@ -356,6 +357,7 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
               : `Example Rider ${String(index).padStart(2, '0')}`,
         createdAt: 1_790_000_000 + index * 86_400,
         registrationState: index === 0 ? 'refused' : 'active',
+        ...(index === 53 ? { email: 'example@example.org' } : {}),
       })),
     });
     const own = new URL(await instance.open());
@@ -436,5 +438,48 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
     ).toBe(0);
+
+    // One rider, by the name on the list that has nowhere to break. Nothing of them is in the title, and no part is cut off at either width.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    const longName = `Example${'W'.repeat(57)}`;
+    await page.getByRole('link', { name: longName }).click();
+    // Past 200 riders shown, the passkey is asked for, and leads back to this rider.
+    await page.getByRole('button', { name: 'Use your passkey' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example53`);
+    await expect(page.getByRole('heading', { name: longName })).toBeVisible();
+    expect(await page.title()).not.toContain('Example');
+    await expect(page.getByText('Hidden: 1 confirmed.')).toBeVisible();
+    const cutOff = () =>
+      page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('.scroll')].map(
+          (each) => each.scrollWidth - each.clientWidth,
+        ),
+      );
+    for (const [width, size] of [
+      [1280, ''],
+      [390, ''],
+      [390, '200%'],
+      [320, '200%'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate((each) => {
+        document.documentElement.style.fontSize = each;
+      }, size);
+      expect(await cutOff(), `${String(width)} ${size}`).toEqual([0, 0, 0]);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.getByText('example@example.org (confirmed)')).toBeVisible();
+    // Opened again, it is hidden; and its address, typed, opens nothing.
+    await page.getByRole('link', { name: 'Hide', exact: true }).click();
+    await expect(page.getByText('Hidden: 1 confirmed.')).toBeVisible();
+    await expect(page.getByText('example@example.org')).toHaveCount(0);
+    await page.goto('about:blank');
+    await page.goto(`${own.origin}/admin/riders/example53`);
+    await expect(page.getByText('Open this page from the admin pages.')).toBeVisible();
   });
 });

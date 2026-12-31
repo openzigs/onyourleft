@@ -45,6 +45,8 @@ import { createRiderData } from './rider-routes.ts';
 const PORT = 8788;
 const MANY = { limit: 100_000, windowMs: 60_000 };
 const DATA = '/admin-data/riders';
+const ONE = `${DATA}/{id}`;
+const EMAIL = `${DATA}/{id}/email`;
 
 let worlds: ModerationWorld[] = [];
 afterEach(async () => {
@@ -507,7 +509,7 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
     );
     const session = await signedIn(made);
     const { body } = await read(local(made), session, '/admin/riders');
-    expect(body).toContain(`<th scope="row" role="rowheader">${riderText(hostile)} <code>`);
+    expect(body).toContain(`">${riderText(hostile)}</a> <code>`);
     expect(riderText(hostile)).toBe(
       '<bdi>&lt;/bdi&gt;&lt;script&gt;x()&lt;/script&gt;&quot; onfocus=&quot;x <code>U+202E</code><code>U+200B</code><code>U+0007</code>&amp;amp;</bdi>',
     );
@@ -1246,6 +1248,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
 
 describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
   const ASKED = { state: null, sort: 'newest', search: null, after: null };
+  const NEWEST = { list: null, before: null };
   const LOOPBACK: ClientInfo = { address: null, listener: 'loopback' };
 
   /** `POST /admin-data/riders` in-process for `caller`, from a request that came as `client`. */
@@ -1280,6 +1283,17 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     standing: 'active',
   });
 
+  /** The same call to each of the three data routes, which are all to refuse it alike. */
+  const dispatchEach = async (made: ModerationWorld, caller: Caller, client?: ClientInfo) => {
+    const answers = [
+      await dispatch(made, caller, client),
+      await dispatch(made, caller, client, ['POST', ONE], { id: made.owner.athleteId, ...NEWEST }),
+      await dispatch(made, caller, client, ['POST', EMAIL], { id: made.owner.athleteId }),
+    ];
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+    return answers[0] as { status: number; body: unknown };
+  };
+
   const refused = { status: 404, code: 'not_found' };
   const coded = ({ status, body }: { status: number; body: unknown }) => ({
     status,
@@ -1312,7 +1326,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       { address: '127.0.0.1', listener: undefined },
       { address: null, listener: 'main' } as unknown as ClientInfo,
     ]) {
-      expect(coded(await dispatch(made, caller, client))).toEqual(refused);
+      expect(coded(await dispatchEach(made, caller, client))).toEqual(refused);
     }
     for (const asked of [
       ['GET', DATA],
@@ -1339,7 +1353,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       confirm: false,
     });
     for (const token of [byCode ?? '', tunnel.token, unconfirmed.token, 'A'.repeat(43)]) {
-      expect(coded(await dispatch(made, await callerIn(made.owner, token)))).toEqual(refused);
+      expect(coded(await dispatchEach(made, await callerIn(made.owner, token)))).toEqual(refused);
     }
     for (const [column, change] of [
       ['passkey_answered_at', '- 900'],
@@ -1355,7 +1369,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
         `update admin_session set ${column} = ${column} ${change} where token_sha256 = ? returning 1`,
         caller.tokenSha256,
       );
-      expect(coded(await dispatch(made, caller)), `${column} ${change}`).toEqual(refused);
+      expect(coded(await dispatchEach(made, caller)), `${column} ${change}`).toEqual(refused);
     }
   });
 
@@ -1365,8 +1379,10 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     const { token } = await signedIn(made);
     const own = await callerIn(made.owner, token);
     for (const other of [made.deputy, rider]) {
-      expect(coded(await dispatch(made, await callerIn(other, token)))).toEqual(refused);
-      expect(coded(await dispatch(made, { ...own, athleteId: other.athleteId }))).toEqual(refused);
+      expect(coded(await dispatchEach(made, await callerIn(other, token)))).toEqual(refused);
+      expect(coded(await dispatchEach(made, { ...own, athleteId: other.athleteId }))).toEqual(
+        refused,
+      );
     }
     expect((await dispatch(made, own)).status).toBe(200);
   });
@@ -1421,13 +1437,29 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       expect(status).toBe(400);
       expect(JSON.stringify(body)).not.toContain('marked');
     }
+    const id = made.owner.athleteId;
+    for (const bad of [
+      { ...NEWEST },
+      { ...NEWEST, id: 5 },
+      { id },
+      { id, list: 'marked', before: 5 },
+      { id, list: 'log', before: null },
+      { id, list: null, before: 5 },
+      ...[0, -1, 1.5, 2 ** 53, '5', 'marked'].map((before) => ({ id, list: 'log', before })),
+    ]) {
+      const { status, body } = await dispatch(made, caller, LOOPBACK, ['POST', ONE], bad);
+      expect(status, JSON.stringify(bad)).toBe(400);
+      expect(JSON.stringify(body)).not.toContain('marked');
+    }
+    expect((await dispatch(made, caller, LOOPBACK, ['POST', EMAIL], {})).status).toBe(400);
+    expect(inFile(made, `select 1 from operator_log where action like 'rider%'`)).toEqual([]);
   });
 
   it('is none at all with the pages about riders off', async () => {
     const made = await world({ admin: { riderPages: false } });
     const caller = await callerIn(made.owner, (await signedIn(made)).token);
     expect(made.admin?.riders).toBeUndefined();
-    expect(coded(await dispatch(made, caller))).toEqual(refused);
+    expect(coded(await dispatchEach(made, caller))).toEqual(refused);
   });
 
   it('is no route inside a sealed request, not even the owner’s', async () => {
@@ -1445,7 +1477,13 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     for (const method of ['GET', 'POST']) {
       const missing = await sealed(method, '/v1/no-such-route');
       expect(missing.inner).toBe(404);
-      expect(await sealed(method, DATA)).toEqual(missing);
+      for (const path of [
+        DATA,
+        `${DATA}/${made.owner.athleteId}`,
+        `${DATA}/${made.owner.athleteId}/email`,
+      ]) {
+        expect(await sealed(method, path), path).toEqual(missing);
+      }
     }
   });
 });
@@ -1511,12 +1549,49 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     ).not.toContain(account);
   });
 
+  /** What one rider's page shows, a column at a time (ADR 0130 D-7). */
+  const ONE_RIDER = [
+    'appeal.decided_at',
+    'appeal.decision',
+    'appeal.filed_at',
+    'appeal.grounds',
+    'appeal.id',
+    'appeal.outcome',
+    'appeal.statement_log_id',
+    'athlete.created_at',
+    'athlete.display_name',
+    'athlete.health_data_consent_version',
+    'athlete.health_data_consented_at',
+    'athlete_hosted_consent.recorded_at',
+    'athlete_tactics_consent.recorded_at',
+    'athlete_username.username',
+    'device_key.added_at',
+    'device_key.revoked_at',
+    'earlier_health_data_consent.consented_at',
+    'earlier_health_data_consent.superseded_at',
+    'earlier_health_data_consent.version',
+    'moderation_log.action',
+    'moderation_log.at',
+    'moderation_log.id',
+    'moderation_log.reason',
+    'moderation_log.report_id',
+    'moderation_log.room_id',
+    // Of the operator log nothing: an entry with a planted action is not in its own words.
+    'report.closed_at',
+    'report.created_at',
+    'report.id',
+    'report.outcome',
+    'report.reason',
+    'report.room_id',
+  ];
   /** Which columns each page may show a rider's own value of. ⚠️ A column nobody lists here fails. */
   const MAY_SHOW: Readonly<Record<string, readonly string[]>> = {
     '/admin/riders': ['athlete.created_at', 'athlete.display_name'],
     'a search': ['athlete.created_at', 'athlete.display_name'],
     '/admin/accounts': ['athlete.created_at', 'athlete.display_name'],
     '/admin/rooms': ['athlete.display_name'],
+    'one rider': ONE_RIDER,
+    'one rider, with *Show*': [...ONE_RIDER, 'recovery_email.address'].sort(),
     '/admin/log': [],
     '/admin/status': [],
     '/admin/problems': [],
@@ -1601,7 +1676,9 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
             continue;
           }
           const values = columns.map(({ name, type }) =>
-            athletes.has(name) || name.endsWith('athlete_id')
+            athletes.has(name) ||
+            name.endsWith('athlete_id') ||
+            `${table}.${name}` === 'operator_log.account_id'
               ? rider.athleteId
               : markFor(`${table}.${name}`, type),
           );
@@ -1620,11 +1697,25 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     }
     expect(planted.size).toBeGreaterThan(200);
 
+    const shown = async (): Promise<{ status: number; body: string }> => {
+      const answer = await changeOn(
+        local(made),
+        session,
+        `/admin/riders/${waiting.athleteId}/email`,
+        'rider_email',
+        { athleteId: waiting.athleteId },
+      );
+      return { status: answer.status, body: await answer.text() };
+    };
     for (const [page, may] of Object.entries(MAY_SHOW)) {
       const { status, body } =
         page === 'a search'
           ? await search(local(made), session, { words: 'planted' })
-          : await read(local(made), session, page);
+          : page === 'one rider'
+            ? await read(local(made), session, `/admin/riders/${waiting.athleteId}`)
+            : page === 'one rider, with *Show*'
+              ? await shown()
+              : await read(local(made), session, page);
       expect(status, page).toBe(200);
       const shows = [...planted]
         .filter(([, marks]) => marks.some((mark) => body.includes(mark)))
