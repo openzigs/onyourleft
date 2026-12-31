@@ -749,6 +749,15 @@ pnpm --filter @onyourleft/web run light:bake -- central-park --check
 pnpm --filter @onyourleft/web run light:bake -- central-park --stands
 pnpm --filter @onyourleft/web run light:bake -- --stands
 
+# The figures of every built-in course a room can be on, for an instance's operator who
+# plans a group ride (#5128, ADR 0128 D-1.3): its id, length, climb, grade steps and digest,
+# and no line, height or place. Written to `apps/web/event-courses.json`, which is committed,
+# so each release's tag has its own. Run it when a course or the GPX writer changes: the
+# ordinary suite (`tools/event-courses/event-courses.test.ts`) fails while the file is stale,
+# and `--check` says the same and writes nothing. Deterministic.
+pnpm --filter @onyourleft/web run events:courses
+pnpm --filter @onyourleft/web run events:courses --check
+
 # Regenerate the #29 synthetic FIT fixture corpus from its generator. It is
 # DETERMINISTIC: running it on a clean tree leaves `git status` clean, which is
 # what makes a corpus that is committed and generated the same corpus. It writes
