@@ -243,6 +243,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   revokeDeviceKey: { notAScopedRead: 'a write; scoping is sql-store.test.ts’s' },
   revokeSession: { notAScopedRead: 'a write; scoping is sql-store.test.ts’s' },
+  unrevokedSessions: {
+    notAScopedRead: 'authentication: each token is what names its athlete, as findSession',
+  },
   registerAthlete: { notAScopedRead: 'a write; ownership is sql-store.test.ts’s' },
   putChallenge: { notAScopedRead: 'a write' },
   putLinkCode: { notAScopedRead: 'a write; the schema holds the minting key to its athlete' },

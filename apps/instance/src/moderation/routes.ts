@@ -582,7 +582,8 @@ export const MODERATION_ROUTES: readonly Route[] = [
     sealed: 'only',
     operationId: 'listBlocks',
     reaches: 'own',
-    summary: 'The athletes this athlete has blocked.',
+    summary:
+      'The athlete ids this athlete gave to block, by `POST /v1/blocks/{athleteId}`. A block made from a race’s result is not here, nor is one made before the instance recorded which it was: `GET /v1/blocks/handles` lists every block.',
     identity: true,
     auth: 'session',
     errors: ['unauthenticated'],

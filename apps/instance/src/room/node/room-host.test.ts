@@ -585,7 +585,7 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
       ride(),
       {
         onSeats: ({ held }) => told.push(`seats held ${String(held)}`),
-        onProbationSeated: (socketId) => told.push(`probation-seated ${socketId}`),
+        onSocketSeated: (socketId) => told.push(`seated ${socketId}`),
       },
       undefined,
       () => probation,
@@ -593,16 +593,22 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
     const ann = client(url);
     await ann.open;
     ann.socket.send(helloText('ticket-ann'));
-    await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
+    await until(() => told.length === 2, 'ann’s seat told', WAIT_MS);
     ann.socket.terminate();
-    await until(() => told.length === 2, 'the held seat told', WAIT_MS);
+    await until(() => told.length === 3, 'the held seat told', WAIT_MS);
     // She comes back on a socket the router took past its ceiling.
     probation = true;
     const annAgain = client(url);
     await annAgain.open;
     annAgain.socket.send(helloText('ticket-ann'));
-    await until(() => told.length === 4, 'her rejoin told', WAIT_MS);
-    expect(told).toEqual(['seats held 0', 'seats held 1', 'seats held 0', 'probation-seated s2']);
+    await until(() => told.length === 5, 'her rejoin told', WAIT_MS);
+    expect(told).toEqual([
+      'seats held 0',
+      'seated s1',
+      'seats held 1',
+      'seats held 0',
+      'seated s2',
+    ]);
   });
 
   it('gives a seat grant back when its socket went away while the ticket was being looked up', async () => {

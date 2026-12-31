@@ -222,6 +222,13 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     );
   });
 
+  it('says the same on the page about deleting an account, under what is kept (#5119)', () => {
+    const page = asProse(read('docs/delete-your-account.md'));
+    expect(page.slice(page.indexOf('Kept:'))).toContain(
+      "The instance's operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.",
+    );
+  });
+
   it('says that the owner can be shown a recovery address, and that each try is logged (#5119)', () => {
     expect(POLICY).toContain(
       'The owner of the server can show this address on its admin pages, to answer you when you write. Each time it is shown is logged, and so is a try that was refused.',

@@ -28,6 +28,7 @@
  * are read through `three-renderer.ts` §`realisticTextureReport`.
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6478,6 +6479,304 @@ describe('a ride’s own frame draws the rider the athlete chose — #2839, PR #
     } finally {
       second.view.destroy();
     }
+  });
+});
+
+describe('the rider in Settings is the rider a ride draws — #5170', () => {
+  /** What a texture is, by its bytes, and how it is read. */
+  function wornBy(map: unknown): unknown {
+    const texture = map as
+      | {
+          readonly colorSpace: string;
+          readonly minFilter: number;
+          readonly wrapS: number;
+          readonly anisotropy: number;
+          readonly mipmaps?: readonly { readonly data?: ArrayBufferView }[];
+        }
+      | null
+      | undefined;
+    if (texture === null || texture === undefined) return undefined;
+    const data = texture.mipmaps?.[0]?.data;
+    return [
+      texture.colorSpace,
+      texture.minFilter,
+      texture.wrapS,
+      texture.anisotropy,
+      data === undefined
+        ? undefined
+        : createHash('sha256')
+            .update(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+            .digest('hex'),
+    ];
+  }
+
+  /** Every mesh a belt draws: its shape, its material, its maps, its instances and its bones. */
+  function drawn(
+    belt: InstanceType<Renderer['RealisticRiderBelt']>,
+    body: 'female' | 'male',
+  ): unknown[] {
+    // The kit is a uniform of the body that is drawn, not on its mesh.
+    const said: unknown[] = [belt.kitColoursOf(body)[0]?.toArray()];
+    belt.group.updateWorldMatrix(true, true);
+    belt.group.traverseVisible((node) => {
+      const mesh = node as unknown as {
+        readonly isMesh?: boolean;
+        readonly name: string;
+        readonly count?: number;
+        readonly matrixWorld: { readonly elements: readonly number[] };
+        readonly geometry: { readonly attributes: Record<string, { readonly count: number }> };
+        readonly material: unknown;
+        readonly instanceMatrix?: { readonly array: ArrayLike<number> };
+        readonly instanceColor?: { readonly array: ArrayLike<number> } | null;
+        readonly skeleton?: {
+          readonly bones: readonly { readonly matrixWorld: { readonly elements: number[] } }[];
+        };
+      };
+      if (mesh.isMesh !== true) return;
+      const count = mesh.count ?? 1;
+      const materials = [mesh.material].flat() as Record<string, unknown>[];
+      said.push({
+        name: mesh.name,
+        vertices: mesh.geometry.attributes['position']?.count,
+        place: [...mesh.matrixWorld.elements],
+        instances: Array.from(mesh.instanceMatrix?.array ?? []).slice(0, count * 16),
+        colours: Array.from(mesh.instanceColor?.array ?? []).slice(0, count * 3),
+        bones: mesh.skeleton?.bones.map((bone) => [...bone.matrixWorld.elements]),
+        materials: materials.map((material) => ({
+          type: material['type'],
+          colour: (material['color'] as { getHex?: () => number } | undefined)?.getHex?.(),
+          roughness: material['roughness'],
+          metalness: material['metalness'],
+          side: material['side'],
+          maps: ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'].map((map) =>
+            wornBy(material[map]),
+          ),
+        })),
+      });
+    });
+    return said;
+  }
+
+  it('is in the same body, kit, paint and pose, over the same files, and asks for no others', async () => {
+    const renderer = await loadedOn(TABLET);
+    const { previewMarker, PREVIEW_FIRST_TURN } = await import('./rider-preview');
+    const { riderKitFor } = await import('./bicycle');
+    const { bicycleSchemeFor, realisticBicycleMaps, REALISTIC_RIDER_MAPS } =
+      await import('./realistic-assets');
+    const asked: string[] = [];
+    const over = (): import('./three-renderer').RealisticLoaders => {
+      const inner = renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+      const noting =
+        <T>(load: (url: string) => Promise<T>) =>
+        (url: string): Promise<T> => {
+          asked.push(url.slice(url.lastIndexOf('/') + 1));
+          return load(url);
+        };
+      return {
+        model: noting(inner.model),
+        texture: noting(inner.texture),
+        sky: noting(inner.sky),
+        dispose: inner.dispose,
+      };
+    };
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    undo.push(() => vi.unstubAllEnvs());
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(over()));
+    const seen = new Set<string>();
+    for (const choice of [
+      { body: undefined, kit: undefined, paint: undefined },
+      { body: 'female', kit: 'purple', paint: 'black-green' },
+      { body: 'male', kit: 'green', paint: 'white-green' },
+    ] as const) {
+      asked.length = 0;
+      await expect(stage.show(choice)).resolves.toBe('realistic');
+      const files = Object.values(realisticBicycleMaps(bicycleSchemeFor(choice.paint)));
+      // Nothing but the rider's own files, and each no more than once.
+      for (const file of asked) {
+        expect([
+          ...Object.values(REALISTIC_RIDER_MAPS),
+          ...files,
+          'rider.glb',
+          REALISTIC_RIDER_FEMALE,
+          'aero_bike.glb',
+        ]).toContain(file);
+      }
+      expect(new Set(asked).size).toBe(asked.length);
+
+      // A ride's own view, over the world a ride loads in that paint.
+      await renderer.loadRealisticWorldPainted(choice.paint, undefined, over());
+      const view = renderer.threeGameRenderer.create(blindCanvas(), top);
+      try {
+        const riders = (
+          view as unknown as { readonly realisticRiders: typeof stage.belt | undefined }
+        ).realisticRiders as InstanceType<Renderer['RealisticRiderBelt']>;
+        const marker = previewMarker(PREVIEW_FIRST_TURN, choice);
+        riders.setRiderKit(riderKitFor(choice.kit));
+        riders.place([marker]);
+        await vi.waitFor(() => {
+          expect(riders.hasBody(choice.body ?? 'male')).toBe(true);
+        });
+        riders.place([marker]);
+        const body = choice.body ?? 'male';
+        const ridden = drawn(riders, body);
+        // Non-vacuity: a body, a helmet and a bicycle, and not the choice before.
+        expect(ridden.length).toBeGreaterThan(2);
+        const said = JSON.stringify(ridden);
+        expect(seen.has(said)).toBe(false);
+        seen.add(said);
+        expect(
+          drawn(stage.belt as InstanceType<Renderer['RealisticRiderBelt']>, body),
+          JSON.stringify(choice),
+        ).toEqual(ridden);
+      } finally {
+        view.destroy();
+      }
+    }
+    // A choice made again asks for nothing.
+    asked.length = 0;
+    await stage.show({ body: 'female', kit: 'green', paint: undefined });
+    expect(asked).toEqual([]);
+    stage.dispose();
+  });
+
+  it('frees its own copies on leaving, and never a texture a ride’s load has joined it in', async () => {
+    vi.resetModules();
+    const renderer = await import('./three-renderer');
+    const { realisticUrl, REALISTIC_RIDER_MAPS } = await import('./realistic-assets');
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    undo.push(() => vi.unstubAllEnvs());
+    const loaders = (): import('./three-renderer').RealisticLoaders =>
+      renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    const mine = loaders();
+    const handed: { dispose(): void; addEventListener(type: 'dispose', on: () => void): void }[] =
+      [];
+    const stage = new renderer.RiderPreviewScene(
+      new renderer.RiderPreviewModels({
+        ...mine,
+        texture: async (url) => {
+          const texture = await mine.texture(url);
+          handed.push(texture);
+          return texture;
+        },
+      }),
+    );
+    // Both ask at once, as a ride started while the picture still loads would.
+    const showing = stage.show({ body: undefined, kit: undefined, paint: undefined });
+    const ride = loaders();
+    const [world, ridden] = await Promise.all([
+      showing,
+      ride.texture(realisticUrl(REALISTIC_RIDER_MAPS.colour)),
+    ]);
+    expect(world).toBe('realistic');
+    // Non-vacuity: three did hand both the one texture.
+    expect(handed).toContain(ridden);
+    let freed = 0;
+    ridden.addEventListener('dispose', () => {
+      freed += 1;
+    });
+    const drawnWith: unknown[] = [];
+    let copies = 0;
+    stage.belt.group.traverse((node) => {
+      const { material } = node as unknown as { readonly material?: unknown };
+      for (const each of [material].flat() as ({ readonly map?: unknown } | undefined)[]) {
+        const map = each?.map as (typeof handed)[number] | null | undefined;
+        if (!map || drawnWith.includes(map)) continue;
+        drawnWith.push(map);
+        map.addEventListener('dispose', () => {
+          copies += 1;
+        });
+      }
+    });
+    expect(drawnWith.length).toBeGreaterThan(1);
+    expect(drawnWith).not.toContain(ridden);
+    stage.dispose();
+    await vi.waitFor(() => {
+      expect(copies).toBeGreaterThanOrEqual(drawnWith.length);
+    });
+    expect(freed).toBe(0);
+    ride.dispose?.();
+  });
+
+  it('is drawn in the open, whatever shade and light the last ride left behind, and puts those back', async () => {
+    vi.resetModules();
+    const renderer = await import('./three-renderer');
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    undo.push(() => vi.unstubAllEnvs());
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frames.push(frame));
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const loaders = (): import('./three-renderer').RealisticLoaders =>
+      renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    const choice = { body: undefined, kit: undefined, paint: undefined };
+
+    // What a ride writes is module state: found through a rider's own material, as three hands it on.
+    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(loaders()));
+    await stage.show(choice);
+    const include = (names: readonly string[]): string =>
+      names.map((name) => `#include <${name}>`).join('\n');
+    const uniforms: Record<string, { value: unknown }> = {};
+    for (const material of (stage.belt as InstanceType<Renderer['RealisticRiderBelt']>).materials) {
+      const shader = {
+        uniforms: {},
+        vertexShader: include([
+          ...['common', 'fog_pars_vertex', 'beginnormal_vertex', 'uv_vertex', 'color_vertex'],
+          ...['defaultnormal_vertex', 'begin_vertex', 'project_vertex', 'fog_vertex'],
+        ]),
+        fragmentShader: include([
+          ...['common', 'fog_pars_fragment', 'clipping_planes_fragment', 'map_fragment'],
+          ...['color_fragment', 'alphatest_fragment', 'roughnessmap_fragment'],
+          ...['metalnessmap_fragment', 'normal_fragment_maps', 'emissivemap_fragment'],
+          ...['lights_physical_fragment', 'lights_fragment_maps', 'lights_fragment_end'],
+          ...['aomap_fragment'],
+          ...['opaque_fragment', 'fog_fragment'],
+        ]),
+      };
+      material.onBeforeCompile(shader as never, undefined as never);
+      Object.assign(uniforms, shader.uniforms);
+    }
+    const left = { oylShadeShare: 0.7, oylShadeSun: {}, oylShadeAbove: {} };
+    const before = new Map(Object.keys(left).map((name) => [name, uniforms[name]?.value]));
+    for (const [name, value] of Object.entries(left)) {
+      const uniform = uniforms[name];
+      if (uniform === undefined) throw new Error(`the rider’s materials read no ${name}`);
+      uniform.value = value;
+    }
+    const bounce = uniforms['oylBounceSun']?.value;
+    expect(bounce).toBeDefined();
+
+    const during: unknown[][] = [];
+    const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    const context = new Proxy(blind, {
+      get(target, property): unknown {
+        if (typeof property === 'string' && property.startsWith('draw')) {
+          return () =>
+            void during.push([
+              ...Object.keys(left).map((name) => uniforms[name]?.value === before.get(name)),
+              uniforms['oylBounceSun']?.value !== bounce,
+            ]);
+        }
+        return Reflect.get(target, property, target);
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement;
+    const picture = renderer.createRiderPreview(canvas, 'realistic', loaders());
+    picture?.resize(300, 200, 1);
+    await expect(picture?.show(choice)).resolves.toBe('realistic');
+    // The room's own light is drawn while it is made; the picture is what is drawn in the frame.
+    during.length = 0;
+    for (const frame of frames) frame();
+    expect(during.length).toBeGreaterThan(0);
+    for (const each of during) expect(each).toEqual([true, true, true, true]);
+    for (const [name, value] of Object.entries(left)) expect(uniforms[name]?.value).toBe(value);
+    expect(uniforms['oylBounceSun']?.value).toBe(bounce);
+    picture?.destroy();
+    stage.dispose();
   });
 });
 

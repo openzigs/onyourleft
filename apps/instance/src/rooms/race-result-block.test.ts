@@ -6,13 +6,14 @@
  * by the ROW the result names a rider on: `POST /v1/rooms/{roomId}/blocks`.
  *
  * Every block is read back the two ways a real consumer reads it: the
- * blocker's own `GET /v1/blocks`, and the result itself, where a block
+ * blocker's own `GET /v1/blocks/handles`, and the result itself, where a block
  * between two riders, either way, takes each one's name off the other's row.
  *
- * And the privacy half: a row the result does not name to the caller — their
- * own, an erased rider's, one who blocked them — blocks nobody, so a block by
- * row never hands the caller an athlete id the result did not already put a
- * name to (`GET /v1/blocks` lists the ids a rider blocked).
+ * A row the result does not name to the caller — their own, an erased
+ * rider's, one who blocked them — blocks nobody. And a block made by row is
+ * listed, exported and undone by its handle and the name shown: `GET
+ * /v1/blocks` and the export's `blockedAthleteId` carry only an id the caller
+ * gave.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,6 +23,7 @@ import {
   testDevice,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
+import { ROOM_REPORT_REASONS } from '../moderation/moderation.ts';
 import { madeRoom, riderIn } from './rooms-testing.ts';
 
 let world: IdentityInstance | undefined;
@@ -67,7 +69,15 @@ async function finishedRace(finished = true) {
   });
   const block = (rider: Rider, row: unknown) =>
     w.call('POST', `/v1/rooms/${room.roomId}/blocks`, { token: rider.token, body: { row } });
+  /** The names a rider's own list of blocks shows, newest first. */
   const blocks = async (rider: Rider) =>
+    (
+      (await w.call('GET', '/v1/blocks/handles', { token: rider.token })).body as {
+        blocks: { name: string | null }[];
+      }
+    ).blocks.map((each) => each.name);
+  /** The ids `GET /v1/blocks` lists. */
+  const ids = async (rider: Rider) =>
     ((await w.call('GET', '/v1/blocks', { token: rider.token })).body as { athleteIds: string[] })
       .athleteIds;
   const names = async (rider: Rider) =>
@@ -76,7 +86,7 @@ async function finishedRace(finished = true) {
         rows: { displayName: string | null }[];
       }
     ).rows.map((row) => row.displayName);
-  return { w, anna, bea, cat, outsider, room, block, blocks, names };
+  return { w, anna, bea, cat, outsider, room, block, blocks, ids, names };
 }
 
 describe('blocking a rider from a race’s result — #1516', () => {
@@ -88,7 +98,7 @@ describe('blocking a rider from a race’s result — #1516', () => {
     expect(blocked.status).toBe(204);
     // The answer names nobody.
     expect(blocked.body).toBeNull();
-    expect(await blocks(bea)).toEqual([anna.athleteId]);
+    expect(await blocks(bea)).toEqual(['Anna']);
     // A block is the blocker's own: Anna has none, and Cat is untouched.
     expect(await blocks(anna)).toEqual([]);
     expect(await blocks(cat)).toEqual([]);
@@ -197,5 +207,147 @@ describe('seeing and undoing a block made from a race’s result — #1529', () 
     }
     expect((await handles(w, bea)).map((each) => each.name)).toEqual(['Anna']);
     expect(await names(anna)).toEqual(['Anna', null, 'Cat']);
+  });
+});
+
+/**
+ * **What a block made by row carries back**: its handle and the name shown.
+ * Every read a rider has of their own blocks is made here through the real
+ * routes, and an id is in one only if the rider gave it.
+ */
+describe('a block made by row, in every read the blocker has of it', () => {
+  type Exported = {
+    blocks: {
+      handle: string;
+      name: string | null;
+      blockedAthleteId: string | null;
+      createdAt: number;
+    }[];
+  };
+  const exported = async (w: IdentityInstance, rider: Rider): Promise<Exported> => {
+    const answer = await w.call('GET', '/v1/account/export', { token: rider.token });
+    expect(answer.status).toBe(200);
+    return answer.body as Exported;
+  };
+
+  it('carries no athlete id: not in the list of ids, the list of handles or the account export', async () => {
+    const { w, anna, bea, block, ids } = await finishedRace();
+    expect((await block(bea, 1)).status).toBe(204);
+    expect(await ids(bea)).toEqual([]);
+    for (const path of ['/v1/blocks', '/v1/blocks/handles', '/v1/account/export']) {
+      const answer = await w.call('GET', path, { token: bea.token });
+      expect(answer.status, path).toBe(200);
+      expect(JSON.stringify(answer.body), path).not.toContain(anna.athleteId);
+    }
+    // The export says whom by the same handle and name the app lists it by.
+    const [held] = (
+      (await w.call('GET', '/v1/blocks/handles', { token: bea.token })).body as {
+        blocks: { handle: string }[];
+      }
+    ).blocks;
+    expect((await exported(w, bea)).blocks).toEqual([
+      {
+        handle: held?.handle,
+        name: 'Anna',
+        blockedAthleteId: null,
+        createdAt: expect.any(Number) as unknown,
+      },
+    ]);
+  });
+
+  it('still carries none once the blocked rider erased their account and the name is gone', async () => {
+    const { w, anna, bea, block, blocks, ids } = await finishedRace();
+    await block(bea, 1);
+    await w.freshRead((store) => store.eraseAthlete(anna.athleteId));
+    expect(await blocks(bea)).toEqual([null]);
+    expect(await ids(bea)).toEqual([]);
+    expect(JSON.stringify(await exported(w, bea))).not.toContain(anna.athleteId);
+  });
+
+  it('carries the id of a block made by id, in both, beside one made by row', async () => {
+    const { w, bea, cat, block, blocks, ids } = await finishedRace();
+    await w.call('POST', `/v1/blocks/${cat.athleteId}`, { token: bea.token });
+    await block(bea, 1);
+    expect(await ids(bea)).toEqual([cat.athleteId]);
+    expect([...(await blocks(bea))].sort()).toEqual(['Anna', null].sort());
+    const held = (await exported(w, bea)).blocks;
+    expect(new Map(held.map((each) => [each.name, each.blockedAthleteId]))).toEqual(
+      new Map([
+        ['Anna', null],
+        [null, cat.athleteId],
+      ]),
+    );
+  });
+
+  it('lists the id once the rider gives it, keeps the one block with its handle and name, and undoes it by id', async () => {
+    const { w, anna, bea, block, blocks, ids, names } = await finishedRace();
+    await block(bea, 1);
+    const [before] = (await exported(w, bea)).blocks;
+    const byId = `/v1/blocks/${anna.athleteId}`;
+    expect((await w.call('POST', byId, { token: bea.token })).status).toBe(204);
+    expect(await ids(bea)).toEqual([anna.athleteId]);
+    expect((await exported(w, bea)).blocks).toEqual([
+      { ...before, blockedAthleteId: anna.athleteId },
+    ]);
+    expect((await w.call('DELETE', byId, { token: bea.token })).status).toBe(204);
+    expect(await blocks(bea)).toEqual([]);
+    expect(await names(bea)).toEqual(['Anna', 'Bea', 'Cat']);
+  });
+});
+
+/** The same rule for a report made by SEAT (#789), beside one made by id (#83). */
+describe('a report made by seat, in the reporter’s export', () => {
+  it('names the room and never whom; a report made by id carries the id given', async () => {
+    const seats = new Map<number, string>();
+    world = await startIdentityInstance({
+      probes: {
+        ready: () => Promise.reject(new Error('not asked')),
+        startRoom: () => Promise.resolve('not_found'),
+        seatOf: (_roomId, riderId) => {
+          const athleteId = seats.get(riderId);
+          return Promise.resolve(athleteId === undefined ? undefined : { athleteId, tick: 42 });
+        },
+      },
+    });
+    const w = world;
+    const anna = await riderIn(w, await testDevice());
+    const bea = await riderIn(w, await testDevice());
+    const cat = await riderIn(w, await testDevice());
+    // A group ride: it names nobody to anybody.
+    const room = await madeRoom(w, bea.token, { kind: 'group' });
+    seats.set(2, anna.athleteId);
+
+    const bySeat = await w.call('POST', `/v1/rooms/${room.roomId}/reports`, {
+      token: bea.token,
+      body: { riderId: 2, reason: 'cheating' },
+    });
+    expect(bySeat.status).toBe(204);
+    const byId = await w.call('POST', '/v1/reports', {
+      token: bea.token,
+      body: { athleteId: cat.athleteId, reason: 'Abusive display name' },
+    });
+    expect(byId.status).toBe(204);
+
+    const exported = await w.call('GET', '/v1/account/export', { token: bea.token });
+    expect(exported.status).toBe(200);
+    expect((exported.body as { reports: unknown }).reports).toEqual([
+      {
+        targetAthleteId: null,
+        roomId: room.roomId,
+        reason: ROOM_REPORT_REASONS.cheating,
+        createdAt: expect.any(Number) as unknown,
+      },
+      {
+        targetAthleteId: cat.athleteId,
+        roomId: null,
+        reason: 'Abusive display name',
+        createdAt: expect.any(Number) as unknown,
+      },
+    ]);
+    expect(JSON.stringify(exported.body)).not.toContain(anna.athleteId);
+    // The moderators' queue still says whom, for both.
+    expect(
+      (await w.freshRead((store) => store.listOpenReports())).map((each) => each.targetAthleteId),
+    ).toEqual([anna.athleteId, cat.athleteId]);
   });
 });

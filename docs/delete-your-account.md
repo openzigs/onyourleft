@@ -54,6 +54,9 @@ you as "a rider".
 
 - **The instance's moderation log**, the record of what its moderators did and to whom, which the
   instance keeps as its audit trail.
+- **The instance's operator log.** Where the owner opened the page about you, or asked to see your
+  email address, that entry holds your account id, and never your name or your address. These
+  entries have no end date today.
 - **On an instance that offers free write-ups, a fingerprint of your email address, if your account
   used any of a new account's free write-ups.** It is a hash made with a key the server keeps, never
   the address itself, with a count of how many were used, and nothing else: not your account, not
