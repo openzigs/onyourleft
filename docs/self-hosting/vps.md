@@ -862,7 +862,8 @@ your model service's own `provider` and `reasoning` fields to every request on t
 object in single quotes in `.env`. A value it does not accept stops the instance starting.
 [`operating-an-instance.md`](../operating-an-instance.md) gives its shape and says what happens when
 the key has no credit left: a `hosted-ai-no-credit` line, `oyl_hosted_ai_no_credit_total`, and that
-kind of call paused for five minutes. No alert rule reads that metric yet.
+kind of call paused for five minutes. The rule `oyl-ai-no-credit` alerts you (section 7.2): add credit
+at the model service, and it starts again by itself.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
@@ -1564,10 +1565,10 @@ public listening socket, an unattended-upgrades failure, more than 4 GiB sent in
 stale, a mail send failure and a mail budget refusal, a push from the instance that was not taken
 (section 7.5), and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
-room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
-rule alerts on no data**: a metric that stops arriving is an alert, so a dead instance cannot hide
-spend. The file has no contact point, receiver or notification policy; you set those in
-the stack.
+room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6),
+and the shared AI key's prepaid credit running out. **Every rule alerts on no data**: a metric that stops
+arriving is an alert, so a dead instance cannot hide spend. The file has no contact point, receiver or
+notification policy; you set those in the stack.
 
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
@@ -1580,6 +1581,12 @@ Grafana's messages (section 7.4).
 - **The phone push rule needs a build with [#5124](https://github.com/openzigs/onyourleft/issues/5124)**:
   import `oyl-phone-alert-failed` once that build is deployed, or it alerts on no data. Send it by email:
   it says that a push did not go.
+- **The credit rule needs Share mode** ([#5168](https://github.com/openzigs/onyourleft/issues/5168)).
+  `oyl-ai-no-credit` reads a count that the instance writes only while `OYL_INSTANCE_SHARED_MODEL` is on
+  (section 5.6), so import it once Share mode is on, or it alerts on no data. If you turn Share mode off,
+  pause the rule. It is one alert for as long as calls are refused, however many there are, and it ends an
+  hour after the last refusal. If nobody asks for hosted AI for an hour while the credit is still out, it
+  ends too, and comes back at the next refused call.
 - **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
   and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
   counted.

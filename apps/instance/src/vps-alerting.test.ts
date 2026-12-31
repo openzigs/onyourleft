@@ -22,6 +22,8 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { NO_CREDIT_PAUSE_MS } from './analysis/shared-credit.ts';
+
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const RULES_TEXT = read('../deploy/alerting/rules.yaml');
@@ -239,14 +241,57 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
         /\)\s*\/\s*max\(oyl_hosted_ai_spend_ceiling_dollars\)$/,
       );
     }
-    // #4002: the refusals for no credit leave the box too, though no rule reads them yet.
-    expect(ALLOWED).toContain('oyl_hosted_ai_no_credit_total');
     // At 100%: the instance's own word that the ceiling refuses now.
     expect(ruleFor('oyl_hosted_ai_ceiling_reached').threshold).toEqual({ type: 'gt', params: [0] });
     // And a metric that stops arriving alerts, as every rule does: a dead instance cannot hide spend.
     for (const rule of [...share, ruleFor('oyl_hosted_ai_ceiling_reached').rule]) {
       expect(rule?.noDataState).toBe('Alerting');
     }
+  });
+});
+
+describe('the alert for the shared key’s credit running out (#5168)', () => {
+  const rule = ALL_RULES.find((each) =>
+    ruleMetrics(each).includes('oyl_hosted_ai_no_credit_total'),
+  );
+  const expr = rule?.data[0]?.model.expr ?? '';
+  const threshold = rule?.data.find((query) => query.refId === rule.condition)?.model
+    .conditions?.[0]?.evaluator;
+
+  it('fires on any rise of the counter, at once, and reads the rise and never the count, which would never end it', () => {
+    expect(expr).toMatch(/^sum\(increase\(oyl_hosted_ai_no_credit_total\[\d+h\]\)\)$/);
+    expect(threshold).toEqual({ type: 'gt', params: [0] });
+    expect(rule?.for).toBe('0s');
+  });
+
+  it('is one alert while the balance stays empty: it looks back over many pauses, and over all three kinds of call as one series', () => {
+    // While the balance is empty each kind of call is refused at most once a
+    // pause (`shared-credit.ts`), so a window of one pause would end the alert
+    // between two refusals and send it again.
+    const hours = Number(/\[(\d+)h\]/.exec(expr)?.[1]);
+    expect(hours * 3_600_000).toBeGreaterThanOrEqual(12 * NO_CREDIT_PAUSE_MS);
+    // And not so long that it stays for a day after the credit is added.
+    expect(hours).toBeLessThanOrEqual(1);
+    // The counter has no label, so the sum is over one series: no kind, rider or call apart.
+    expect(METRICS_SOURCE).toMatch(/`oyl_hosted_ai_no_credit_total \$\{/);
+  });
+
+  it('says what happened and what to do, and names no rider, amount, account or vendor', () => {
+    const said = `${rule?.title ?? ''} ${rule?.annotations.summary ?? ''}`;
+    expect(said).toMatch(/credit .*has run out/);
+    expect(said).toMatch(/Add credit at the model service/);
+    expect(said).not.toMatch(/\d|\$|€|£|\{\{/);
+    expect(said).not.toMatch(
+      /rider|athlete|account|openai|openrouter|anthropic|deepseek|mistral|google|gemini|groq|together/i,
+    );
+  });
+
+  it('is in the guide’s list of rules to import, which says when to import it', () => {
+    const guide = read('../../../docs/self-hosting/vps.md');
+    const section = guide.slice(guide.indexOf('### 7.2 '), guide.indexOf('### 7.3 '));
+    expect(rule?.uid).toBe('oyl-ai-no-credit');
+    expect(section).toContain('`oyl-ai-no-credit`');
+    expect(section).toContain('import it once Share mode is on');
   });
 });
 
