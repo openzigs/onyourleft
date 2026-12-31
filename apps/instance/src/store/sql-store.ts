@@ -851,6 +851,12 @@ export interface Block {
    * or of an athlete since erased.
    */
   readonly shownName: string | null;
+  /**
+   * Whether the blocker gave {@link blockedAthleteId} themselves. `false` for
+   * a block made from a race's result, and for every block made before
+   * migration 0070: that id is the instance's, and is never answered to them.
+   */
+  readonly byId: boolean;
 }
 
 /**
@@ -2934,15 +2940,17 @@ export interface SqlStore {
   listRoomResults(roomId: string): Promise<readonly Result[]>;
 
   /**
-   * Block (#83). Idempotent: blocking twice keeps the first row. `shownName`
-   * is the name a race's result showed the blocker (#1529); a block by id has
-   * none.
+   * Block (#83). Idempotent: blocking twice keeps the first row, its handle
+   * and its name. `shownName` is the name a race's result showed the blocker
+   * (#1529), or `null` for a row that showed none; left out, the blocker gave
+   * the id themselves, which a row already held then records
+   * ({@link Block.byId}).
    */
   putBlock(
     athleteId: string,
     blockedAthleteId: string,
     at: number,
-    shownName?: string,
+    shownName?: string | null,
   ): Promise<void>;
   /** Unblock. `false` when this athlete had no such block. */
   deleteBlock(athleteId: string, blockedAthleteId: string): Promise<boolean>;
@@ -4207,6 +4215,7 @@ const blockFrom = (row: Selectable<BlockTable>): Block => ({
   createdAt: row.created_at,
   handle: row.handle,
   shownName: row.shown_name,
+  byId: row.by_id === 1,
 });
 
 const reportFrom = (row: Selectable<ReportTable>): Report => ({
@@ -7713,10 +7722,13 @@ function storeOver(
             blocked_athlete_id: blockedAthleteId,
             created_at: at,
             shown_name: shownName ?? null,
+            by_id: shownName === undefined ? 1 : 0,
           })
-          .onConflict((conflict) =>
-            conflict.columns(['athlete_id', 'blocked_athlete_id']).doNothing(),
-          )
+          .onConflict((conflict) => {
+            const held = conflict.columns(['athlete_id', 'blocked_athlete_id']);
+            // A block from a row never takes back that the id was given.
+            return shownName === undefined ? held.doUpdateSet({ by_id: 1 }) : held.doNothing();
+          })
           .execute();
       }),
 

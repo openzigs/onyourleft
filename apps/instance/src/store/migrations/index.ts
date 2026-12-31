@@ -85,6 +85,7 @@ import * as earlierHealthDataConsent from './0066-earlier-health-data-consent.ts
 import * as activityFileBytes from './0067-activity-file-bytes.ts';
 import * as roomBuiltInCourse from './0068-room-built-in-course.ts';
 import * as roomDraftStrength from './0069-room-draft-strength.ts';
+import * as blockById from './0070-block-by-id.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -162,4 +163,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0067-activity-file-bytes': activityFileBytes,
   '0068-room-built-in-course': roomBuiltInCourse,
   '0069-room-draft-strength': roomDraftStrength,
+  '0070-block-by-id': blockById,
 };

@@ -28,8 +28,8 @@
  *
  * ⚠️ **And so does everything those writes leave behind** (#891's review).
  * A block is stored for ANY well-formed id, so `GET /v1/blocks` echoes back
- * what the caller asked for and says nothing about who exists; and a report
- * about nobody is stored too — closed as it is made, so it never reaches the
+ * the ids the caller gave, and only those, and says nothing about who
+ * exists; and a report about nobody is stored too — closed as it is made, so it never reaches the
  * moderators' queue — so it counts toward the reporter's hourly allowance
  * exactly as a report about a rider who blocked them does. Before that review
  * the list and the rate limit each told a rider that an athlete they could
@@ -74,6 +74,7 @@ import type { AdminChannel } from '../route-kit.ts';
 import { encodeCursor, parsePageRequest } from '../pagination.ts';
 import type {
   AthleteRecord,
+  Block,
   ModerationActionKind,
   ModerationLogEntry,
   Notice,
@@ -134,6 +135,33 @@ export interface HeldBlock {
   readonly name: string | null;
   /** Unix seconds. */
   readonly blockedAt: number;
+}
+
+/**
+ * One of a rider's own blocks as their account export carries it: as
+ * {@link HeldBlock}, and with the blocked athlete's id only where the rider
+ * gave that id themselves — `null` for a block made from a race's result.
+ */
+export interface ExportedBlock {
+  readonly handle: string;
+  readonly name: string | null;
+  readonly blockedAthleteId: string | null;
+  readonly createdAt: number;
+}
+
+/** Newest first, and never by athlete id: an order by one would say something of it. */
+function newestFirst(blocks: readonly Block[]): readonly Block[] {
+  return [...blocks].sort((a, b) => b.createdAt - a.createdAt || (a.handle < b.handle ? -1 : 1));
+}
+
+/** {@link ExportedBlock} for each of one rider's blocks, for `sync/sync.ts` §`exportAccount`. */
+export function exportedBlocks(blocks: readonly Block[]): readonly ExportedBlock[] {
+  return newestFirst(blocks).map((block) => ({
+    handle: block.handle,
+    name: block.shownName,
+    blockedAthleteId: block.byId ? block.blockedAthleteId : null,
+    createdAt: block.createdAt,
+  }));
 }
 
 /** A block's handle: the 16 random bytes migration 0035's default writes, in hex. */
@@ -221,8 +249,13 @@ export interface Moderation {
    * they blocked from (#1529), kept so their list can say whom; a block by
    * id has none.
    */
-  block(athleteId: string, target: string, shownName?: string): Promise<ModerationResult<null>>;
+  block(
+    athleteId: string,
+    target: string,
+    shownName?: string | null,
+  ): Promise<ModerationResult<null>>;
   unblock(athleteId: string, target: string): Promise<void>;
+  /** The ids the caller themselves gave to block; a block made from a race's result is not here. */
   blocks(athleteId: string): Promise<readonly string[]>;
   /**
    * The caller's own blocks by {@link HeldBlock.handle}, never by athlete id
@@ -517,11 +550,13 @@ export function createModeration(options: ModerationOptions): Moderation {
     async block(athleteId, target, shownName) {
       // Stored for ANY well-formed id, whether or not anybody holds it, and
       // never asked whether they do: `GET /v1/blocks` then lists exactly what
-      // the caller asked for, and tells them nothing about who is here.
+      // the caller asked for, and tells them nothing about who is here. A
+      // block from a race's result (`shownName` given, `null` included) is
+      // not one the caller named by id, and that list leaves it out.
       if (target === athleteId || !ATHLETE_ID.test(target)) return { ok: true, value: null };
       const held = await store.listBlocks(athleteId);
-      if (held.some((each) => each.blockedAthleteId === target)) return { ok: true, value: null };
-      if (held.length >= MAXIMUM_BLOCKS) {
+      const already = held.some((each) => each.blockedAthleteId === target);
+      if (!already && held.length >= MAXIMUM_BLOCKS) {
         return refuse('validation_failed', [
           {
             field: 'athleteId',
@@ -538,17 +573,17 @@ export function createModeration(options: ModerationOptions): Moderation {
     },
 
     async blocks(athleteId) {
-      return (await store.listBlocks(athleteId)).map((block) => block.blockedAthleteId);
+      return (await store.listBlocks(athleteId))
+        .filter((block) => block.byId)
+        .map((block) => block.blockedAthleteId);
     },
 
     async heldBlocks(athleteId) {
-      return (await store.listBlocks(athleteId))
-        .map((block) => ({
-          handle: block.handle,
-          name: block.shownName,
-          blockedAt: block.createdAt,
-        }))
-        .sort((a, b) => b.blockedAt - a.blockedAt || (a.handle < b.handle ? -1 : 1));
+      return newestFirst(await store.listBlocks(athleteId)).map((block) => ({
+        handle: block.handle,
+        name: block.shownName,
+        blockedAt: block.createdAt,
+      }));
     },
 
     async unblockByHandle(athleteId, handle) {
