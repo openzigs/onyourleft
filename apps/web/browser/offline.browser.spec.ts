@@ -414,13 +414,15 @@ test.describe('the game’s renderer, in the built output — #4783', () => {
     expect(chunk).toContain('oyl-sky-backdrop');
     // The names it exports, which is what a bundler could not leave out. The
     // renderer's module has 395 more, for tests and this gate; `main.tsx`
-    // names these three, and a chunk handed over whole would list them all.
+    // names three of these and `views/settings/RiderPreview.tsx` the other
+    // (#5170); a chunk handed over whole would list them all.
     const exported = [
       ...(/export\{([^}]*)\};?\s*(?:\/\/[^\n]*\s*)?$/.exec(chunk)?.[1] ?? '').matchAll(
         / as (\w+)/g,
       ),
     ];
     expect(exported.map(([, name]) => name).sort()).toEqual([
+      'createRiderPreview',
       'loadGameWordmark',
       'loadSceneryModels',
       'threeGameRenderer',

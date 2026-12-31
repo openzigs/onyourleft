@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0070 (#5122, ADR 0130 D-2.7, D-2.9, D-6): **what the locks on the
+ * Migration 0071 (#5122, ADR 0130 D-2.7, D-2.9, D-6): **what the locks on the
  * admin pages keep.**
  *
  * - **`admin_host`** — the one name under `localhost` the admin listener's

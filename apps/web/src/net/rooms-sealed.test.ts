@@ -466,9 +466,10 @@ describe('blocking a rider from a race’s result, through the real instance —
     expect(plaintextPhaseTwo(send)).toEqual([]);
     expect(paths(send)).toContain('POST /v1/sealed');
 
-    // Read back: Bea's own block list holds Anna, and neither is named to the other.
+    // Read back: neither is named to the other, and the list of ids holds only
+    // an id Bea gave, which is none.
     const list = await w.call('GET', '/v1/blocks', { token: beaIs.token, signer: beaIs.signer });
-    expect(list.body).toEqual({ athleteIds: [annaIs.athleteId] });
+    expect(list.body).toEqual({ athleteIds: [] });
     expect(await names(bea)).toEqual([null, 'Bea']);
     expect(await names(anna)).toEqual(['Anna', null]);
 

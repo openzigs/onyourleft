@@ -8,9 +8,9 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createRoom, type Outbound } from '../room/core/room.ts';
+import { createRoom, type Admission, type Outbound } from '../room/core/room.ts';
 import { FLAT_COURSE, helloText, reportText } from '../room/core/room-testing.ts';
-import { roomSettings } from '../room/core/settings.ts';
+import { roomSettings, type RoomSettings } from '../room/core/settings.ts';
 import { DEFAULT_LIMITS } from './identity.ts';
 import { createTicketBook, TICKET_LIFETIME_MS, UNSPENT_TICKETS_PER_ATHLETE } from './tickets.ts';
 import { startIdentityInstance, testDevice, type IdentityInstance } from './identity-testing.ts';
@@ -69,6 +69,23 @@ async function mintedFor(
   return { ticket: body.ticket, rejoinToken: body.rejoinToken };
 }
 
+/** What a room worker's question is answered: the ticket spent, for one room. */
+const admits =
+  (w: IdentityInstance, room = ROOM) =>
+  (ticket: string) =>
+    w.identity.roomSessions.admit(room, ticket, 'a-socket');
+
+/** The room core over it, each hello's ticket asked first, as `room-host.ts` does. */
+function roomFor(w: IdentityInstance, settings: RoomSettings) {
+  const admitted = new Map<string, Admission | undefined>();
+  const room = createRoom(settings, (ticket) => admitted.get(ticket));
+  const hello = async (connection: number, ticket: string): Promise<Outbound[]> => {
+    admitted.set(ticket, await admits(w)(ticket));
+    return room.receive(connection, helloText(ticket), 0);
+  };
+  return { room, hello };
+}
+
 async function ticketFor(
   w: IdentityInstance,
   token: string,
@@ -83,14 +100,14 @@ describe('a room ticket (#772)', () => {
     const w = await withRoom();
     const anna = await rider(w, 'Anna');
     const ticket = await ticketFor(w, anna.token, 64.5);
-    const admit = w.identity.admitterFor(ROOM);
-    expect(admit(ticket)).toEqual({
+    const admit = admits(w);
+    expect(await admit(ticket)).toEqual({
       athleteId: anna.athleteId,
       declaredMassKilograms: 64.5,
       displayName: 'Anna',
       blocks: [],
     });
-    expect(admit(ticket), 'reused').toBeUndefined();
+    expect(await admit(ticket), 'reused').toBeUndefined();
   });
 
   it('names its athlete by the public projection, so a hidden name is `Rider` — #1347', async () => {
@@ -107,29 +124,29 @@ describe('a room ticket (#772)', () => {
         at: 1,
       }),
     );
-    const admit = w.identity.admitterFor(ROOM);
-    expect(admit(await ticketFor(w, bea.token, 70))?.displayName).toBe('Rider');
-    expect(admit(await ticketFor(w, anna.token, 70))?.displayName).toBe('Anna');
+    const admit = admits(w);
+    expect((await admit(await ticketFor(w, bea.token, 70)))?.displayName).toBe('Rider');
+    expect((await admit(await ticketFor(w, anna.token, 70)))?.displayName).toBe('Anna');
   });
 
   it('refuses an expired ticket', async () => {
     const w = await withRoom();
     const ticket = await ticketFor(w, (await rider(w, 'Anna')).token, 70);
     w.clock.ms += TICKET_LIFETIME_MS;
-    expect(w.identity.admitterFor(ROOM)(ticket)).toBeUndefined();
+    expect(await admits(w)(ticket)).toBeUndefined();
   });
 
   it('refuses the session token presented as a ticket', async () => {
     const w = await withRoom();
     const anna = await rider(w, 'Anna');
     await ticketFor(w, anna.token, 70);
-    expect(w.identity.admitterFor(ROOM)(anna.token)).toBeUndefined();
+    expect(await admits(w)(anna.token)).toBeUndefined();
   });
 
   it('refuses a ticket for another room', async () => {
     const w = await withRoom();
     const ticket = await ticketFor(w, (await rider(w, 'Anna')).token, 70, 'room-2');
-    expect(w.identity.admitterFor(ROOM)(ticket)).toBeUndefined();
+    expect(await admits(w)(ticket)).toBeUndefined();
   });
 
   it('is not minted without a live session, for a room that does not exist, or for an implausible mass', async () => {
@@ -160,9 +177,9 @@ describe('a room ticket (#772)', () => {
   it('is what the room core’s hello takes: a reused ticket, an expired one and a session token are each refused there', async () => {
     const w = await withRoom();
     const anna = await rider(w, 'Anna');
-    const room = createRoom(
+    const { hello } = roomFor(
+      w,
       roomSettings({ kind: 'race', ridingPosition: 'hoods', course: FLAT_COURSE }),
-      w.identity.admitterFor(ROOM),
     );
     const ticket = await ticketFor(w, anna.token, 70);
     const refused = (out: Outbound[], connection: number) =>
@@ -173,12 +190,12 @@ describe('a room ticket (#772)', () => {
           o.message.type === 'refuse' &&
           o.message.reason === 'ticket-refused',
       );
-    expect(refused(room.receive(1, helloText(ticket), 0), 1)).toBe(false);
-    expect(refused(room.receive(2, helloText(ticket), 0), 2), 'reused').toBe(true);
-    expect(refused(room.receive(3, helloText(anna.token), 0), 3), 'session token').toBe(true);
+    expect(refused(await hello(1, ticket), 1)).toBe(false);
+    expect(refused(await hello(2, ticket), 2), 'reused').toBe(true);
+    expect(refused(await hello(3, anna.token), 3), 'session token').toBe(true);
     const late = await ticketFor(w, anna.token, 70);
     w.clock.ms += TICKET_LIFETIME_MS + 1;
-    expect(refused(room.receive(4, helloText(late), 0), 4), 'expired').toBe(true);
+    expect(refused(await hello(4, late), 4), 'expired').toBe(true);
   });
 });
 
@@ -193,15 +210,15 @@ describe('a ticket’s rejoin token (#3793)', () => {
     expect(w.identity.rejoinerOf(ROOM, rejoinToken)).toBe(anna.athleteId);
     expect(w.identity.rejoinerOf(ROOM, rejoinToken), 'asked again').toBe(anna.athleteId);
     // Asking spent nothing: the ticket still admits her, once.
-    expect(w.identity.admitterFor(ROOM)(ticket)?.athleteId).toBe(anna.athleteId);
+    expect((await admits(w)(ticket))?.athleteId).toBe(anna.athleteId);
   });
 
   it('admits nobody: presented as a ticket it is refused, and its ticket is still good', async () => {
     const w = await withRoom();
     const anna = await rider(w, 'Anna');
     const { ticket, rejoinToken } = await mintedFor(w, anna.token, 70);
-    expect(w.identity.admitterFor(ROOM)(rejoinToken)).toBeUndefined();
-    expect(w.identity.admitterFor(ROOM)(ticket)?.athleteId).toBe(anna.athleteId);
+    expect(await admits(w)(rejoinToken)).toBeUndefined();
+    expect((await admits(w)(ticket))?.athleteId).toBe(anna.athleteId);
   });
 
   it('names nobody for another room, for the ticket itself, or for a token nobody minted', async () => {
@@ -218,11 +235,11 @@ describe('a ticket’s rejoin token (#3793)', () => {
     const w = await withRoom();
     const anna = await rider(w, 'Anna');
     const spent = await mintedFor(w, anna.token, 70);
-    expect(w.identity.admitterFor(ROOM)(spent.ticket)).toBeDefined();
+    expect(await admits(w)(spent.ticket)).toBeDefined();
     expect(w.identity.rejoinerOf(ROOM, spent.rejoinToken), 'spent').toBeUndefined();
     // A ticket presented to the wrong room is spent there, and its token with it.
     const misused = await mintedFor(w, anna.token, 70);
-    expect(w.identity.admitterFor('room-2')(misused.ticket)).toBeUndefined();
+    expect(await admits(w, 'room-2')(misused.ticket)).toBeUndefined();
     expect(w.identity.rejoinerOf(ROOM, misused.rejoinToken), 'misused').toBeUndefined();
     const late = await mintedFor(w, anna.token, 70);
     w.clock.ms += TICKET_LIFETIME_MS;
@@ -358,22 +375,22 @@ describe('what another rider sees (#774)', () => {
     const b = await rider(w, 'Bea');
     // Masses no frame's integers could spell by accident.
     const MASS_A = 73.4567;
-    const room = createRoom(
+    const { room, hello } = roomFor(
+      w,
       roomSettings({
         kind: 'race',
         ridingPosition: 'hoods',
         course: { ...FLAT_COURSE, lengthMetres: 60 },
         countdownMs: 0,
       }),
-      w.identity.admitterFor(ROOM),
     );
     const toB: string[] = [];
     const keep = (out: Outbound[]) => {
       for (const o of out)
         if (o.kind === 'send' && o.connection === 2) toB.push(JSON.stringify(o.message));
     };
-    keep(room.receive(1, helloText(await ticketFor(w, a.token, MASS_A)), 0));
-    keep(room.receive(2, helloText(await ticketFor(w, b.token, 81.2345)), 0));
+    keep(await hello(1, await ticketFor(w, a.token, MASS_A)));
+    keep(await hello(2, await ticketFor(w, b.token, 81.2345)));
     keep(room.start(0));
     for (let t = 0; t < 60 && room.view().phase !== 'finished'; t += 1) {
       keep(room.receive(1, reportText(t, t * 1000 + 500, 300), t * 1000 + 500));
