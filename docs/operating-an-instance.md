@@ -1505,6 +1505,7 @@ the same on the Node server and the Durable Object:
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
 | 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
+| 1013 | `try-again` | the instance could not look the ticket up; the app tries again with a new one |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |
@@ -2433,7 +2434,7 @@ first asks for your passkey, which needs the page's one script.
   words. The app shows the codes. `migrate … down` refuses to undo the migration that
   adds the account an entry is about while an entry names one. So after the first such entry, going back to
   an earlier version means restoring a backup from before it. It also refuses to undo
-  migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
+  migration 0072 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.
 

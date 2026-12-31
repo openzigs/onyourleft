@@ -459,6 +459,8 @@ export interface BlockTable {
   readonly handle: Generated<string>;
   /** The name a race's result showed the blocker on the row they blocked from, or `NULL` (#1529). */
   readonly shown_name: string | null;
+  /** 1 when the blocker gave the blocked athlete's id themselves, else 0 (migration 0070). */
+  readonly by_id: Generated<number>;
 }
 
 /** A report (#83): the reporter's row, or the room's own for a flag (#789, migration 0031). */
@@ -524,7 +526,7 @@ export interface OperatorLogTable {
   readonly detail: string | null;
   readonly outcome: 'done' | 'refused' | 'failed';
   /**
-   * The passkey an admin sign-in used (migration 0071, ADR 0130 D-6), or
+   * The passkey an admin sign-in used (migration 0072, ADR 0130 D-6), or
    * `NULL`. ⚠️ No route returns it: a read of this table names its columns.
    */
   readonly passkey_id: string | null;
@@ -566,7 +568,7 @@ export interface AdminSessionTable {
   readonly last_seen_at: number;
   /** Two hours after `created_at`, whatever use it saw. */
   readonly expires_at: number;
-  /** When its passkey last answered in it (migration 0070, ADR 0130 D-6); `NULL` for a code's. */
+  /** When its passkey last answered in it (migration 0071, ADR 0130 D-6); `NULL` for a code's. */
   readonly passkey_answered_at: number | null;
   /** How many riders its pages have shown since that answer (#5119, migration `operator-log-account`). */
   readonly riders_shown: number;
@@ -574,7 +576,7 @@ export interface AdminSessionTable {
   readonly read_page: string | null;
 }
 
-/** The one name the admin listener's pages are served at (#5122, migration 0070, ADR 0130 D-2.9). */
+/** The one name the admin listener's pages are served at (#5122, migration 0071, ADR 0130 D-2.9). */
 export interface AdminHostTable {
   readonly slot: 1;
   /** `oyl-` and eight letters and digits: what stands before `.localhost`. */

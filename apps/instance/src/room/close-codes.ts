@@ -16,6 +16,7 @@
  * | 1001 | `server-stopping` | the instance is shutting down (SIGTERM): the race is not resumed, reconnect later |
  * | 1008 | `hello-expected` | anything but a well-formed hello arrived before one — **a hello with no ticket is this** — or the socket was not seated by its deadline (#3749) |
  * | 1011 | `room-lost` | the room worker holding this room died; the room is gone |
+ * | 1013 | `try-again` | the instance could not look the ticket up: nobody is let in, and the app, told no `refuse`, tries again with a new ticket |
  * | 4001 | `protocol-mismatch` | the client speaks another wire protocol version |
  * | 4002 | `physics-mismatch` | the client simulates with another physics version |
  * | 4003 | `ticket-refused` | the ticket is unknown, expired, for another room, **or already spent** |
@@ -52,6 +53,8 @@ export const HELLO_EXPECTED: CloseFrame = { code: 1008, reason: 'hello-expected'
 export const REPLACED: CloseFrame = { code: 4006, reason: 'replaced' };
 export const SERVER_STOPPING: CloseFrame = { code: 1001, reason: 'server-stopping' };
 export const ROOM_LOST: CloseFrame = { code: 1011, reason: 'room-lost' };
+/** Closed with no `refuse` before it: every released app reads that as a lost connection, and comes back. */
+export const TRY_AGAIN: CloseFrame = { code: 1013, reason: 'try-again' };
 export const TOO_SLOW: CloseFrame = { code: 4008, reason: 'too-slow' };
 
 /**

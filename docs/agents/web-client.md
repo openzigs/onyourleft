@@ -972,7 +972,17 @@ apps/                 AGPL-3.0-or-later, without exception
                         `SettingsView.tsx` on `shell/ListDetail.tsx`. A new
                         setting goes in the group whose line already names it;
                         every "Settings → <place>" in the source must name a
-                        group label (`settings-places.test.ts`)
+                        group label (`settings-places.test.ts`). Since #5170
+                        `RiderPreview.tsx` keeps a picture of the rider in view
+                        of the choices that dress them, wherever they keep room
+                        beside it at the page's own text size (`rider-preview.ts`
+                        §`pictureStays`, asked of measured heights and never of
+                        a width): `import()`ed when it comes into view, drawn only when something changed, one
+                        graphics context given back on leaving. ⚠️ In a browser
+                        it draws the STANDARD rider and asks for no realistic
+                        file: that set is a ride's download (ADR 0026 D-7), and
+                        one body's file would tell its host the sex chosen
+                        (ADR 0123 D-8)
     src/workout/        the workout control loop (#14) — the one place the
                         player's decisions meet a trainer's control point,
                         driven end to end against the #44 simulator; and

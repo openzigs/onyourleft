@@ -91,6 +91,7 @@ import {
 } from './activity-file.ts';
 import { MASKING_ITEM_KEY, parseMaskingItem } from '../analysis/masking-item.ts';
 import { parseSentRequest, type SentRequest } from '../analysis/sent-log.ts';
+import { exportedBlocks, type ExportedBlock } from '../moderation/moderation.ts';
 import { createContentLock } from './content-lock.ts';
 import { ghostSpeed, type RiderGhost } from './race-ghost.ts';
 import { monthStartSeconds, type RiderLimits } from '../rider-limits.ts';
@@ -342,16 +343,23 @@ export interface AccountExport {
     readonly finishMs: number | null;
     readonly flags: number;
   }[];
-  /** The athletes this one blocked (#83): the id they gave, whether or not anybody holds it. */
-  readonly blocks: readonly { readonly blockedAthleteId: string; readonly createdAt: number }[];
+  /**
+   * The blocks this athlete made (#83), each by its handle and the name shown,
+   * and by the blocked id only where they gave it, whether or not anybody
+   * holds it (`moderation/moderation.ts` §`ExportedBlock`).
+   */
+  readonly blocks: readonly ExportedBlock[];
   /**
    * The reports this athlete made (#83): whom, why and when — and NOT how or
    * whether one was decided. A report about an id nobody holds is stored
    * already closed (`no_such_athlete`), so a decision would tell the reporter
    * which ids are real, and which action a moderator took (#893's review).
+   * A report made from inside a room named a seat (#789), so it carries the
+   * room and `null` for whom; one made by id carries the id they gave.
    */
   readonly reports: readonly {
-    readonly targetAthleteId: string;
+    readonly targetAthleteId: string | null;
+    readonly roomId: string | null;
     readonly reason: string;
     readonly createdAt: number;
   }[];
@@ -733,12 +741,10 @@ export function createSync(options: SyncOptions): Sync {
             finishMs: result.finishMs,
             flags: result.flags,
           })),
-          blocks: (await store.listBlocks(caller.athleteId)).map((block) => ({
-            blockedAthleteId: block.blockedAthleteId,
-            createdAt: block.createdAt,
-          })),
+          blocks: exportedBlocks(await store.listBlocks(caller.athleteId)),
           reports: (await store.listReports(caller.athleteId)).map((report) => ({
-            targetAthleteId: report.targetAthleteId,
+            targetAthleteId: report.roomId === null ? report.targetAthleteId : null,
+            roomId: report.roomId,
             reason: report.reason,
             createdAt: report.createdAt,
           })),

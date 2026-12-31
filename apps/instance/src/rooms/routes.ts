@@ -351,7 +351,7 @@ export const ROOM_ROUTES: readonly Route[] = [
         'names a ROW of a race’s result the caller rode in, never an athlete; only a row the caller is already shown by name, the block is the caller’s own row, and the answer names nobody (#1516)',
     },
     summary:
-      'Block another rider from a race’s result, by their row, counted from 1 (#1516): the same block as `POST /v1/blocks/{athleteId}`, for a rider the app knows only by the name on that row. `not_found` unless the caller may read the result (`GET /v1/rooms/{roomId}/results`) and the row is in it. A row with no name for the caller, or their own, blocks nobody. The blocked rider is not told, and the answer never names who it was.',
+      'Block another rider from a race’s result, by their row, counted from 1 (#1516): the same block as `POST /v1/blocks/{athleteId}`, for a rider the app knows only by the name on that row. `not_found` unless the caller may read the result (`GET /v1/rooms/{roomId}/results`) and the row is in it. A row with no name for the caller, or their own, blocks nobody. The blocked rider is not told, and neither the answer nor any list or export of the caller’s blocks carries that rider’s id: `GET /v1/blocks/handles` lists the block, and its handle undoes it.',
     identity: true,
     rooms: true,
     auth: 'session',
@@ -377,8 +377,9 @@ export const ROOM_ROUTES: readonly Route[] = [
       const athleteId = await roomsOf(context).namedResultRider(caller, roomId, row);
       if (athleteId === undefined) return new Response(null, { status: 204 });
       // #1529: the name this result showed the caller on that row, so their
-      // list of blocks can say whom without ever naming an id.
-      const shownName = published.value.rows[row - 1]?.displayName ?? undefined;
+      // list of blocks can say whom without ever naming an id. `null`, never
+      // left out: left out says the caller gave the id.
+      const shownName = published.value.rows[row - 1]?.displayName ?? null;
       return moderationAnswer(
         await moderation.block(caller.athleteId, athleteId, shownName),
         () => new Response(null, { status: 204 }),
