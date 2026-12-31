@@ -1133,7 +1133,8 @@ riding it on a real one, so nothing here says how it feels or what a real traine
   control was then lost and asked for again. The workout's free stretch is then sent the lowest target,
   and a flat road once the trainer has confirmed it.
   If the unanswered target in fact never landed, the trainer is still on the descent and **that lowest
-  target can be a step up**. It was judged the lesser harm: sent nothing, a trainer that did take the
+  target can be a step up**. That includes a target that never left the app: one still waiting to be
+  sent when control was lost is counted as one the trainer may hold. It was judged the lesser harm: sent nothing, a trainer that did take the
   target would hold it, however high, through a stretch the rider was told is free. The lowest target
   is at or below the one it relieves.
 - A trainer that was in fact reset, or driven by another app in between, is walked from a lower grade
