@@ -54,7 +54,9 @@ as a `checks` step of its own before the install, with its suite `bash
 scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205"), and —
 since [#3738](https://github.com/openzigs/onyourleft/issues/3738) — `bash scripts/check-secret-paths.sh
 range` as the `checks` step after it, its cases in `check-repo-rules.test.sh` (§"Secret paths added in
-the range — #3738").
+the range — #3738"), and — since [#5101](https://github.com/openzigs/onyourleft/issues/5101) —
+`node apps/mobile/tools/version-codes.mjs` in the concurrent step, which reads the `v*` tags from
+`origin` itself, because the checkout has none.
 ⚠️ **Since #1280 it takes no coverage and publishes none**: the coverage table and the HTML
 artefact are the NIGHTLY workflow's (§"The nightly job — #866"), where the two reporting steps
 still cannot fail the job: the run where coverage moved unexpectedly is exactly the one whose
