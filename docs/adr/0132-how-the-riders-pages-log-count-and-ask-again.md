@@ -1,13 +1,13 @@
 # ADR 0132: How the riders pages log a look-up, count a day of them, and ask for the passkey again
 
-- **Status**: **Proposed**, 2026-12-30. The maintainer decides. Nothing that depends on it may merge before
+- **Status**: **Accepted**, 2026-12-31, by the maintainer
 - **Date**: 2026-12-30
-- **Deciders**: **the maintainer**, who has not decided yet. The security review of the design for
+- **Deciders**: **the maintainer**. The security review of the design for
   [#5119](https://github.com/openzigs/onyourleft/issues/5119) asked for the changes, and the author wrote this
 - **Issue**: [#5119](https://github.com/openzigs/onyourleft/issues/5119), under the epic
   [#5120](https://github.com/openzigs/onyourleft/issues/5120)
 - **Number**: **0132**, the next free one after ADR 0131
-- **Supersedes in part**, once accepted: [ADR 0130](0130-administering-riders-from-a-computer.md) **D-2.10**
+- **Supersedes in part**: [ADR 0130](0130-administering-riders-from-a-computer.md) **D-2.10**
   and **D-6**, for the look-up entries of Accounts and Rooms; **D-6**, for the order of the entry and the read, and for when the passkey is asked for again; **D-2**, check 8
   and its row in the table, for the three forms that change something on Accounts and Rooms;
   and **D-7**, for the three phone alerts, for a consent that was withdrawn, and for revoking a device of the
@@ -171,7 +171,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 
 - **2026-12-31** — **Accounts shows the riders who wait 10 at a time**, the longest wait first
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). This is what the Consequences above say will ask
-  less often and show less. **Proposed** on that date and not yet accepted.
+  less often and show less. **Accepted** by the maintainer on that date.
   - Each page is logged and counted by the riders on it, with every lock Accounts has. So the most one answer can
     show there is 199 and 10 more, **209**, in place of 199 and everybody who waits (D-2). Rooms is as it was.
   - An owner who decides on a long queue is asked for the passkey about once in 20 decisions, and no longer after
