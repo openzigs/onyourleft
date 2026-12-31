@@ -209,6 +209,64 @@ describe('a worker that dies — #780 criterion 3', () => {
     socket.terminate();
   });
 
+  it('says which socket was seated and which is gone, its worker’s death included, and closes one by its socket', async () => {
+    const seated: string[] = [];
+    const gone: string[] = [];
+    const admit = admitByTable();
+    const asked: string[] = [];
+    harness = await startRouter({
+      workers: 1,
+      respawn: false,
+      admit: (_roomId, ticket, socketId) => {
+        asked.push(`${ticket} ${socketId}`);
+        return ticket === 'ticket-fault' ? Promise.reject(new Error('unread')) : admit(ticket);
+      },
+      onSocketSeated: (socketId) => seated.push(socketId),
+      onSocketGone: (socketId) => gone.push(socketId),
+    });
+    const { router } = harness;
+    const ann = await join('ride', 'ticket-ann');
+    const bob = await join('ride', 'ticket-bob');
+    await until(() => seated.length === 2, 'both seated', WAIT_MS);
+    expect(asked).toEqual([`ticket-ann ${seated[0]!}`, `ticket-bob ${seated[1]!}`]);
+    // A ticket that could not be looked up is refused, and nobody is seated by it.
+    const unread = await join('ride', 'ticket-fault');
+    expect(await unread.closed).toEqual({ code: 4003, reason: 'ticket-refused' });
+    await until(() => gone.length === 1, 'the refused socket gone', WAIT_MS);
+    expect(router.disconnect(seated[0]!)).toBe(true);
+    expect(await ann.closed).toEqual({ code: 4003, reason: 'ticket-refused' });
+    await until(() => gone.length === 2, 'Ann’s socket gone', WAIT_MS);
+    expect(gone[1]).toBe(seated[0]);
+    expect(router.disconnect(seated[0]!)).toBe(false);
+    expect(bob.socket.readyState).toBe(WebSocket.OPEN);
+    process.kill(router.workers()[0]?.pid as number, 'SIGKILL');
+    await bob.closed;
+    expect(gone[2]).toBe(seated[1]);
+    expect(seated).toHaveLength(2);
+  });
+
+  it('asks for no ticket for a socket that has already gone, and answers that it is refused', async () => {
+    const asked: string[] = [];
+    const answers: string[] = [];
+    harness = await startRouter({
+      workers: 1,
+      workerModule: fileURLToPath(new URL('./late-hello-worker-testing.ts', import.meta.url)),
+      admit: (_roomId, ticket) => {
+        asked.push(ticket);
+        return undefined;
+      },
+      onRaceFinished: (answer) => {
+        answers.push(answer);
+        return Promise.resolve();
+      },
+    });
+    const socket = new WebSocket(`${harness.url}/v1/rooms/ride/socket`);
+    socket.on('error', () => undefined);
+    await until(() => answers.length === 1, 'an answer', WAIT_MS);
+    expect([asked, answers]).toEqual([[], ['refused']]);
+    socket.terminate();
+  });
+
   it('writes the close frame a client can read: unmasked, 1011, the reason', () => {
     expect([...closeFrameBytes({ code: 1011, reason: 'room-lost' })]).toEqual([
       0x88,
