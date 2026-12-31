@@ -10,8 +10,9 @@ submission, #1780) and stand on their own: nothing in §1 to §11 applies to the
 
 ⚠️ **This table used to open "nothing in this document has been executed", and a
 reader who remembers that sentence is reading the old file.** The pipeline has
-been run, and 0.9.0 and 0.10.0 have been published with it (§8). The table says
-what is still outstanding.
+been run, and 0.9.0 and 0.10.0 have been published with it (§8). 0.10.1 was made
+on a branch and has not been sent out; `main` says 0.11.0, which is not published
+either (§8). The table says what is still outstanding.
 
 | Piece | State |
 | --- | --- |
@@ -507,7 +508,15 @@ tag `v0.9.0` and its GitHub Release on 2026-11-26, Google Play with
 `versionCode` 1, and the App Store on 2026-12-14 (§15). **0.10.0**, with
 `versionCode` 2 ([#4809](https://github.com/openzigs/onyourleft/issues/4809)),
 was published on 2026-12-29: Google Play, the App Store, and the tag `v0.10.0`
-with its GitHub Release. The next release needs both numbers raised.
+with its GitHub Release.
+
+**0.10.1 has not been sent out** ([#5081](https://github.com/openzigs/onyourleft/issues/5081)).
+It is 0.10.0 with the exports that save a file
+([#5068](https://github.com/openzigs/onyourleft/issues/5068)), on the branch `release/0.10.1`, with
+`versionCode` 3 and no tag. The maintainer decided on 2026-12-30 that **0.11.0** is the next release
+and 0.10.1 only a fallback, so its number is not on `main` but its code is kept: 0.11.0 has
+`versionCode` 4 ([#5171](https://github.com/openzigs/onyourleft/issues/5171)). The numbers are all
+`main` has of 0.11.0: no tag, no store build and no submission yet.
 
 The version is stated four times and the tag is a fifth statement of it:
 `versionName` in `apps/mobile/android/app/build.gradle`, `version` in
@@ -522,12 +531,36 @@ maintainer, not by a pull request.
 `versionCode` is a different number with a different rule: Play refuses an
 upload whose code it has already seen, so **every later Play upload needs
 `versionCode` raised by one**, whether or not `versionName` changed. Play has
-seen `1`, with 0.9.0, and `2`, with 0.10.0. Raise it in the same pull request
-that changes `versionName`, and add the pair as a new row of `VERSION_CODES` in
-`src/android/release-pipeline.test.ts`: the test fails when `build.gradle` is not
-the last row, or when a row repeats or lowers a code. ⚠️ That list is the only
-record it has. No test can ask Play, so a second upload of the same version
-needs its row added by hand, and a row whose build was uploaded is never edited.
+seen `1`, with 0.9.0, and `2`, with 0.10.0; `3` is kept for 0.10.1. Raise it in
+the same pull request that changes `versionName`, and add the pair as a new row
+of `VERSION_CODES` in `tools/version-codes.mjs`.
+
+`node apps/mobile/tools/version-codes.mjs` runs on every pull request and in the
+merge queue ([#5101](https://github.com/openzigs/onyourleft/issues/5101)). It
+fetches every `v*` tag's `build.gradle` from `origin` into a throwaway clone, so
+it needs no tags in the checkout, and fails when `build.gradle` has a code that a
+tag of another version used, a code the list keeps for another version, or a pair
+that is not in the list. It also fails when it cannot reach the tags, finds none,
+or misses one the list says was published. ⚠️ No check can ask Play: a second
+upload of the same version needs its row added by hand, and a row whose build
+was uploaded is never edited.
+
+### A release branch, for a fix that cannot wait for `main`
+
+As 0.10.1 was made:
+
+1. Branch `release/X.Y.Z` from the last release's **tag**, not from `main`.
+2. Bring only the fix: cherry-pick its commits from `main`, where it was reviewed and merged first.
+3. On the branch, raise the version in its four places and `versionCode` to the next free one, and
+   add the pair to the branch's `VERSION_CODES`. At the same time, add it to `VERSION_CODES` on `main`
+   as `reserved: true`, so no other release can take the code.
+4. Tag the branch's head, not `main`, and release from the tag as above. ⚠️ **Such a tag cannot
+   become the browser version.** `web-app-release.yml` refuses a tag that is not on `main` ("is not on
+   main"), so riders in a browser get the fix with the next release tagged on `main`.
+5. **Bring it back.** Once the tag is pushed, remove `reserved` from the row on `main`, and say here
+   and in §15 what was published. `main`'s own version stays above the branch's. The branch itself is
+   not merged, because its fix came from `main`.
+6. If it is not sent out, the row stays `reserved`. The code is not used for anything else.
 
 ## 9. Why the key alias is a repository variable and not a secret
 
@@ -1092,7 +1125,7 @@ replaced it in the same three secrets on 2026-11-30 (#1778), and runs 2 to 8 hav
 export step turns that error into an annotation.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
-Mac on 2026-11-29. It stays `1` for 0.10.0 too: the workflow builds with a number derived from the
+Mac on 2026-11-29. It stays `1` for 0.10.0 and 0.11.0 too: the workflow builds with a number derived from the
 run instead ("The build number" above).
 
 ## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
@@ -1106,7 +1139,7 @@ Connect.
 **0.10.0 is on the App Store** since 2026-12-29, and 0.9.0 was from 2026-12-14
 ([listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303)). #1780 holds the record of
 0.9.0's submission. The two checklists below were written for that submission and are not ticked off
-here; read them again for the next release.
+here; read them again for the next release. **0.10.1 and 0.11.0 have not been submitted** (§8).
 
 ### What has and has not been done
 

@@ -45,9 +45,8 @@ import { isNativeShell, platformCapacitor } from '../../support/capacitor';
 import { BICYCLE_WORDS } from './BicyclePanel';
 
 /**
- * Every word the picture says. ⚠️ **Draft wording, waiting for the
- * maintainer's approval** (#5170), and all of it here so that it is one place
- * to change.
+ * Every word the picture says, as the maintainer approved it on 2026-12-31
+ * (#5172), and all of it here so that it is one place to change.
  */
 export const RIDER_PREVIEW_WORDS = {
   /** The picture's own description, and the line under it. */
