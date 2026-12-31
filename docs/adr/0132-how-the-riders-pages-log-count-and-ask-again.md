@@ -37,7 +37,8 @@ a few of its sentences turned out not to fit together, or to do less than they w
 
 **D-1. A day's look-ups are counted from the log, over every session, and the owner's phone is told.** Each entry for
 a list says how many riders it showed. The numbers of the last 24 hours are added up, whichever session made them.
-An opened rider counts as one. A restart or a new sign-in starts nothing again. The log does not say who was shown,
+An opened rider counts as one, and so does each other account that page names, once each: who reported the rider, who
+closed a report, who decided something. The entry says how many. A restart or a new sign-in starts nothing again. The log does not say who was shown,
 so a rider shown twice counts twice. When the day reaches 200, 1,000 or 5,000, the log gets an entry, `riders_shown`,
 with the number reached, at most once for each number in 24 hours, and the phone is told from that entry. The three
 sentences ADR 0130 fixed would no longer be true, so they become:
@@ -80,13 +81,18 @@ The page a decision or an ended room is answered with shows riders too, so it ha
 
 **D-4. The count, the entry and the rows are one transaction, in that order.** First the owner and the passkey's answer are checked again,
 then the riders are counted, then the entry is written, and only then is a rider read. If any step fails there is
-no page and no entry. Accounts and Rooms read through routes of their own, so there the rows are read first, and
+no page and no entry. Which AI service and model are in use now is asked last. If that fails there is an entry and
+no page. Accounts and Rooms read through routes of their own, so there the rows are read first, and
 the entry is written before the page is drawn. If it cannot be written after a decision that was already made, the
 page says the decision's outcome only as far as it knows it, and shows no rider.
 
 **D-5. A withdrawn consent is shown as none in force.** The page says *"None in force"* for a consent the server
 holds no record of. The server keeps nothing new so that the page could say more. The consent to health data
-keeps its history already, and is shown in full.
+keeps its history already, and all of it can be reached.
+
+A consent to AI write-ups is for one service, and one to a model choosing bot tactics is for one model. When the
+rider's key or the server's setting names another one since, the server does not act on the old consent. The page
+then says *"None in force"* too, and when the earlier one was given. It never says which service or model that was.
 
 **D-6. The owner's own account is not changed here.** Ending its sessions and revoking its devices are refused, and
 the page points to the app.
@@ -99,9 +105,38 @@ the page points to the app.
   that id. The schema holds the first, and that it looks like an id. Any id the server's own pages accept is allowed, so that
   no account is one whose page cannot be opened.
 - **A name a moderator hid from other riders** is shown to the owner as it is.
-- **A page about one rider returns to Status by itself after 15 minutes**, and the answer that holds an email
-  address after 2. Signing out tells the browser to clear its stored copies.
+- **A page about one rider closes by itself after 12 minutes, and says so 2 minutes before.** One press on *Stay on this
+  page* opens it again, with every lock, a new entry, and the passkey if its answer is too old. If nothing is pressed
+  the page goes to one that names nobody, says why, and leads back to that rider. Before that page is drawn the
+  server drops the session's passkey answer, so the way back, and every other page about riders, asks for the
+  passkey first. Whoever is at the screen by then may not be the owner. That page opens only from the admin pages, so
+  no other site can cause it, and it touches no other session. It is 12 minutes and not the 15 first
+  drafted because a session ends after 15 without use: the page would have ended at the sign-in, with no word why.
+  Within 13 minutes of the sign-in's own end, 2 hours after it began, the page closes a minute before that end, and
+  with less than 2 minutes left, at half of what is left. It
+  then says that the sign-in ends, and offers no press, because none would help. The page it closes to does not count as
+  use of the session: nobody pressed anything.
+- **The note that the page is about to close stays in sight as the reader scrolls**, unless it would take up more than
+  a third of the screen, as large text on a small one does. Then it stays at the top of the page and covers nothing.
+- **When a key was last used is on no page about riders**, as ADR 0130 D-3 says. *Last signed in* says *Not kept here*.
+- **A dismissal leaves the page when its reporter's account is erased.** Its entry names a report and nobody else, and
+  the report goes with the reporter. The server can give a later report the same number, about somebody else. So an
+  entry is taken to be about a report only when that report is about this rider and was closed with the entry, at the
+  same time and by the same moderator, or, for a refused action, was already there. Where it is not, no report number
+  is shown.
+- **An email address is hidden after 2 minutes, and the reader stays where they are.** The pages' own script does it,
+  under the content policy they already have. A `Refresh` header does the same work where the script does not run: it leads
+  to the closed page after 12 minutes, or after 2 with an address on it. The script stops that header once the page has
+  loaded. This was measured on 2026-12-30 with pages made for it: Chromium, Chrome and Firefox stop it. WebKit does
+  not, so there the page with an address closes after 2 minutes. These pages cannot be used in WebKit on the server
+  machine today, because it does not keep their cookie.
+- **The script counts by the clock on the wall as well**, so a computer that slept closes the page when it wakes.
+- **Signing out tells the browser to clear its stored copies.**
 - **A page about one rider opens only from the admin pages.** A typed address or a bookmark does not open it.
+- **The answer to *Show* is the rider's page with the address on it**, so it counts as an opened page does once more, and has an
+  entry for the page beside one for each address. An account can have several addresses. If showing all of them
+  would pass the 20 of an hour, none is shown, and one entry says `refused`. An account with more than 20 can never be
+  shown them here. The page says that, in place of *Show*.
 - **Suspending from a page has shorter texts than in the app**: 300 characters for the reason, 800 for the facts and
   300 for each ground, because a form is at most 4 KiB. A longer statement is written in the app.
 - **A rider whose device the operator revoked is told in the app's list of account changes.** An app installed
