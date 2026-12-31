@@ -1,3 +1,9 @@
+## Update before you export
+
+**Update to 0.11.0 or later before you export your rides and switch copies.** In 0.10.0 and earlier,
+an export could say it was saved when no file was written. After you export, check that you can find
+the file before you uninstall anything.
+
 ## Which copy of the app this is
 
 The APK attached to this release is the **direct download** of On Your Left for Android. The app is
