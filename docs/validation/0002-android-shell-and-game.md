@@ -1123,7 +1123,10 @@ and the cases below were not reported on one by one:
 - A trainer that takes **longer than one second to answer a step** still gets the single step to flat
   that every descent ended in before. So does one whose app goes to the background part-way.
 - When control or the link is lost part-way, the trainer is sent its Stop and **may keep the part-walked
-  descent**. The next game ride walks up from there. The app remembers it only while it runs: closed or
+  descent**. With a ride still recording, that Stop waits for the end of that ride if the link was lost,
+  or if the app has already asked for control by itself as often as it may in one ride. The next game
+  ride walks up from there. **So does one after a flat road the trainer refused or never answered**, with
+  control and the link kept: it may still be on the descent. The app remembers it only while it runs: closed or
   killed in between, the next ride's first gradient is within 2 % of flat, so a trainer that kept the
   descent would take about the whole of it in one step.
 - **A target set by hand, or a workout's first target, is written at once** after such a loss, as every

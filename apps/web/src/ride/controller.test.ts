@@ -3221,6 +3221,22 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
     rig.controller.dispose();
   });
 
+  it('keeps its steps a second apart when two ticks land close together', async () => {
+    const rig = await holding(-10);
+    await letGo(rig);
+    await second(rig);
+    const from = clock;
+    for (const later of [0.25, 0.5, 0.75]) {
+      await rig.controller.tick(unixSeconds(from + later));
+      await flushMicrotasks(30);
+    }
+    expect(said(rig.written)).toStrictEqual(['-8 %', '-6 %']);
+
+    await second(rig);
+    expect(said(rig.written)).toStrictEqual(['-8 %', '-6 %', '-4 %']);
+    rig.controller.dispose();
+  });
+
   it('ends the ride at once: recorded, saved and stopped while the trainer still walks', async () => {
     const rig = await holding(-10);
 
@@ -3279,6 +3295,22 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
       const screen = pageOnScreen();
       const rig = await holding(-10, { page: screen.page });
       await letGo(rig);
+
+      screen.hide();
+      await flushMicrotasks(30);
+
+      expect(said(rig.written)).toStrictEqual(['-8 %', '0 %', 'stop']);
+      await second(rig, 5);
+      expect(rig.written).toHaveLength(3);
+      rig.controller.dispose();
+    });
+
+    it('the app hidden part-way, the ride already saved', async () => {
+      const screen = pageOnScreen();
+      const rig = await holding(-10, { page: screen.page });
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      expect(rig.controller.getSnapshot().phase).toBe('stopped');
 
       screen.hide();
       await flushMicrotasks(30);

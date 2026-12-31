@@ -1681,8 +1681,8 @@ export function raiseRefusedText(minimum: Watts): string {
  * which is still ERG: pushing harder spins the rider out. ⚠️ It says "asked"
  * and "confirm" because that is all the app knows here: the write has only been
  * queued, and an unanswered flat road may have landed. Never said for a flat
- * road the app itself did not send ({@link WorkoutTrainer.rideFlat}).
- * ⚠️ **Draft wording for the owner.**
+ * road the app itself did not send ({@link WorkoutTrainer.rideFlat}). The owner
+ * approved these words (PR #5191).
  */
 export const FLAT_ROAD_REFUSED =
   'The trainer did not confirm the flat road, so it was asked for its lowest target instead.';

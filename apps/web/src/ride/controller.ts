@@ -1535,7 +1535,8 @@ export function backoffSeconds(attempt: number): number {
 export interface GradientControl extends Pick<TrainerControl, 'setSimulationParameters' | 'letGo'> {
   /**
    * The grade a ride's first gradient is walked from: flat, or the descent the
-   * trainer may still be holding from before control or the link was lost.
+   * trainer may still be holding: from before control or the link was lost, or
+   * because it refused or never answered the write that was to end it.
    * `undefined` while a release is still walking up from one, when nothing is to
    * be written yet. Read before the first write, and again if that one failed.
    */
