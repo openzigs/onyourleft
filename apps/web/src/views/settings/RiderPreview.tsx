@@ -125,6 +125,8 @@ export function RiderPreview({
   const canvas = useRef<HTMLCanvasElement>(null);
   const figure = useRef<HTMLElement>(null);
   const choices = useRef<HTMLDivElement>(null);
+  const reason = useRef<HTMLDivElement>(null);
+  const hadFocus = useRef(false);
   const [held, setHeld] = useState(LOOSE);
   const picture = useRef<RiderPreviewPicture | undefined>(undefined);
   const turn = useRef(PREVIEW_FIRST_TURN);
@@ -143,6 +145,14 @@ export function RiderPreview({
   const tell = useCallback((world: RiderPreviewWorld | undefined): void => {
     if (world !== undefined) setShown((was) => (was === 'none' ? was : world));
   }, []);
+
+  // A turn button that goes takes focus with it: to the reason, which reading
+  // it out says once. A rider who is anywhere else is left there: focus that was
+  // lost is on the body by now, and focus that has since moved on is not.
+  useLayoutEffect(() => {
+    const lost = hadFocus.current && document.activeElement === document.body;
+    if (none && lost) reason.current?.focus();
+  }, [none]);
 
   // Its height follows its words, the text's size and the window's: measured, and again when one changes.
   useLayoutEffect(() => {
@@ -169,7 +179,9 @@ export function RiderPreview({
     if (drawn === null || typeof IntersectionObserver !== 'function') return undefined;
     let left = false;
     const gone = (): void => {
-      if (!left) setShown('none');
+      if (left) return;
+      hadFocus.current = figure.current?.contains(document.activeElement) ?? false;
+      setShown('none');
     };
     const size = new ResizeObserver(() => {
       picture.current?.resize(drawn.clientWidth, drawn.clientHeight, window.devicePixelRatio);
@@ -285,7 +297,11 @@ export function RiderPreview({
         </figure>
       )}
       <div ref={choices} className="oyl-rider-look__choices">
-        {said === undefined ? null : <StatusMessage tone="info">{said}</StatusMessage>}
+        {said === undefined ? null : (
+          <div ref={reason} tabIndex={none ? -1 : undefined} className="oyl-rider-look__note">
+            <StatusMessage tone="info">{said}</StatusMessage>
+          </div>
+        )}
         {children}
       </div>
     </div>

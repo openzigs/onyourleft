@@ -290,6 +290,51 @@ describe('the rider in Settings — #5170', () => {
     expect(renderer.made[0]?.turns).toEqual([PREVIEW_FIRST_TURN + PREVIEW_TURN_STEP]);
   });
 
+  it('hands focus from a turn button to the reason when there is no picture, once', async () => {
+    renderer.answers = 'none';
+    await open();
+    act(() => button(WORDS.turnRight).focus());
+    await comeIntoView();
+    const on = document.activeElement;
+    // Not the body, which holds the sentence too and is where lost focus falls.
+    expect(on).not.toBe(document.body);
+    expect(on?.textContent).toBe(`iNote: ${WORDS.none}`);
+    const live = queryAll(document.body, '[role="status"], [role="alert"], [aria-live]');
+    expect(live.filter((each) => each.textContent.includes(WORDS.none))).toEqual([]);
+    expectClean('Settings, with focus on the reason');
+    // Chosen since: it is not taken back.
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => other?.focus());
+    await choose('purple');
+    expect(other).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('leaves focus where it is when there is no picture and it was not on a turn button', async () => {
+    renderer.answers = 'none';
+    await open();
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => other?.focus());
+    await comeIntoView();
+    expect(document.body.textContent).toContain(WORDS.none);
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('leaves focus where a rider took it between the loss of the picture and its going', async () => {
+    await open();
+    await comeIntoView();
+    act(() => button(WORDS.turnRight).focus());
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => {
+      document.querySelector('canvas')?.dispatchEvent(new Event('webglcontextlost'));
+      expect(button(WORDS.turnRight), 'not gone yet').toBe(document.activeElement);
+      other?.focus();
+    });
+    expect(document.body.textContent).toContain(WORDS.none);
+    expect(other).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
   it('gives the picture up when the screen is left', async () => {
     await open();
     await comeIntoView();
@@ -387,6 +432,7 @@ describe('the rider in Settings — #5170', () => {
       }
       expect(document.body.textContent).toContain(WORDS.none);
       expect(document.querySelector('canvas'), 'no empty box').toBeNull();
+      expect(document.activeElement, 'nothing had focus, so nothing takes it').toBe(document.body);
       expect(queryAll(document.body, 'button').map((each) => each.textContent)).not.toContain(
         WORDS.turnLeft,
       );

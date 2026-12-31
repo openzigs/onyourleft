@@ -334,39 +334,142 @@ test.describe('while it loads', () => {
   // A worker answers for the renderer's file itself, where no route can hold it back.
   test.use({ serviceWorkers: 'block' });
 
-  for (const { name: where, width, height } of SIZES) {
-    for (const app of [false, true]) {
-      test(`moves nothing and adds no stop when it has loaded, on ${where}, in ${app ? 'an installed app' : 'a browser'}`, async ({
-        page,
-      }) => {
-        let load: () => void = () => undefined;
-        const held = new Promise<void>((resolve) => {
-          load = resolve;
-        });
-        await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
-          await held;
-          await route.continue();
-        });
-        await page.setViewportSize({ width, height });
-        await open(page, { app });
-        // The engine's own scroll anchoring hides a move, and not every engine has it.
-        await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
-        await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
-        await page.locator('#oyl-rider-body-male').focus();
-        await settled(page);
-        await expect(page.getByText(WORDS.loading)).toBeVisible();
-        const before = await places(page);
-        expect(before.filter((each) => each.endsWith('FOCUSED'))).toHaveLength(1);
-        load();
-        await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
-          'data-oyl-rider-look',
-          app ? 'realistic' : 'stylised',
-        );
-        await expect(page.getByText(WORDS.loading)).toHaveCount(0);
-        await settled(page);
-        expect(await places(page)).toEqual(before);
+  /** Holds the renderer's file back until the answer is called. */
+  async function held(page: Page): Promise<() => void> {
+    let load: () => void = () => undefined;
+    const asked = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
+      await asked;
+      await route.continue();
+    });
+    return load;
+  }
+
+  /** What each turn button can be pressed at: all of it, or what is drawn over it, at any of five places. */
+  const overButtons = (page: Page): Promise<string[]> =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.oyl-rider-look__stage > button')].map((button) => {
+        button.scrollIntoView({ block: 'nearest' });
+        const { left, top, width, height } = button.getBoundingClientRect();
+        const stage = button.parentElement?.getBoundingClientRect();
+        if (stage === undefined || stage.width < width) return 'cut off by its pane';
+        for (const [across = 0, down = 0] of [
+          [0.5, 0.5],
+          [0.1, 0.5],
+          [0.9, 0.5],
+          [0.5, 0.1],
+          [0.5, 0.9],
+        ]) {
+          const drawn = document.elementFromPoint(left + width * across, top + height * down);
+          if (drawn === null || !button.contains(drawn)) {
+            return `under ${drawn === null ? 'nothing' : drawn.className}`;
+          }
+        }
+        return 'clear';
+      }),
+    );
+
+  const LOADS = [
+    ...SIZES.map((size) => ({ ...size, percent: 100, app: true })),
+    ...ROOMS.flatMap((size) =>
+      [100, 150, 200].map((percent) => ({ ...size, percent, app: false })),
+    ),
+  ];
+  for (const { width, height, percent, app } of LOADS) {
+    test(`covers no button while it loads, and moves nothing when it has, at ${String(width)}×${String(height)} with text at ${String(percent)} %, in ${app ? 'an installed app' : 'a browser'}`, async ({
+      page,
+    }) => {
+      let asked = false;
+      page.on('request', (request) => {
+        asked ||= /\/three-renderer-[^/]*\.js$/.test(request.url());
       });
-    }
+      const load = await held(page);
+      await page.setViewportSize({ width, height });
+      await open(page, { app });
+      // The engine's own scroll anchoring hides a move, and not every engine has it.
+      await page.addStyleTag({
+        content: `html { font-size: ${String(percent)}% !important; } * { overflow-anchor: none !important; }`,
+      });
+      await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+      // Seen, and so asked for, before focus takes the page to a choice.
+      await expect.poll(() => asked).toBe(true);
+      await expect(page.getByText(WORDS.loading)).toBeVisible();
+      // At large text a phone on its side leaves this column of Settings 16 px, whatever is in it.
+      const each = height === 390 && percent > 100 ? 'cut off by its pane' : 'clear';
+      expect(await overButtons(page), 'the turn buttons, while it loads').toEqual([each, each]);
+
+      await page.locator('#oyl-rider-body-male').focus();
+      await settled(page);
+      const before = await places(page);
+      expect(before.filter((each) => each.endsWith('FOCUSED'))).toHaveLength(1);
+      load();
+      await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
+        'data-oyl-rider-look',
+        app ? 'realistic' : 'stylised',
+      );
+      await expect(page.getByText(WORDS.loading)).toHaveCount(0);
+      await settled(page);
+      expect(await places(page)).toEqual(before);
+    });
+  }
+
+  for (const { why, blind } of [
+    { why: 'the device cannot draw it', blind: true },
+    { why: 'its code cannot be had', blind: false },
+  ]) {
+    test(`hands focus from a turn button to the reason when ${why}, and leaves it anywhere else`, async ({
+      page,
+    }) => {
+      const focused = (): Promise<string> =>
+        page.evaluate(() => {
+          const on = document.activeElement;
+          // The body holds every word of the page, and is where focus falls when it is lost.
+          if (on === null || on === document.body) return 'nowhere';
+          return on instanceof HTMLInputElement ? on.id : on.textContent;
+        });
+      for (const from of ['a turn button', 'a choice']) {
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+        const load = blind ? await held(page) : undefined;
+        let refuse: () => void = () => undefined;
+        if (load === undefined) {
+          const asked = new Promise<void>((resolve) => {
+            refuse = resolve;
+          });
+          await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
+            await asked;
+            await route.abort();
+          });
+        }
+        await page.goto('about:blank');
+        await open(page, { blind });
+        await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+        const start =
+          from === 'a choice'
+            ? page.locator('#oyl-rider-body-male')
+            : page.getByRole('button', { name: WORDS.turnRight });
+        await start.focus();
+        await expect(start).toBeFocused();
+        (load ?? refuse)();
+        await expect(page.getByText(WORDS.none)).toBeVisible();
+        await settled(page);
+        if (from === 'a choice') {
+          expect(await focused(), from).toBe('oyl-rider-body-male');
+          continue;
+        }
+        expect(await focused(), from).toContain(WORDS.none);
+        // Said once, by the focus: a live region too would have it read twice.
+        await expect(
+          page
+            .locator('[role="status"], [role="alert"], [aria-live]')
+            .filter({ hasText: WORDS.none }),
+        ).toHaveCount(0);
+        // And the next stop is the first choice, not the top of the page.
+        await page.keyboard.press('Tab');
+        await expect(page.locator('.oyl-rider-look__choices :focus')).toHaveCount(1);
+      }
+    });
   }
 });
 
