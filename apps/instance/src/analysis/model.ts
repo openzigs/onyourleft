@@ -407,7 +407,7 @@ export function createHostedModel(
   return {
     ...(options.reasoningTokens === undefined ? {} : { reasoningTokens: options.reasoningTokens }),
     async turn(request: ModelTurnRequest): Promise<ModelTurn> {
-      if (request.signal.aborted) return { ok: false, failure: 'aborted' };
+      if (request.signal.aborted) return { ok: false, failure: 'aborted', sent: false };
       const turn = await oneTurn(provider, options.model, request, false, shared !== undefined);
       if (turn.ok) shared?.answered?.();
       else if (turn.failure === 'no-credit') shared?.noCredit?.();

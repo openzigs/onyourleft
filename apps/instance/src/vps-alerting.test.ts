@@ -251,6 +251,10 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
 });
 
 describe('deploy/vps/alloy/config.alloy — what leaves the box (#3732)', () => {
+  it('sends how much of the month’s spend is an estimate, a figure to read and no rule’s (#5167)', () => {
+    expect(ALLOWED).toContain('oyl_hosted_ai_estimated_dollars');
+  });
+
   /** Every component the file declares, as `kind`. */
   const components = [...ALLOY.matchAll(/^([a-z_]+(?:\.[a-z_]+)+)\s+"[^"]*"\s*\{/gm)].map(
     (match) => match[1] ?? '',

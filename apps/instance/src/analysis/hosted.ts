@@ -161,9 +161,9 @@ export function maskedConnection(
         try {
           kept = await record(sentRequestOf(masked, guard));
         } catch {
-          return { ok: false, failure: 'unreachable' };
+          return { ok: false, failure: 'unreachable', sent: false };
         }
-        if (!kept) return { ok: false, failure: 'aborted' };
+        if (!kept) return { ok: false, failure: 'aborted', sent: false };
       }
       return inner.turn(masked);
     },

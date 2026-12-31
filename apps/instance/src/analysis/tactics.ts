@@ -119,7 +119,7 @@ import type { Resolver } from '../history/address.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import type { JobSpend } from './allowance.ts';
 import { askLocal } from './local-server.ts';
-import type { ModelConnection } from './model-turn.ts';
+import { turnBill, type ModelConnection } from './model-turn.ts';
 import { PACER_WARM_UP_INPUT, pacerRequest } from './pacer-prompt.ts';
 import type { EffectiveAnalysisSettings } from './settings.ts';
 import { TACTICS_PROMPT_VERSION, tacticsRequest, WARM_UP_INPUT } from './tactics-prompt.ts';
@@ -543,10 +543,12 @@ export function createTactics(options: TacticsOptions): Tactics {
     } catch {
       answered = { ok: false, failure: 'unreachable' };
     }
+    const bill = turnBill(answered);
     // #4002: the service has no credit left, so it ran and billed nothing. It
     // was sent, so it is a call that gave no answer; the next one is refused at
-    // admission, unsent, with the code the device stops asking on.
-    if (!answered.ok && answered.failure === 'no-credit') {
+    // admission, unsent, with the code the device stops asking on. #5167: nor
+    // was one that never left the instance.
+    if (bill === 'nothing') {
       await hosted.settle(athleteId, id, 'nothing-sent');
       return { text: undefined };
     }
@@ -554,13 +556,7 @@ export function createTactics(options: TacticsOptions): Tactics {
     const { inputTokens, outputTokens } = usage;
     // What the service said the call read and wrote, or its whole worst case:
     // no other failure proves that nothing was billed.
-    await hosted.settle(
-      athleteId,
-      id,
-      inputTokens === undefined || outputTokens === undefined
-        ? 'unknown'
-        : { tokensIn: inputTokens, tokensOut: outputTokens },
-    );
+    await hosted.settle(athleteId, id, bill === 'not-said' ? 'unknown' : bill);
     return {
       text: answered.ok ? answered.text : undefined,
       ...(inputTokens === undefined ? {} : { tokensIn: inputTokens }),

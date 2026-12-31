@@ -1034,6 +1034,8 @@ export interface HostedAiMonthTable {
   readonly month: string;
   readonly reserved: number;
   readonly spent: number;
+  /** How much of `spent` is an estimate (#5167, migration 0073). */
+  readonly estimated: Generated<number>;
 }
 
 /** One job admitted on the project's key and not yet settled (#3513, migration 0060). */

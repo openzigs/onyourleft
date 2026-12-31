@@ -164,7 +164,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
-  hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
+  hosted_ai_month: `INSERT INTO hosted_ai_month (month, reserved, spent) VALUES ('2026-12', 4000, 1200)`,
   // The columns named, so migration 0065's `free_write_up_raised` is NULL (#3987).
   hosted_ai_reservation: `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
@@ -1198,6 +1198,30 @@ describe('the migrations (#769)', () => {
       /name the passkey they used/,
     );
     expect(snapshot(path)).toEqual(held);
+  });
+
+  it('counts the month’s estimates from nought with 0073, and its down leaves what was spent (#5167)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0072-operator-log-passkey');
+    const read = (columns: string) => {
+      const database = openDatabase(path);
+      try {
+        return database.prepare(`SELECT ${columns} FROM hosted_ai_month`).all();
+      } finally {
+        database.close();
+      }
+    };
+    seedEveryTable(path);
+    await withKysely(path, (db) => migrateToLatest(db));
+    expect(read('reserved, spent, estimated')).toEqual([
+      { reserved: 4000, spent: 1200, estimated: 0 },
+    ]);
+    await withKysely(path, async (db) => {
+      while ((await appliedMigrations(db)).at(-1) !== '0072-operator-log-passkey') {
+        await migrateDownOne(db);
+      }
+    });
+    expect(read('*')).toEqual([{ month: '2026-12', reserved: 4000, spent: 1200 }]);
   });
 
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {

@@ -92,8 +92,11 @@ import {
 } from './agent.ts';
 import {
   CLOSED_LIST_TURN,
+  createRunBill,
   type AgentMessage,
   type ModelConnection,
+  type RunBill,
+  type TokenCount,
   type ToolResultText,
 } from './model-turn.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
@@ -163,6 +166,11 @@ export interface ReplanOptions {
   readonly waitedMilliseconds?: number;
   /** {@link REPLAN_BUDGETS} unless a test lowers one. */
   readonly budgets?: Partial<AgentBudgets>;
+  /**
+   * Told once, however the run ends, the most it can have been billed
+   * (#5167). Numbers only.
+   */
+  readonly report?: (most: TokenCount) => void;
 }
 
 /** One fenced code block and nothing around it, which a small model often wraps JSON in. */
@@ -255,6 +263,15 @@ export async function warmReplanModel(model: ModelConnection, signal: AbortSigna
  * `runAnalysisAgent` does, and the job engine ends that job `engine-error`.
  */
 export async function runReplanAgent(options: ReplanOptions): Promise<ReplanOutcome> {
+  const bill = createRunBill();
+  try {
+    return await replanLoop(options, bill);
+  } finally {
+    options.report?.(bill.most());
+  }
+}
+
+async function replanLoop(options: ReplanOptions, bill: RunBill): Promise<ReplanOutcome> {
   const { job, model, reads, clock, signal, emit } = options;
   const budgets: AgentBudgets = { ...REPLAN_BUDGETS, ...options.budgets };
   const tools = new Map(REPLAN_TOOLS.map((tool) => [tool.spec.name, tool] as const));
@@ -287,11 +304,15 @@ export async function runReplanAgent(options: ReplanOptions): Promise<ReplanOutc
 
     modelCalls += 1;
     emit({ type: 'progress', step: modelCalls });
-    const turn = await model.turn({
+    const asked = {
       system: REPLAN_TEMPLATE.system,
       messages: [...messages],
       tools: specs,
       maxOutputTokens: allowance,
+    };
+    const answered = bill.sending(asked);
+    const turn = await model.turn({
+      ...asked,
       // Sampled low, and with no reasoning first on a model on the rider's own
       // box (#2841): measured, gemma4:12b reasoning spent all 256 tokens (the bound then) and
       // answered nothing on 40 of 40 runs of the device's two golden requests.
@@ -301,6 +322,7 @@ export async function runReplanAgent(options: ReplanOptions): Promise<ReplanOutc
       timeoutMilliseconds: left,
       signal,
     });
+    answered(turn);
     if (!turn.ok) {
       const why = turnFailure(turn.failure);
       if (why === 'cancelled' || signal.aborted) return { kind: 'cancelled' };

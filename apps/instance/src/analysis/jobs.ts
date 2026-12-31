@@ -109,6 +109,7 @@ import type { AllowanceKind, JobAllowance, JobSpend } from './allowance.ts';
 import { pictureFaults, readRideInput } from './job-input.ts';
 import type { ReplanFailure } from './replan-agent.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
+import type { TokenCount } from './model-turn.ts';
 import { REPLAN_TEMPLATE } from './replan-template.ts';
 import { parseSentRequest, type SentRequest } from './sent-log.ts';
 import { hostedOriginOf } from './hosted-key.ts';
@@ -256,6 +257,8 @@ export interface ReplanEngine {
     job: ReplanEngineJob,
     signal: AbortSignal,
     emit: (event: Extract<AgentEvent, { readonly type: 'progress' }>) => void,
+    /** Told once, the most the run can have been billed (#5167). */
+    report?: (most: TokenCount) => void,
   ): Promise<ReplanEnding>;
   /**
    * Load the athlete's local model for the re-plans of a ride starting now
@@ -609,6 +612,20 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     });
   };
 
+  /** What a run that may have been billed came to, for its settlement (#3513, #5167). */
+  function spendOf(
+    usage: AgentUsage | undefined,
+    replanMost: TokenCount | undefined,
+    cancelled: boolean,
+  ): JobSpend {
+    const most = usage?.most ?? usage ?? replanMost;
+    if (most === undefined) return 'unknown';
+    const { tokensIn, tokensOut } = most;
+    return usage === undefined || usage.most !== undefined || cancelled
+      ? { tokensIn, tokensOut, estimated: true }
+      : { tokensIn, tokensOut };
+  }
+
   /** Settle a job's reservation, if it has one (#3513). Never throws. */
   async function settle(job: Pick<AnalysisJob, 'athleteId' | 'id'>, spend: JobSpend) {
     await options.allowance?.settle(job.athleteId, job.id, spend).catch(() => undefined);
@@ -665,6 +682,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     };
     let outcome: EngineEnding;
     let usage: AgentUsage | undefined;
+    let replanMost: TokenCount | undefined;
     try {
       // Read again on the way out of the table: what is stored is what was checked.
       const stored = JSON.parse(job.inputJson) as unknown;
@@ -682,6 +700,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
                 },
                 controller.signal,
                 emit,
+                (most) => {
+                  replanMost = most;
+                },
               )
             : { kind: 'failed', why: 'engine-error' };
       } else {
@@ -715,10 +736,10 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     // #3513: what the run came to. Refused by its source's own gate, it sent
     // nothing, and (#4002) refused by the service for no credit before any turn
     // was billed, it cost nothing: both release it, and give the count back. A
-    // run that reported its tokens settles to them; any other keeps its whole
-    // worst case. So does a run the rider cancelled: the agent counts a turn
-    // only once it returns, so a turn in flight when the signal aborted was
-    // sent, and billed, without being reported.
+    // run whose every turn gave its figures settles to them. Any other settles
+    // to an estimate, never under its whole worst case: one with a turn that
+    // was sent and gave none (#5167: a timeout, a dropped connection), one the
+    // rider cancelled, a re-plan, and one that reported nothing at all.
     await settle(
       job,
       outcome.kind === 'failed' &&
@@ -726,9 +747,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
           outcome.why === 'local_unavailable' ||
           outcome.unbilled === true)
         ? 'nothing-sent'
-        : usage === undefined || controller.signal.aborted
-          ? 'unknown'
-          : { tokensIn: usage.tokensIn, tokensOut: usage.tokensOut },
+        : spendOf(usage, replanMost, controller.signal.aborted),
     );
     engineStarted.delete(job.id);
     const ended = ending(controller.signal.aborted ? { kind: 'cancelled' } : outcome, now());

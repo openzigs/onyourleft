@@ -698,27 +698,40 @@ the rider's quota: a new account's free write-ups (given once), a paying rider's
 or the month's re-plans. A job that would pass either is refused `hosted_quota_used` or
 `hosted_ceiling_reached` before it is queued and before any key is read. When the job ends, its
 reservation settles to the tokens it reported, and the rest is released; a job that sent nothing
-gives everything back, and one whose spend cannot be known (a re-plan, one a restart interrupted, or
-one the rider cancelled after it started) keeps its whole worst case. **With the ceiling set, an unset
-quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
-in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
-the operator's key is opened only for a job that holds a reservation on it. The reservations and
-counters are in the database (migration 0060), so a restart keeps them. A new account's free
-write-ups follow the rider's confirmed recovery addresses as well as the account
+gives everything back, and one whose spend cannot be known is settled at an estimate (below). **With
+the ceiling set, an unset quota is zero**, and a price of `0` stops the instance starting. Whose key
+a job runs on is decided in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the
+run alike, and at run time the operator's key is opened only for a job that holds a reservation on
+it. The reservations and counters are in the database (migration 0060), so a restart keeps them. A
+new account's free write-ups follow the rider's confirmed recovery addresses as well as the account
 ([#3987](https://github.com/openzigs/onyourleft/issues/3987), migration 0065): the instance keeps an
 HMAC of each address that used one, under a key it makes in the database the first time, with the
 count and nothing else, and erasing the account leaves that row, so registering again with the same
-address gives none back. An open reservation holds the fingerprint of an address cleared mid-job until
-the job settles.
-`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
-is the monthly minutes of the AI pacer and AI bots on the operator's key, read only with Share mode
-on (below): each of their calls is admitted on its own, reserving its worst case (a 32,888-token
-wall), counting the minute it falls in once (migration 0062), and settled as soon as it answers.
-Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
-instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
-tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
-anybody else), which the app shows in the Instance screen's hosted section
-([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+address gives none back. An open reservation holds the fingerprint of an address cleared mid-job
+until the job settles. `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH`
+([#4004](https://github.com/openzigs/onyourleft/issues/4004)) is the monthly minutes of the AI pacer
+and AI bots on the operator's key, read only with Share mode on (below): each of their calls is
+admitted on its own, reserving its worst case (a 32,888-token wall), counting the minute it falls in
+once (migration 0062), and settled as soon as it answers. Unset or `0`, neither runs on the
+operator's key. A call is never run on it unmetered: on an instance that meters nothing, it is
+refused. `GET /v1/analysis/hosted` tells each rider whose jobs run on the operator's key what they
+have left (`allowance`; `null` for anybody else), which the app shows in the Instance screen's
+hosted section ([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries
+the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+
+**What is estimated** ([#5167](https://github.com/openzigs/onyourleft/issues/5167)). The model service
+may bill a call it never answered. So a call that was sent and gave no figure for what it read and
+wrote (it timed out, the connection dropped, the service answered an error other than `402`, or the
+answer left the figures out) is never settled at nothing. The job it belongs to, and every re-plan,
+every job a restart interrupted and every job the rider cancelled after it started, is settled at the
+whole worst case it reserved, or at the most its calls can have been billed where that is more: a
+token for every byte sent, and the whole of the answer's limit. Only a call that never left the
+instance, or that the service refused for want of credit, is settled at zero.
+`oyl_hosted_ai_estimated_dollars` on `/metrics` is how much of `oyl_hosted_ai_spent_dollars` is such an
+estimate (migration 0073); it counts from the day you update to this version. An estimate is high
+rather than low, so the month may read more than your bill, and hosted jobs may stop a little before
+the ceiling. **Set a monthly spending limit at the model service as well**: this instance counts what
+it was told and what it estimates, and only the service knows what it billed.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
@@ -762,9 +775,9 @@ spend all of that and answer nothing: the call is billed and settled to what it 
 their own tactics and the pacer says nothing, and the device asks again. If your log shows
 `tactics-call` lines with `state` `invalid` and `tokensOut` near 48, turn reasoning off in the setting
 above, or use a model that does not reason first. The operator's key has no reasoning allowance to
-raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is one value for every
-call on the shared key, so turning reasoning off turns it off for write-ups too: ask for a few and
-read them before you open the instance to riders.
+raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is
+one value for every call on the shared key, so turning reasoning off turns it off for write-ups too:
+ask for a few and read them before you open the instance to riders.
 
 **When the shared key has no credit left** (#4002). A model service answers `402`. The request was
 sent, so a write-up or re-plan ends as refused by the model server, and a pacer or bot call as one
@@ -777,12 +790,12 @@ paused on its own, because a service may refuse a large request and still run a 
 pause nothing of that kind is sent: a new one is not admitted, and a job already queued is checked
 again before the key is opened and ends there. Those are told that the service is not available to
 them now, and on that the device stops asking for the pacer, the bots and re-plans for the rest of
-the ride. After it, one call goes through as a trial while the others are still refused: if it is
-answered the kind is open again, if it is refused `402` the pause starts over, and if it ends any
-other way the next one asked is the trial. So with the balance still empty each kind has at most one
-`402` every 5 minutes, and at most one write-up that was sent gives its count back in that time,
-whoever asks. After you add credit it starts again by itself. Any other failed pacer or bot call
-keeps its worst case, because it may have been billed.
+the ride. After it, one call goes through as a trial, the first one that is admitted within its
+rider's own allowance, while the others are still refused: if it is answered the kind is open again,
+if it is refused `402` the pause starts over, and if it ends any other way the next one asked is the
+trial. So with the balance still empty each kind has at most one `402` every 5 minutes, and at most
+one write-up that was sent gives its count back in that time, whoever asks. After you add credit it
+starts again by itself.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted

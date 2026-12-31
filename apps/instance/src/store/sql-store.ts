@@ -112,10 +112,13 @@ export interface HostedAiReservation {
 
 /**
  * How a reservation settles: what its job spent, in micro-dollars; `worst-case`,
- * the whole reservation, when that cannot be known; or `released`, nothing
- * spent and the rider's counter given back, when nothing was sent.
+ * the whole reservation, when that cannot be known; `estimated`, the most it
+ * can have been, taken as no less than the whole reservation (#5167); or
+ * `released`, nothing spent and the rider's counter given back, when nothing
+ * was sent. `worst-case` and `estimated` are counted as estimates in the month.
  */
-export type HostedAiSettlement = { readonly spent: number } | 'worst-case' | 'released';
+export type HostedAiSettlement =
+  { readonly spent: number } | { readonly estimated: number } | 'worst-case' | 'released';
 
 /** Why a reservation was or was not taken. Nothing is written but on `reserved`. */
 export type HostedAiAdmission = 'reserved' | 'quota' | 'ceiling' | 'no-athlete';
@@ -3439,7 +3442,8 @@ export interface SqlStore {
    * Settle `athleteId`'s reservation for `jobId`: `spent` micro-dollars move
    * from the month's reserved to its spent, and the rest of the reservation
    * is released; `released` releases all of it and gives the counter back
-   * (nothing was sent); `worst-case` spends all of it. `false` when there is no such reservation of theirs,
+   * (nothing was sent); `worst-case` spends all of it, and `estimated` that or
+   * more where the estimate is. `false` when there is no such reservation of theirs,
    * already settled included, so a second settle changes nothing.
    */
   settleHostedAi(
@@ -3461,6 +3465,8 @@ export interface SqlStore {
   hasHostedAiReservation(athleteId: string, jobId: string): Promise<boolean>;
   /** The UTC `month`'s spend, in micro-dollars: `{ reserved: 0, spent: 0 }` for a month with no row. Instance-wide. */
   hostedAiMonth(month: string): Promise<{ readonly reserved: number; readonly spent: number }>;
+  /** How much of the UTC `month`'s spend is an estimate (#5167), in micro-dollars: `0` for a month with no row. Instance-wide. */
+  hostedAiMonthEstimated(month: string): Promise<number>;
   /** What `athleteId` has used of their free write-ups, and of `month`'s write-ups and re-plans. */
   hostedAiUsage(athleteId: string, month: string): Promise<HostedAiUsage>;
   /**
@@ -4084,17 +4090,22 @@ async function settleReservation(
   row: Selectable<HostedAiReservationTable>,
   settlement: HostedAiSettlement,
 ): Promise<void> {
+  const estimated =
+    settlement === 'worst-case'
+      ? row.reserved
+      : typeof settlement === 'object' && 'estimated' in settlement
+        ? Math.max(row.reserved, Math.ceil(settlement.estimated))
+        : 0;
   const spent =
-    settlement === 'released'
-      ? 0
-      : settlement === 'worst-case'
-        ? row.reserved
-        : Math.max(0, Math.ceil(settlement.spent));
+    typeof settlement === 'object' && 'spent' in settlement
+      ? Math.max(0, Math.ceil(settlement.spent))
+      : estimated;
   await trx
     .updateTable('hosted_ai_month')
     .set({
       reserved: sql`max(0, reserved - ${row.reserved})`,
       spent: sql`spent + ${spent}`,
+      estimated: sql`estimated + ${estimated}`,
     })
     .where('month', '=', row.month)
     .execute();
@@ -10649,6 +10660,16 @@ function storeOver(
           .where('month', '=', month)
           .executeTakeFirst();
         return { reserved: row?.reserved ?? 0, spent: row?.spent ?? 0 };
+      }),
+
+    hostedAiMonthEstimated: (month) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('hosted_ai_month')
+          .select('estimated')
+          .where('month', '=', month)
+          .executeTakeFirst();
+        return row?.estimated ?? 0;
       }),
 
     hostedAiUsage: (athleteId, month) =>

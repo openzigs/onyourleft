@@ -751,6 +751,8 @@ describe('the SMTP mailer, wired — #3734', () => {
       // The open reservation's job did not survive the restart, so the start
       // settled it at its whole worst case: $0.25 + $0.16.
       'oyl_hosted_ai_spent_dollars 0.41',
+      // #5167: and that much of it is an estimate.
+      'oyl_hosted_ai_estimated_dollars 0.16',
       'oyl_hosted_ai_reserved_dollars 0',
       'oyl_hosted_ai_ceiling_reached 0',
     ]) {
@@ -3783,6 +3785,59 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       } finally {
         await ride.model.close();
       }
+    });
+
+    describe.each([
+      ['the connection dropped', { kind: 'hang-up' }],
+      ['a 500', { kind: 'status', status: 500, body: '{}' }],
+      ['an answer with no usage', { kind: 'text', text: 'Steady.', usage: 'none' }],
+    ] as const)('a call that was sent and gave no figure: %s (#5167)', (_, reply) => {
+      it.each([
+        ['a write-up', 40_000],
+        ['a re-plan', 16_000],
+        ['a bot’s call', 32_888],
+        ['a pacer’s call', 32_888],
+      ] as const)('spends %s’s worst case, never nothing, as an estimate', async (which, wall) => {
+        const ride = await hostedRide({
+          allowance: { ...MINUTES, replansPerMonth: 1 },
+          share: true,
+          script: [reply],
+        });
+        try {
+          const { tactics, caller, instance } = ride;
+          const jobs = instance.analysisJobs();
+          if (jobs === undefined) throw new Error('no analysis jobs');
+          await tactics.recordConsent(caller, {
+            instance: TEST_ORIGIN,
+            modelAddress: HOSTED.origin,
+          });
+          if (which === 'a write-up') {
+            const body = { ...jobBody(), source: 'instance-hosted', endpoint: HOSTED.origin };
+            expect(await jobs.start(caller, body)).toMatchObject({ ok: true });
+          } else if (which === 'a re-plan') {
+            const body = { ...replanBody(), source: 'instance-hosted' };
+            expect(await jobs.startReplan(caller, body)).toMatchObject({ ok: true });
+          } else if (which === 'a bot’s call') {
+            expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(false);
+          } else {
+            expect((await tactics.pace(caller, { input: PACER_INPUT })).ok).toBe(false);
+          }
+          await jobs.idle();
+          expect(ride.bodies.length).toBeGreaterThan(0);
+          const { month } = await ride.metered();
+          expect(month.reserved).toBe(0);
+          expect(month.spent).toBeGreaterThanOrEqual(wall * 4);
+          // Read as the operator reads it: all of it an estimate.
+          const answer = await fetch(`${instance.url}/metrics`, {
+            headers: { authorization: `Bearer ${METRICS}` },
+          });
+          expect((await answer.text()).split('\n')).toContain(
+            `oyl_hosted_ai_estimated_dollars ${String(month.spent / 1_000_000)}`,
+          );
+        } finally {
+          await ride.model.close();
+        }
+      });
     });
 
     it('pauses write-ups alone after one is refused for no credit: a queued one is not sent, then one trial at a time (#4002)', async () => {

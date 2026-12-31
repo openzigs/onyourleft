@@ -57,13 +57,16 @@ import {
   type UntrustedText,
 } from '@onyourleft/analysis';
 
-import type {
-  AgentMessage,
-  ModelConnection,
-  ModelFailure,
-  ModelTurn,
-  ToolCallRequest,
-  ToolResultText,
+import {
+  createRunBill,
+  type AgentMessage,
+  type ModelConnection,
+  type ModelFailure,
+  type ModelTurn,
+  type RunBill,
+  type TokenCount,
+  type ToolCallRequest,
+  type ToolResultText,
 } from './model-turn.ts';
 import type { AnalysisHistory, AnalysisReads } from './tools/reads.ts';
 import { AGENT_TOOLS, type AgentTool, type ToolContext } from './tools/tools.ts';
@@ -277,6 +280,12 @@ export interface AgentUsage {
   readonly tokensIn: number;
   readonly tokensOut: number;
   readonly milliseconds: number;
+  /**
+   * The most the run can have been billed, said only when a turn of it was
+   * sent and gave no figure (#5167): that turn at the most it can have read
+   * and written, every other at its own figures.
+   */
+  readonly most?: TokenCount;
 }
 
 /** A run's walls. */
@@ -419,7 +428,14 @@ export async function runCall<C = ToolContext>(
  */
 export async function runAnalysisAgent(options: AgentOptions): Promise<AgentOutcome> {
   const started = options.clock.now();
-  const usage = { turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, used: new Set<string>() };
+  const usage = {
+    turns: 0,
+    toolCalls: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    used: new Set<string>(),
+    bill: createRunBill(),
+  };
   try {
     return await agentLoop(options, usage);
   } finally {
@@ -430,6 +446,7 @@ export async function runAnalysisAgent(options: AgentOptions): Promise<AgentOutc
       tokensIn: usage.tokensIn,
       tokensOut: usage.tokensOut,
       milliseconds: Math.max(0, options.clock.now() - started),
+      ...(usage.bill.estimated() ? { most: usage.bill.most() } : {}),
     });
   }
 }
@@ -441,6 +458,7 @@ interface RunCount {
   tokensIn: number;
   tokensOut: number;
   readonly used: Set<string>;
+  readonly bill: RunBill;
 }
 
 /**
@@ -513,16 +531,21 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
     modelCalls += 1;
     count.turns = modelCalls;
     emit({ type: 'progress', step: modelCalls });
-    const turn = await model.turn({
+    const asked = {
       system: template.system,
       messages: [...messages],
       tools: specs,
       maxOutputTokens: allowance,
+    };
+    const answered = count.bill.sending(asked);
+    const turn = await model.turn({
+      ...asked,
       ...(template.temperature === undefined ? {} : { temperature: template.temperature }),
       ...(template.thinking === undefined ? {} : { thinking: template.thinking }),
       timeoutMilliseconds: Math.min(AGENT_TURN_MILLISECONDS, left),
       signal,
     });
+    answered(turn);
     if (!turn.ok) {
       const why = turnFailure(turn.failure);
       if (why === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
