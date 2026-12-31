@@ -103,6 +103,9 @@ function roadOverRoad({ corridor }: Pick<Frame, 'corridor'>, along: number): num
 /** How much of the road either side of a place is that place's own, metres: two rows. */
 const OWN_STRETCH_METRES = 4.5;
 
+/** How many places a row of the drawn road is asked at: nine across it, twice. */
+const PLACES_A_ROW = 18;
+
 function standsOverRoad(
   corridor: Frame['corridor'],
   along: number,
@@ -133,6 +136,22 @@ function standsOverRoad(
       }
     }
   }
+  // A row's places lie together, so a triangle that misses the box round them
+  // is asked about none of them: this was most of the file's time (#5173).
+  const rows: { first: number; lowX: number; highX: number; lowZ: number; highZ: number }[] = [];
+  for (let first = 0; first < xs.length; first += PLACES_A_ROW) {
+    const [x, z] = [xs, zs].map((all) => all.slice(first, first + PLACES_A_ROW)) as [
+      number[],
+      number[],
+    ];
+    rows.push({
+      first,
+      lowX: Math.min(...x),
+      highX: Math.max(...x),
+      lowZ: Math.min(...z),
+      highZ: Math.max(...z),
+    });
+  }
   const [lowX, highX] = [Math.min(...xs), Math.max(...xs)];
   const [lowZ, highZ] = [Math.min(...zs), Math.max(...zs)];
   let most = Number.NEGATIVE_INFINITY;
@@ -156,18 +175,21 @@ function standsOverRoad(
     if (near > far) continue;
     const area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
     if (Math.abs(area) < 1e-9) continue;
-    for (let place = 0; place < xs.length; place += 1) {
-      const [x, z] = [xs[place] as number, zs[place] as number];
-      if (x < left || x > right || z < near || z > far) continue;
-      const u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / area;
-      const v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / area;
-      if (u < 0 || v < 0 || u + v > 1) continue;
-      if (own(indices[at] as number, alongs[place] as number)) continue;
-      const height =
-        u * (vertices[a + 1] as number) +
-        v * (vertices[b + 1] as number) +
-        (1 - u - v) * (vertices[c + 1] as number);
-      most = Math.max(most, height - (ys[place] as number));
+    for (const row of rows) {
+      if (row.lowX > right || row.highX < left || row.lowZ > far || row.highZ < near) continue;
+      for (let place = row.first; place < row.first + PLACES_A_ROW; place += 1) {
+        const [x, z] = [xs[place] as number, zs[place] as number];
+        if (x < left || x > right || z < near || z > far) continue;
+        const u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / area;
+        const v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / area;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        if (own(indices[at] as number, alongs[place] as number)) continue;
+        const height =
+          u * (vertices[a + 1] as number) +
+          v * (vertices[b + 1] as number) +
+          (1 - u - v) * (vertices[c + 1] as number);
+        most = Math.max(most, height - (ys[place] as number));
+      }
     }
   }
   return most;

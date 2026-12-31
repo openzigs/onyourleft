@@ -76,7 +76,7 @@ new_fixture() {
   lists a11y apps/web/src/form.a11y.test.ts
 }
 
-# lists <all|required|uninstrumented|a11y|required-shard-N|coverage-shard-N> <path...> -- what
+# lists <all|required|uninstrumented|a11y|required-shard-N|coverage-shard-N|beside> <path...> -- what
 # `vitest list --filesOnly` would print for that selection.
 lists() {
   local name="$1"
@@ -535,6 +535,56 @@ new_fixture "${REQUIRED}" "${UNINSTRUMENTED}" "${A11Y}" "${REQUIRED/#vitest run/
   "${SHARD_1}" "${SHARD_2}" "pnpm run test:required src/game/ ${BLOB_1}" "${COVERAGE_2}"
 run_check
 assert_red 'a half that is not test:coverage fails: it would take no coverage'
+
+# --- The files the nightly runs beside its halves, with no coverage (#5173) ---
+# with_beside <test:coverage:beside> <path...> -- the sound split, but for the
+# script and what it selects. The first half leaves out what the script takes.
+with_beside() {
+  local script="$1"
+  shift
+  new_fixture
+  node -e 'const f=process.argv[1], p=JSON.parse(require("fs").readFileSync(f));
+    p.scripts["test:coverage:beside"]=process.argv[2]; require("fs").writeFileSync(f, JSON.stringify(p));' \
+    "${tmp}/package.json" "${script}"
+  lists all apps/web/src/fast.test.ts apps/web/src/slow.test.ts apps/web/src/form.a11y.test.ts \
+    packages/store/src/store.test.ts apps/web/src/sweep.test.ts
+  lists required apps/web/src/fast.test.ts packages/store/src/store.test.ts apps/web/src/sweep.test.ts
+  lists coverage-shard-1 apps/web/src/fast.test.ts
+  lists coverage-shard-2 packages/store/src/store.test.ts
+  lists beside "$@"
+}
+BESIDE='pnpm run test:required apps/web/src/sweep.test.ts'
+
+with_beside "${BESIDE}" apps/web/src/sweep.test.ts
+run_check
+assert_green 'a file beside the coverage halves, and in none of them, passes'
+assert_says 'and is counted' '1 in `test:coverage:shard-2`, 1 beside it with no coverage'
+
+with_beside "${BESIDE}" apps/web/src/sweep.test.ts
+lists coverage-shard-1 apps/web/src/fast.test.ts apps/web/src/sweep.test.ts
+run_check
+assert_red 'a file beside the halves that one of them still takes fails'
+assert_says 'and names both' 'apps/web/src/sweep.test.ts runs in `test:coverage:shard-1` and `test:coverage:beside`'
+
+with_beside "${BESIDE}"
+run_check
+assert_red 'a file the halves leave out that nothing runs beside them fails'
+assert_says 'and names it' 'apps/web/src/sweep.test.ts is in `test:coverage` and in NONE of its halves'
+assert_says 'and the path that selects nothing' "\`test:coverage:beside\`'s filter \`apps/web/src/sweep.test.ts\` selects 0 files"
+
+with_beside 'pnpm run test:required apps/web/src/sweep.test.ts apps/web/src/gone.test.ts' \
+  apps/web/src/sweep.test.ts
+run_check
+assert_red 'a renamed file among those beside the halves fails'
+assert_says 'and names its old path' 'filter `apps/web/src/gone.test.ts` selects 0 files'
+
+for script in 'pnpm run test:coverage apps/web/src/sweep.test.ts' \
+  'pnpm run test:required --coverage apps/web/src/sweep.test.ts' 'pnpm run test:required'; do
+  with_beside "${script}" apps/web/src/sweep.test.ts
+  run_check
+  assert_red "'${script}' beside the halves fails"
+  assert_says 'and names the script' '`test:coverage:beside` is'
+done
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ] || exit 1

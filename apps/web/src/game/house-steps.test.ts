@@ -22,6 +22,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { inParts } from '../testing/in-parts';
+
 import { metres, seconds, type RouteProfile } from '@onyourleft/domain';
 
 import { HOUSE_BASE_METRES } from './buildings';
@@ -60,8 +62,36 @@ function frameAt(profile: RouteProfile, along: number): ReturnType<typeof sceneF
   });
 }
 
+/** How much of a ride one case rides, in metres, for time (#5173): each frame is held to the last. */
+const PART_METRES = 100;
+
+/** A ride of `profile` a metre at a time, stopping every {@link PART_METRES}. */
+function* metreByMetre(
+  profile: RouteProfile,
+  from: number,
+  to: number,
+): Generator<undefined, { readonly seen: number; readonly held: number }, undefined> {
+  const last = new Map<string, number>();
+  const seen = new Set<string>();
+  let held = 0;
+  for (let along = from; along <= to; along += 1) {
+    if (along > from && (along - from) % PART_METRES === 0) yield;
+    const now = floorsInView(frameAt(profile, along));
+    for (const [place, floor] of now) {
+      const was = last.get(place);
+      seen.add(place);
+      if (was === undefined) continue;
+      held += 1;
+      expect(Math.abs(floor - was), `a house at ${String(along)} m`).toBeLessThan(0.3);
+    }
+    last.clear();
+    for (const [place, floor] of now) last.set(place, floor);
+  }
+  return { seen: seen.size, held };
+}
+
 describe('a village house stands still in view — #4810', () => {
-  it.each([
+  describe.each([
     // Where one stepped 1.8 m, at 177 m, 325 m and 326 m, for a metre of riding at a time.
     ['windingRoute(2_000)', windingRoute(2_000), 150, 350],
     // Where they stepped 3.8 m, 1.7 m and 0.8 m.
@@ -70,23 +100,17 @@ describe('a village house stands still in view — #4810', () => {
   ] as const satisfies readonly (readonly [string, RouteProfile, number, number])[])(
     'a metre at a time along %s',
     (_name, profile, from, to) => {
-      const last = new Map<string, number>();
-      const seen = new Set<string>();
-      let held = 0;
-      for (let along = from; along <= to; along += 1) {
-        const now = floorsInView(frameAt(profile, along));
-        for (const [place, floor] of now) {
-          const was = last.get(place);
-          seen.add(place);
-          if (was === undefined) continue;
-          held += 1;
-          expect(Math.abs(floor - was), `a house at ${String(along)} m`).toBeLessThan(0.3);
-        }
-        last.clear();
-        for (const [place, floor] of now) last.set(place, floor);
-      }
-      expect(seen.size).toBeGreaterThan(3);
-      expect(held).toBeGreaterThan(300);
+      const walk = inParts(() => metreByMetre(profile, from, to));
+      const before = Math.ceil((to - from) / PART_METRES) - 1;
+      it.each(Array.from({ length: before }, (_, part) => part + 1))('part %i', (part) => {
+        walk.to(part);
+      });
+
+      it('to its end', () => {
+        const { seen, held } = walk.end();
+        expect(seen).toBeGreaterThan(3);
+        expect(held).toBeGreaterThan(300);
+      });
     },
   );
 

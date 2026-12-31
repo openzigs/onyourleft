@@ -24,6 +24,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { inParts } from '../testing/in-parts';
+
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
 import {
@@ -596,15 +598,18 @@ describe('where the ground under a piece is not one slope — #4774', () => {
    * rule written again. So this asks the ground alone, of what a frame lays.
    */
   it.each([
-    ['a 10 % hill', hillRoute(), 1_500, 25, 0.3],
-    ['a 4 % hairpin of 40 m', hairpinRoute(40), 850, 3, 2],
-    ['a winding road', windingRoute(1_500), 1_500, 10, 2],
+    ['a 10 % hill', 0, 1_500, hillRoute(), 25, 0.3],
+    // In halves, for time (#5173).
+    ['a 4 % hairpin of 40 m', 0, 423, hairpinRoute(40), 3, 2],
+    ['a 4 % hairpin of 40 m', 426, 850, hairpinRoute(40), 3, 2],
+    ['a winding road', 0, 750, windingRoute(1_500), 10, 2],
+    ['a winding road', 760, 1_500, windingRoute(1_500), 10, 2],
   ] as const)(
-    'leaves no end of a piece a frame lays in the air on %s',
-    (_name, profile, to, step, deepest) => {
+    'leaves no end of a piece a frame lays in the air on %s, from %i m to %i m',
+    (_name, from, to, profile, step, deepest) => {
       let pieces = 0;
       let clearBetween = 0;
-      for (let along = 0; along <= to; along += step) {
+      for (let along = from; along <= to; along += step) {
         const frame = frameAt(profile, along);
         const slopes = frame.scatterSlopes as ArrayLike<number>;
         const drawn = groundHeightReader(frame.terrain.mesh);
@@ -634,17 +639,28 @@ describe('where the ground under a piece is not one slope — #4774', () => {
    * drawn: the highest triangle over a point, and not which sheet of it the
    * rule would call the piece's own ({@link groundOf} is that rule's).
    */
-  it.each([
-    ['a hairpin of 12 m to the left', hairpinRoute(12, 'left')],
-    ['a hairpin of 12 m to the right', hairpinRoute(12, 'right')],
-    ['a loop of two 30 m bends', stadiumRoute(30)],
-    ['a road that crosses itself', crossingRoute()],
-  ] as const)(
-    'nor any point of one ahead of the rider over the drawn ground on %s',
-    (_name, profile) => {
+  it.each(
+    (
+      [
+        ['a hairpin of 12 m to the left', hairpinRoute(12, 'left')],
+        ['a hairpin of 12 m to the right', hairpinRoute(12, 'right')],
+        ['a loop of two 30 m bends', stadiumRoute(30)],
+        ['a road that crosses itself', crossingRoute()],
+      ] as const
+    ).flatMap(([name, profile]) => {
+      // In halves, for time (#5173), each on the one 3 m grid.
+      const half = 3 * Math.round(profile.totalDistance / 6);
+      return [
+        [name, 'the first', profile, 0, half] as const,
+        [name, 'the second', profile, half, profile.totalDistance as number] as const,
+      ];
+    }),
+  )(
+    'nor any point of one ahead of the rider over the drawn ground on %s, %s half',
+    (_name, _half, profile, from, to) => {
       let pieces = 0;
       let clear = 0;
-      for (let along = 0; along < profile.totalDistance; along += 3) {
+      for (let along = from; along < to; along += 3) {
         const { scatter, scatterSlopes, camera, terrain } = frameAt(profile, along);
         const drawn = groundHeightReader(terrain.mesh);
         for (const [at, item] of scatter.entries()) {
@@ -694,41 +710,79 @@ describe('where the ground under a piece is not one slope — #4774', () => {
   });
 
   // #4882: the limits on which of two legs' ground is a wall's own, by the height it was planned at.
-  it('stands a wall on the lower of two sheets only down to where it stops following ground', () => {
-    const frame = frameAt(hairpinRoute(40), 340);
-    const mesh = frame.terrain.mesh;
-    const [first] = frame.corridor.centre;
-    if (first === undefined) throw new Error('no road');
+  describe('stands a wall on the lower of two sheets only down to where it stops following ground', () => {
     const reach = BOUNDARY_STEEPEST * (BOUNDARY_PIECE_METRES / 2);
-    let sites = 0;
-    for (let east = -120; east <= 120; east += 8) {
-      for (let north = -20; north <= 220; north += 8) {
-        const [x, z] = [first.x + east, first.z + north];
-        // A lower and a higher sheet, more than 6 m apart, under the middle and both ends alike.
-        const [low, high] = [Math.min, Math.max].map((of) =>
-          [z, z - 4, z + 4].map((at) => of(...sheetsOver(mesh, x, at))),
-        ) as [number[], number[]];
-        const [lower, upper] = [low[0] as number, high[0] as number];
-        const level = (sheet: number[], under: number) =>
-          sheet.every((height) => Math.abs(height - under) < 1.5);
-        if (!(upper - lower > 6) || !level(low, lower) || !level(high, upper)) continue;
-        sites += 1;
-        const standsAt = (y: number): number | undefined =>
-          stand([{ kind: 'wall', x, y, z, rotation: 0, scale: 1, variant: 0 }], mesh).scatter[0]?.y;
-        const expectOn = (sheet: number, planned: number): void => {
-          const stood = standsAt(planned) ?? Number.NaN;
-          expect(Math.abs(stood - sheet), `planned at ${String(planned)}`).toBeLessThan(2);
-        };
-        // Its own may lie this far under the height it was planned at, and no further.
-        expectOn(lower, lower + reach - 0.1);
-        expectOn(upper, lower + reach + 0.1);
-        // And with both over that height it is the lower, however near or far.
-        expectOn(lower, lower - 0.9);
-        expectOn(lower, lower - 1.1);
-        expectOn(lower, lower - 20);
-      }
+    interface Site {
+      readonly x: number;
+      readonly z: number;
+      readonly lower: number;
+      readonly upper: number;
     }
-    expect(sites).toBeGreaterThan(50);
+    /** The place in halves, west to east, for time (#5173): each looked over by its own case. */
+    const HALVES = [
+      ['the west', -120, 0],
+      ['the east', 8, 120],
+    ] as const;
+    let drawn: ReturnType<typeof frameAt> | undefined;
+    const found = new Map<number, readonly Site[]>();
+    /** Every place with a lower and a higher sheet, more than 6 m apart, under the middle and both ends alike. */
+    const sitesIn = (from: number, to: number): readonly Site[] => {
+      const already = found.get(from);
+      if (already !== undefined) return already;
+      const frame = (drawn ??= frameAt(hairpinRoute(40), 340));
+      const mesh = frame.terrain.mesh;
+      const [first] = frame.corridor.centre;
+      if (first === undefined) throw new Error('no road');
+      const sites: Site[] = [];
+      for (let east = from; east <= to; east += 8) {
+        for (let north = -20; north <= 220; north += 8) {
+          const [x, z] = [first.x + east, first.z + north];
+          const [low, high] = [Math.min, Math.max].map((of) =>
+            [z, z - 4, z + 4].map((at) => of(...sheetsOver(mesh, x, at))),
+          ) as [number[], number[]];
+          const [lower, upper] = [low[0] as number, high[0] as number];
+          const level = (sheet: number[], under: number) =>
+            sheet.every((height) => Math.abs(height - under) < 1.5);
+          if (!(upper - lower > 6) || !level(low, lower) || !level(high, upper)) continue;
+          sites.push({ x, z, lower, upper });
+        }
+      }
+      found.set(from, sites);
+      return sites;
+    };
+    const twoSheets = (): { readonly mesh: TerrainMesh; readonly sites: readonly Site[] } => {
+      const sites = HALVES.flatMap(([, from, to]) => sitesIn(from, to));
+      if (drawn === undefined) throw new Error('no frame');
+      return { mesh: drawn.terrain.mesh, sites };
+    };
+
+    it.each(HALVES)('some of them in %s', (_name, from, to) => {
+      expect(sitesIn(from, to).length).toBeGreaterThan(0);
+    });
+
+    it('of which there are many places', () => {
+      expect(twoSheets().sites.length).toBeGreaterThan(50);
+    });
+
+    // A case a height, for time (#5173).
+    it.each([
+      // Its own may lie this far under the height it was planned at, and no further.
+      ['reach less a hand over the lower', 'lower', reach - 0.1],
+      ['reach and a hand over the lower', 'upper', reach + 0.1],
+      // And with both over that height it is the lower, however near or far.
+      ['0.9 m under the lower', 'lower', -0.9],
+      ['1.1 m under the lower', 'lower', -1.1],
+      ['20 m under the lower', 'lower', -20],
+    ] as const)('planned %s, on the %s', (_name, sheet, over) => {
+      const { mesh, sites } = twoSheets();
+      for (const site of sites) {
+        const planned = site.lower + over;
+        const wall = { kind: 'wall', x: site.x, y: planned, z: site.z } as const;
+        const { scatter } = stand([{ ...wall, rotation: 0, scale: 1, variant: 0 }], mesh);
+        const stood = scatter[0]?.y ?? Number.NaN;
+        expect(Math.abs(stood - site[sheet]), `planned at ${String(planned)}`).toBeLessThan(2);
+      }
+    });
   });
 
   it('and with three sheets over that height, on the lowest of them', () => {
@@ -811,11 +865,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
    * ground under its middle: until #4789 the ground inside a bend opened for
    * some metres of riding where the dense rows end.
    */
-  it.each([
-    ['a 4 % hairpin of 40 m', hairpinRoute(40), 250, 400, 0.5],
-    // #4789: it stepped 0.84 m here until the ground stopped opening, and 0.31 m since.
-    ['a winding road', windingRoute(1_500), 380, 530, 0.25],
-  ] as const)('frame by frame, a metre at a time, on %s', (_name, profile, from, to, steps) => {
+  function* metreByMetre(profile: RouteProfile, from: number, to: number) {
     interface Seen {
       /** Under its back, its middle, its front, and half way to each. */
       readonly under: readonly number[];
@@ -853,6 +903,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
     let furthest = 0;
     let evidenceChanged = 0;
     for (let along = from; along <= to; along += 1) {
+      if (along > from && (along - from) % PART_METRES === 0) yield;
       const frame = frameAt(profile, along);
       const slopes = frame.scatterSlopes as ArrayLike<number>;
       const now = new Map<string, Seen>();
@@ -907,13 +958,38 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
       }
       before = now;
     }
-    expect(pairs).toBeGreaterThan(10_000);
-    // The control: this is a place where the drawn ground itself steps
-    // between frames, a sheet of another leg's coming over a piece's end, so
-    // pieces do move here, with it, and an end's evidence does come and go.
-    expect(moved).toBeGreaterThan(0);
-    expect(furthest).toBeGreaterThan(steps);
-    expect(evidenceChanged).toBeGreaterThan(0);
+    return { pairs, moved, furthest, evidenceChanged };
+  }
+
+  /** How much of a ride one case rides, in metres, for time (#5173): each frame is held to the last. */
+  const PART_METRES = 50;
+  const rides = (
+    [
+      ['a 4 % hairpin of 40 m', hairpinRoute(40), 250, 400, 0.5],
+      // #4789: it stepped 0.84 m here until the ground stopped opening, and 0.31 m since.
+      ['a winding road', windingRoute(1_500), 380, 530, 0.25],
+    ] as const
+  ).map(([name, profile, from, to, steps]) => {
+    const walk = inParts(() => metreByMetre(profile, from, to));
+    return [name, walk, (to - from) / PART_METRES, steps] as const;
+  });
+
+  // Each ride's cases together, so no other ride's frames come between its own.
+  describe.each(rides)('frame by frame, a metre at a time, on %s', (_name, walk, parts, steps) => {
+    it.each(Array.from({ length: parts - 1 }, (_, part) => part + 1))('part %i', (part) => {
+      walk.to(part);
+    });
+
+    it('to its end', () => {
+      const { pairs, moved, furthest, evidenceChanged } = walk.end();
+      expect(pairs).toBeGreaterThan(10_000);
+      // The control: this is a place where the drawn ground itself steps
+      // between frames, a sheet of another leg's coming over a piece's end, so
+      // pieces do move here, with it, and an end's evidence does come and go.
+      expect(moved).toBeGreaterThan(0);
+      expect(furthest).toBeGreaterThan(steps);
+      expect(evidenceChanged).toBeGreaterThan(0);
+    });
   });
 });
 

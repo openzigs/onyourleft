@@ -173,11 +173,16 @@ describe.each([
       expect(
         furthestMoved(profile, alongs, (road, near) => cones(road, near, stands)),
       ).toBeLessThan(stillMetres);
-      // The control: laid across the piece of road under it, it goes this far.
-      expect(
-        furthestMoved(profile, alongs, (road, near) => acrossThePiece(road, near, stands)),
-      ).toBeGreaterThan(0.12);
     });
+
+    it.each([1.75, -1.75])(
+      'the control: laid across the piece of road under it, %d m, it goes this far',
+      (stands) => {
+        expect(
+          furthestMoved(profile, alongs, (road, near) => acrossThePiece(road, near, stands)),
+        ).toBeGreaterThan(0.12);
+      },
+    );
 
     it.each([0, 2])('a puddle in a lap race, in lane %d', (lane) => {
       expect(

@@ -27,7 +27,10 @@ import {
   ROAD_COLOUR_STEEPEST_DESCENT,
   ROAD_COLUMNS,
   ROAD_WIDTH_METRES,
+  chordAcross,
+  chordReader,
   corridorOrigin,
+  drawnElevationAt,
   drawnRoadFrame,
   drawnRoadPosition,
   localGroundPosition,
@@ -426,6 +429,147 @@ describe('a loop', () => {
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(100);
     expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(100);
   });
+
+  it('levels its legs at a sharp corner the same where a lap starts at that corner — #4986, #5173', () => {
+    // A long thin triangle, 500 m out and 500 m home 20° apart, climbing 3 %
+    // through the corner between them and falling along its short side.
+    const [leg, apart] = [500, (20 * Math.PI) / 180];
+    const base = 2 * leg * Math.sin(apart / 2);
+    const lap = 2 * leg + base;
+    const out = [leg * Math.sin(apart), leg * Math.cos(apart)] as const;
+    const placeOf = (at: number): readonly [number, number, number] => {
+      if (at <= leg) return [(out[0] * at) / leg, (out[1] * at) / leg, 15 + at * 0.03];
+      if (at <= leg + base) {
+        const share = (at - leg) / base;
+        return [out[0] * (1 - share), out[1] + (leg - out[1]) * share, 30 - 30 * share];
+      }
+      return [0, lap - at, (at - leg - base) * 0.03];
+    };
+    const from = (start: number): RouteProfile => {
+      const points = Array.from({ length: Math.ceil(lap) }, (_, step) => {
+        const [east, north, height] = placeOf((start + step) % lap);
+        return {
+          position: geographicPosition(
+            degreesLatitude(51.5 + north / 111_320),
+            degreesLongitude(-0.12 + east / (111_320 * Math.cos((51.5 * Math.PI) / 180))),
+          ),
+          elevation: altitudeMetres(height),
+        };
+      });
+      return routeProfile(points, { loop: true });
+    };
+    const halfWay = from(leg / 2);
+    let levelled = 0;
+    // On it, a dozen metres past it, and a dozen short of it.
+    for (const start of [0, 12, lap - 12]) {
+      const nearIt = from(start);
+      for (let past = -20; past <= 20; past += 1) {
+        const there = drawnElevationAt(nearIt, lap - start + past);
+        const same = drawnElevationAt(halfWay, lap - leg / 2 + past);
+        const where = `${String(past)} m, from ${start.toFixed(0)} m`;
+        expect(Math.abs(there - same), where).toBeLessThan(0.1);
+        levelled = Math.max(levelled, Math.abs(there - (15 + past * 0.03)));
+      }
+    }
+    // The control: there is a corner there, and its legs are drawn level.
+    expect(levelled).toBeGreaterThan(0.15);
+  });
+});
+
+describe('the chords a sharp corner is found by — #5173', () => {
+  /** A route through places in metres east and north, on a grid of its own. */
+  const through = (
+    places: readonly (readonly [number, number])[],
+    resolutionMetres: number,
+    loop = true,
+  ): RouteProfile =>
+    routeProfile(
+      places.map(([east, north]) => ({
+        position: geographicPosition(
+          degreesLatitude(51.5 + north / 111_320),
+          degreesLongitude(-0.12 + east / (111_320 * Math.cos((51.5 * Math.PI) / 180))),
+        ),
+        elevation: altitudeMetres(30),
+      })),
+      { loop, resolutionMetres },
+    );
+  const SHAPES: Readonly<Record<string, readonly (readonly [number, number])[]>> = {
+    // The road each side of its far end is the same road, so chords there tie.
+    'out and back on one road': [
+      [0, 0],
+      [0, 517],
+      [0, 0],
+    ],
+    'a thin triangle': [
+      [0, 0],
+      [0, 500],
+      [171, 470],
+      [0, 0],
+    ],
+    'a square': [
+      [0, 0],
+      [0, 300],
+      [300, 300],
+      [300, 0],
+      [0, 0],
+    ],
+    // Its length rounds the first window inside the lap to before the start line.
+    'a crooked loop whose ends are 14 m apart': [
+      [31, 177],
+      [291, 48],
+      [380, 40],
+      [298, 186],
+      [92, 362],
+      [45, 177],
+    ],
+    'a zigzag': [
+      ...Array.from({ length: 24 }, (_, turn) => [turn % 2 === 0 ? 0 : 73, turn * 7] as const),
+      [0, 0],
+    ],
+  };
+  // The product's grid, and two coarser, where a lost bit is a lost corner.
+  const GRIDS = [10, 25, 90];
+  const REACH = 12;
+
+  /** Every chord asked on one route, as the reader and as `chordAcross` read it: how many, and how many differ. */
+  const compared = (profile: RouteProfile): { readonly asked: number; readonly unlike: number } => {
+    const origin = corridorOrigin(profile);
+    const chord = chordReader(profile, origin, BEND_SMOOTHING_METRES);
+    const total: number = profile.totalDistance;
+    let [asked, unlike] = [0, 0];
+    const ask = (tip: number, reach: number): void => {
+      asked += 1;
+      const plain = chordAcross(profile, origin, tip, reach, BEND_SMOOTHING_METRES);
+      if (!Object.is(chord(tip, reach), plain)) unlike += 1;
+    };
+    // The places the search for a corner starts at, and the thirds it goes by.
+    for (let along = 0; along <= total; along += 5) {
+      ask(along, REACH);
+      for (let wide = 2 * REACH; wide > 1; wide /= 1.5) {
+        ask(along - wide / 6, REACH);
+        ask(along + wide / 6, REACH);
+      }
+    }
+    // The first and last window inside the lap, and those a few last bits either side.
+    const bit = 2 ** (Math.floor(Math.log2(total)) - 52);
+    for (let reach = 1; reach <= 60; reach += 1) {
+      for (const edge of [reach + BEND_SMOOTHING_METRES, total - reach - BEND_SMOOTHING_METRES]) {
+        for (let bits = -4; bits <= 4; bits += 1) ask(edge + (bits * bit) / 2, reach);
+      }
+    }
+    return { asked, unlike };
+  };
+
+  it.each(Object.keys(SHAPES).flatMap((shape) => GRIDS.map((grid) => [shape, grid] as const)))(
+    'are, to the last bit, what the drawn road gives, on %s over a grid of %d m',
+    (shape, grid) => {
+      for (const loop of [true, false]) {
+        const { asked, unlike } = compared(through(SHAPES[shape] ?? [], grid, loop));
+        expect(asked).toBeGreaterThan(1_000);
+        expect(unlike, loop ? 'as a loop' : 'point to point').toBe(0);
+      }
+    },
+  );
 });
 
 describe('the start of a loop — #440', () => {
