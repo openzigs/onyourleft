@@ -241,7 +241,8 @@ test.describe('the realistic page’s instruments — #616', { tag: NIGHTLY }, (
     expect((rungs[1]?.calls ?? 0) - (rungs[2]?.calls ?? 0)).toBe(REALISTIC_GROUND_COVER_DRAW_CALLS);
     expect((rungs[1]?.triangles ?? 0) - (rungs[2]?.triangles ?? 0)).toBe(cover?.triangles);
 
-    // The control.
+    // The control: counts alone, so on the small page (`SIXTEENTH_PAGE`, #5173).
+    await page.setViewportSize(SIXTEENTH_PAGE);
     const without = await ride(page, `${HELD}&layers=-vegetation`);
     console.log(
       `#616 -vegetation: ${String(without.result.lastFrame.triangles)} triangles, ` +
@@ -265,6 +266,8 @@ test.describe('the route’s own season, in the realistic world — #1623', { ta
   // hemisphere is held in `seasonal-nature.test.ts`.
   test('turns the broadleaves on 20 October at 51.5° N, at no cost', async ({ page }) => {
     test.setTimeout(3 * REALISTIC_LOAD_BUDGET_MS);
+    // As the town's below (#5173): counts, files, bytes, and whether two frames differ.
+    await page.setViewportSize(SIXTEENTH_PAGE);
     const july = await ridden(page, HELD, '2026-07-15');
     const october = await ridden(page, HELD, '2026-10-20');
     console.log(

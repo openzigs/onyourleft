@@ -691,9 +691,10 @@ the table (§"Coverage out of the required job — #1280"). ⚠️ **Since
 runner of its own** (§"Coverage in a job of its own — #1701" below); a reviewer who remembers them
 as the last steps of `heavy` is reading the old file. ⚠️ **Since
 [#2285](https://github.com/openzigs/onyourleft/issues/2285) the run is divided between jobs — since
-[#3341](https://github.com/openzigs/onyourleft/issues/3341) five, `coverage-1` to `coverage-5` —
-and `coverage` merges their results into the one report** (§"Two coverage jobs — #2285" and
-§"Five coverage jobs — #3341" below). The reporting steps carry `if: ${{ !cancelled() }}`, from
+[#3341](https://github.com/openzigs/onyourleft/issues/3341) five, since
+[#5173](https://github.com/openzigs/onyourleft/issues/5173) six, `coverage-1` to `coverage-6` —
+and `coverage` merges their results into the one report** (§"Two coverage jobs — #2285",
+§"Five coverage jobs — #3341" and §"Six coverage jobs and one beside them — #5173" below). The reporting steps carry `if: ${{ !cancelled() }}`, from
 when they followed the browser checks, so a red coverage run still publishes what it measured. A test
 that fails under coverage there turns the nightly job red and opens its issue, deliberately: the
 same test passed in the required job, so it is one that passes only without instrumentation.
@@ -893,8 +894,8 @@ no browser either, and its stop is 30 minutes. `heavy` keeps its own 30 minutes,
 and `nightly-split.test.ts` refuses a coverage run that shares a job with any other suite.
 `nightly-split.test.ts` also holds **every nightly job's slowest measured run at or under 60 % of
 its own stop**. It reads the figures from the table between the two `nightly-measurements`
-markers, one column per job id — ⚠️ since #3341 the table in §"Five coverage jobs — #3341" below
-(#2285's, in §"Two coverage jobs — #2285", before it); the one here is #1701's, kept as it was
+markers, one column per job id — ⚠️ since #5173 the table in §"Six coverage jobs and one beside
+them — #5173" below (#3341's and #2285's, in their own sections, before it); the one here is #1701's, kept as it was
 measured. `report` is left
 out because it runs only after a red run. A new job needs a column, and the table needs at least
 three rows. Each figure is the job's own seconds, from its start to its end, as the Actions API
@@ -1165,6 +1166,9 @@ its id in that job's `needs` and in `report`'s, and a column here. Not a longer 
 
 #### Five coverage jobs — #3341
 
+⚠️ **Six, and one beside them, since [#5173](https://github.com/openzigs/onyourleft/issues/5173)** (the next
+section). This one is the five-part split as #3341 made it, with its measurements.
+
 ⚠️ **The nightly coverage run is five parts and a merge since
 [#3341](https://github.com/openzigs/onyourleft/issues/3341)**, and a reviewer who remembers
 `coverage-1` as the whole of `apps/web/src/game/` is reading the old file. Nothing else about
@@ -1211,16 +1215,14 @@ as even as the one log they were chosen from said; and even an even pair is abou
 the 7763, with the game growing by about ten files a day. Three game parts is what fits.
 
 **Measured** on this change's own runs, each figure the job's own seconds from the Actions API as
-§"Coverage in a job of its own — #1701" defines them. **This is the table `nightly-split.test.ts`
-reads** (between the `nightly-measurements` markers), one column per job.
+§"Coverage in a job of its own — #1701" defines them, one column per job. `nightly-split.test.ts`
+read this table until #5173's took its place.
 
-<!-- nightly-measurements:start -->
 | Run | Event | heavy | coverage-1 | coverage-2 | coverage-3 | coverage-4 | coverage-5 | coverage | browser-2 | browser-3 | browser-4 | browser-5 |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
 | [46100495188](https://github.com/openzigs/onyourleft/actions/runs/46100495188) | `workflow_dispatch` | 785 | 770 | 692 | 655 | 487 | 500 | 42 | 335 | 156 | 199 | 283 |
 | [46100497329](https://github.com/openzigs/onyourleft/actions/runs/46100497329) | `workflow_dispatch` | 627 | 390 | 700 | 546 | 397 | 496 | 39 | 510 | 186 | 343 | 240 |
 | [46100499027](https://github.com/openzigs/onyourleft/actions/runs/46100499027) | `workflow_dispatch` | 707 | 517 | 539 | 544 | 509 | 369 | 37 | 510 | 157 | 260 | 319 |
-<!-- nightly-measurements:end -->
 
 The three are of commit 20318f61: 65a89af8 (this split) with one experiment-only change, the
 `report` job turned off, so that a measurement run on a branch opens no nightly issue. They ran on
@@ -1246,9 +1248,71 @@ parts, in order:
 
 ⚠️ **When a row brings a part within reach of 60 % of its stop**, move a letter between the game
 parts, or a filter between the parts outside the game, which `check:test-split` holds as one
-partition; or add a part: a `test:coverage:shard-6` script ending in its own blob, a `coverage-6` job
-copied from its neighbour, its download in `coverage` and its id in that job's `needs` and in
-`report`'s, and a column here. Not a longer stop.
+partition; or add a part: a `test:coverage:shard-<n>` script ending in its own blob, a `coverage-<n>`
+job copied from its neighbour, its download in `coverage` and its id in that job's `needs` and in
+`report`'s, and a column in the table. Not a longer stop.
+
+#### Six coverage jobs and one beside them — #5173
+
+⚠️ **Six coverage parts, two workers in every one, and a `beside` job since
+[#5173](https://github.com/openzigs/onyourleft/issues/5173)**, and a reviewer who remembers five
+parts with three workers in the last two is reading the old file. The merge, `report` and every stop,
+cap and timeout are #3341's.
+
+**Why.** `main`'s scheduled run was red on one case or another past its own time limit. Most were
+slow cases, not slow runners: `lap-race-lapped`'s one ride took 5.75 to 6.61 s of its 5 s on four
+kinds of CPU, and many more took over 4 s of 5 on an EPYC 7763. A
+case is made cheaper, never given longer (#1688): a sweep over independent things is a case for each;
+a ride whose frames follow from one another is ridden in parts by successive cases
+(`apps/web/src/testing/in-parts.ts`); a scan of the whole tree is a case for each 600 kB of it
+(`scan-parts.ts`), so no case grows with the tree.
+
+**Two workers, not one and not three.** Read on one commit (run 52969287908): one worker made a
+case about 7 % faster than two and nearly doubled the job. Three share two cores (#2285).
+
+**The heaviest files leave the counters.** `test:coverage:beside` runs 40 files with no coverage, the
+ones that cover nothing another file does not ([`coverage.md`](coverage.md) has the measurement and how
+to add one): 1 480 s of case time under coverage on the 7763, about 300 s of job without it.
+`check:test-split` (its rule 7) holds every file in exactly one of the parts and it.
+
+| Part | Job | Selects |
+|---|---|---|
+| `test:coverage:shard-1` | `coverage-1` | game files whose names start with a, h to k, n, o, q or u |
+| `test:coverage:shard-2` | `coverage-2` | game files starting with b, d or l |
+| `test:coverage:shard-3` | `coverage-3` | game files starting with c, e, f, g, m or p |
+| `test:coverage:shard-4` | `coverage-4` | game files starting with r, s, t or v to z |
+| `test:coverage:shard-5` | `coverage-5` | every `apps/web` file outside `src/game/`, `tools/` and `browser/` |
+| `test:coverage:shard-6` | `coverage-6` | `apps/web`'s `tools/` and `browser/`, `apps/instance`, `apps/mobile` and each package, named one by one |
+| `test:coverage:beside` | `beside` | the 40 files, each by its whole path and `--exclude`d from its part |
+
+**The realistic page's cases** waited for a second of frames under a second each at 1280×720, in
+software, and one passed its own time on the 7763. They load the page at 320×180
+(`SIXTEENTH_PAGE`), as the others did already; a draw call or a triangle does not depend on the size. The Delivery round's two
+loads are shared by eight cases (`shared-load.ts`), a case a thing read, and the frozen village's by
+two: the freeze, and the walk down the rungs.
+
+**Measured** on this change's own runs, as §"Coverage in a job of its own — #1701" defines the
+figures. **This is the table `nightly-split.test.ts` reads** (between the `nightly-measurements`
+markers), one column per job.
+
+<!-- nightly-measurements:start -->
+| Run | Event | heavy | coverage-1 | coverage-2 | coverage-3 | coverage-4 | coverage-5 | coverage-6 | beside | coverage | browser-2 | browser-3 | browser-4 | browser-5 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| [52983272520](https://github.com/openzigs/onyourleft/actions/runs/52983272520) | `workflow_dispatch` | 761 | 590 | 479 | 762 | 674 | 541 | 611 | 230 | 45 | 250 | 293 | 207 | 207 |
+| [52983282067](https://github.com/openzigs/onyourleft/actions/runs/52983282067) | `workflow_dispatch` | 421 | 655 | 569 | 707 | 640 | 789 | 640 | 228 | 45 | 314 | 234 | 211 | 263 |
+| [52983291188](https://github.com/openzigs/onyourleft/actions/runs/52983291188) | `workflow_dispatch` | 434 | 490 | 585 | 483 | 545 | 775 | 595 | 179 | 51 | 168 | 348 | 228 | 326 |
+<!-- nightly-measurements:end -->
+
+The three are of commit 7a3dabceb with one experiment-only change, the `report` job turned off, so
+that a measurement run on a branch opens no nightly issue. Each was red on one case only,
+`nightly-split.test.ts` reading this table before it had these rows, which `coverage` says again as it
+merges. The slowest part is `coverage-5`, 789 s on an EPYC 7763: 44 % of its 1 800 s. They ran on every
+CPU this file has met but the Xeon 6973P-C. After them the frozen village's walk became a
+case of its own, on the same load, and two coverage cases were made shorter.
+
+⚠️ **Before a case is added to a file that rides, look at its time under coverage on CI, not
+here.** The 7763 takes about 2.7 times what a quiet Mac does, so a case over about 0.9 s under
+`--coverage` there is over half of its limit in the run.
 
 #### 23m39s of 25 — #1051
 

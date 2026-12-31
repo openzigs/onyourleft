@@ -14,12 +14,10 @@
  * sheds. Rung 1 sheds sharpness alone, so its frame is the top rung's, call
  * for call and triangle for triangle.
  *
- * ⚠️ **No load of its own, and so no case of its own.** A case of its own
- * would be a load of the page, and a load needs more than the 60 s a case is
- * given — and a per-case timeout is ruled out (#1688). So it rides on two
- * loads the nightly shards already make: #616's wooded hold
- * (`realistic.browser.spec.ts`) and #1689's decorated village hold
- * (`realistic-town.browser.spec.ts`). The walk draws at a 320 × 180 canvas,
+ * ⚠️ **No load of its own.** It rides on two loads the nightly shards already
+ * make: #616's wooded hold (`realistic.browser.spec.ts`), inside that case, and
+ * #1689's decorated village hold (`realistic-town.browser.spec.ts`), which since
+ * #5173 a case of its own reads after the freeze (`shared-load.ts`). The walk draws at a 320 × 180 canvas,
  * the page's own 16:9 shape, so its frames are the cheap ones: calls and
  * triangles are the shape's to decide, not the size's (`realistic-ride.ts`
  * §`SIXTEENTH_PAGE`).

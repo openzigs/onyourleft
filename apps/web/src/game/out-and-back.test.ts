@@ -50,6 +50,7 @@ import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import {
   RETRACE_LOOK_AHEAD_METRES,
+  ROAD_WIDTH_METRES,
   corridorOrigin,
   ribbonNormals,
   roadCorridor,
@@ -430,6 +431,57 @@ describe('one ground beside a road ridden twice — #1996', () => {
       }
     }
     expect(worst).toBeLessThan(0.1);
+  });
+
+  it('reads the nearest of two earlier passes, not the first of them — #5173', () => {
+    // North on three lines, home by a road 400 m east each time. The third is
+    // within a road's width of both others, and nearer the second; the second
+    // is further than that from the first, so its hills are its own.
+    const lines = [0, 1.4 * ROAD_WIDTH_METRES, 0.85 * ROAD_WIDTH_METRES] as const;
+    const points: RoutePoint[] = [];
+    const starts: number[] = [];
+    let ridden = 0;
+    let last: readonly [number, number] | undefined;
+    const to = (east: number, north: number): void => {
+      if (last !== undefined) ridden += Math.hypot(east - last[0], north - last[1]);
+      last = [east, north];
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(51.5 + north / 111_320),
+          degreesLongitude(-0.12 + east / (111_320 * Math.cos((51.5 * Math.PI) / 180))),
+        ),
+        elevation: altitudeMetres(30),
+      });
+    };
+    for (const east of lines) {
+      to(east, 0);
+      starts.push(ridden);
+      for (let north = 10; north <= 1_000; north += 10) to(east, north);
+      for (let north = 1_000; north >= 0; north -= 10) to(400, north);
+    }
+    const thrice = routeProfile(points, { loop: false });
+    const origin = corridorOrigin(thrice);
+    /** The ground `out` metres east of the third line, read from the pass on `line`. */
+    const groundFrom = (line: 0 | 1 | 2, north: number, out: number): number =>
+      terrainHeightAt(
+        thrice,
+        origin,
+        scatterSeed(thrice),
+        (starts[line] as number) + north,
+        out + lines[2] - lines[line],
+        NO_LAND_CLASS,
+      );
+    let [fromSecond, fromFirst] = [0, 0];
+    for (let north = 200; north <= 800; north += 100) {
+      for (const out of [60, 150, -60, -150]) {
+        const third = groundFrom(2, north, out);
+        fromSecond = Math.max(fromSecond, Math.abs(third - groundFrom(1, north, out)));
+        fromFirst = Math.max(fromFirst, Math.abs(third - groundFrom(0, north, out)));
+      }
+    }
+    expect(fromSecond).toBeLessThan(1);
+    // The control: the first pass's ground is another.
+    expect(fromFirst).toBeGreaterThan(3);
   });
 
   it('bounds the work a route that never leaves one place can ask for', () => {

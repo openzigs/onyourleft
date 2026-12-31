@@ -512,7 +512,8 @@ describe('scenery cyclists beside the pacer and in a group ride — #4363', () =
     expect(level).toBeGreaterThan(5);
   });
 
-  it('puts only those coming the other way on the road in a group ride, and none for a lap race', () => {
+  // A case for each ride of the road, for time (#5173).
+  describe('puts only those coming the other way on the road in a group ride, and none for a lap race', () => {
     const group = (along: number, groupRide: boolean): ReturnType<typeof placedAt> =>
       placedAt(
         freeRide(ROUTE, along, {
@@ -527,13 +528,20 @@ describe('scenery cyclists beside the pacer and in a group ride — #4363', () =
         }),
       );
     const where = Array.from({ length: 3_000 }, (_, index) => index * 4);
-    const drawn = where.flatMap((along) => group(along, true).cyclists);
-    expect(drawn.length).toBeGreaterThan(0);
-    expect(new Set(drawn.map((each) => each.kind))).toEqual(new Set(['oncoming']));
-    // The control: the same places on a free ride carry the other kinds too.
-    const free = where.flatMap((along) => placedAt(freeRide(ROUTE, along)).cyclists);
-    expect(free.some((each) => each.kind !== 'oncoming')).toBe(true);
-    // A lap race draws its bots and steers its rider alike, and asks for none.
-    expect(where.flatMap((along) => group(along, false).cyclists)).toEqual([]);
+
+    it('a group ride', () => {
+      const drawn = where.flatMap((along) => group(along, true).cyclists);
+      expect(drawn.length).toBeGreaterThan(0);
+      expect(new Set(drawn.map((each) => each.kind))).toEqual(new Set(['oncoming']));
+    });
+
+    it('the control: the same places on a free ride carry the other kinds too', () => {
+      const free = where.flatMap((along) => placedAt(freeRide(ROUTE, along)).cyclists);
+      expect(free.some((each) => each.kind !== 'oncoming')).toBe(true);
+    });
+
+    it('a lap race, which draws its bots and steers its rider alike, and asks for none', () => {
+      expect(where.flatMap((along) => group(along, false).cyclists)).toEqual([]);
+    });
   });
 });

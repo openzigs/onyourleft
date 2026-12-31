@@ -75,9 +75,11 @@
 #   `coverage` job, on a runner of its own: after browser shard 1 in `heavy`
 #   it took that job to 1 242 s of its 1 800 s stop (run 40853930991), and a
 #   slow runner would have cancelled shard 1's tests with it. Since #2285 the
-#   run is divided between jobs, each on a runner of its own -- since #3341
-#   five, `coverage-1` to `coverage-5` -- and `coverage` merges them into the
-#   one report it publishes.
+#   run is divided between jobs, each on a runner of its own -- since #5173
+#   six, `coverage-1` to `coverage-6` -- and `coverage` merges them into the
+#   one report it publishes. Since #5173 the heaviest files that cover no line
+#   another file does not are run beside it with no coverage, whole, as
+#   `test:coverage:beside` in the `beside` job.
 name: Nightly heavy checks
 
 # `schedule` and `workflow_dispatch`, plus a pull request that changes THIS
@@ -232,7 +234,7 @@ jobs:
         run: pnpm --filter @onyourleft/web run light:bake -- --stands
 
   # The coverage report (#1280), in a job of its own since #1701, in two
-  # since #2285 and in five since #3341: the required job's Vitest files
+  # since #2285, in five since #3341 and in six since #5173: the required job's Vitest files
   # under coverage, each part on a runner of its own, and the `coverage` job
   # below merges them into the one report. As one job it took 1 201 to
   # 1 798 s of its 1 800 s stop from 2026-11-04; as two, the game half took
@@ -245,11 +247,11 @@ jobs:
   # files run in `jsdom` and Node, and its `Tests` shards install no browser
   # either. Every other step and pin is `heavy`'s, whose comments say why.
   coverage-1:
-    name: Nightly tests under coverage (1 of 5)
+    name: Nightly tests under coverage (1 of 6)
     runs-on: ubuntu-latest
     # A stop, not a budget, and the one job's 30 minutes unchanged (#2285,
-    # #3341: never a longer stop). docs/agents/ci.md section 4c "Five
-    # coverage jobs -- #3341" has what each part measured.
+    # #3341: never a longer stop). docs/agents/ci.md section 4c "Six
+    # coverage jobs and one beside them -- #5173" has what each part measured.
     timeout-minutes: 30
     steps:
       - name: Check out the repository
@@ -276,25 +278,27 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # A third of `apps/web/src/game/`, by the first letter of each file's
-      # or directory's name: a, i to k, n, o, q and u here, b, d and l in
-      # `coverage-2`, every other letter in `coverage-3`. The letters are
-      # chosen so that the three hold about the same measured time (case
-      # time and each file's import), not the same count of files
-      # (docs/agents/ci.md section 4c "Five coverage jobs -- #3341").
+      # A quarter of `apps/web/src/game/`, by the first letter of each file's
+      # or directory's name: a, h to k, n, o, q and u here, b, d and l in
+      # `coverage-2`, c, e to g, m and p in `coverage-3`, the rest in
+      # `coverage-4`. The letters are chosen so that the four hold about the
+      # same measured time (case time and each file's import), not the same
+      # count of files (docs/agents/ci.md section 4c "Six coverage jobs and
+      # one beside them -- #5173"). Each part's `--exclude`s are its files
+      # that `beside` runs instead.
       # ⚠️ A test that fails HERE turns this job red and opens the nightly
       # issue, and that is meant: these are the required job's own tests, so
       # a failure here and not there is a case that passes only without
       # instrumentation -- a timeout tuned too close (docs/agents/ci.md
       # section 4c), which is worth an issue.
       #
-      # ⚠️ TWO Vitest workers in every game part, not the three Vitest starts
+      # ⚠️ TWO Vitest workers in every part, not the three Vitest starts
       # on this runner's four vCPUs (two cores of two threads, docs/agents/ci.md
       # section 4c "Two Vitest shards -- #2154"): with three, two share a core,
       # and the whole-ride cases ran past their own timeouts on the EPYC 7763
       # (section 4c "Two coverage jobs -- #2285"). No timeout moved: a worker
       # count is a share of the CPU, not a stop.
-      - name: Tests under coverage (1 of 5)
+      - name: Tests under coverage (1 of 6)
         env:
           VITEST_MAX_WORKERS: '2'
         run: pnpm run test:coverage:shard-1
@@ -317,7 +321,7 @@ jobs:
           if-no-files-found: error
 
   coverage-2:
-    name: Nightly tests under coverage (2 of 5)
+    name: Nightly tests under coverage (2 of 6)
     runs-on: ubuntu-latest
     # A stop, not a budget: `coverage-1`'s comment says why.
     timeout-minutes: 30
@@ -349,7 +353,7 @@ jobs:
       # The game's files starting with b, d or l. Two workers, and a failure
       # here opens the nightly issue, for the reasons `coverage-1`'s step
       # gives.
-      - name: Tests under coverage (2 of 5)
+      - name: Tests under coverage (2 of 6)
         env:
           VITEST_MAX_WORKERS: '2'
         run: pnpm run test:coverage:shard-2
@@ -368,7 +372,7 @@ jobs:
           if-no-files-found: error
 
   coverage-3:
-    name: Nightly tests under coverage (3 of 5)
+    name: Nightly tests under coverage (3 of 6)
     runs-on: ubuntu-latest
     # A stop, not a budget: `coverage-1`'s comment says why.
     timeout-minutes: 30
@@ -397,10 +401,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The game's files starting with any other letter. Two workers, and a
-      # failure here opens the nightly issue, for the reasons `coverage-1`'s
+      # The game's files starting with c, e to g, m or p. Two workers, and
+      # a failure here opens the nightly issue, for the reasons `coverage-1`'s
       # step gives.
-      - name: Tests under coverage (3 of 5)
+      - name: Tests under coverage (3 of 6)
         env:
           VITEST_MAX_WORKERS: '2'
         run: pnpm run test:coverage:shard-3
@@ -419,7 +423,7 @@ jobs:
           if-no-files-found: error
 
   coverage-4:
-    name: Nightly tests under coverage (4 of 5)
+    name: Nightly tests under coverage (4 of 6)
     runs-on: ubuntu-latest
     # A stop, not a budget: `coverage-1`'s comment says why.
     timeout-minutes: 30
@@ -448,12 +452,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Every `apps/web` file outside `src/game/`, as the required run's
-      # third part is. ⚠️ A failure here opens the nightly issue too, for the
-      # reason `coverage-1`'s step gives. Vitest's own three workers: no case
-      # outside the game has passed its timeout under coverage with three
-      # (section 4c "Two coverage jobs -- #2285").
-      - name: Tests under coverage (4 of 5)
+      # The game's files starting with r to t or v to z. Two workers, and a
+      # failure here opens the nightly issue, for the reasons `coverage-1`'s
+      # step gives.
+      - name: Tests under coverage (4 of 6)
+        env:
+          VITEST_MAX_WORKERS: '2'
         run: pnpm run test:coverage:shard-4
 
       # What the merge reads: `coverage-1`'s upload says why each line is so.
@@ -470,7 +474,7 @@ jobs:
           if-no-files-found: error
 
   coverage-5:
-    name: Nightly tests under coverage (5 of 5)
+    name: Nightly tests under coverage (5 of 6)
     runs-on: ubuntu-latest
     # A stop, not a budget: `coverage-1`'s comment says why.
     timeout-minutes: 30
@@ -499,13 +503,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Every file outside `apps/web`: `apps/instance`, `apps/mobile` and each
-      # package, named one by one because a path filter matches inside a
-      # project's own root (`packages/` alone selects nothing), so a package
-      # added later is in no part and `check:test-split` turns red until it
-      # is named here. Vitest's own three workers, and a failure here opens
-      # the nightly issue, as `coverage-4`'s step says.
-      - name: Tests under coverage (5 of 5)
+      # Every `apps/web` file outside `src/game/`, `tools/` and `browser/`.
+      # ⚠️ A failure here opens the nightly issue too, for the
+      # reason `coverage-1`'s step gives. Two workers since #5173, as the
+      # game's parts have: Vitest's own three shared two cores.
+      - name: Tests under coverage (5 of 6)
+        env:
+          VITEST_MAX_WORKERS: '2'
         run: pnpm run test:coverage:shard-5
 
       # What the merge reads: `coverage-1`'s upload says why each line is so.
@@ -521,6 +525,104 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  coverage-6:
+    name: Nightly tests under coverage (6 of 6)
+    runs-on: ubuntu-latest
+    # A stop, not a budget: `coverage-1`'s comment says why.
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `apps/web`'s `tools/` and `browser/`, and every file outside
+      # `apps/web`: `apps/instance`, `apps/mobile` and each package, named one by one because a path filter matches inside a
+      # project's own root (`packages/` alone selects nothing), so a package
+      # added later is in no part and `check:test-split` turns red until it
+      # is named here. Two workers, and a failure here opens the nightly
+      # issue, as `coverage-5`'s step says.
+      - name: Tests under coverage (6 of 6)
+        env:
+          VITEST_MAX_WORKERS: '2'
+        run: pnpm run test:coverage:shard-6
+
+      # What the merge reads: `coverage-1`'s upload says why each line is so.
+      #
+      # SHA from:
+      #   gh api repos/actions/upload-artifact/git/ref/tags/v7.0.2 --jq .object.sha
+      - name: Upload this part for the merge
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-blob-6
+          path: coverage-blobs/coverage-6.json
+          retention-days: 1
+          if-no-files-found: error
+
+  # The heaviest of the required job's Vitest files, with no coverage --
+  # #5173. V8's counters make a case that walks a ride two to four times as
+  # long, and these are the files whose every covered line another file covers
+  # too, so the report is what it was without them (docs/agents/coverage.md).
+  # Every one of them still runs here each night, whole, and
+  # `check:test-split` (rule 7) holds each in exactly one of this job and the
+  # parts above. It uploads nothing, so `coverage` does not wait for it.
+  beside:
+    name: Nightly tests beside coverage
+    runs-on: ubuntu-latest
+    # A stop, not a budget: `coverage-1`'s comment says why.
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Two workers, and a failure here opens the nightly issue, for the
+      # reasons `coverage-1`'s step gives.
+      - name: Tests beside coverage
+        env:
+          VITEST_MAX_WORKERS: '2'
+        run: pnpm run test:coverage:beside
+
   # The one report, from the parts' blobs: `test:coverage:merge` replays
   # their results and merges their coverage, and the two reporting steps
   # publish it as the one job did. `!cancelled()` so a red part still has
@@ -528,7 +630,7 @@ jobs:
   # and the report is then not merged from the other parts alone.
   coverage:
     name: Nightly coverage report
-    needs: [coverage-1, coverage-2, coverage-3, coverage-4, coverage-5]
+    needs: [coverage-1, coverage-2, coverage-3, coverage-4, coverage-5, coverage-6]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # A stop, not a budget: the merge measured in docs/agents/ci.md section 4c
@@ -589,6 +691,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-blob-5
+          path: coverage-blobs
+
+      - name: Download part 6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-blob-6
           path: coverage-blobs
 
       # Red when a part was: the replayed results include its failed cases,
@@ -994,9 +1102,10 @@ jobs:
     name: Report a red run
     # Every job since #1675 (four since #1698, five since #1636 met #1689, six
     # since #1701's `coverage`, eight since #2285's two halves of it, eleven
-    # since #3341's five parts, twelve since #3615's `ios`): a red realistic
+    # since #3341's five parts, twelve since #3615's `ios`, fourteen
+    # since #5173's sixth part and `beside`): a red realistic
     # shard, coverage part or iOS build has to open the issue too.
-    needs: [heavy, coverage-1, coverage-2, coverage-3, coverage-4, coverage-5, coverage, browser-2, browser-3, browser-4, browser-5, ios]
+    needs: [heavy, coverage-1, coverage-2, coverage-3, coverage-4, coverage-5, coverage-6, beside, coverage, browser-2, browser-3, browser-4, browser-5, ios]
     # `result` rather than `failure()`: a job stopped by its timeout-minutes
     # ends `cancelled`, not `failed`, and a hung run must be reported too.
     # (A run cancelled by hand is reported as well; that is the cheaper error.)
