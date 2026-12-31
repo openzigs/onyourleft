@@ -1089,6 +1089,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     );
   });
 
+  /** The step of a job that runs this root script. */
+  const runningIn = (job: string, name: string): string =>
+    stepsOf(job).find((step) => step.includes(`run: pnpm run ${name}\n`)) ?? '';
+
   it('takes each half of the coverage report in a job of its own, with no browser shard or other suite beside it — #1701, #2285', () => {
     // After browser shard 1 in `heavy` the report took that job to 1 242 s of
     // its 1 800 s stop (run 40853930991): a slow runner would have stopped the
@@ -1097,7 +1101,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     const jobs = [...jobsOf(nightly)];
     const suitesOf = (job: string): string[] =>
       [...job.matchAll(/^ +run: pnpm (?:run )?(\S+)/gm)].map((match) => String(match[1]));
-    const homes = coverageShardScripts().map(([name, script]) => {
+    const homes = coverageShardScripts().map(([name]) => {
       const where = jobs.filter(([, job]) => job.includes(`run: pnpm run ${name}\n`));
       expect(
         where.map(([id]) => id),
@@ -1105,15 +1109,11 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       ).toHaveLength(1);
       const [id = '', job = ''] = where[0] ?? [];
       expect(suitesOf(job), id).toEqual(['install', name]);
-      // Two workers for every game part on the runner's two cores (#2285,
-      // #3341): with Vitest's three, two share a core and its whole-ride
-      // cases pass their own timeouts on the EPYC 7763. Read from the
-      // script, so a part that takes game files cannot leave it out.
-      // docs/agents/ci.md §4c §"Four coverage jobs — #3341".
-      if (script.split(' ').some((word) => word.startsWith('src/game/'))) {
-        const run = stepsOf(job).find((step) => step.includes(`run: pnpm run ${name}\n`)) ?? '';
-        expect(run, id).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
-      }
+      // Two workers for every part on the runner's two cores (#2285, #3341,
+      // #5173): with Vitest's three, two share a core and its whole-ride
+      // cases pass their own timeouts on the EPYC 7763.
+      // docs/agents/ci.md §4c §"Six coverage jobs and one beside them — #5173".
+      expect(runningIn(job, name), id).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
       return id;
     });
     expect(new Set(homes).size).toBe(homes.length);
@@ -1130,6 +1130,25 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       .map((id) => id.trim());
     expect(needs.sort()).toEqual([...homes].sort());
     expect(jobField(merge, 'if')).toBe('${{ !cancelled() }}');
+  });
+
+  it('runs what left the coverage parts in a job of its own every night, with two workers and no blob — #5173', () => {
+    // `check:test-split` (rule 7) holds which files these are; this, that a
+    // night runs them: with the job gone they would be in no nightly run.
+    const jobs = [...jobsOf(nightly)].filter(([, job]) =>
+      job.includes('run: pnpm run test:coverage:beside\n'),
+    );
+    expect(jobs).toHaveLength(1);
+    const [, job = ''] = jobs[0] ?? [];
+    expect(
+      [...job.matchAll(/^ +run: pnpm (?:run )?(\S+)/gm)].map((match) => String(match[1])),
+    ).toEqual(['install', 'test:coverage:beside']);
+    expect(runningIn(job, 'test:coverage:beside')).toMatch(/^ {10}VITEST_MAX_WORKERS: '2'$/m);
+    // The merge counts what the parts upload: a blob from here would add
+    // cases to the report with no coverage of their own.
+    expect(job).not.toContain('upload-artifact');
+    expect(jobField(job, 'if')).toBeUndefined();
+    expect(stepsOf(job).filter((step) => /^ {8}(?:if|continue-on-error):/m.test(step))).toEqual([]);
   });
 
   it('hands each half to the merge under its own name, and merges from where the halves write — #2285', () => {
