@@ -105,6 +105,22 @@ export const RIDER_PAGES_ON = (globalThis as { riderPagesOn?: true }).riderPages
 /** What `OYL_INSTANCE_ADMIN_RIDER_PAGES` covers: this test's own copy. */
 const RIDER_PAGES: readonly string[] = ['GET /admin/riders', 'POST /admin/riders/search'];
 
+/**
+ * What names riders and is served with the switch off, on both listeners, and
+ * why: this test's own copy. All six were there before the switch, and each
+ * asks for a confirmed passkey that answered lately. ⚠️ A new page about
+ * riders goes behind the switch, not on this list.
+ */
+const EVEN_SWITCHED_OFF: Readonly<Record<string, string>> = {
+  'GET /admin/accounts': 'the riders who wait for approval, by the name they gave',
+  'POST /admin/accounts/approve': 'a form on Accounts, answered with that page',
+  'POST /admin/accounts/refuse': 'a form on Accounts, answered with that page',
+  'GET /admin/rooms': 'the open rooms, by their host’s name',
+  'POST /admin/rooms/end': 'a form on Rooms, answered with that page',
+  'GET /admin/log':
+    'the operator log, which ADR 0130 D-6 counts among them and which shows no rider today',
+};
+
 /** A well-formed passkey id nobody holds. */
 const NO_PASSKEY = '0123456789abcdef';
 
@@ -261,6 +277,18 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
     for (const route of behind) {
       expect([route.loopbackOnly, route.names], route.path).toEqual([true, 'riders']);
     }
+  });
+
+  it('and every other that names riders is on the written list of those served without it, and on no more (ADR 0130 D-2.10)', () => {
+    const keysOf = (rows: typeof ADMIN_ROUTES): string[] =>
+      rows.flatMap((route) => route.methods.map((method) => `${method} ${route.path}`)).sort();
+    const listed = Object.keys(EVEN_SWITCHED_OFF).sort();
+    // By the mark's absence, which is what the dispatcher asks, and not by what a row says instead.
+    const unmarked = ADMIN_ROUTES.filter(
+      ({ names, riderPages }) => names === 'riders' && riderPages !== true,
+    );
+    expect(keysOf(unmarked)).toEqual(listed);
+    expect(keysOf(ADMIN_ROUTES.filter((route) => route.evenSwitchedOff === true))).toEqual(listed);
   });
 
   it('those served on the admin listener only are the ones named', () => {

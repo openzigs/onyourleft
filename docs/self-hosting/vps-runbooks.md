@@ -507,6 +507,9 @@ pull request or your private notes; never the raw output.
       code unchanged and no rewritten link).
 - [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
       step 7), so the first rider invited gives the health-data consent and its date.
+- [ ] `OYL_INSTANCE_ADMIN_RIDER_PAGES` is `'off'` in `apps/instance/deploy/vps/compose.yaml`, as it ships.
+      Turning the admin pages about riders on is a reviewed change to that file, made once the words in
+      [ADR 0130](../adr/0130-administering-riders-from-a-computer.md) D-11 are published.
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console
       and in the agent's user-scope config.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.
