@@ -551,10 +551,12 @@ As 0.10.1 was made:
 
 1. Branch `release/X.Y.Z` from the last release's **tag**, not from `main`.
 2. Bring only the fix: cherry-pick its commits from `main`, where it was reviewed and merged first.
-3. On the branch, raise the version in its four places and `versionCode` to the next free one. At
-   the same time, add that pair to `VERSION_CODES` on `main` as `reserved: true`, so no other release can
-   take the code.
-4. Tag the branch's head, not `main`, and release from the tag as above.
+3. On the branch, raise the version in its four places and `versionCode` to the next free one, and
+   add the pair to the branch's `VERSION_CODES`. At the same time, add it to `VERSION_CODES` on `main`
+   as `reserved: true`, so no other release can take the code.
+4. Tag the branch's head, not `main`, and release from the tag as above. ⚠️ **Such a tag cannot
+   become the browser version.** `web-app-release.yml` refuses a tag that is not on `main` ("is not on
+   main"), so riders in a browser get the fix with the next release tagged on `main`.
 5. **Bring it back.** Once the tag is pushed, remove `reserved` from the row on `main`, and say here
    and in §15 what was published. `main`'s own version stays above the branch's. The branch itself is
    not merged, because its fix came from `main`.

@@ -20,8 +20,8 @@ on:
   push:
     tags:
       - 'v*'
-  # So the pipeline can be exercised before there is anything to release —
-  # which, per RELEASE.md §1, has not happened yet.
+  # So the pipeline can be exercised without a release: a run by hand on a branch
+  # builds the APK and publishes no GitHub Release.
   workflow_dispatch:
 
 # The release job writes a GitHub Release, which needs more than `contents:

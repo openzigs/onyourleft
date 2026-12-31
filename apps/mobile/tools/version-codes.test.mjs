@@ -3,6 +3,10 @@
 /**
  * The `versionCode` check (#5101), against throwaway repositories with real tags,
  * and what this repository declares.
+ *
+ * ⚠️ Only the cases under "this repository" read the live `VERSION_CODES`, and they
+ * name no version: a release, a tag and a code kept for a hotfix each change that
+ * list, and a right edit must not turn a case red. The others have {@link RECORDED}.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -26,6 +30,16 @@ const GRADLE = join('apps', 'mobile', 'android', 'app', 'build.gradle');
 
 const gradleFile = (name, code) =>
   `android {\n    defaultConfig {\n        versionCode ${code}\n        versionName "${name}"\n    }\n}\n`;
+
+/** A list of the test's own. It never changes when the app's version does. */
+const RECORDED = [
+  { name: '0.9.0', code: 1 },
+  { name: '0.10.0', code: 2 },
+  { name: '0.10.1', code: 3, reserved: true },
+  { name: '0.11.0', code: 4 },
+];
+const CURRENT = gradleFile('0.11.0', 4);
+const NEXT = { name: '0.12.0', code: 5 };
 
 let remote;
 
@@ -56,31 +70,24 @@ function release(tag, gradle) {
   git('tag', tag);
 }
 
-/** The tags the committed list says were released, with the codes it gives them. */
-function releasesOfTheList() {
-  const [current] = VERSION_CODES.slice(-1);
-  for (const { name, code, reserved } of VERSION_CODES) {
-    if (!reserved && name !== current.name) release(`v${name}`, gradleFile(name, code));
-  }
+/** The releases {@link RECORDED} has before 0.11.0, with the codes it gives them. */
+function earlierReleases() {
+  release('v0.9.0', gradleFile('0.9.0', 1));
+  release('v0.10.0', gradleFile('0.10.0', 2));
 }
 
 describe('this repository', () => {
-  it('declares the last version of the list, with its code', () => {
-    const [last] = VERSION_CODES.slice(-1);
+  it('has a row in the list for the version it declares', () => {
+    const { name, code } = declaredVersion(readFileSync(join(ROOT, GRADLE), 'utf8'));
     expect(
-      declaredVersion(readFileSync(join(ROOT, GRADLE), 'utf8')),
-      'build.gradle is not the last row of VERSION_CODES: a new version, or a new Play upload, needs its own row with the next versionCode',
-    ).toEqual({ name: last.name, code: last.code });
-    expect(last.reserved, 'a code kept for a version that is not sent out').toBeUndefined();
+      VERSION_CODES.filter((row) => row.name === name && row.code === code),
+      'a new version, or a new Play upload, needs its own row with the next versionCode',
+    ).toHaveLength(1);
   });
 
   it('never gives two rows one versionCode, or a lower one', () => {
     const codes = VERSION_CODES.map((row) => row.code);
     expect(codes).toEqual([...new Set(codes)].sort((a, b) => a - b));
-  });
-
-  it('keeps versionCode 3 for 0.10.1', () => {
-    expect(VERSION_CODES).toContainEqual({ name: '0.10.1', code: 3, reserved: true });
   });
 
   it('runs the check on every pull request and in the merge queue', () => {
@@ -93,25 +100,24 @@ describe('this repository', () => {
 
 describe('the check, against a remote', () => {
   it('passes a new code', () => {
-    releasesOfTheList();
-    const [last] = VERSION_CODES.slice(-1);
-    const run = check(gradleFile(last.name, last.code), remote);
+    earlierReleases();
+    const run = check(CURRENT, remote, RECORDED);
     expect(run.lines.join('\n')).toContain('Tags read: v0.10.0 (2), v0.9.0 (1)');
     expect(run.status).toBe(0);
   });
 
   it('passes the version a tag names, after its tag is made', () => {
-    releasesOfTheList();
-    release('v0.11.0', gradleFile('0.11.0', 4));
-    expect(check(gradleFile('0.11.0', 4), remote).status).toBe(0);
+    earlierReleases();
+    release('v0.11.0', CURRENT);
+    expect(check(CURRENT, remote, RECORDED).status).toBe(0);
   });
 
   it('refuses a code a tag used, even one the list does not have', () => {
-    releasesOfTheList();
+    earlierReleases();
     release('v0.11.0', gradleFile('0.11.0', 4));
     // A release branch's tag, whose code nobody brought back.
     release('v0.11.1', gradleFile('0.11.1', 5));
-    const run = check(gradleFile('0.12.0', 5), remote);
+    const run = check(gradleFile('0.12.0', 5), remote, [...RECORDED, NEXT]);
     expect(run.status).toBe(1);
     expect(run.lines).toEqual([
       'versionCode 5 was used by the tag v0.11.1, and build.gradle gives it to 0.12.0.',
@@ -119,68 +125,85 @@ describe('the check, against a remote', () => {
   });
 
   it('refuses the code kept for 0.10.1, and lets 0.10.1 itself have it', () => {
-    releasesOfTheList();
+    earlierReleases();
     release('v0.11.0', gradleFile('0.11.0', 4));
-    expect(check(gradleFile('0.12.0', 3), remote).lines).toEqual([
+    const wrong = [...RECORDED, { name: '0.12.0', code: 3 }];
+    expect(check(gradleFile('0.12.0', 3), remote, wrong).lines).toEqual([
       'versionCode 3 is kept for 0.10.1, and build.gradle gives it to 0.12.0.',
     ]);
-    expect(check(gradleFile('0.10.1', 3), remote).status).toBe(0);
+    expect(check(gradleFile('0.10.1', 3), remote, RECORDED).status).toBe(0);
+  });
+
+  it('refuses a version, or a code, that has no row', () => {
+    earlierReleases();
+    release('v0.11.0', CURRENT);
+    expect(check(gradleFile('0.12.0', 5), remote, RECORDED)).toEqual({
+      status: 1,
+      lines: [
+        '0.12.0 with versionCode 5 has no row in VERSION_CODES. Add it, with a code no other row has.',
+      ],
+    });
+    expect(check(gradleFile('0.11.0', 5), remote, RECORDED)).toMatchObject({ status: 1 });
+    expect(check(gradleFile('0.12.0', 5), remote, [...RECORDED, NEXT])).toMatchObject({
+      status: 0,
+    });
   });
 
   it('reads no tag but the app’s own', () => {
-    releasesOfTheList();
+    earlierReleases();
     release('hosted-v0.10.1', gradleFile('9.9.9', 4));
     release('vps-1', 'not a build file');
-    expect(check(gradleFile('0.11.0', 4), remote).status).toBe(0);
+    expect(check(CURRENT, remote, RECORDED).status).toBe(0);
   });
 });
 
 describe('what it cannot see is a failure', () => {
-  const CURRENT = gradleFile('0.11.0', 4);
-
   it('a remote that does not answer', () => {
-    const run = check(CURRENT, join(remote, 'nowhere'));
+    const run = check(CURRENT, join(remote, 'nowhere'), RECORDED);
     expect(run.status).toBe(1);
     expect(run.lines[0]).toContain('Cannot check the versionCode: git ls-remote failed');
   });
 
   it('a remote with no release tag', () => {
     release('hosted-v0.10.0', gradleFile('0.10.0', 2));
-    const run = check(CURRENT, remote);
+    const run = check(CURRENT, remote, RECORDED);
     expect(run.status).toBe(1);
     expect(run.lines[0]).toContain('no v* tag');
   });
 
   it('a remote that has some of the releases and not all', () => {
     release('v0.9.0', gradleFile('0.9.0', 1));
-    const run = check(CURRENT, remote);
+    const run = check(CURRENT, remote, RECORDED);
     expect(run.status).toBe(1);
     expect(run.lines[0]).toContain('The tag v0.10.0 was not found');
   });
 
   it('a tag whose code cannot be read', () => {
-    releasesOfTheList();
+    earlierReleases();
     release('v0.10.9', 'android { }\n');
-    const run = check(CURRENT, remote);
+    const run = check(CURRENT, remote, RECORDED);
     expect(run.status).toBe(1);
     expect(run.lines[0]).toContain('the tag v0.10.9 states no one versionCode');
   });
 
   it('a build.gradle whose code cannot be read', () => {
-    releasesOfTheList();
-    expect(check('versionCode project.code\nversionName "0.11.0"\n', remote).status).toBe(1);
+    earlierReleases();
+    expect(check('versionCode project.code\nversionName "0.11.0"\n', remote, RECORDED).status).toBe(
+      1,
+    );
     expect(declaredVersion(`${CURRENT}${CURRENT}`)).toBeUndefined();
   });
 });
 
-/** CI's checkout: one commit deep, and no tags. */
+/** CI's checkout: one commit deep, and no tags. The real command, so the live list. */
 it('works from a checkout that has no tags', () => {
-  releasesOfTheList();
+  const released = VERSION_CODES.filter((row) => !row.reserved);
+  for (const { name, code } of released) release(`v${name}`, gradleFile(name, code));
+  const [last] = released.slice(-1);
   const tool = join('apps', 'mobile', 'tools', 'version-codes.mjs');
-  release('v0.11.0', gradleFile('0.11.0', 4));
   mkdirSync(dirname(join(remote, tool)), { recursive: true });
   cpSync(join(ROOT, tool), join(remote, tool));
-  writeFileSync(join(remote, GRADLE), gradleFile('0.12.0', 4));
+  writeFileSync(join(remote, GRADLE), gradleFile('999.0.0', last.code));
   git('add', '.');
   git('commit', '--quiet', '-m', 'the next version, with a used code');
 
@@ -193,7 +216,7 @@ it('works from a checkout that has no tags', () => {
 
     const run = spawnSync(process.execPath, [join(checkout, tool)], { encoding: 'utf8' });
     expect(run.stdout).toContain(
-      '::error::version-codes: versionCode 4 was used by the tag v0.11.0',
+      `::error::version-codes: versionCode ${last.code} was used by the tag v${last.name}`,
     );
     expect(run.status).toBe(1);
   } finally {
@@ -202,7 +225,7 @@ it('works from a checkout that has no tags', () => {
 });
 
 it('names each tag’s own version', () => {
-  releasesOfTheList();
+  earlierReleases();
   expect(taggedVersions(remote)).toContainEqual({ tag: 'v0.9.0', name: '0.9.0', code: 1 });
   expect(versionCodeFaults({ name: '0.9.0', code: 1 }, [], [{ name: '0.9.0', code: 1 }])).toEqual(
     [],

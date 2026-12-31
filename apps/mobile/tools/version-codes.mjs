@@ -10,7 +10,8 @@
  *
  * Reads the code and name `build.gradle` declares, then every `v*` tag's own
  * `build.gradle`, and exits 1 where another version already has the code: a
- * tag's, or one {@link VERSION_CODES} keeps for a version with no tag.
+ * tag's, or one {@link VERSION_CODES} keeps for a version with no tag. It also
+ * exits 1 where the pair has no row of its own there.
  *
  * ⚠️ **It asks the remote for the tags** (`origin` unless one is named) and reads
  * them in a throwaway clone. CI's checkout is one commit deep and has no tags,
@@ -71,6 +72,11 @@ export function declaredVersion(gradle) {
  */
 export function versionCodeFaults(current, tags, recorded = VERSION_CODES) {
   const faults = [];
+  if (!recorded.some(({ name, code }) => name === current.name && code === current.code)) {
+    faults.push(
+      `${current.name} with versionCode ${current.code} has no row in VERSION_CODES. Add it, with a code no other row has.`,
+    );
+  }
   for (const { name, code, reserved } of recorded) {
     if (code === current.code && name !== current.name) {
       faults.push(
@@ -143,15 +149,20 @@ export function taggedVersions(url) {
   }
 }
 
-/** @param {string} gradle @param {string} url @returns {{ status: number; lines: string[] }} */
-export function check(gradle, url) {
+/**
+ * @param {string} gradle
+ * @param {string} url
+ * @param {typeof VERSION_CODES} recorded
+ * @returns {{ status: number; lines: string[] }}
+ */
+export function check(gradle, url, recorded = VERSION_CODES) {
   try {
     const current = declaredVersion(gradle);
     if (current === undefined) {
       throw new Error('build.gradle states no one versionCode and versionName.');
     }
     const tags = taggedVersions(url);
-    const faults = versionCodeFaults(current, tags);
+    const faults = versionCodeFaults(current, tags, recorded);
     if (faults.length > 0) return { status: 1, lines: faults };
     const seen = tags.map(({ tag, code }) => `${tag} (${code})`).join(', ');
     return {
