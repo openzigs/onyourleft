@@ -577,18 +577,15 @@ export function createHandler(options: HandlerOptions): Handler {
       sealed: options.sealed,
       sealedRequest,
       ...(asOwner === undefined ? {} : { adminChannel: asOwner.channel }),
-      leavesNoTrace,
+      innerRoute,
       dispatch: dispatchInner,
     });
   }
 
-  /** #5129: whether the inner route a sealed request names keeps no trace of who asked. */
-  function leavesNoTrace(method: string, pathname: string): boolean {
-    return innerRoutes.some(
-      (route) =>
-        route.leavesNoTrace === true &&
-        route.method === method &&
-        matchPath(route.path, pathname) !== undefined,
+  /** #5129: the route a sealed request names, for what it says of its trace and its answers' size. */
+  function innerRoute(method: string, pathname: string): Route | undefined {
+    return innerRoutes.find(
+      (route) => route.method === method && matchPath(route.path, pathname) !== undefined,
     );
   }
 

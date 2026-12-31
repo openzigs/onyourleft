@@ -31,7 +31,7 @@ import { loadBuiltInPresets } from '../../src/game/presets/presets';
 import type { RidableRoute } from '../../src/game/StageChooser';
 import { eventCourseFigures, type EventCourseFigures } from '../../src/rooms/event-course';
 
-/** The file's format, which `apps/instance`'s operator command will read (#5129). */
+/** The file's format, which `apps/instance`'s `event-add` reads. */
 export const EVENT_COURSES_FORMAT = 'onyourleft-event-courses-1';
 
 /** The committed file. */

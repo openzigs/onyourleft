@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { COURSE } from '../events/events-testing.ts';
+import { COURSE, eventFixture } from '../events/events-testing.ts';
 import { EVENT_COURSES_FORMAT } from '../events/plan.ts';
 import { openServingStore } from '../store/serving.ts';
 import { runCommand } from './run.ts';
@@ -130,6 +130,32 @@ describe('event-add', () => {
       [50, true],
     ]);
     expect(new Set(events.map((each) => each.id)).size).toBe(2);
+  });
+
+  it('takes no more than one list shows, so the list always has every id', async () => {
+    const store = openServingStore(data.database);
+    try {
+      for (let index = 1; index < 100; index += 1) {
+        await store.putEvent(
+          eventFixture({
+            id: index.toString(16).padStart(32, '0'),
+            startsAt: now() + 3_600,
+            endsAt: now() + 7_200,
+          }),
+        );
+      }
+    } finally {
+      await store.close();
+    }
+    expect(await cli(...add())).toBe(0);
+    const { event } = JSON.parse(printed) as { event: { id: string } };
+    expect(await cli(...add())).toBe(1);
+    expect(complained).toContain('Nothing was written.');
+    expect((await read()).log.at(0)).toEqual(['event_added', 'cli', null, null, 'refused']);
+    expect(await cli('event-list')).toBe(0);
+    const { events } = JSON.parse(printed) as { events: { id: string }[] };
+    expect(events).toHaveLength(100);
+    expect(events.map((each) => each.id)).toContain(event.id);
   });
 
   it('refuses the kind `race`, and writes nothing', async () => {

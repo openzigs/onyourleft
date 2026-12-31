@@ -2577,6 +2577,8 @@ Running an instance for other people is a set of duties as well as a box:
   `--start` says its offset from UTC, and is at most 8 weeks ahead. `--laps <n>` takes the place of
   `--minutes`. `--seats` is 20 to 50, and 50 unless you say. `--drafting off` turns shelter off. Only
   group rides can be planned, not races. A cancelled ride tells riders so until its start has passed.
+  An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
+  restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR
   0036 D-6). An operator who modified the instance sets `OYL_INSTANCE_SOURCE_URL` to their own.
 - **Privacy**: Cloudflare terminates TLS on the tunnel's path and can see the instance's traffic in

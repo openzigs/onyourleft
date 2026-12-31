@@ -6,6 +6,8 @@
  * they left behind, read from the database on a connection of its own.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -27,6 +29,7 @@ import {
 import { openDatabase } from '../store/node-sqlite.ts';
 import { createEvents, EVENT_READS_PER_ATHLETE, MAXIMUM_LISTED_EVENTS } from './events.ts';
 import { COURSE, eventFixture, EVENTS_ON, WORLD_STARTS } from './events-testing.ts';
+import type { EventCourse } from './plan.ts';
 import { EVENT_ROUTES } from './routes.ts';
 
 type Options = NonNullable<Parameters<typeof startIdentityInstance>[0]>;
@@ -379,6 +382,44 @@ describe('no trace of who asked, or when (D-2.6)', () => {
     ]) {
       expect(said).not.toContain(secret);
     }
+  });
+
+  it('answers about one event in one size, whichever course it is on, refusals too', async () => {
+    const w = await start();
+    const { device, token } = await riderIn(w);
+    const { courses } = JSON.parse(
+      readFileSync(new URL('../../../web/event-courses.json', import.meta.url), 'utf8'),
+    ) as { courses: EventCourse[] };
+    const idOf = (index: number) => index.toString(16).padStart(32, '0');
+    await w.freshRead(async (store) => {
+      for (const [index, course] of courses.entries()) {
+        // The longest name there can be, on one of them and the next: 32 letters of 4 bytes.
+        const name = index % 2 === 0 ? 'Short' : '\u{1D538}'.repeat(32);
+        await store.putEvent(eventFixture({ id: idOf(index), name, ...course }));
+      }
+    });
+    const asked = async (path: string, extra: Partial<Parameters<typeof sealFor>[1]> = {}) => {
+      const sealed = await sealFor(w, { path, token, signer: device.signingKey, ...extra });
+      const response = await sendEnvelope(w.url, sealed.envelope, extra.token ?? token);
+      return answerTo(sealed, response);
+    };
+    const answers = await Promise.all(
+      courses.map((_, index) => asked(`/v1/events/${idOf(index)}`)),
+    );
+    for (const [index, { course, grades }] of courses.entries()) {
+      expect(answers[index]?.body, course).toMatchObject({ event: { course, grades } });
+    }
+    const missing = await asked(`/v1/events/${'f'.repeat(32)}`);
+    expect(sealedCodeOf(missing)).toBe('not_found');
+    // Refused before any route is reached: signed by nobody's key, and too old.
+    const forged = await asked(`/v1/events/${idOf(0)}`, {
+      signer: (await testDevice()).signingKey,
+    });
+    expect(sealedCodeOf(forged)).toBe('bad_signature');
+    const sizes = [...answers, missing, forged].map((each) => each.raw.length);
+    expect(new Set(sizes), sizes.join(' ')).toEqual(new Set([sizes[0]]));
+    // The control: another route's answer is as long as it needs to be.
+    expect((await asked('/v1/events/no/such')).raw.length).toBeLessThan(sizes[0] ?? 0);
   });
 
   it('still refuses the same sealed read sent twice', async () => {
