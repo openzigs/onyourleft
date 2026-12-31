@@ -54,7 +54,7 @@ import { LINK_PURPOSE } from '@onyourleft/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { jobBody } from './analysis/jobs-testing.ts';
-import { eventFixture } from './events/events-testing.ts';
+import { eventFixture, WORLD_STARTS } from './events/events-testing.ts';
 import type { AnalysisEngine } from './analysis/jobs.ts';
 import { testDevice } from './auth/identity-testing.ts';
 import {
@@ -568,8 +568,10 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       visibility: 'public',
     });
 
-    // An operator's event (#5129): nobody's.
-    await world.freshRead((store) => store.putEvent(eventFixture()));
+    // An operator's event (#5129): nobody's. Soon enough to be joined (#5130).
+    await world.freshRead((store) =>
+      store.putEvent(eventFixture({ startsAt: WORLD_STARTS + 1_200 })),
+    );
 
     // A's sync item.
     const itemKey = 'note-of-rider-a';
