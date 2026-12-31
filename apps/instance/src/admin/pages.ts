@@ -249,7 +249,7 @@ export function readableMoment(iso: string): string {
  * never widen the page. `id` names the caption, unique on its page; `rows`
  * are `<tr>` markup the caller escaped.
  */
-function scrollTable(
+export function scrollTable(
   id: string,
   caption: string,
   heads: readonly string[],
@@ -737,6 +737,10 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   setup_done: 'Setup finished',
   analysis_model_pull: 'Model download asked for',
   rider_tokens_revoked: 'Rider sessions and invites revoked on the host',
+  accounts_listed: 'Accounts page opened',
+  rooms_listed: 'Rooms page opened',
+  riders_listed: 'Riders looked up',
+  riders_shown: 'Many riders shown in a day',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */

@@ -241,6 +241,8 @@ export interface AccountExport {
     readonly healthDataConsentedAt: number | null;
     /** Which wording of that consent the rider agreed to, or `null` (#3515). */
     readonly healthDataConsentVersion: string | null;
+    /** How the account joined, or `null` where that was not kept (#5119, ADR 0130 D-7). */
+    readonly joinedBy: 'invitation' | 'approval' | 'open' | null;
   };
   /**
    * Every consent to health data a later one superseded (#3982), oldest

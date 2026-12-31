@@ -55,6 +55,7 @@ interface ShellView {
   readonly strength: 'code' | 'passkey';
   readonly listener: 'tunnel' | 'loopback';
   readonly csrf: string;
+  readonly riderPages?: boolean;
 }
 
 interface LogEntryAnswer {
@@ -247,18 +248,25 @@ interface AdminStyle {
 
 const ADMIN = join(dirname(fileURLToPath(import.meta.url)), '../../../instance/src/admin');
 
+/** `apps/instance` §`admin/rider-pages.ts` (#5119), as far as it is used here. */
+interface RiderPages {
+  ridersBody(view: Readonly<Record<string, unknown>>): string;
+}
+
 let pages: AdminPages;
+let riderPages: RiderPages;
 let routes: AdminRoutes;
 let style: AdminStyle;
 let tokens: AdminTokens;
 
 beforeAll(async () => {
-  [pages, routes, style, tokens] = (await Promise.all([
+  [pages, riderPages, routes, style, tokens] = (await Promise.all([
     import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
+    import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'admin-routes.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'style.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'tokens.ts')),
-  ])) as [AdminPages, AdminRoutes, AdminStyle, AdminTokens];
+  ])) as [AdminPages, RiderPages, AdminRoutes, AdminStyle, AdminTokens];
 });
 
 const NOW = Date.parse('2026-11-14T21:00:00.000Z');
@@ -492,6 +500,44 @@ const accountsPage = (
     true,
   );
 
+/** The Riders page (#5119), on the server machine and with its switch on, as it is only there. */
+const ridersPage = (
+  shown: Readonly<Record<string, unknown>>,
+  query: Readonly<Record<string, unknown>> = {},
+  name: string | null = null,
+): string =>
+  pages.shellPage(
+    { ...shell('/admin/riders', name, 'passkey'), listener: 'loopback', riderPages: true },
+    'Riders',
+    riderPages.ridersBody({
+      csrf: 'a'.repeat(64),
+      query: { state: null, sort: 'newest', search: null, after: null, ...query },
+      shown,
+    }),
+  );
+const SCRIPTED_RIDER = {
+  id: '0a'.repeat(16),
+  displayName: 'Sam',
+  state: 'active',
+  createdAt: 1_763_110_000,
+  joinedBy: 'invitation',
+  devices: 2,
+  openReports: 1,
+  adultConfirmed: true,
+};
+const RIDERS_LISTED = {
+  kind: 'page',
+  readAt: 1_763_110_000,
+  riders: [
+    SCRIPTED_RIDER,
+    { ...SCRIPTED_RIDER, id: 'b', displayName: AWKWARD_NAME, state: 'waiting', joinedBy: null },
+    { ...SCRIPTED_RIDER, id: 'c', displayName: '\u202eSam\u200b', state: 'suspended' },
+    { ...SCRIPTED_RIDER, id: 'd', state: 'refused', joinedBy: 'open', adultConfirmed: false },
+  ],
+  total: 54,
+  next: 'd',
+};
+
 /** The AI backend page (#2648), in a session of `strength`, over the scripted reads. */
 const analysisPage = (
   strength: ShellView['strength'],
@@ -524,6 +570,22 @@ const AWKWARD_MODELS = {
  * sub-issue adds its route here; the derived test below fails until it does.
  */
 const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[]>> = {
+  '/admin/riders': [
+    ['the first page', () => ridersPage(RIDERS_LISTED)],
+    [
+      'the last page, filtered, an awkward name',
+      () =>
+        ridersPage({ ...RIDERS_LISTED, next: null }, { state: 'active', after: 'a' }, AWKWARD_NAME),
+    ],
+    ['a search', () => ridersPage(RIDERS_LISTED, { search: AWKWARD_NAME, sort: 'name' })],
+    [
+      'a search that found nobody',
+      () => ridersPage({ ...RIDERS_LISTED, riders: [], total: 0, next: null }, { search: 'x' }),
+    ],
+    ['nobody yet', () => ridersPage({ ...RIDERS_LISTED, riders: [], total: 0, next: null })],
+    ['a next page that is gone', () => ridersPage({ kind: 'gone' }, { after: 'a' })],
+    ['unreadable', () => ridersPage({ kind: 'unreadable' })],
+  ],
   '/admin/sign-in': [
     ['the form', () => pages.signInPage(null, null)],
     ['a code refused, an awkward name', () => pages.signInPage(AWKWARD_NAME, 'code-refused')],

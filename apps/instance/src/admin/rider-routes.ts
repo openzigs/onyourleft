@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **The routes the owner's pages about riders read** (#5119, ADR 0130 D-3, D-7):
+ * a table of their own, apart from `routes.ts`.
+ *
+ * ⚠️ **No request is ever matched to it.** It is in no route table and no
+ * `openapi.json`; a sealed request cannot name it; `/admin-data/...` asked
+ * over HTTP is a path with no route, on either listener. The admin layer calls
+ * it in-process through `handler.ts` §`dispatchRiders`, which admits the admin
+ * listener alone. With `OYL_INSTANCE_ADMIN_RIDER_PAGES` off there is none.
+ *
+ * ⚠️ **It takes nobody's word.** The page has checked all of it before it
+ * calls; here the session is read again by its hash, and has to be live, on
+ * the admin listener, opened by a passkey that is confirmed and that answered
+ * lately; and the caller has to be the owner by the accounts' own rule, which
+ * a deputy is not. The store then checks the owner a third time, where it
+ * reads (`rider-admin.ts`). Whatever fails, the answer is `not_found`.
+ *
+ * An answer here is a fixed code or the page asked for: never what was
+ * searched for, a name or an id in an error.
+ */
+
+import type { Caller } from '../auth/identity.ts';
+import { errorResponse } from '../errors.ts';
+import { ATHLETE_ID } from '../moderation/moderation.ts';
+import { json } from '../route-kit.ts';
+import {
+  NotTheOwnerError,
+  RIDER_SORTS,
+  RIDER_STATES,
+  type LookUp,
+  type RidersQuery,
+  type RiderSort,
+  type RiderState,
+} from '../store/rider-admin.ts';
+import type { SqlStore } from '../store/sql-store.ts';
+
+/** The list of riders, and a search in it. */
+export const RIDERS_DATA_ROUTE = '/admin-data/riders';
+
+/** The longest search, in characters. */
+export const MAXIMUM_SEARCH_LENGTH = 100;
+
+/** What a page asks with, beside the session's owner: built by the page, never the browser's own. */
+export interface RiderCall {
+  readonly caller: Caller;
+  /** Whether the page was opened from outside the admin pages (ADR 0130 D-2.8). */
+  readonly outside: boolean;
+  readonly body: Readonly<Record<string, unknown>>;
+}
+
+export interface RiderData {
+  answer(method: string, path: string, call: RiderCall): Promise<Response>;
+}
+
+export interface RiderDataOptions {
+  readonly store: SqlStore;
+  /** The owner's device key in force: the setting's, or the claimed one. */
+  readonly ownerKey: () => Promise<string | undefined>;
+  readonly roleOf: (athleteId: string) => Promise<'owner' | 'deputy' | undefined>;
+  /** Unix seconds. */
+  readonly now: () => number;
+  /** How long a session lives unused, and how long a passkey's answer lasts in it, in seconds. */
+  readonly idleSeconds: number;
+  readonly readCheckSeconds: number;
+}
+
+export const isRiderState = (value: unknown): value is RiderState =>
+  (RIDER_STATES as readonly unknown[]).includes(value);
+export const isRiderSort = (value: unknown): value is RiderSort =>
+  (RIDER_SORTS as readonly unknown[]).includes(value);
+
+/** What the list is asked for, or `undefined` when the call is not one of it. */
+function queryOf(body: RiderCall['body']): RidersQuery | undefined {
+  const { state, sort, search, after } = body;
+  if (state !== null && !isRiderState(state)) return undefined;
+  if (!isRiderSort(sort)) return undefined;
+  if (search !== null) {
+    if (typeof search !== 'string' || search === '') return undefined;
+    if ([...search].length > MAXIMUM_SEARCH_LENGTH) return undefined;
+  }
+  if (after !== null && (typeof after !== 'string' || !ATHLETE_ID.test(after))) return undefined;
+  return { state, sort, search, after };
+}
+
+export function createRiderData(options: RiderDataOptions): RiderData {
+  const { store } = options;
+
+  /** Whether the caller is the owner, in a session that may read about riders now. */
+  async function mayRead(caller: Caller, at: number): Promise<boolean> {
+    const ownerKey = await options.ownerKey();
+    if (ownerKey === undefined || caller.deviceKey !== ownerKey) return false;
+    const session = await store.findAdminSession(caller.tokenSha256);
+    const passkey = session?.passkey ?? null;
+    if (session === undefined || passkey === null || session.passkeyAnsweredAt === null) {
+      return false;
+    }
+    const answered = at - session.passkeyAnsweredAt;
+    return (
+      session.listener === 'loopback' &&
+      session.strength === 'passkey' &&
+      session.athleteId === caller.athleteId &&
+      session.ownerKey === ownerKey &&
+      session.expiresAt > at &&
+      session.lastSeenAt + options.idleSeconds > at &&
+      passkey.ownerKey === ownerKey &&
+      passkey.confirmedAt !== null &&
+      answered >= 0 &&
+      answered < options.readCheckSeconds &&
+      (await options.roleOf(caller.athleteId)) === 'owner'
+    );
+  }
+
+  return {
+    async answer(method, path, { caller, outside, body }) {
+      if (method !== 'POST' || path !== RIDERS_DATA_ROUTE) return errorResponse('not_found');
+      const at = options.now();
+      if (!(await mayRead(caller, at))) return errorResponse('not_found');
+      const query = queryOf(body);
+      if (query === undefined) return errorResponse('validation_failed');
+      const lookUp: LookUp = {
+        owner: { athleteId: caller.athleteId, ownerKey: caller.deviceKey },
+        tokenSha256: caller.tokenSha256,
+        source: 'admin_loopback',
+        at,
+        outside,
+        // This table is there only with the pages about riders switched on.
+        stops: true,
+      };
+      try {
+        const page = await store.listRidersForOwner(lookUp, query);
+        return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
+      } catch (error) {
+        if (error instanceof NotTheOwnerError) return errorResponse('not_found');
+        throw error;
+      }
+    },
+  };
+}

@@ -75,6 +75,15 @@ import type {
   SyncItemTable,
   SyncKind,
 } from './schema.ts';
+import {
+  LOOK_UP_STOPS,
+  logListing,
+  ridersPage,
+  type JoinedBy,
+  type LookUp,
+  type RidersPage,
+  type RidersQuery,
+} from './rider-admin.ts';
 
 export type { HostedAiCounter, SessionScope, SyncKind } from './schema.ts';
 
@@ -657,6 +666,8 @@ export interface Registration {
    * already checked against `auth/health-data-consent.ts`.
    */
   readonly healthDataConsentVersion?: string;
+  /** How the account joined (#5119, ADR 0130 D-7): given only while the admin pages about riders are on. */
+  readonly joinedBy?: JoinedBy;
   /**
    * Only from the operator's `load-accounts add` (#1383): when it made this
    * throwaway account, so `load-accounts erase` can find it and nothing else.
@@ -685,6 +696,8 @@ export interface AccountDetails {
   readonly healthDataConsentedAt: number | null;
   /** Which wording of that consent they agreed to, or `null` (#3515). */
   readonly healthDataConsentVersion: string | null;
+  /** How the account joined, or `null` where that was not kept (#5119, ADR 0130 D-7). */
+  readonly joinedBy: JoinedBy | null;
 }
 
 /** A consent to health data that a later one superseded (#3982). */
@@ -1209,6 +1222,12 @@ export const OPERATOR_ACTIONS = [
   'analysis_model_pull',
   // #3886: every rider session ended and every unused invite voided, after a restore.
   'rider_tokens_revoked',
+  // #5119 (ADR 0130 D-6): the owner looked riders up on the admin pages, and how many a day's
+  // look-ups have shown.
+  'accounts_listed',
+  'rooms_listed',
+  'riders_listed',
+  'riders_shown',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1270,6 +1289,8 @@ export const OPERATOR_COUNT_LIMITS = {
   // #3886: rider sessions revoked and invites voided by one `rider-tokens revoke`.
   sessions_revoked: 999_999_999,
   invites_voided: 999_999_999,
+  // #5119: riders on one page.
+  shown: 999_999_999,
 } as const;
 
 /**
@@ -1432,6 +1453,11 @@ export const OPERATOR_DETAILS: {
   analysis_model_pull: { words: ['busy', 'no_server', 'bad_model'], counts: [], oneWord: true },
   // #3886: how many sessions and invites, never a token, a code or an athlete.
   rider_tokens_revoked: { words: [], counts: ['sessions_revoked', 'invites_voided'] },
+  // #5119 (ADR 0130 D-6): how many riders were shown, and never who or what was searched for.
+  accounts_listed: { words: ['outside'], counts: ['shown'] },
+  rooms_listed: { words: ['outside'], counts: ['shown'] },
+  riders_listed: { words: ['searched', 'filtered', 'outside'], counts: ['shown'] },
+  riders_shown: { words: LOOK_UP_STOPS.map(({ word }) => word), counts: [], oneWord: true },
 };
 
 /**
@@ -1719,6 +1745,10 @@ export interface AlertActivity {
   readonly refusedChanges: number;
   /** A passkey check for reading refused because the passkey's signature counter did not rise (#5122). */
   readonly copiedPasskeys: number;
+  /** A day's look-ups on the admin pages reached 200, 1,000 or 5,000 riders shown (#5119, `rider-admin.ts`). */
+  readonly ridersShown200: number;
+  readonly ridersShown1000: number;
+  readonly ridersShown5000: number;
   /** Reports waiting for a moderator: a rider's, or a room's flag. */
   readonly reports: number;
   /** Notices, which anybody can send. */
@@ -3505,6 +3535,24 @@ export interface SqlStore {
    */
   alertActivity(after: AlertMarks | undefined): Promise<AlertActivity>;
   /**
+   * One page of the riders, for the owner alone, and its `riders_listed` entry
+   * (#5119, ADR 0130 D-6, D-7): the owner checked, the entry written and only
+   * then the riders read, all or none in one transaction (`rider-admin.ts`).
+   * `'gone'` when the account the page goes on from is there no more. Throws
+   * `NotTheOwnerError` for anybody but the owner, and reads nothing.
+   */
+  listRidersForOwner(lookUp: LookUp, query: RidersQuery): Promise<RidersPage | 'gone'>;
+  /**
+   * The entry of a page that shows riders and reads them through routes of its
+   * own (#5119): Accounts and Rooms, and how many each showed. It throws when
+   * the entry cannot be written, and the page is then not shown.
+   */
+  recordListing(
+    lookUp: LookUp,
+    action: 'accounts_listed' | 'rooms_listed',
+    shown: number,
+  ): Promise<void>;
+  /**
    * The analysis queue for the owner's Operate area (#2610): the counts by
    * status — ended ones since `since`, Unix milliseconds — the failures by
    * code, and the newest `limit` jobs, each marked the owner's (`ownerId`)
@@ -4498,6 +4546,21 @@ async function appendOperatorLog(
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;
+}
+
+/** {@link appendOperatorLog}, its detail held to the action's closed vocabulary as {@link SqlStore.recordOperatorAction} holds it. */
+async function appendCheckedEntry(
+  executor: Kysely<InstanceDatabase>,
+  entry: OperatorEntry,
+  outcome: OperatorOutcome,
+  detail: string | null,
+): Promise<number> {
+  if (detail !== null && !operatorDetailFits(entry.action, detail)) {
+    throw new OperatorEntryError(
+      'detail must be words and counts from its action’s closed vocabulary, each count a whole number.',
+    );
+  }
+  return appendOperatorLog(executor, entry, outcome, detail);
 }
 
 /**
@@ -5616,6 +5679,7 @@ function storeOver(
               load_run_at: registration.loadRunAt ?? null,
               health_data_consented_at: registration.healthDataConsentedAt ?? null,
               health_data_consent_version: registration.healthDataConsentVersion ?? null,
+              joined_by: registration.joinedBy ?? null,
             })
             .execute();
           if (registration.username !== undefined) {
@@ -5682,13 +5746,14 @@ function storeOver(
         .executeTakeFirst();
       const athlete = await db
         .selectFrom('athlete')
-        .select(['health_data_consented_at', 'health_data_consent_version'])
+        .select(['health_data_consented_at', 'health_data_consent_version', 'joined_by'])
         .where('id', '=', athleteId)
         .executeTakeFirst();
       return {
         username: username?.username ?? null,
         healthDataConsentedAt: athlete?.health_data_consented_at ?? null,
         healthDataConsentVersion: athlete?.health_data_consent_version ?? null,
+        joinedBy: athlete?.joined_by ?? null,
       };
     },
 
@@ -8982,6 +9047,9 @@ function storeOver(
           refusedAddresses: 0,
           refusedChanges: 0,
           copiedPasskeys: 0,
+          ridersShown200: 0,
+          ridersShown1000: 0,
+          ridersShown5000: 0,
         };
         if (after === undefined) return { marks, ...none, reports: 0, notices: 0 };
         // Each read is bounded by the mark above, so an entry another process
@@ -9000,6 +9068,7 @@ function storeOver(
                   'admin_sign_in',
                   'admin_passkey_enrolled',
                   'admin_passkey_confirmed',
+                  'riders_shown',
                 ]),
               ]),
             ]),
@@ -9010,7 +9079,10 @@ function storeOver(
           if (action === 'admin_sign_in') counted.adminSignIns += 1;
           else if (action === 'admin_passkey_enrolled') counted.passkeysAdded += 1;
           else if (action === 'admin_passkey_confirmed') counted.passkeysConfirmed += 1;
-          else {
+          else if (action === 'riders_shown') {
+            const riders = LOOK_UP_STOPS.find(({ word }) => word === detail)?.riders;
+            if (riders !== undefined) counted[`ridersShown${riders}`] += 1;
+          } else {
             const [, kind = '', count = '0'] =
               /^([a-z_]+),refused=([0-9]+)$/.exec(detail ?? '') ?? [];
             const counter = REFUSED_KINDS.get(kind);
@@ -9032,6 +9104,18 @@ function storeOver(
           notices: Number(filed.rows[0]?.notices ?? 0),
         };
       }),
+
+    listRidersForOwner: (lookUp, query) =>
+      exclusive(() =>
+        db.transaction().execute((trx) => ridersPage(trx, appendCheckedEntry, lookUp, query)),
+      ),
+
+    recordListing: (lookUp, action, shown) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => logListing(trx, appendCheckedEntry, lookUp, action, shown)),
+      ),
 
     operateJobs: (ownerId, since, limit) =>
       exclusive(async () => {

@@ -7,8 +7,6 @@
  * kind of caller gets, with it on and with it off, is `every-route.test.ts`'s.
  */
 
-// Before anything that loads `admin.ts`, which reads the route table once.
-import { RIDER_FORM, RIDER_PAGE } from './rider-pages-testing.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -20,14 +18,17 @@ import { startInstance, type StartedInstance } from '../instance.ts';
 import { testConfig } from '../instance-testing.ts';
 import { secretBytes } from '../keys/instance-keys-testing.ts';
 import { adminCode } from '../operator/commands.ts';
+import { runDrill } from '../operator/drill-client.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { readServerConfig } from '../server-config.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { registrationFixture } from '../store/testing/index.ts';
-import { behindTheSwitch } from './admin-testing.ts';
 
 const OWNER = 'rider-pages-owner';
 const NO_PAGE = '/admin/no-such-page';
+const RIDER_PAGE = '/admin/riders';
+const RIDER_FORM = '/admin/riders/search';
 
 let running: StartedInstance | undefined;
 let directory: string | undefined;
@@ -101,7 +102,10 @@ async function start(raw: { adminPages: string; adminRiderPages?: string }) {
   );
   if (!read.ok) throw new Error(read.problems.join(' '));
   running = await startInstance({
-    config: testConfig({ moderators: { owner: registrationFixture(OWNER).key.publicKey } }),
+    config: testConfig({
+      registration: 'open',
+      moderators: { owner: registrationFixture(OWNER).key.publicKey },
+    }),
     server: {
       ...read.config,
       adminLoopbackPort: 0,
@@ -161,14 +165,56 @@ describe('OYL_INSTANCE_ADMIN_RIDER_PAGES in the running instance (#5122, ADR 013
     expect(await main.send('GET', RIDER_PAGE, { cookie })).toEqual(missing);
   });
 
-  it.each(['off', 'on'])('as %s, the header links a page behind it, or does not', async (word) => {
+  it.each(['off', 'on'])('as %s, the header links Riders, or does not', async (word) => {
     const { loopback, signIn } = await start({ adminPages: 'on', adminRiderPages: word });
     const cookie = await signIn(loopback);
-    await behindTheSwitch('/admin/log', async () => {
-      const { body } = await loopback.send('GET', '/admin/status', { cookie });
-      expect(body).toContain('href="/admin/accounts"');
-      expect(body.includes('href="/admin/log"')).toBe(word === 'on');
-    });
+    const { body } = await loopback.send('GET', '/admin/status', { cookie });
+    expect(body).toContain('href="/admin/accounts"');
+    expect(body.includes('href="/admin/riders"')).toBe(word === 'on');
+  });
+
+  it.each([
+    ['on', 'on', 'open'],
+    ['on', 'off', null],
+    ['off', 'on', null],
+  ])(
+    'with the admin pages %s and those about riders %s, a new account keeps %j as how it joined (#5119, ADR 0130 D-7)',
+    async (adminPages, adminRiderPages, kept) => {
+      await start({ adminPages, adminRiderPages });
+      const [url, file] = [running?.url ?? '', join(directory ?? '', 'rider.pem')];
+      const drill = async (args: readonly string[]): Promise<void> => {
+        const lines: string[] = [];
+        const out = { line: (text: string) => lines.push(text) };
+        await runDrill(args, { out, stdin: () => Promise.resolve('') });
+        expect(lines[0]).toMatch(/^PASS/);
+      };
+      await drill(['keygen', file]);
+      await drill(['enroll', '--url', url, '--origin', TEST_ORIGIN, '--key', file]);
+      const database = openDatabase(join(directory ?? '', 'instance.sqlite'));
+      try {
+        expect(database.prepare('select joined_by from athlete where id <> ?').all(OWNER)).toEqual([
+          { joined_by: kept },
+        ]);
+      } finally {
+        database.close();
+      }
+    },
+  );
+
+  it('the address its data routes have in-process is none over HTTP: the ordinary missing route on both listeners, whoever asks (#5119)', async () => {
+    const { main, loopback, signIn } = await start({ adminPages: 'on', adminRiderPages: 'on' });
+    for (const browser of [main, loopback]) {
+      const cookie = await signIn(browser);
+      for (const method of ['GET', 'POST', 'DELETE']) {
+        for (const caller of [{}, { cookie }]) {
+          const missing = await browser.send(method, '/no-such-route', caller);
+          expect(missing.status).toBe(404);
+          for (const path of ['/admin-data', '/admin-data/riders', '/admin-data/riders/x']) {
+            expect(await browser.send(method, path, caller), `${method} ${path}`).toEqual(missing);
+          }
+        }
+      }
+    }
   });
 
   it('as `on` with OYL_INSTANCE_ADMIN_PAGES off, there is none of it: it never stands in for that setting', async () => {

@@ -163,6 +163,7 @@ import type {
   OperatorChange,
   SqlStore,
 } from '../store/sql-store.ts';
+import type { RidersPage, RidersQuery } from '../store/rider-admin.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { ADMIN_LANDING, ADMIN_ROUTES, isServed, type AdminRoute } from './admin-routes.ts';
@@ -213,6 +214,15 @@ import {
   type SignInNotice,
 } from './pages.ts';
 import { PASSKEY_SCRIPT } from './passkey-script.ts';
+import { ridersBody, type RidersView } from './rider-pages.ts';
+import {
+  createRiderData,
+  isRiderSort,
+  isRiderState,
+  RIDERS_DATA_ROUTE,
+  type RiderCall,
+  type RiderData,
+} from './rider-routes.ts';
 import {
   ADMIN_CHALLENGE_SECONDS,
   ADMIN_CHANGES,
@@ -287,6 +297,8 @@ export interface AdminLimits {
   readonly stepUpPerSession?: RateLimit;
   /** Pages that name a rider, per session (#5122, ADR 0130 D-2); 60 a minute unless a test sets its own. */
   readonly readsPerSession?: RateLimit;
+  /** Searches for a rider, per session, each counted as a page too (#5119); 20 a minute unless a test sets its own. */
+  readonly searchesPerSession?: RateLimit;
 }
 
 export const DEFAULT_ADMIN_LIMITS: Required<AdminLimits> = {
@@ -294,6 +306,7 @@ export const DEFAULT_ADMIN_LIMITS: Required<AdminLimits> = {
   overall: { limit: 30, windowMs: 60_000 },
   stepUpPerSession: { limit: 30, windowMs: 60_000 },
   readsPerSession: { limit: 60, windowMs: 60_000 },
+  searchesPerSession: { limit: 20, windowMs: 60_000 },
 };
 
 /**
@@ -343,6 +356,12 @@ export interface AdminSeam {
     client: ClientInfo,
     body?: Readonly<Record<string, unknown>>,
   ): Promise<Response>;
+  /**
+   * A route of the riders' own table (#5119, `rider-routes.ts`), on the admin
+   * listener only and only with the pages about riders switched on;
+   * `not_found` for anybody and anywhere else.
+   */
+  riders(method: string, path: string, client: ClientInfo, call: RiderCall): Promise<Response>;
 }
 
 export interface AdminOptions {
@@ -412,6 +431,12 @@ export interface Admin {
   /** Forget every rate-limit key whose window has ended (#892's promise: an address for at most its window). */
   sweepRateLimits(): void;
   readonly rateLimitSweepPeriodMs: number;
+  /**
+   * What the pages about riders read (#5119): there only with
+   * `OYL_INSTANCE_ADMIN_RIDER_PAGES` on and an admin listener to serve them.
+   * `handler.ts` §`dispatchRiders` is its one caller.
+   */
+  readonly riders?: RiderData;
 }
 
 /** Whether `pathname` is the admin pages'. */
@@ -487,7 +512,22 @@ interface PageCall {
   readonly caller: Caller;
   readonly client: ClientInfo;
   readonly seam: AdminSeam;
+  /** The page was opened from outside the admin pages (ADR 0130 D-2.8), which its entry says. */
+  readonly outside?: boolean;
 }
+
+/**
+ * Writes the entry of a page that shows `shown` riders, before it is drawn
+ * (#5119, ADR 0130 D-6). `false`: it could not be, so the page shows none.
+ */
+type Listed = (action: 'accounts_listed' | 'rooms_listed', shown: number) => Promise<boolean>;
+
+/** How many riders a list of rooms names: a host who also rides once. */
+const ridersIn = (rooms: readonly RoomAnswer[]): number =>
+  rooms.reduce((sum, { host, riders }) => {
+    const named = riders.filter((name) => name !== null);
+    return sum + named.length + (host === null || named.includes(host) ? 0 : 1);
+  }, 0);
 
 /** The owner, as the seam calls a route for them. */
 interface Owner {
@@ -944,6 +984,7 @@ export function createAdmin(options: AdminOptions): Admin {
   const overall = rateLimiters.make(limits.overall);
   const stepUps = rateLimiters.make(limits.stepUpPerSession);
   const reads = rateLimiters.make(limits.readsPerSession);
+  const searches = rateLimiters.make(limits.searchesPerSession);
   const seconds = (): number => Math.floor(options.now() / 1000);
   const expected = options.origin === null ? null : new URL(options.origin);
   /** Refusals since the last flush, by listener's source and kind. */
@@ -1049,6 +1090,7 @@ export function createAdmin(options: AdminOptions): Admin {
     shell: ShellView,
     strength: AdminSessionRecord['strength'],
     noticeFor: (registrations: readonly RegistrationAnswer[] | undefined) => AccountsNotice | null,
+    listed: Listed,
   ): Promise<string> {
     const [statusAnswer, queueAnswer] = await Promise.all([
       read(view.seam, '/v1/operate/status', view.caller, view.client),
@@ -1058,7 +1100,8 @@ export function createAdmin(options: AdminOptions): Admin {
       typeof statusAnswer === 'object' && statusAnswer !== null
         ? (statusAnswer as OperateStatusAnswer)
         : undefined;
-    const registrations = registrationsOf(queueAnswer);
+    const found = registrationsOf(queueAnswer);
+    const registrations = (await listed('accounts_listed', found?.length ?? 0)) ? found : undefined;
     const drawn = {
       status,
       registrations,
@@ -1111,8 +1154,10 @@ export function createAdmin(options: AdminOptions): Admin {
     shell: ShellView,
     strength: AdminSessionRecord['strength'],
     noticeFor: (rooms: readonly RoomAnswer[] | undefined) => { readonly ended: boolean } | null,
+    listed: Listed,
   ): Promise<string> {
-    const rooms = roomsOf(await read(view.seam, ROOMS_ROUTE, view.caller, view.client));
+    const found = roomsOf(await read(view.seam, ROOMS_ROUTE, view.caller, view.client));
+    const rooms = (await listed('rooms_listed', ridersIn(found ?? []))) ? found : undefined;
     const drawn = { rooms, strength, csrf: shell.csrf, notice: noticeFor(rooms) };
     let body: string;
     try {
@@ -1466,19 +1511,113 @@ export function createAdmin(options: AdminOptions): Admin {
         await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
         return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, form), 403, true);
       }
-      if (!reads.allow(session.record.tokenSha256)) {
-        return plainAnswer(
+      return reads.allow(session.record.tokenSha256) ? undefined : tooManyPages();
+    }
+
+    const tooManyPages = (): Response =>
+      plainAnswer(
+        {
+          title: 'Too many pages',
+          heading: 'Too many pages at once',
+          text: '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>',
+          next: { path: ADMIN_LANDING, label: 'Go to Status' },
+        },
+        429,
+        { 'retry-after': '60' },
+      );
+
+    /**
+     * The entry of a look-up on Accounts or Rooms (#5119, ADR 0130 D-6),
+     * whether or not the pages about riders are switched on. One that cannot
+     * be written throws, and the page is the 500.
+     */
+    const listing =
+      (view: PageCall): Listed =>
+      async (action, shown) => {
+        await store.recordListing(
           {
-            title: 'Too many pages',
-            heading: 'Too many pages at once',
-            text: '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>',
-            next: { path: ADMIN_LANDING, label: 'Go to Status' },
+            owner: { athleteId: view.caller.athleteId, ownerKey: view.caller.deviceKey },
+            tokenSha256: view.caller.tokenSha256,
+            source,
+            at: seconds(),
+            outside: view.outside === true,
+            stops: options.riderPages,
           },
-          429,
-          { 'retry-after': '60' },
+          action,
+          shown,
         );
-      }
-      return undefined;
+        return true;
+      };
+
+    /**
+     * {@link listing}, for the page a change is answered with: the change is
+     * made by then, and the 500 says that nothing was, so a page that cannot
+     * be logged is drawn with no rider on it.
+     */
+    const listingAfterChange =
+      (view: PageCall): Listed =>
+      (action, shown) =>
+        listing(view)(action, shown).catch(() => false);
+
+    /** What the Riders page's address asks for: these three fields, each at most once, and no other. */
+    function listAsked(query: URLSearchParams): RidersQuery | undefined {
+      const known = ['state', 'sort', 'after'];
+      if ([...query.keys()].some((name) => !known.includes(name))) return undefined;
+      return ridersAsked(query, null);
+    }
+
+    /** What the search form asks for. Names are kept in NFC, so they are looked for in it. */
+    function searchAsked(form: URLSearchParams): RidersQuery | undefined {
+      const words = single(form, 'words')?.normalize('NFC').trim();
+      return words === undefined || words === '' ? undefined : ridersAsked(form, words);
+    }
+
+    function ridersAsked(fields: URLSearchParams, search: string | null): RidersQuery | undefined {
+      const names = [...fields.keys()];
+      if (new Set(names).size < names.length) return undefined;
+      const state = fields.get('state') ?? '';
+      const sort = fields.get('sort') ?? 'newest';
+      if ((state !== '' && !isRiderState(state)) || !isRiderSort(sort)) return undefined;
+      return { state: state === '' ? null : state, sort, search, after: fields.get('after') };
+    }
+
+    /**
+     * Riders (#5119, ADR 0130 D-7): one page of the list, read through the
+     * riders' own seam, which writes its entry before it reads a rider. The
+     * title is the page's name alone, whatever was searched for.
+     */
+    async function ridersPage(
+      view: PageCall,
+      session: Session,
+      query: RidersQuery | undefined,
+    ): Promise<Response> {
+      const notAsked = (): Response =>
+        plainAnswer(
+          {
+            title: 'Not a list of riders',
+            heading: 'There is no such list',
+            text: '<p>This address or form does not ask for a list this page can show.</p>',
+            next: { path: '/admin/riders', label: 'Go to Riders' },
+          },
+          400,
+        );
+      if (query === undefined) return notAsked();
+      const answer = await view.seam.riders('POST', RIDERS_DATA_ROUTE, view.client, {
+        caller: view.caller,
+        outside: view.outside === true,
+        body: { ...query },
+      });
+      if (answer.status === 400) return notAsked();
+      const shell = await shellOf('/admin/riders', session);
+      const shown: RidersView['shown'] =
+        answer.status === 200
+          ? { kind: 'page', ...((await answer.json()) as RidersPage & { readonly readAt: number }) }
+          : { kind: answer.status === 410 ? 'gone' : 'unreadable' };
+      return adminResponse(
+        shellPage(shell, 'Riders', ridersBody({ csrf: shell.csrf, query, shown })),
+        shown.kind === 'page' ? 200 : shown.kind === 'gone' ? 410 : 503,
+        HTML,
+      );
     }
 
     /** The shell's view of this session, for the page at `path`. */
@@ -1508,10 +1647,12 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       client: ClientInfo,
       seam: AdminSeam,
+      outside: boolean,
     ): Promise<Response> {
       if (path === '/admin/passkeys') return passkeysPage(owner, session);
       const shell = await shellOf(path, session);
-      const view = { caller: callerOf(owner, session), client, seam };
+      const view = { caller: callerOf(owner, session), client, seam, outside };
+      if (path === '/admin/riders') return ridersPage(view, session, listAsked(url.searchParams));
       if (path === '/admin/status')
         return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
@@ -1536,7 +1677,7 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       if (path === '/admin/rooms') {
         return adminResponse(
-          await roomsPage(view, shell, session.record.strength, () => null),
+          await roomsPage(view, shell, session.record.strength, () => null, listing(view)),
           200,
           HTML,
         );
@@ -1556,7 +1697,7 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       if (path === '/admin/accounts') {
         return adminResponse(
-          await accountsPage(view, shell, session.record.strength, () => null),
+          await accountsPage(view, shell, session.record.strength, () => null, listing(view)),
           200,
           HTML,
         );
@@ -1811,7 +1952,11 @@ export function createAdmin(options: AdminOptions): Admin {
 
     async function signOut(session: Session): Promise<Response> {
       await store.endAdminSession(session.record.tokenSha256);
-      return seeOther('/admin/sign-in', { 'set-cookie': CLEARED_COOKIE });
+      // No page about a rider stays in the browser after it (ADR 0130 D-2).
+      return seeOther('/admin/sign-in', {
+        'set-cookie': CLEARED_COOKIE,
+        'clear-site-data': '"cache"',
+      });
     }
 
     async function passkeysPage(owner: Owner, session: Session): Promise<Response> {
@@ -2440,8 +2585,9 @@ export function createAdmin(options: AdminOptions): Admin {
       );
       const done = answer.status === 200;
       const shell = await shellOf('/admin/accounts', session);
+      const view = { caller, client, seam };
       const page = await accountsPage(
-        { caller, client, seam },
+        view,
         shell,
         session.record.strength,
         (after): AccountsNotice => ({
@@ -2452,6 +2598,7 @@ export function createAdmin(options: AdminOptions): Admin {
             !after.some((registration) => registration.athleteId === athleteId),
           problem: done ? null : answer.status === 400 ? 'reason' : 'not-waiting',
         }),
+        listingAfterChange(view),
       );
       return adminResponse(page, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
     }
@@ -2538,8 +2685,9 @@ export function createAdmin(options: AdminOptions): Admin {
       });
       const done = answer.status === 200;
       const shell = await shellOf('/admin/rooms', session);
+      const view = { caller, client, seam };
       const page = await roomsPage(
-        { caller, client, seam },
+        view,
         shell,
         session.record.strength,
         // A closed room whose list cannot be read back says nothing: "as it was" would be false.
@@ -2547,6 +2695,7 @@ export function createAdmin(options: AdminOptions): Admin {
           done && after === undefined
             ? null
             : { ended: done && !after?.some((room) => room.roomId === roomId) },
+        listingAfterChange(view),
       );
       return adminResponse(page, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
     }
@@ -2801,7 +2950,8 @@ export function createAdmin(options: AdminOptions): Admin {
 
       if (request.method === 'GET') {
         if (path === '/admin') return seeOther(ADMIN_LANDING);
-        return signedInPage(path, url, owner, session, client, seam);
+        const outside = request.headers.get('sec-fetch-site') === 'none';
+        return signedInPage(path, url, owner, session, client, seam, outside);
       }
       const analysisAction = ANALYSIS_ACTIONS.get(route);
       if (analysisAction !== undefined) {
@@ -2812,6 +2962,13 @@ export function createAdmin(options: AdminOptions): Admin {
         return registrationChange(session, form, owner, client, seam, decision);
       }
       switch (route) {
+        case '/admin/riders/search':
+          if (!searches.allow(session.record.tokenSha256)) return tooManyPages();
+          return ridersPage(
+            { caller: callerOf(owner, session), client, seam },
+            session,
+            searchAsked(form),
+          );
         case '/admin/backups':
           return backupChange(session, form, owner, client, seam);
         case '/admin/rooms/end':
@@ -2868,6 +3025,19 @@ export function createAdmin(options: AdminOptions): Admin {
     return loopback.handler;
   }
 
+  const { roleOf } = options;
+  const riders =
+    !options.riderPages || roleOf === undefined || options.loopbackPort === undefined
+      ? undefined
+      : createRiderData({
+          store,
+          ownerKey: async () => options.ownerKey ?? (await store.claimedOwnerKey()),
+          roleOf,
+          now: seconds,
+          idleSeconds: ADMIN_IDLE_SECONDS,
+          readCheckSeconds: READ_CHECK_SECONDS,
+        });
+
   return {
     async handle(request, body, client, seam) {
       if (expected === null) {
@@ -2915,5 +3085,6 @@ export function createAdmin(options: AdminOptions): Admin {
       rateLimiters.sweep();
     },
     rateLimitSweepPeriodMs: rateLimiters.periodMs(),
+    ...(riders === undefined ? {} : { riders }),
   };
 }

@@ -41,11 +41,29 @@ import {
 import { MIGRATIONS, type InstanceMigration } from './migrations/index.ts';
 import { kyselyDatabase, openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
-import { createSqlStore } from './sql-store.ts';
+import { createSqlStore, OPERATOR_ACTIONS } from './sql-store.ts';
 import { planFor } from '../room/room-plan.ts';
 
 const DIRECTORY = fileURLToPath(new URL('./migrations/', import.meta.url));
 const MIGRATION_FILE = /^(\d{4}-[a-z0-9-]+)\.ts$/;
+
+/** The entries that are about one rider (ADR 0130 D-6): this test's own copy. */
+const ACTIONS_ABOUT_A_RIDER = [
+  'rider_opened',
+  'rider_email_shown',
+  'rider_suspended',
+  'rider_unsuspended',
+  'rider_sessions_ended',
+  'rider_device_revoked',
+];
+
+/** The migration that runs just before the one of this name, whatever its number has come to be. */
+function migrationBefore(name: string): string {
+  const all = Object.keys(MIGRATIONS).sort();
+  const index = all.findIndex((each) => each.slice(5) === name);
+  if (index < 1) throw new Error(`no migration ${name}`);
+  return all[index - 1] ?? '';
+}
 
 async function migrationsOnDisk(): Promise<[string, Partial<InstanceMigration>][]> {
   const names = (await readdir(DIRECTORY))
@@ -1168,6 +1186,88 @@ describe('the migrations (#769)', () => {
       /name the passkey they used/,
     );
     expect(snapshot(path)).toEqual(held);
+  });
+
+  it('gives an entry about one rider the account it is about with the operator-log-account migration: for the actions about one rider alone, an id of any shape there is, append-only as before, and refuses to undo it while one names one (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('operator-log-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const naming = (id: number, action: string, account: string): string =>
+      `INSERT INTO operator_log (id, at, source, action, outcome, account_id) VALUES (${String(id)}, 60, 'admin_loopback', '${action}', 'done', ${account})`;
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT account_id FROM operator_log').all()).toEqual([
+        { account_id: null },
+      ]);
+      for (const account of [
+        `''`,
+        `'${'a'.repeat(129)}'`,
+        `'Ada Rider'`,
+        `'a@example.org'`,
+        `'a' || char(0) || 'x'`,
+      ]) {
+        expect(() => database.exec(naming(50, 'rider_opened', account)), account).toThrow(
+          /CHECK constraint failed/,
+        );
+      }
+      // Every other action there is, the look-ups that show many riders among them.
+      for (const action of [...OPERATOR_ACTIONS, 'anything_else']) {
+        if (ACTIONS_ABOUT_A_RIDER.includes(action)) continue;
+        expect(() => database.exec(naming(50, action, `'a'`)), action).toThrow(
+          /CHECK constraint failed/,
+        );
+        database.exec(
+          naming(100 + database.prepare('SELECT 1 FROM operator_log').all().length, action, 'NULL'),
+        );
+      }
+      // The ids the instance makes, and any other an account may have.
+      for (const [index, action] of ACTIONS_ABOUT_A_RIDER.entries()) {
+        const id = [`'${'0a'.repeat(16)}'`, `'a'`, `'Some_id-9'`, `'${'a'.repeat(128)}'`][
+          index % 4
+        ];
+        database.exec(naming(50 + index, action, id ?? ''));
+      }
+      expect(() => database.exec('UPDATE operator_log SET account_id = NULL')).toThrow(
+        /append-only/,
+      );
+      expect(() => database.exec('DELETE FROM operator_log WHERE id = 50')).toThrow(/append-only/);
+    } finally {
+      database.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /name the account they are about/,
+    );
+    expect(snapshot(path)).toEqual(held);
+  });
+
+  it('keeps how an account joined with the athlete-joined-by migration, one of three words, and drops the word alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('athlete-joined-by'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT joined_by FROM athlete').all()).toEqual([
+        { joined_by: null },
+      ]);
+      expect(() => database.exec(`UPDATE athlete SET joined_by = 'a-code'`)).toThrow(
+        /CHECK constraint failed/,
+      );
+      for (const word of ['approval', 'open', 'invitation']) {
+        database.exec(`UPDATE athlete SET joined_by = '${word}'`);
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
   });
 
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {

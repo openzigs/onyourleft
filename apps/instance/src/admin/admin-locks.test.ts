@@ -642,8 +642,9 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
 
     // The guide's steps: a code, the address it prints, Add a passkey, confirm on the host, sign in.
     const session = await passkeySessionOn(browser, paths(made), clockOf(made));
-    for (const { path, kind } of ADMIN_ROUTES) {
-      if (kind === 'page') expect(await opens(browser, session.token, path), path).toBe(200);
+    for (const { path, kind, riderPages } of ADMIN_ROUTES) {
+      if (kind === 'page' && riderPages !== true)
+        expect(await opens(browser, session.token, path), path).toBe(200);
     }
     const listed = await (
       await browser.send('GET', '/admin/passkeys', { cookie: session.token })

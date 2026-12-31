@@ -26,6 +26,8 @@ import { readServerConfig } from '../server-config.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import { migrateForDeploy } from '../store/serving.ts';
+import type { Athlete } from '../store/sql-store.ts';
+import type { JoinedBy } from '../store/rider-admin.ts';
 import { registrationFixture } from '../store/testing/index.ts';
 
 /** The owner's account, as a sign-in from the app would have made it. */
@@ -61,13 +63,29 @@ export interface AdminBrowserInstance {
  */
 export async function startAdminInstance({
   loopback = false,
-}: { readonly loopback?: boolean } = {}): Promise<AdminBrowserInstance> {
+  riders = [],
+}: {
+  readonly loopback?: boolean;
+  /** Made-up accounts beside the owner's; with any, the pages about riders are switched on (#5119). */
+  readonly riders?: readonly (Athlete & {
+    readonly joinedBy?: JoinedBy;
+    readonly adultConfirmedAt?: number;
+  })[];
+} = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
   const path = join(directory, 'instance.sqlite');
   const paths = { database: path, blobs: join(directory, 'blobs') };
   await migrateForDeploy(path);
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
+  for (const { joinedBy, adultConfirmedAt, ...athlete } of riders) {
+    await store.registerAthlete({
+      ...registrationFixture(athlete.id),
+      athlete,
+      ...(joinedBy === undefined ? {} : { joinedBy }),
+      ...(adultConfirmedAt === undefined ? {} : { adultConfirmedAt }),
+    });
+  }
   await store.close();
   // The origin names a port held for the whole test, across the restart: the
   // instance listens on 0 behind it (#3939).
@@ -80,6 +98,7 @@ export async function startAdminInstance({
       roomWorkers: '1',
       adminPages: 'on',
       ...(loopback ? { adminLoopbackPort: '1' } : {}),
+      ...(riders.length > 0 ? { adminRiderPages: 'on' } : {}),
     },
     1,
   );

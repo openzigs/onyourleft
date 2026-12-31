@@ -64,6 +64,11 @@ export interface AthleteTable {
    * Added by migration 0059.
    */
   readonly health_data_consent_version: Generated<string | null>;
+  /**
+   * How the account joined, or `null`: not kept (#5119, ADR 0130 D-7). Added
+   * by the migration `athlete-joined-by`.
+   */
+  readonly joined_by: Generated<'invitation' | 'approval' | 'open' | null>;
 }
 
 /**
@@ -523,6 +528,12 @@ export interface OperatorLogTable {
    * `NULL`. ⚠️ No route returns it: a read of this table names its columns.
    */
   readonly passkey_id: string | null;
+  /**
+   * The account an entry about one rider is about (the migration
+   * `operator-log-account`, ADR 0130 D-6), or `NULL`. Plain text and no
+   * foreign key. ⚠️ No route returns it.
+   */
+  readonly account_id: Generated<string | null>;
 }
 
 /**

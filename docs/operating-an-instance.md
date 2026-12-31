@@ -2089,7 +2089,8 @@ so the instance gains no new login. The server half is [#2602](https://github.co
   `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `model-key set|clear`,
   `instance-key init|rotate|rotate-identity|reset`, `load-accounts add|erase`, `account-erase
   --confirm`, `analysis-settings clear|others`, `admin-code`, `owner-claim reset` and `rider-tokens
-  revoke` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
+  revoke` — are logged. Reads are not, but for the admin pages that show riders: each time one is
+  opened ("What is logged", below). From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
   work has ended and says `logged` in its report; a restore logs into the database it restored, so a
   snapshot from before migration 0040 is `logged: false` until `migrate`. **The command succeeds when
   its work did**: if its entry cannot be written (a full disk, a lock held too long), it reports
@@ -2382,8 +2383,8 @@ first asks for your passkey, which needs the page's one script.
 - **Rate limits.** At most 10 sign-in attempts a minute from one address (read through
   `OYL_INSTANCE_CLIENT_ADDRESS_HEADER` behind the tunnel) and 30 a minute from everybody — a code
   redeemed and a passkey sign-in begun or finished alike — counted before any code or passkey is
-  looked at; and at most 30 passkey checks a minute in one session, for a change or for reading, counted
-  together.
+  looked at; at most 30 passkey checks a minute in one session, for a change or for reading, counted
+  together; and at most 60 pages that show riders a minute in one session, and 20 searches among them.
 - **What is logged** in the operator log (above): `admin_code_minted` when the CLI mints a code
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
@@ -2398,7 +2399,16 @@ first asks for your passkey, which needs the page's one script.
   such check in the last 15 minutes, or without a confirmed passkey (`read_locked`)) with how many there were
   and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
-  used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
+  used, which is kept in the database and shown on no page.
+  **Opening a page that shows riders is logged too**
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
+  `riders_listed`, with how many riders were shown (`shown`), and `outside` when the page was opened by a typed
+  address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for. An
+  entry that cannot be written shows no rider. With `OYL_INSTANCE_ADMIN_RIDER_PAGES` on, the riders shown in the
+  last 24 hours are added up over every session. At 200, 1,000 and 5,000 the session is asked for the passkey
+  again, and `riders_shown` says which number was reached. `migrate … down` refuses to undo the migration that
+  adds the account an entry is about while an entry names one. So after the first such entry, going back to
+  an earlier version means restoring a backup from before it. It also refuses to undo
   migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.

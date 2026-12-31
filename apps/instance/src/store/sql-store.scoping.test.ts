@@ -584,6 +584,11 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead:
       'the phone alerts’ counts across the instance, no row of anybody (#5124); sql-store.alerts.test.ts',
   },
+  listRidersForOwner: {
+    notAScopedRead:
+      'every account, for the owner alone, who is checked in its own transaction (#5119); rider-admin.test.ts',
+  },
+  recordListing: { notAScopedRead: 'a log write, with no row of anybody (#5119)' },
   operateJobs: {
     notAScopedRead:
       'the owner’s Operate read of every athlete’s jobs, naming none of them: own or another’s (#2610); operate/analysis-models-route.test.ts',

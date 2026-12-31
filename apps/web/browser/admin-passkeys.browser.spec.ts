@@ -36,7 +36,15 @@ interface AdminBrowserInstance {
 }
 
 interface AdminBrowserTesting {
-  startAdminInstance(options?: { readonly loopback?: boolean }): Promise<AdminBrowserInstance>;
+  startAdminInstance(options?: {
+    readonly loopback?: boolean;
+    readonly riders?: readonly {
+      readonly id: string;
+      readonly displayName: string;
+      readonly createdAt: number;
+      readonly registrationState: string;
+    }[];
+  }): Promise<AdminBrowserInstance>;
 }
 
 const ADMIN_TESTING = new URL('../../instance/src/admin/admin-browser-testing.ts', import.meta.url)
@@ -281,5 +289,59 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(`${own.origin}/admin/rooms`);
     await expect(page.getByRole('heading', { level: 1, name: 'Rooms' })).toBeVisible();
+  });
+
+  test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: Array.from({ length: 55 }, (_, index) => ({
+        id: `example${String(index).padStart(2, '0')}`,
+        displayName: `Example Rider ${String(index).padStart(2, '0')}`,
+        createdAt: 1_790_000_000 + index * 86_400,
+        registrationState: index === 0 ? 'refused' : 'active',
+      })),
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders`);
+    await expect(page.getByText('56 riders. 50 on this page.')).toBeVisible();
+    const title = await page.title();
+    await page.getByLabel('Show', { exact: true }).selectOption('Refused');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders?state=refused&sort=newest`);
+    await expect(page.getByText('1 rider matches. 1 on this page.')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await page.getByLabel('Name or account id').fill('Example');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('55 riders match. 50 on this page.')).toBeVisible();
+    await page.getByRole('button', { name: 'Next riders' }).click();
+    await expect(page.getByText('55 riders match. 5 on this page.')).toBeVisible();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/search`);
+    expect(await page.title()).toBe(title);
+    // The table scrolls in its own box: the page is no wider than a phone.
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBe(0);
   });
 });

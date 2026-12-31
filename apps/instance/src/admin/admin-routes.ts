@@ -98,6 +98,8 @@ export function isServed(route: AdminRoute, { listener, riderPages }: AdminPlace
 export const ADMIN_SECTIONS = [
   'Status',
   'Accounts',
+  // #5119 (ADR 0130 D-7): linked on the admin listener only, and only with its switch on.
+  'Riders',
   'Backups',
   'AI backend',
   'Rooms',
@@ -138,6 +140,25 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     kind: 'action',
     names: 'riders',
     page: '/admin/accounts',
+  },
+  // #5119 (ADR 0130 D-7): the list, and a search in it, whose words are in the form and never in an address.
+  {
+    path: '/admin/riders',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    section: 'Riders',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  {
+    path: '/admin/riders/search',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders',
+    loopbackOnly: true,
+    riderPages: true,
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
   {

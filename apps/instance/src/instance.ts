@@ -910,6 +910,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #5119 (ADR 0130 D-7): kept only while the pages that show it are on.
+        keepsHowJoined: server.adminPages && server.adminRiderPages,
         // #3743: where a queued mail's unexpected failure is logged.
         log,
         // #3781: a mail the full queue dropped, counted in /metrics.

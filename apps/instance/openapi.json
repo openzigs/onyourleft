@@ -11206,7 +11206,11 @@
                               "invite_minted",
                               "setup_done",
                               "analysis_model_pull",
-                              "rider_tokens_revoked"
+                              "rider_tokens_revoked",
+                              "accounts_listed",
+                              "rooms_listed",
+                              "riders_listed",
+                              "riders_shown"
                             ]
                           },
                           "detail": {

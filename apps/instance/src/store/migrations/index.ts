@@ -87,6 +87,8 @@ import * as roomBuiltInCourse from './0068-room-built-in-course.ts';
 import * as roomDraftStrength from './0069-room-draft-strength.ts';
 import * as adminPageLocks from './0070-admin-page-locks.ts';
 import * as operatorLogPasskey from './0071-operator-log-passkey.ts';
+import * as operatorLogAccount from './0072-operator-log-account.ts';
+import * as athleteJoinedBy from './0073-athlete-joined-by.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -166,4 +168,6 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0069-room-draft-strength': roomDraftStrength,
   '0070-admin-page-locks': adminPageLocks,
   '0071-operator-log-passkey': operatorLogPasskey,
+  '0072-operator-log-account': operatorLogAccount,
+  '0073-athlete-joined-by': athleteJoinedBy,
 };
