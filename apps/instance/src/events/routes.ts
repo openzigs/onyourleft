@@ -85,6 +85,15 @@ const EVENT = {
   },
 } as const;
 
+/**
+ * How long every answer about one event is, in bytes (#5129). A course's grade
+ * steps are most of it, 1 to 49 KB of them, so its size would say which
+ * ride's page a rider opened to whatever carries the answer. With the sealed
+ * frame's own few bytes it fills 64 KiB. `events.test.ts` asks for every course
+ * the app ships and fails when one outgrows it.
+ */
+const EVENT_ANSWER_BYTES = 60 * 1024;
+
 const OFF =
   ' Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.';
 
@@ -111,6 +120,7 @@ export const EVENT_ROUTES: readonly Route[] = [
     leavesNoTrace: true,
     method: 'GET',
     path: '/v1/events/{eventId}',
+    answerBytes: EVENT_ANSWER_BYTES,
     operationId: 'getEvent',
     summary: `One upcoming group ride with its course’s digest and grade steps, for the app to compare with its own copy before it rides it. Never the course’s line, heights or place.${OFF}`,
     errors: ['unauthenticated', 'account_unconfirmed', 'not_found', 'rate_limited'],

@@ -188,6 +188,18 @@ async function sealedAnswer(
   return json(await writer.reply(status, contentType, body));
 }
 
+/** `writer`, with every whole answer's JSON made `bytes` long by spaces (`route-kit.ts` §`answerBytes`). */
+function sameSize(writer: SealedReplyWriter, bytes: number): SealedReplyWriter {
+  return {
+    event: (id, kind, data) => writer.event(id, kind, data),
+    reply: (status, contentType, body) => {
+      const whole = new Uint8Array(Math.max(bytes, body.length)).fill(0x20);
+      whole.set(body);
+      return writer.reply(status, contentType, whole);
+    },
+  };
+}
+
 /** An error in the one shape, sealed. */
 async function sealedError(
   writer: SealedReplyWriter,
@@ -402,7 +414,7 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   }
   // The mark goes in every sealed answer from here on, errors included (D-5).
   const hybridRequired = await instanceKeys.holdsHybridKey();
-  const writer = await sealedReplyWriter(sealed.primitives, opened.context, binding, {
+  let writer = await sealedReplyWriter(sealed.primitives, opened.context, binding, {
     hybridRequired,
   });
   let header: InnerHeader | undefined;
@@ -416,6 +428,9 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   }
   if (header === undefined) return sealedError(writer, 'validation_failed');
   const pathname = header.path.split('?')[0] ?? header.path;
+  const named = context.innerRoute(header.method, pathname);
+  // From here on, so that a refusal below is no shorter than an answer (#5129).
+  if (named?.answerBytes !== undefined) writer = sameSize(writer, named.answerBytes);
   // The probe (ADR 0109 D-5): admitted here, beside the sessionless routes,
   // and answered here — it is no route of the table.
   if (pathname === SEALED_PROBE_PATH) {
@@ -497,7 +512,7 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   // #5129 (ADR 0128 D-2.6): a read that must leave no trace of who asked, or
   // when, writes no row here either. Only for a signed-in caller: the routes
   // reached with no session all write.
-  const traceless = caller !== undefined && context.leavesNoTrace(header.method, pathname);
+  const traceless = caller !== undefined && named?.leavesNoTrace === true;
   const seen = traceless ? sealed.recordInMemory(envelope.enc) : sealed.record(envelope.enc);
   if ((await seen) === 'replayed') return sealedError(writer, 'replayed');
   if (!traceless) {

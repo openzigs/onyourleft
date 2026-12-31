@@ -20,6 +20,7 @@ import {
   plannedEnd,
   type EventCourse,
 } from './plan.ts';
+import { climbOf } from '../rooms/rooms.ts';
 
 const SHIPPED = readFileSync(new URL('../../../web/event-courses.json', import.meta.url), 'utf8');
 
@@ -35,6 +36,14 @@ describe('a course from the project’s own file', () => {
         ok: true,
         value: course,
       });
+    }
+  });
+
+  it('climbs as much by the app’s sum as by this instance’s own, on every course', () => {
+    // Two copies of one sum: neither app may import the other (`event-course.ts` §`climbMetres`).
+    const { courses } = JSON.parse(SHIPPED) as { courses: EventCourse[] };
+    for (const { course, climbMetres, lengthMetres, grades } of courses) {
+      expect(climbOf(lengthMetres, grades), course).toBe(climbMetres);
     }
   });
 

@@ -2140,7 +2140,18 @@ export async function eventAdd(paths: DataPaths, options: EventAddOptions) {
     await asOperatorAction(
       store,
       'event_added',
-      (inside) => inside.putEvent(event),
+      async (inside) => {
+        // One bound for the list and for what may be on it, so the list below
+        // and a rider's own never leave one out.
+        const shown = await inside.listEvents(now, MAXIMUM_LISTED_EVENTS);
+        if (shown.length >= MAXIMUM_LISTED_EVENTS) {
+          return new Refused(
+            `This instance has ${String(MAXIMUM_LISTED_EVENTS)} upcoming group rides, which is as many as it may. Nothing was written.`,
+          );
+        }
+        await inside.putEvent(event);
+        return undefined;
+      },
       () => 'ride',
       options.now,
     );
@@ -2173,7 +2184,7 @@ export async function eventCancel(paths: DataPaths, eventId: string, now?: () =>
   return { command: 'event-cancel', id: eventId };
 }
 
-/** `event-list` (#5129): what riders are shown now, with the ids `event-cancel` needs. Logs nothing. */
+/** `event-list` (#5129): every event riders are shown now — {@link eventAdd} lets in no more than one list holds — with the ids `event-cancel` needs. Logs nothing. */
 export async function eventList(paths: DataPaths, now?: () => Date) {
   const store = openServingStore(paths.database);
   try {

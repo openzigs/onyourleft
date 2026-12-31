@@ -7,7 +7,8 @@
  * that course's figures and never its line: its id, its length, its climb,
  * its grade steps and a digest. They come from a file this project makes at
  * each release ({@link eventCourseFigures}, written by
- * `tools/event-courses/event-courses.ts`), which the operator's command reads.
+ * `tools/event-courses/event-courses.ts`), which the operator's command
+ * `event-add` reads.
  *
  * ## The app checks, and never takes the instance's word
  *
@@ -67,7 +68,10 @@ export const EVENT_COURSE_DIFFERS_TEXT =
 /**
  * Metres climbed over a course once: each rising step's grade over its length.
  * The sum an instance makes for a public room's climb (`apps/instance`
- * §`climbOf`), which its operator command checks this file's against.
+ * §`climbOf`). ⚠️ A second copy of it, because neither app may import the
+ * other: `event-add` refuses a course whose climb the two make differently, and
+ * the instance's `events/plan.test.ts` holds the two together over the
+ * committed file.
  */
 function climbMetres(course: RoomCourse): number {
   let climb = 0;
@@ -96,7 +100,11 @@ export async function eventCourseFigures(
   };
 }
 
-/** The figures an event carries, as an instance answers them: checked here, and believed nowhere. */
+/**
+ * The figures an event carries. An instance may answer anything at all in
+ * their place, so {@link eventCourseRoad} takes `unknown`: checked there, and
+ * believed nowhere.
+ */
 export type AnsweredEventCourse = Omit<EventCourseFigures, 'climbMetres'>;
 
 /** The same steps, in the same order, each number equal. */
@@ -115,20 +123,24 @@ function sameGrades(answered: unknown, own: EventCourseFigures['grades']): boole
  * The road of an event's course, from this device's own bundle — or
  * `undefined`, said as {@link EVENT_COURSE_DIFFERS_TEXT}, when this app holds
  * no such course or holds one whose digest, loop, length or any grade step is
- * not the event's.
+ * not the event's. An answer that is no such thing at all is refused the same
+ * way, and never thrown over.
  */
 export async function eventCourseRoad(
-  answered: AnsweredEventCourse,
+  answered: unknown,
   builtInCourse: (id: string) => Promise<RouteProfile | undefined> = loadBuiltInCourse,
 ): Promise<RouteProfile | undefined> {
-  const bundled = await builtInCourse(answered.course);
+  if (typeof answered !== 'object' || answered === null) return undefined;
+  const told = answered as Partial<Record<keyof AnsweredEventCourse, unknown>>;
+  if (typeof told.course !== 'string') return undefined;
+  const bundled = await builtInCourse(told.course);
   const own = bundled === undefined ? undefined : await builtInRoomRoute(bundled);
   if (own === undefined) return undefined;
   const course = toTheMillimetre(own.course);
-  return own.routeSha256 === answered.routeSha256 &&
-    own.loop === answered.loop &&
-    course.lengthMetres === answered.lengthMetres &&
-    sameGrades(answered.grades, course.grades)
+  return own.routeSha256 === told.routeSha256 &&
+    own.loop === told.loop &&
+    course.lengthMetres === told.lengthMetres &&
+    sameGrades(told.grades, course.grades)
     ? own.profile
     : undefined;
 }

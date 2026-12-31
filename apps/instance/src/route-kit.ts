@@ -206,8 +206,11 @@ export interface RouteContext {
    * source from it (D-8); absent, the caller is the app.
    */
   readonly adminChannel?: AdminChannel;
-  /** Whether the inner route this names declares {@link Route.leavesNoTrace} (#5129). */
-  readonly leavesNoTrace: (method: string, pathname: string) => boolean;
+  /** What the inner route a sealed request names declares of itself, or `undefined` for none (#5129). */
+  readonly innerRoute: (
+    method: string,
+    pathname: string,
+  ) => Pick<Route, 'leavesNoTrace' | 'answerBytes'> | undefined;
   /**
    * Dispatch an opened sealed request's INNER request through the same route
    * table (#1191, ADR 0047 D-9): the path matched, the method checked, the
@@ -328,6 +331,15 @@ export interface Route {
    * route that declares it to that, by reading every table before and after.
    */
   readonly leavesNoTrace?: true;
+  /**
+   * Asked sealed, every answer's JSON is made this many bytes with spaces
+   * after it, refusals too (#5129), so that the size of what comes back, which
+   * whatever carries it can see, does not say which thing was asked for. For a
+   * route whose answers differ in length by what they are about. A reader of
+   * JSON takes no notice of the spaces. ⚠️ An answer longer than this is sent
+   * as it is: the route's own test holds every answer it can give to one size.
+   */
+  readonly answerBytes?: number;
   /**
    * The route needs the route planner's routing (#2008). An instance handed
    * none answers `unavailable` without calling it.

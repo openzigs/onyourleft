@@ -1707,5 +1707,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   asked (ADR 0128 D-2.6): for them the replay record of D-9 is kept in the instance's memory and not
   in its table, D-8's *last used* time does not move, and ADR 0109 D-5's tripwire row is not renewed.
   Such a route only reads, so a request repeated after a restart changes nothing, and its answer
-  opens only for the device that sealed it. Every other route is unchanged. The body above is not
+  opens only for the device that sealed it. Every answer about one event, refusals included, is
+  also made one size with spaces after its JSON, because D-9's padding alone would say which ride's
+  page was opened. Every other route is unchanged. The body above is not
   edited. (#5129)
+- **2026-12-31** — **D-7's table gains *Join*** (#5130, ADR 0128 D-1.4). `POST
+  /v1/events/{eventId}/join` is marked `only` from the first and listed in
+  `apps/instance/src/sealed/phase-two.ts`. It makes a room, so it leaves the ordinary replay record of
+  D-9 and is not one of the routes the entry above speaks of. The body above is not edited. (#5130)

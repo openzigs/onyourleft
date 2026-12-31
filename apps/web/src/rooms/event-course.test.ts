@@ -72,6 +72,25 @@ describe('the course of an event, checked against the app’s own — #5128', ()
     expect(await eventCourseRoad(answered({ ...own, ...change(own) }), bundle)).toBeUndefined();
   });
 
+  it.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['a word', 'circuit:fixture'],
+    ['a number', 7],
+    ['a list', []],
+    ['an object with nothing in it', {}],
+    ['an id that is no word', { course: { toString: () => ID } }],
+  ])('refuses %s for an answer, and does not throw', async (_, answer) => {
+    const asked: unknown[] = [];
+    const road = await eventCourseRoad(answer, (id) => {
+      asked.push(id);
+      return bundle(id);
+    });
+    expect(road).toBeUndefined();
+    // Nothing that is no word reaches the bundle's own lookup.
+    expect(asked).toEqual([]);
+  });
+
   it('rides a course whose length another engine sums to another last digit', async () => {
     // JavaScriptCore's length of one shipped course is V8's plus 4e-12 m.
     const other: RouteProfile = {

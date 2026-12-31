@@ -31,7 +31,7 @@ import { loadBuiltInPresets } from '../../src/game/presets/presets';
 import type { RidableRoute } from '../../src/game/StageChooser';
 import { eventCourseFigures, type EventCourseFigures } from '../../src/rooms/event-course';
 
-/** The file's format, read by `apps/instance`'s operator command. */
+/** The file's format, which `apps/instance`'s `event-add` reads. */
 export const EVENT_COURSES_FORMAT = 'onyourleft-event-courses-1';
 
 /** The committed file. */
@@ -55,8 +55,9 @@ async function courseFileIds(kind: 'circuit' | 'preset'): Promise<string[]> {
  */
 export async function shippedCourses(
   circuits: () => Promise<readonly RidableRoute[]> = loadBuiltInCircuits,
+  presets: () => Promise<readonly { readonly route: RidableRoute }[]> = loadBuiltInPresets,
 ): Promise<readonly RidableRoute[]> {
-  const routes = [...(await circuits()), ...(await loadBuiltInPresets()).map((card) => card.route)];
+  const routes = [...(await circuits()), ...(await presets()).map((card) => card.route)];
   const loaded = new Set(routes.map((route) => route.id));
   const missing = [...(await courseFileIds('circuit')), ...(await courseFileIds('preset'))].filter(
     (id) => !loaded.has(id),
