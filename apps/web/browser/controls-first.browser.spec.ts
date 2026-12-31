@@ -122,6 +122,7 @@ import {
 } from './insets';
 import { LIGHT_PHONE_WALKED_BY_CONTROLS_FIRST, reflowFaults, reflowMargin } from './reflow-faults';
 import type { ReflowMeasurement } from './reflow-harness';
+import { riderPictureSettled } from './rider-picture';
 
 /** SC 2.5.5 (AAA) — `shell.browser.spec.ts` §`TOUCH_TARGET_PIXELS`. */
 const TOUCH_TARGET_PIXELS = 44;
@@ -1192,6 +1193,8 @@ test.describe('#666 — a tucked link is not in the tab order until its summary 
       hrefForSettingsGroup(TUCKED_LINK_GROUP),
     );
     expect(seen?.routeId).toBe(TUCKED_LINK_ROUTE);
+    // The keys number every element of the page, and Tab brings the picture into view.
+    await riderPictureSettled(page);
     const tucked = await tuckedLink(page);
 
     const closed = await tabThroughMain(page);
