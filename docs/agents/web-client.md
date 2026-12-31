@@ -222,6 +222,9 @@ apps/                 AGPL-3.0-or-later, without exception
                         (ADR 0034 D-2), no view `shell/lazy/` names is in
                         the entry chunk's static graph, and the entry chunk
                         is at most 140 kB gzip (`entry-size.ts`)
+    tools/old-store/    a store written by a released tag's own code
+                        (`make.sh <tag>`), and the test that today's code
+                        opens it with everything kept (#5171)
     tools/precache/     what the worker precaches, as a pure function over the
                         build's output (#406) — build-time code, so it lives
                         under `tools/` rather than in `src/`
