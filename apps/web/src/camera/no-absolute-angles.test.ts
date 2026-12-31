@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { scanParts } from '../testing/scan-parts';
+
 import {
   type AngleClaimFinding,
   angleClaimsIn,
@@ -430,22 +432,21 @@ describe('the scan itself can fire', () => {
   });
 });
 
-/**
- * Every finding in the tree, exemptions not applied — computed ONCE for the
- * two cases that read it, because a walk that parses every file in the client
- * is the slowest thing in this file and ran twice (#564's first CI run timed
- * both out at Vitest's default five seconds on a loaded runner).
- */
-let treeFindings: readonly AngleClaimFinding[] | undefined;
-function everyFinding(): readonly AngleClaimFinding[] {
-  treeFindings ??= scannable().flatMap((file) =>
-    angleClaimsIn(relative(SOURCE_ROOT, file), readFileSync(file, 'utf8')),
-  );
-  return treeFindings;
+/** What each file read so far has in it, exemptions not applied: no case parses a file twice. */
+const readSoFar = new Map<string, readonly AngleClaimFinding[]>();
+function findingsIn(file: string): readonly AngleClaimFinding[] {
+  const known = readSoFar.get(file);
+  if (known !== undefined) return known;
+  const found = angleClaimsIn(relative(SOURCE_ROOT, file), readFileSync(file, 'utf8'));
+  readSoFar.set(file, found);
+  return found;
 }
 
-/** A bound for the tree walk: about 0.4 s locally, so this is room for a busy runner. */
-const TREE_WALK_TIMEOUT_MILLISECONDS = 30_000;
+/**
+ * The walk in parts, a case for each — #5173. As one case it parsed every file
+ * in the client, 20 to 25 s of its 30 s under coverage on an EPYC 7763.
+ */
+const PARTS = scanParts(scannable(), (file) => relative(SOURCE_ROOT, file));
 
 describe('no string in this client renders an absolute angle or the frontal plane (#388)', () => {
   it('finds files to scan at all, so a clean pass is not a vacuous one', () => {
@@ -456,32 +457,31 @@ describe('no string in this client renders an absolute angle or the frontal plan
     expect(files).not.toContain(RULE_MODULE);
   });
 
-  it(
-    'has no findings',
-    () => {
-      const findings = everyFinding().filter((finding) => !isExempt(finding));
-      expect(
-        findings.map(
-          (finding) => `${finding.file}:${String(finding.line)}  ${finding.rule}  ${finding.text}`,
-        ),
-      ).toEqual([]);
-    },
-    TREE_WALK_TIMEOUT_MILLISECONDS,
-  );
+  it('reads every one of those files in the cases below, each once', () => {
+    expect(PARTS.flatMap(({ files }) => files)).toEqual(scannable());
+  });
 
-  it(
-    'has no exemption that excuses nothing — a stale one fails, like LIC006',
-    () => {
-      const findings = everyFinding();
-      for (const entry of EXEMPT) {
-        expect(
-          findings.some((finding) => finding.file === entry.file && finding.text === entry.text),
-          `${entry.file}: ${entry.text}`,
-        ).toBe(true);
-      }
-    },
-    TREE_WALK_TIMEOUT_MILLISECONDS,
-  );
+  it.each(PARTS)('has no findings, from $name', ({ files }) => {
+    const findings = files.flatMap(findingsIn).filter((finding) => !isExempt(finding));
+    expect(
+      findings.map(
+        (finding) => `${finding.file}:${String(finding.line)}  ${finding.rule}  ${finding.text}`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('has no exemption that excuses nothing — a stale one fails, like LIC006', () => {
+    const files = scannable();
+    for (const entry of EXEMPT) {
+      const findings = files
+        .filter((file) => relative(SOURCE_ROOT, file) === entry.file)
+        .flatMap(findingsIn);
+      expect(
+        findings.some((finding) => finding.file === entry.file && finding.text === entry.text),
+        `${entry.file}: ${entry.text}`,
+      ).toBe(true);
+    }
+  });
 
   it('scans the templates in @onyourleft/analysis, and goes red on a degree sign planted in one (#1094)', () => {
     const template = join(ANALYSIS_SOURCE_ROOT, 'template', 'agent-v1.ts');

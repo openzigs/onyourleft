@@ -345,11 +345,11 @@ function portWith(corridor: WorldCorridor | undefined): GamePort {
   };
 }
 
-function capturingRenderer(frames: SceneFrame[]): GameRenderer {
+function capturingRenderer(frames: SceneFrame[], blind = false): GameRenderer {
   return {
     loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
     create: () => ({
-      hasContext: true,
+      hasContext: !blind,
       prepare: () => Promise.resolve(),
       render: (frame: SceneFrame) => {
         frames.push(frame);
@@ -924,6 +924,8 @@ async function rideTheTrace(options: {
   readonly sounds?: RecordingOutput | undefined;
   /** The game's port: {@link port}'s unless given (#4084's review). */
   readonly port?: GamePort | undefined;
+  /** A view with no drawing context, so no frame is built: for a case that reads none (#2524). */
+  readonly blind?: boolean | undefined;
 }): Promise<void> {
   stubSeed(script.seed);
   mounted = await mount(
@@ -932,7 +934,7 @@ async function rideTheTrace(options: {
       {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
       {...(options.controller === undefined ? {} : { controller: options.controller })}
       {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
-      renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? []))}
+      renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? [], options.blind))}
       now={() => nowMs}
       delivery={options.delivery}
       {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
@@ -1126,7 +1128,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
   it('plays a throw, a delivery, a miss and a crash by default, with Menu sounds and the ride’s cues off', async () => {
     // Nothing stored: Settings' *Menu sounds* and the ride's own sounds are both off.
     const sounds = recordingOutput();
-    await rideTheTrace({ delivery: true, sounds });
+    await rideTheTrace({ delivery: true, sounds, blind: true });
     const played = effectsOf(sounds.calls);
     for (const name of [
       'delivery-throw',

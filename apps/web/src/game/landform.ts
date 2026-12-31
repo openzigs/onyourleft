@@ -5234,6 +5234,11 @@ function retraceOf(drawn: RouteProfile): Retrace | undefined {
   return found;
 }
 
+const NO_SEGMENTS: readonly number[] = [];
+
+/** How much further than the nearest so far, squared, {@link foundRetrace} still measures one. */
+const NEARER_MARGIN = 1 + 1e-9;
+
 function foundRetrace(profile: RouteProfile): Retrace | undefined {
   const count = profile.positions.length;
   const segments = count - 1;
@@ -5265,18 +5270,26 @@ function foundRetrace(profile: RouteProfile): Retrace | undefined {
     const ownX = (xs[segment + 1] as number) - (xs[segment] as number);
     const ownZ = (zs[segment + 1] as number) - (zs[segment] as number);
     const own = Math.hypot(ownX, ownZ);
-    for (const earlier of cells.get(key(cellOf(midX), cellOf(midZ))) ?? []) {
+    const near = cells.get(key(cellOf(midX), cellOf(midZ))) ?? NO_SEGMENTS;
+    // Past this, squared, one is no nearer than the best so far or the reach:
+    // loosened by far more than rounding, so `across` below still decides (#5173).
+    let furthest = reach * reach * NEARER_MARGIN;
+    for (let place = 0; place < near.length; place += 1) {
+      const earlier = near[place] as number;
       const ax = xs[earlier] as number;
       const az = zs[earlier] as number;
       const dx = (xs[earlier + 1] as number) - ax;
       const dz = (zs[earlier + 1] as number) - az;
       const span = dx * dx + dz * dz;
+      const raw = span > 0 ? ((midX - ax) * dx + (midZ - az) * dz) / span : 0;
+      const t = Math.min(1, Math.max(0, raw));
+      const offX = midX - (ax + dx * t);
+      const offZ = midZ - (az + dz * t);
+      if (offX * offX + offZ * offZ > furthest) continue;
       if (!(Math.abs(ownX * dx + ownZ * dz) > RETRACE_HEADING_COSINE * own * Math.sqrt(span))) {
         continue;
       }
-      const raw = span > 0 ? ((midX - ax) * dx + (midZ - az) * dz) / span : 0;
-      const t = Math.min(1, Math.max(0, raw));
-      const across = Math.hypot(midX - (ax + dx * t), midZ - (az + dz * t));
+      const across = Math.hypot(offX, offZ);
       // #3140: beside it, not past its end, once it is further off than half
       // a road — where a loop's last segment runs on into its first.
       if (across >= ROAD_HALF_WIDTH_METRES && raw !== t) continue;
@@ -5288,6 +5301,7 @@ function foundRetrace(profile: RouteProfile): Retrace | undefined {
         across < best
       ) {
         best = across;
+        furthest = across * across * NEARER_MARGIN;
         bestEarlier = earlier;
         bestFoot = foot;
       }

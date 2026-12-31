@@ -95,6 +95,12 @@
  *    equal the whole run file for file). The numbering rules are rule 5's; each
  *    half selects at least one file, no file is in two, and every file the
  *    coverage run selects is in one, so the merged report is of the run.
+ * 7. Since #5173 some of those files run nightly in `test:coverage:beside`,
+ *    with no coverage: the heaviest that reach nothing another file does not,
+ *    so the report is the same without them (docs/agents/coverage.md has how
+ *    that is measured). It is `pnpm run test:required` followed only by whole
+ *    paths, each selecting exactly one file, and rule 6 counts it as a half:
+ *    every file is in one coverage half or in it, and none is in both.
  *
  * ## The seam its own suite uses
  *
@@ -400,6 +406,32 @@ export function coverageShardsFrom(scripts) {
   );
 }
 
+/**
+ * The files the nightly runs beside its coverage halves, with no coverage —
+ * #5173, rule 7: the paths `test:coverage:beside` passes, none when there is no
+ * such script. Throws on any other shape: a flag there could take coverage, or
+ * select in a way `vitest list` does not show.
+ */
+export function besideFrom(scripts) {
+  const name = 'test:coverage:beside';
+  const script = scripts?.[name];
+  if (script === undefined) return [];
+  const tokens = shellWords(name, script);
+  const paths = tokens.slice(SHARD_LEAD.length);
+  if (
+    SHARD_LEAD.some((word, i) => tokens[i] !== word) ||
+    paths.length === 0 ||
+    paths.some((token) => token.startsWith('-'))
+  ) {
+    throw new Error(
+      `\`${name}\` is \`${script}\`; this check expects \`${SHARD_LEAD.join(' ')}\` followed ` +
+        'only by the paths of the files it runs, and at least one. Change this script and ' +
+        'check-test-split.mjs together.',
+    );
+  }
+  return paths;
+}
+
 /** `[project] path` per line, as `vitest list --filesOnly` prints it. */
 export function parseSelection(output) {
   return output
@@ -425,6 +457,8 @@ export function problems({
   filters,
   shards = [],
   coverageShards = [],
+  besidePaths = [],
+  beside = [],
 }) {
   const found = [];
   const runs = [
@@ -444,14 +478,20 @@ export function problems({
       '`test:a11y` selects no files at all, so the Accessibility step is green over nothing.',
     );
   }
-  for (const filter of filters) {
-    const matches = uninstrumented.filter((path) => path.includes(filter));
-    if (matches.length !== 1) {
-      found.push(
-        `\`test:uninstrumented\`'s filter \`${filter}\` selects ${String(matches.length)} ` +
-          'files where it must select exactly one — name the file by its whole path from ' +
-          'the repository root.',
-      );
+  const oneEach = [
+    ['test:uninstrumented', filters, uninstrumented],
+    ['test:coverage:beside', besidePaths, beside],
+  ];
+  for (const [name, words, selection] of oneEach) {
+    for (const filter of words) {
+      const matches = selection.filter((path) => path.includes(filter));
+      if (matches.length !== 1) {
+        found.push(
+          `\`${name}\`'s filter \`${filter}\` selects ${String(matches.length)} ` +
+            'files where it must select exactly one — name the file by its whole path from ' +
+            'the repository root.',
+        );
+      }
     }
   }
   const everywhere = new Set([...required, ...uninstrumented, ...a11y]);
@@ -486,15 +526,20 @@ export function problems({
       'filters and excludes of every part whose pattern it matches leave it out.',
   });
   // Rule 6 (#2285): the coverage run's halves. Its files are the required
-  // run's, which the drift check above holds.
-  partFindings(found, required, coverageShards, {
+  // run's, which the drift check above holds. And rule 7's files beside them.
+  const nightly =
+    besidePaths.length === 0
+      ? coverageShards
+      : [...coverageShards, ['test:coverage:beside', beside]];
+  partFindings(found, required, nightly, {
     empty: 'Its filters and excludes select no file the coverage run does.',
     twice:
       'more than one half of the coverage run, so it runs twice a night. Their filters ' +
       'and excludes overlap.',
     none: (path) =>
       `${path} is in \`test:coverage\` and in NONE of its halves, so the merged report ` +
-      'never counts what it runs. No `test:coverage:shard-<n>` selects it.',
+      'never counts what it runs. No `test:coverage:shard-<n>` selects it, nor does ' +
+      '`test:coverage:beside`.',
   });
   return found;
 }
@@ -557,6 +602,8 @@ if (isEntryPoint) {
   let filters;
   let shards;
   let coverageShards;
+  let besidePaths;
+  let beside;
   try {
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     const excludes = requiredExcludesFrom(manifest.scripts?.['test:required']);
@@ -581,6 +628,10 @@ if (isEntryPoint) {
         ? selectionOrEmpty(root, [...coverageArguments, ...words])
         : read(`coverage-shard-${name.split('-').pop()}.txt`),
     ]);
+    besidePaths = besideFrom(manifest.scripts);
+    if (besidePaths.length === 0) beside = [];
+    else if (lists !== undefined) beside = read('beside.txt');
+    else beside = selectionOrEmpty(root, [...requiredArguments, ...besidePaths]);
     selections =
       lists === undefined
         ? {
@@ -606,7 +657,14 @@ if (isEntryPoint) {
     );
     process.exit(1);
   }
-  const found = problems({ ...selections, filters, shards, coverageShards });
+  const found = problems({
+    ...selections,
+    filters,
+    shards,
+    coverageShards,
+    besidePaths,
+    beside,
+  });
   if (found.length > 0) {
     console.error('check-test-split: the three Vitest runs are not the whole suite, once each.\n');
     for (const problem of found) console.error(`  - ${problem}`);
@@ -624,6 +682,7 @@ if (isEntryPoint) {
       coverageShards
         .map(([name, selection]) => `${String(selection.length)} in \`${name}\``)
         .join(', ') +
+      (beside.length === 0 ? '' : `, ${String(beside.length)} beside it with no coverage`) +
       '.',
   );
 }
