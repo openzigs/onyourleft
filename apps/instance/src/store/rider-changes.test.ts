@@ -123,3 +123,24 @@ describe.each(Object.entries(CALLS))('%s (#5119, ADR 0130 D-2)', (_what, call) =
     expect(kept(h)).not.toContain('f'.repeat(32));
   });
 });
+
+it('leaves a room connection no session to last by, once the owner has ended it or revoked its device (#5119)', async () => {
+  const [first, second, own] = ['c'.repeat(64), 'd'.repeat(64), 'e'.repeat(64)] as const;
+  const lasting = async (h: StoreHarness): Promise<readonly string[]> =>
+    // What a room asks of each session its riders came in with (`auth/room-sessions.ts`).
+    [...(await h.write((store) => store.unrevokedSessions([first, second, own])))].sort();
+  const h = await start();
+  inFile(
+    h,
+    `insert into session (token_sha256, athlete_id, device_key, expires_at, scope)
+     values ('${first}', '${ATHLETE_B}', '${'b'.repeat(64)}', ${String(AT + 99)}, 'full'),
+            ('${second}', '${ATHLETE_B}', '${keyOf(ATHLETE_B)}', ${String(AT + 99)}, 'full'),
+            ('${own}', '${ATHLETE_A}', '${keyOf(ATHLETE_A)}', ${String(AT + 99)}, 'full')`,
+  );
+  expect(await lasting(h)).toEqual([first, second, own]);
+  const device = { publicKey: 'b'.repeat(64), heldSince: AT - 604_800 };
+  await h.write((store) => store.revokeRiderDeviceAsOwner(OWNER, ATHLETE_B, device, 'other'));
+  expect(await lasting(h)).toEqual([second, own]);
+  await h.write((store) => store.endRiderSessionsAsOwner(OWNER, ATHLETE_B, 'other'));
+  expect(await lasting(h)).toEqual([own]);
+});
