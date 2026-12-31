@@ -171,7 +171,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 
 - **2026-12-31** — **Accounts shows the riders who wait 10 at a time**, the longest wait first
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). This is what the Consequences above say will ask
-  less often and show less. **Proposed** on that date and not yet accepted.
+  less often and show less. **Accepted** by the maintainer on that date.
   - Each page is logged and counted by the riders on it, with every lock Accounts has. So the most one answer can
     show there is 199 and 10 more, **209**, in place of 199 and everybody who waits (D-2). Rooms is as it was.
   - An owner who decides on a long queue is asked for the passkey about once in 20 decisions, and no longer after
