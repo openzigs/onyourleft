@@ -44,18 +44,11 @@ export type AdminRouteKind =
   /** A signed-in form's or ceremony's target, `POST` only, carrying the session's token. */
   | 'action';
 
-export interface AdminRoute {
+interface AdminRow {
   /** The path; `{id}` stands for a passkey's id, as `admin.ts` matches it. */
   readonly path: string;
   readonly methods: readonly ('GET' | 'POST')[];
   readonly kind: AdminRouteKind;
-  /**
-   * Whether what it answers names a rider (#5122, ADR 0130 D-2.5 to D-2.7):
-   * then it is answered only to a session whose passkey the host confirmed,
-   * and which answered in it lately. Never optional, so a new route says
-   * which it is. A form counts as the page it is answered with.
-   */
-  readonly names: 'riders' | 'nobody';
   /**
    * For a form that names riders: the page it is on, which a passkey check
    * goes back to. A page goes back to itself.
@@ -69,6 +62,40 @@ export interface AdminRoute {
    * even that it is there.
    */
   readonly loopbackOnly?: true;
+}
+
+/**
+ * Whether what a route answers names a rider (#5122, ADR 0130 D-2.5 to
+ * D-2.7): then it is answered only to a session whose passkey the host
+ * confirmed, and which answered in it lately. Never optional, so a new route
+ * says which it is. A form counts as the page it is answered with.
+ *
+ * `riderPages` marks one of the pages about riders, or a form of theirs, that
+ * `OYL_INSTANCE_ADMIN_RIDER_PAGES` turns on (#5122, ADR 0130 D-2.10). Off, it
+ * answers as a path with no route does. On, it is served on the loopback
+ * listener only, whether or not the row says `loopbackOnly` too.
+ *
+ * ⚠️ A route that names riders has to say one of the two: `riderPages`, or
+ * `evenSwitchedOff`, for the pages that were there before the switch. The
+ * second are a written list in `every-route.test.ts`, each with its reason.
+ */
+type Naming =
+  | { readonly names: 'nobody'; readonly riderPages?: true; readonly evenSwitchedOff?: never }
+  | { readonly names: 'riders'; readonly riderPages: true; readonly evenSwitchedOff?: never }
+  | { readonly names: 'riders'; readonly riderPages?: never; readonly evenSwitchedOff: true };
+
+export type AdminRoute = AdminRow & Naming;
+
+/** Where a request came in, and whether `OYL_INSTANCE_ADMIN_RIDER_PAGES` is on. */
+export interface AdminPlace {
+  readonly listener: 'tunnel' | 'loopback';
+  readonly riderPages: boolean;
+}
+
+/** Whether `route` is there at all, at `place`: if not, it answers as a path with no route does. */
+export function isServed(route: AdminRoute, { listener, riderPages }: AdminPlace): boolean {
+  if (route.riderPages === true) return riderPages && listener === 'loopback';
+  return route.loopbackOnly !== true || listener === 'loopback';
 }
 
 /**
@@ -105,12 +132,20 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
   { path: '/admin/admin.css', methods: ['GET'], kind: 'stylesheet', names: 'nobody' },
   { path: '/admin/passkey.js', methods: ['GET'], kind: 'script', names: 'nobody' },
   { path: '/admin/status', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Status' },
-  { path: '/admin/accounts', methods: ['GET'], kind: 'page', names: 'riders', section: 'Accounts' },
+  {
+    path: '/admin/accounts',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    evenSwitchedOff: true,
+    section: 'Accounts',
+  },
   {
     path: '/admin/accounts/approve',
     methods: ['POST'],
     kind: 'action',
     names: 'riders',
+    evenSwitchedOff: true,
     page: '/admin/accounts',
   },
   {
@@ -118,6 +153,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     methods: ['POST'],
     kind: 'action',
     names: 'riders',
+    evenSwitchedOff: true,
     page: '/admin/accounts',
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
@@ -136,12 +172,20 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     section: 'AI backend',
   },
   // #2649: the page, and ending a room, the room named by a form field.
-  { path: '/admin/rooms', methods: ['GET'], kind: 'page', names: 'riders', section: 'Rooms' },
+  {
+    path: '/admin/rooms',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    evenSwitchedOff: true,
+    section: 'Rooms',
+  },
   {
     path: '/admin/rooms/end',
     methods: ['POST'],
     kind: 'action',
     names: 'riders',
+    evenSwitchedOff: true,
     page: '/admin/rooms',
   },
   // #2650: the page — the card on the loopback listener only — and rotating the encryption key.
@@ -160,7 +204,14 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
   { path: '/admin/analysis/model', methods: ['POST'], kind: 'action', names: 'nobody' },
   { path: '/admin/analysis/address', methods: ['POST'], kind: 'action', names: 'nobody' },
   { path: '/admin/analysis/clear', methods: ['POST'], kind: 'action', names: 'nobody' },
-  { path: '/admin/log', methods: ['GET'], kind: 'page', names: 'riders', section: 'Log' },
+  {
+    path: '/admin/log',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    evenSwitchedOff: true,
+    section: 'Log',
+  },
   {
     path: '/admin/problems',
     methods: ['GET'],
@@ -181,13 +232,15 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
 /** The page a sign-in lands on, and `/admin` sends a signed-in browser to. */
 export const ADMIN_LANDING = '/admin/status';
 
-/** The shell's section links: each built section's page, in {@link ADMIN_SECTIONS}' order. */
-export function sectionLinks(): readonly {
+/** The shell's section links: the page of each section served at `place`, in {@link ADMIN_SECTIONS}' order. */
+export function sectionLinks(place: AdminPlace): readonly {
   readonly section: AdminSection;
   readonly path: string;
 }[] {
   return ADMIN_SECTIONS.flatMap((section) => {
-    const route = ADMIN_ROUTES.find((each) => each.kind === 'page' && each.section === section);
+    const route = ADMIN_ROUTES.find(
+      (each) => each.kind === 'page' && each.section === section && isServed(each, place),
+    );
     return route === undefined ? [] : [{ section, path: route.path }];
   });
 }

@@ -45,6 +45,8 @@ const DOT_ENV: Readonly<Record<string, string>> = {
   OYL_INSTANCE_ACCOUNTABLE_PERSON: 'A Person',
   // The one that matters: the admin pages turned on, as an operator who uses them has them.
   OYL_INSTANCE_ADMIN_PAGES: 'on',
+  // And one that must change nothing there: the compose file's own value is fixed.
+  OYL_INSTANCE_ADMIN_RIDER_PAGES: 'on',
 };
 
 /** The instance's `environment:` in the VPS compose file, `${…}` filled in as Compose does. */
@@ -265,6 +267,7 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
     );
     if (!server.ok) throw new Error(server.problems.join(' '));
     expect(server.config.adminPages).toBe(true);
+    expect(server.config.adminRiderPages).toBe(false);
     expect(server.config.adminLoopbackPort).toBeDefined();
     // This test connects to the admin listener from 127.0.0.1, not through the box's own network.
     box = await start(http.config, { ...server.config, adminLoopbackPeers: ['127.0.0.1'] });
@@ -434,6 +437,16 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
       .split('\n')
       .filter((line) => /^\s*OYL_INSTANCE_PROJECT_DOCUMENTS:/.test(line));
     expect(lines).toEqual(["      OYL_INSTANCE_PROJECT_DOCUMENTS: 'on'"]);
+  });
+
+  it('has the pages about riders off, by a fixed line too, until their words are published (ADR 0130 D-2.10)', () => {
+    const lines = read('../../deploy/vps/compose.yaml')
+      .split('\n')
+      .filter((line) => line.includes('OYL_INSTANCE_ADMIN_RIDER_PAGES'));
+    expect(lines).toEqual(["      OYL_INSTANCE_ADMIN_RIDER_PAGES: 'off'"]);
+    expect(read('../serve.ts')).toContain(
+      'adminRiderPages: process.env.OYL_INSTANCE_ADMIN_RIDER_PAGES,',
+    );
   });
 });
 

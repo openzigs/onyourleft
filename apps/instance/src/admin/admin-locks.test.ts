@@ -31,6 +31,7 @@ import { LOOPBACK_COOKIE, READ_CHECK_SECONDS } from './admin.ts';
 import { ADMIN_ROUTES } from './admin-routes.ts';
 import {
   adminBrowser,
+  behindTheSwitch,
   cookieOf,
   csrfOnPage,
   handlerOver,
@@ -192,6 +193,21 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     expect(again.status).toBe(400);
     await inUseFor(made, browser, session.token, READ_CHECK_SECONDS);
     expect(await opens(browser, session.token)).toBe(403);
+  });
+
+  it('goes to Status when the page that asked is one OYL_INSTANCE_ADMIN_RIDER_PAGES has since switched off (ADR 0130 D-2.10)', async () => {
+    const made = await world();
+    const browser = onServer(made);
+    const session = await staleSession(made, browser);
+    expect(await opens(browser, session.token, '/admin/log')).toBe(403);
+    await behindTheSwitch('/admin/log', async () => {
+      const answer = await browser.send('POST', '/admin/read-check', {
+        cookie: session.token,
+        form: await readForm(browser, session),
+      });
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get('location')).toBe('/admin/status');
+    });
   });
 
   it('goes to Status when no page asked, and to the page of a form that did, having changed nothing', async () => {

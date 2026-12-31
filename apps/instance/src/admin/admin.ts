@@ -165,7 +165,7 @@ import type {
 } from '../store/sql-store.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
-import { ADMIN_LANDING, ADMIN_ROUTES, type AdminRoute } from './admin-routes.ts';
+import { ADMIN_LANDING, ADMIN_ROUTES, isServed, type AdminRoute } from './admin-routes.ts';
 import { adminCodeSha256 } from './code.ts';
 import { adminResponse, inlineStylePolicy } from './headers.ts';
 import { adminAddress, adminHostLabel, adminHostName } from './host.ts';
@@ -358,6 +358,11 @@ export interface AdminOptions {
   readonly secretKeySet: boolean;
   /** `handler.ts` §`mainListenerServesAdmin`: what the Status page says of it, and no check. */
   readonly mainServesAdmin: boolean;
+  /**
+   * `OYL_INSTANCE_ADMIN_RIDER_PAGES` (#5122, ADR 0130 D-2.10): off, every row
+   * of the route table marked `riderPages` answers as a path with no route.
+   */
+  readonly riderPages: boolean;
   /** The accounts' `moderation.roleOf`, or `undefined` with no accounts. */
   readonly roleOf: ((athleteId: string) => Promise<ModeratorRole | undefined>) | undefined;
   /** Unix milliseconds. */
@@ -1240,6 +1245,7 @@ export function createAdmin(options: AdminOptions): Admin {
    */
   function placeFor(listener: AdminListener, origin: URL, served: URL): AdminSeamHandler {
     const place = { origin: served.origin, host: served.host, rpId: served.hostname };
+    const here = { listener, riderPages: options.riderPages };
     const source: AdminSource = listener === 'loopback' ? 'admin_loopback' : 'admin_tunnel';
     const cookieName = listener === 'loopback' ? LOOPBACK_COOKIE : ADMIN_COOKIE;
     // The tunnel's is `__Host-` and `Secure`; the loopback's neither, because
@@ -1482,6 +1488,7 @@ export function createAdmin(options: AdminOptions): Admin {
         path,
         strength: session.record.strength,
         listener: session.record.listener,
+        riderPages: options.riderPages,
         csrf: await csrfOf(session.token),
       };
     }
@@ -2193,7 +2200,7 @@ export function createAdmin(options: AdminOptions): Admin {
           row.path === recorded.page &&
           row.kind === 'page' &&
           row.names === 'riders' &&
-          (row.loopbackOnly !== true || listener === 'loopback'),
+          isServed(row, here),
       );
       return seeOther(back?.path ?? ADMIN_LANDING);
     }
@@ -2760,8 +2767,9 @@ export function createAdmin(options: AdminOptions): Admin {
           : signInFirst();
       }
 
-      if (row === undefined || (row.loopbackOnly === true && listener !== 'loopback')) {
-        // #2781: a loopback-only path is, through the tunnel, a path with no route.
+      if (row === undefined || !isServed(row, here)) {
+        // A path with no route, and so is a loopback-only one (#2781) through the tunnel, and
+        // a page about riders that is switched off (#5122).
         return plainAnswer(
           {
             title: 'Not found',

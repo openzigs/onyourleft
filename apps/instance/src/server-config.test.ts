@@ -51,6 +51,22 @@ describe('readServerConfig (#780, #791)', () => {
     });
   });
 
+  it('keeps the pages about riders OFF unless OYL_INSTANCE_ADMIN_RIDER_PAGES is the word on, and turns no other setting on with it (#5122, ADR 0130 D-2.10)', () => {
+    for (const adminRiderPages of [undefined, '', '  ', 'off', ' OFF ']) {
+      const read = readServerConfig({ adminPages: 'on', adminRiderPages }, 1);
+      expect(read.ok && read.config.adminRiderPages, String(adminRiderPages)).toBe(false);
+    }
+    const on = readServerConfig({ adminRiderPages: ' On ' }, 1);
+    expect(on.ok && on.config.adminRiderPages).toBe(true);
+    expect(on.ok && on.config.adminPages).toBe(false);
+    for (const adminRiderPages of ['yes', 'true', '1', 'on off']) {
+      expect(readServerConfig({ adminRiderPages }, 1), adminRiderPages).toEqual({
+        ok: false,
+        problems: ['OYL_INSTANCE_ADMIN_RIDER_PAGES must be on or off.'],
+      });
+    }
+  });
+
   it('refuses hosted re-plans only when OYL_INSTANCE_REFUSE_HOSTED_REPLANS is the word on (#3992)', () => {
     const unset = readServerConfig({}, 1);
     expect(unset.ok && unset.config.refuseHostedReplans).toBe(false);
