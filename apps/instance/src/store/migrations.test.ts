@@ -1204,6 +1204,13 @@ describe('the migrations (#769)', () => {
       expect(database.prepare('SELECT DISTINCT account_id FROM operator_log').all()).toEqual([
         { account_id: null },
       ]);
+      // A session open as it ran has shown nobody it counted (ADR 0132 D-2).
+      expect(database.prepare('SELECT DISTINCT riders_shown FROM admin_session').all()).toEqual([
+        { riders_shown: 0 },
+      ]);
+      expect(() => database.exec('UPDATE admin_session SET riders_shown = -1')).toThrow(
+        /CHECK constraint failed/,
+      );
       for (const account of [
         `''`,
         `'${'a'.repeat(129)}'`,

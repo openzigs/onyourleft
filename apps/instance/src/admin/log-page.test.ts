@@ -14,7 +14,8 @@ import { startModerationWorld, type ModerationWorld } from '../moderation/modera
 import { json, type Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
 import { adminBrowser, adminRequest, csrfOn, passkeySessionOn } from './admin-testing.ts';
-import { LOG_ENTRY_NOT_SHOWN_TEXT } from './pages.ts';
+import { OPERATOR_ACTIONS, OPERATOR_DETAILS, type OperatorAction } from '../store/sql-store.ts';
+import { ACTION_LABEL, LOG_ENTRY_NOT_SHOWN_TEXT, logBody } from './pages.ts';
 
 let worlds: ModerationWorld[] = [];
 afterEach(async () => {
@@ -81,6 +82,47 @@ interface Entry {
   readonly detail: string | null;
 }
 
+describe('the words of an entry’s detail (#5119)', () => {
+  const saidOf = (action: string, detail: string): string =>
+    itemsOf(
+      logBody({
+        kind: 'page',
+        older: null,
+        newest: true,
+        entries: [
+          { id: 1, at: '2026-12-30T00:00:00.000Z', source: 'cli', action, detail, outcome: 'done' },
+        ],
+      }),
+    )[0]?.[4] ?? '';
+
+  it.each([
+    ['riders_listed', 'shown=50,searched', '50 riders shown, by search'],
+    ['riders_listed', 'shown=1,filtered', '1 rider shown, by state'],
+    ['riders_listed', 'shown=0,outside', 'No riders shown, opened by its address or a bookmark'],
+    ['accounts_listed', 'shown=1200', '1,200 riders shown'],
+    ['rooms_listed', 'shown=2,outside', '2 riders shown, opened by its address or a bookmark'],
+    ['riders_shown', 'reached_200', '200 riders shown in a day'],
+    ['riders_shown', 'reached_1000', '1,000 riders shown in a day'],
+    ['riders_shown', 'reached_5000', '5,000 riders shown in a day'],
+    ['admin_refused', 'code,refused=1', '<code>code,refused=1</code>'],
+  ])('%s, %s: %s', (action, detail, words) => {
+    expect(saidOf(action, detail)).toBe(words);
+  });
+
+  it('are there for each part an action may write, or for none of them', () => {
+    for (const action of OPERATOR_ACTIONS) {
+      const { words, counts } = OPERATOR_DETAILS[action];
+      const coded = [...words, ...counts.map((count) => `${count}=3`)].map((part) => {
+        const said = saidOf(action, part);
+        const isCode = said === `<code>${part}</code>`;
+        if (!isCode) expect(said, `${action} ${part}`).not.toMatch(/[_=<]/);
+        return isCode;
+      });
+      expect(new Set(coded).size, action).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
 describe('the operator log, a page at a time, newest first (#2645)', () => {
   it('shows 120 entries as pages of 50, 50 and 20 through “older”, each once, in the route’s order', async () => {
     const made = await world();
@@ -103,21 +145,30 @@ describe('the operator log, a page at a time, newest first (#2645)', () => {
     expect(pages.map((page) => page.length)).toEqual([50, 50, 20]);
     const shown = pages.flat();
     // Newest first, each once: the route's own order, entry for entry.
-    expect(shown.map((row) => /^<code>(.*)<\/code>$/.exec(row[4] ?? '')?.[1] ?? null)).toEqual(
-      entries.map((entry) => entry.detail),
+    expect(
+      shown.map((row) => {
+        const applied = /^(\d+) migrations? applied$/.exec(row[4] ?? '')?.[1];
+        return applied === undefined ? row[1] : applied;
+      }),
+    ).toEqual(
+      entries.map(
+        ({ action, detail }) =>
+          /^applied=(\d+)$/.exec(detail ?? '')?.[1] ??
+          `<strong>${ACTION_LABEL[action as OperatorAction]}</strong>`,
+      ),
     );
     expect(shown[0]?.slice(1)).toEqual([
       '<strong>Database migrated</strong>',
       'from the command line on the host',
       'done',
-      '<code>applied=115</code>',
+      '115 migrations applied',
     ]);
-    expect(shown[1]?.[4]).toBe('<code>applied=114</code>');
+    expect(shown[1]?.[4]).toBe('114 migrations applied');
     expect(shown.at(-2)?.slice(1)).toEqual([
       '<strong>Signed in to the admin pages</strong>',
       'from the admin pages, through the tunnel',
       'done',
-      '<code>code</code>',
+      'with a one-time code',
     ]);
     expect(shown.at(-1)?.[1]).toBe('<strong>Admin sign-in code made</strong>');
     // Each row carries its moment in operate-text's words, and exact in its <time>.
@@ -214,7 +265,7 @@ describe('an entry outside the log’s closed vocabulary is not shown (#2645, OP
     await seedMigrations(made, 1);
     const items = itemsOf(await logPage(made, token, '/admin/log'));
     expect(items[0]?.[1]).toBe('<strong>Database migrated</strong>');
-    expect(items[0]?.[4]).toBe('<code>applied=7</code>');
+    expect(items[0]?.[4]).toBe('7 migrations applied');
   });
 
   it('an action this build does not know is not shown either', async () => {

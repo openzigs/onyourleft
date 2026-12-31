@@ -12,7 +12,7 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
-  ⚠️ **0132 is [ADR 0132](../adr/0132-how-the-riders-pages-log-count-and-ask-again.md),
+  ⚠️ **0132 is [ADR 0132](../adr/0132-how-the-riders-pages-log-count-and-ask-again.md)**,
   taken by [#5119](https://github.com/openzigs/onyourleft/issues/5119) on 2026-12-30: how the riders pages log
   a look-up, count a day of them and ask for the passkey again. **Proposed**, and the maintainer decides. It would
   supersede parts of ADR 0130 D-2.10, D-6 and D-7. The next free number is **0133**.

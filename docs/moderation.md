@@ -379,7 +379,7 @@ Reports other riders made **about** them stay in your queue, so you can still de
 refuses to undo 0007 while the log holds a single entry, and changes nothing.
 
 The **operator log** (#2602, migration 0040) — what the owner did as the instance's operator, from
-the app's Operate area or the CLI — is kept the same way: append-only in the schema, **kept when an
+the app's Operate area, the admin pages or the CLI, and each time an admin page showed riders — is kept the same way: append-only in the schema, **kept when an
 account is erased**, and refused to `migrate … down` while it holds an entry
 ([`operating-an-instance.md`](operating-an-instance.md) §"The Operate area").
 

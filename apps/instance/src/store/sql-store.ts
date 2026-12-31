@@ -76,8 +76,8 @@ import type {
   SyncKind,
 } from './schema.ts';
 import {
-  LOOK_UP_STOPS,
-  logListing,
+  DAY_COUNTS,
+  recordListing,
   ridersPage,
   type JoinedBy,
   type LookUp,
@@ -1457,7 +1457,7 @@ export const OPERATOR_DETAILS: {
   accounts_listed: { words: ['outside'], counts: ['shown'] },
   rooms_listed: { words: ['outside'], counts: ['shown'] },
   riders_listed: { words: ['searched', 'filtered', 'outside'], counts: ['shown'] },
-  riders_shown: { words: LOOK_UP_STOPS.map(({ word }) => word), counts: [], oneWord: true },
+  riders_shown: { words: DAY_COUNTS.map(({ word }) => word), counts: [], oneWord: true },
 };
 
 /**
@@ -3538,20 +3538,23 @@ export interface SqlStore {
    * One page of the riders, for the owner alone, and its `riders_listed` entry
    * (#5119, ADR 0130 D-6, D-7): the owner checked, the entry written and only
    * then the riders read, all or none in one transaction (`rider-admin.ts`).
-   * `'gone'` when the account the page goes on from is there no more. Throws
+   * `'gone'` when the account the page goes on from is there no more, and
+   * `'ask'`, with nothing read, when the session's passkey must answer first,
+   * which is asked in that transaction too. Throws
    * `NotTheOwnerError` for anybody but the owner, and reads nothing.
    */
-  listRidersForOwner(lookUp: LookUp, query: RidersQuery): Promise<RidersPage | 'gone'>;
+  listRidersForOwner(lookUp: LookUp, query: RidersQuery): Promise<RidersPage | 'gone' | 'ask'>;
   /**
    * The entry of a page that shows riders and reads them through routes of its
    * own (#5119): Accounts and Rooms, and how many each showed. It throws when
-   * the entry cannot be written, and the page is then not shown.
+   * the entry cannot be written, and answers `'ask'`, with none written, when
+   * the session's passkey must answer first: the page is then not shown.
    */
   recordListing(
     lookUp: LookUp,
     action: 'accounts_listed' | 'rooms_listed',
     shown: number,
-  ): Promise<void>;
+  ): Promise<'logged' | 'ask'>;
   /**
    * The analysis queue for the owner's Operate area (#2610): the counts by
    * status — ended ones since `since`, Unix milliseconds — the failures by
@@ -8612,6 +8615,7 @@ function storeOver(
               last_seen_at: session.lastSeenAt,
               expires_at: session.expiresAt,
               passkey_answered_at: session.passkeyAnsweredAt,
+              riders_shown: 0,
               read_page: null,
             })
             .execute();
@@ -8689,7 +8693,7 @@ function storeOver(
           if (Number(moved.numUpdatedRows) !== 1) return 'refused' as const;
           await trx
             .updateTable('admin_session')
-            .set({ passkey_answered_at: check.at, read_page: null })
+            .set({ passkey_answered_at: check.at, riders_shown: 0, read_page: null })
             .where('token_sha256', '=', check.tokenSha256)
             .execute();
           return { page: opened.read_page };
@@ -8924,6 +8928,7 @@ function storeOver(
               last_seen_at: session.lastSeenAt,
               expires_at: session.expiresAt,
               passkey_answered_at: session.passkeyAnsweredAt,
+              riders_shown: 0,
               read_page: null,
             })
             .execute();
@@ -9080,7 +9085,7 @@ function storeOver(
           else if (action === 'admin_passkey_enrolled') counted.passkeysAdded += 1;
           else if (action === 'admin_passkey_confirmed') counted.passkeysConfirmed += 1;
           else if (action === 'riders_shown') {
-            const riders = LOOK_UP_STOPS.find(({ word }) => word === detail)?.riders;
+            const riders = DAY_COUNTS.find(({ word }) => word === detail)?.riders;
             if (riders !== undefined) counted[`ridersShown${riders}`] += 1;
           } else {
             const [, kind = '', count = '0'] =
@@ -9114,7 +9119,7 @@ function storeOver(
       exclusive(() =>
         db
           .transaction()
-          .execute((trx) => logListing(trx, appendCheckedEntry, lookUp, action, shown)),
+          .execute((trx) => recordListing(trx, appendCheckedEntry, lookUp, action, shown)),
       ),
 
     operateJobs: (ownerId, since, limit) =>

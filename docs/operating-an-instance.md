@@ -2306,7 +2306,7 @@ encryption key** by typing `rotate`; the route's key lease, its `busy` and its
 [#2651](https://github.com/openzigs/onyourleft/issues/2651) there is also **Recent problems** (`/admin/problems`,
 beside the operator log): the instance's last problem lines since it started, newest first, each in
 the app's words with the line as logged under it — the lines the log's one redaction already wrote,
-so never a token, a key, a name or a coordinate; read-only, and empty again after a restart. Every page shows what the app's Operate area
+so never a token, a key, a name or a coordinate; read-only, and empty again after a restart. Every page but **Riders** (below) shows what the app's Operate area
 shows, in the same words: the page asks the instance's own Operate route as the owner, and draws its
 answer. On the AI backend page a passkey session can also change the settings, and **every change
 asks your passkey again** for that one change: the route's own checks run, its local-address rule
@@ -2343,7 +2343,7 @@ first asks for your passkey, which needs the page's one script.
   lifetime of its own, so it goes when the browser closes. The instance ends it after **15 minutes
   without use** and **2 hours after sign-in** whatever its use, and on **Sign out**. It keeps only
   the token's SHA-256. A session opened with a code can **add one passkey** and read the pages
-  that name no rider, and nothing else. The pages that name a rider are Accounts, Rooms and Log.
+  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Rooms and Log.
 - **Passkeys** ([#2642](https://github.com/openzigs/onyourleft/issues/2642), ADR 0069 D-1). Signed
   in with a code, open **Passkeys** and **Add a passkey**: the browser asks your authenticator (a
   phone, a security key, the computer's own) to make one, with user verification, Ed25519 or ES256
@@ -2356,11 +2356,29 @@ first asks for your passkey, which needs the page's one script.
   src/operator/cli.ts admin-passkeys list` shows its id, and `node src/operator/cli.ts
   admin-passkeys confirm <id>` confirms it. An edge that swapped its own passkey in while you
   enrolled cannot run that.
-- **A page that names a rider asks for your passkey every 15 minutes**
-  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Rooms and
+- **A page that names a rider asks for your passkey every 15 minutes, and after 200 riders have been shown**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Rooms and
   Log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
   the check the page then asks for. After the check you are back on the page you asked for. That check
   changes nothing and is never taken for a change's. At most 60 such pages open in a minute.
+  Each session also counts the riders its pages have shown since the passkey last answered
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
+  twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
+  riders on Riders, where a page holds 50; Accounts and Rooms are one page each, however long.
+  **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
+  through 1,000 riders. Deciding on a long queue asks too, because each decision shows the rest of the queue
+  again: with 40 waiting, at about the fifth decision.
+- **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
+  with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
+  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
+  server machine's own address (*Admin pages on the server machine*, below), never through a tunnel, and only
+  for the owner. Each line says the name and account id, whether the account is active, waiting for
+  approval, suspended or refused, when it was made and how it joined, how many of its devices work, how many
+  reports about it are open, and whether the rider confirmed that they are 18 or over. *How it joined* is
+  kept only for accounts made while the setting is on, and says *Not kept* for the others. *Last signed
+  in* always says *Not kept here*. You can show one state, order by name, and search for a part of a name or a
+  whole account id. What you search for is in no address and no log. The page changes nothing and there is
+  no file of it to download.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,
   and nothing is read. So is a browser that does not say where a page was opened from.
@@ -2370,7 +2388,7 @@ first asks for your passkey, which needs the page's one script.
   passkey opened. On the host, `admin-passkeys revoke <id>` does the same with nothing but the
   shell; lost every passkey, mint a code and add one again.
 - **With no passkey support**, or with the page's script blocked, the pages that name no
-  rider still read with a one-time code. Accounts, Rooms and Log need a confirmed passkey, and no
+  rider still read with a one-time code. Accounts, Riders, Rooms and Log need a confirmed passkey, and no
   change can be made.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
@@ -2384,7 +2402,7 @@ first asks for your passkey, which needs the page's one script.
   `OYL_INSTANCE_CLIENT_ADDRESS_HEADER` behind the tunnel) and 30 a minute from everybody — a code
   redeemed and a passkey sign-in begun or finished alike — counted before any code or passkey is
   looked at; at most 30 passkey checks a minute in one session, for a change or for reading, counted
-  together; and at most 60 pages that show riders a minute in one session, and 20 searches among them.
+  together; and at most 60 pages that show riders a minute in one session, and 20 uses of the form on Riders.
 - **What is logged** in the operator log (above): `admin_code_minted` when the CLI mints a code
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
@@ -2396,17 +2414,19 @@ first asks for your passkey, which needs the page's one script.
   its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong form
   token; a foreign origin; a passkey check for reading that did not pass (`read_check`, and
   `read_check_counter` for its signature counter); and a page that names a rider asked for with no
-  such check in the last 15 minutes, or without a confirmed passkey (`read_locked`)) with how many there were
+  such check in the last 15 minutes, after the 200 riders one check allows, or without a confirmed passkey (`read_locked`)) with how many there were
   and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
   used, which is kept in the database and shown on no page.
   **Opening a page that shows riders is logged too**
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
-  `riders_listed`, with how many riders were shown (`shown`), and `outside` when the page was opened by a typed
+  `riders_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
   address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for. An
-  entry that cannot be written shows no rider. With `OYL_INSTANCE_ADMIN_RIDER_PAGES` on, the riders shown in the
-  last 24 hours are added up over every session. At 200, 1,000 and 5,000 the session is asked for the passkey
-  again, and `riders_shown` says which number was reached. `migrate … down` refuses to undo the migration that
+  entry that cannot be written shows no rider. The riders shown in the last 24 hours are
+  added up over every session. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
+  day for each, and your phone is told if you set that up. The Log page writes these details in words
+  (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has
+  words. The app shows the codes. `migrate … down` refuses to undo the migration that
   adds the account an entry is about while an entry names one. So after the first such entry, going back to
   an earlier version means restoring a backup from before it. It also refuses to undo
   migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
@@ -2447,7 +2467,7 @@ first asks for your passkey, which needs the page's one script.
   4. Confirm it on the server machine: `… cli.ts admin-passkeys list` shows each passkey's id and when
      it was added. Check that the newest is the one you just added, then run
      `… cli.ts admin-passkeys confirm <id>`.
-  5. **Sign in with a passkey**. Accounts, Rooms and Log open, and changes can be made.
+  5. **Sign in with a passkey**. Accounts, Riders, Rooms and Log open, and changes can be made.
   6. Revoke the old one: on **Passkeys**, where it is marked as made for the old address, or with
      `… cli.ts admin-passkeys revoke <id>`.
 - **Another name.** An instance restored from another's backup has that one's name. If both are used

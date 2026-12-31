@@ -24,6 +24,10 @@
  * triggers stay as they are; `migrations.test.ts` asks both. The index is for
  * the count of a day's look-ups (`rider-admin.ts`).
  *
+ * And `admin_session.riders_shown` (ADR 0132 D-2): how many riders a session's
+ * pages have shown since its passkey last answered in it, which the entry's own
+ * transaction adds to. A session open as this runs has shown none it counted.
+ *
  * `down` is refused while an entry names an account, rather than drop part of
  * an audit record, and says so.
  */
@@ -56,6 +60,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     .on('operator_log')
     .columns(['action', 'at'])
     .execute();
+  await db.schema
+    .alterTable('admin_session')
+    .addColumn('riders_shown', 'integer', (column) =>
+      column
+        .notNull()
+        .defaultTo(0)
+        .check(sql`riders_shown >= 0`),
+    )
+    .execute();
 }
 
 /** What `down` throws while an entry of the operator log names an account. */
@@ -71,6 +84,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
       'This migration cannot be undone: the operator log holds entries that name the account they are about, which the log before it cannot hold. Nothing was changed. To go back, restore a backup from before it.',
     );
   }
+  await db.schema.alterTable('admin_session').dropColumn('riders_shown').execute();
   await db.schema.dropIndex('operator_log_by_action').execute();
   await db.schema.alterTable('operator_log').dropColumn('account_id').execute();
 }

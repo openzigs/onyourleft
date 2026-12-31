@@ -568,6 +568,8 @@ export interface AdminSessionTable {
   readonly expires_at: number;
   /** When its passkey last answered in it (migration 0070, ADR 0130 D-6); `NULL` for a code's. */
   readonly passkey_answered_at: number | null;
+  /** How many riders its pages have shown since that answer (#5119, migration `operator-log-account`). */
+  readonly riders_shown: number;
   /** The route table's path of the page that asked for a read check, or `NULL`. */
   readonly read_page: string | null;
 }

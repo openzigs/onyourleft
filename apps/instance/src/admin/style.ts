@@ -148,6 +148,32 @@ th, td { text-align: left; vertical-align: top; padding: var(--oyl-space-sm); bo
 thead th { background: var(--oyl-color-surface-raised); font-size: var(--oyl-font-size-sm); white-space: nowrap; }
 td.when { white-space: nowrap; font-variant-numeric: tabular-nums; }
 td p { margin: 0 0 var(--oyl-space-xs); }
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.band { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--oyl-space-sm) var(--oyl-space-md); margin: 0; }
+.band > div { flex: 1 1 9rem; }
+.band > .wide { flex: 3 1 16rem; }
+.band .hint { flex: 1 1 100%; margin: 0; }
+.band label, .count { margin-top: 0; }
+.band button { margin: 0; }
+
+.riders th, .riders td { white-space: normal; }
+.riders tbody th { min-width: 17rem; font-weight: 600; }
+.riders tbody code { display: block; padding: 0; font-size: 0.8125rem; font-weight: 400; background: transparent; color: var(--oyl-color-ink-muted); user-select: all; }
+.riders td:nth-child(5) { min-width: 5.5rem; }
+.riders time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.riders small { display: block; font-size: var(--oyl-font-size-sm); color: var(--oyl-color-ink-muted); }
+@media (max-width: 63.99rem) {
+  .riders, .riders tbody { display: block; }
+  .riders thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .riders tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0 var(--oyl-space-lg); padding: var(--oyl-space-md) 0; border-top: 1px solid var(--oyl-color-border); }
+  .riders tbody tr:first-child { border-top: 0; padding-top: 0; }
+  .riders tbody th, .riders td { display: block; min-width: 0; padding: var(--oyl-space-xs) 0; border: 0; }
+  .riders tbody th { grid-column: 1 / -1; }
+  .riders small { display: inline; }
+  .riders td::before { content: attr(data-label) ': '; color: var(--oyl-color-ink-muted); }
+  .riders td::before { content: attr(data-label) ': ' / ''; }
+}
 
 .hint { color: var(--oyl-color-ink-muted); }
 .notice, .problem, .warning { padding: var(--oyl-space-sm) var(--oyl-space-md); border-radius: var(--oyl-radius); border-left: 4px solid; }

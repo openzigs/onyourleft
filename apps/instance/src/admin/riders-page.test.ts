@@ -2,7 +2,7 @@
 
 /**
  * The Riders page (#5119, ADR 0130 D-6, D-7): what it lists, the entry each
- * look-up leaves, the day's count over every session, and that nobody but the
+ * look-up leaves, what one answer of the passkey can show, and that nobody but the
  * owner is answered by its data route. Who is let near the page itself is
  * `every-route.test.ts`'s.
  */
@@ -136,14 +136,14 @@ const search = async (
 
 /** The account ids a page lists, in its order. */
 const listed = (body: string): string[] =>
-  [...body.matchAll(/<tr><td>.*?<\/td><td[^>]*><code>([^<]*)<\/code>/g)].map(([, id]) => id ?? '');
+  [...body.matchAll(/<th scope="row".*<code>([^<]*)<\/code><\/th>/g)].map(([, id]) => id ?? '');
 
 /** One rider's row, as text. */
 const rowOf = (body: string, id: string): string[] => {
   const row = body.split('\n').find((line) => line.includes(`<code>${id}</code>`)) ?? '';
-  return [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) =>
-    (cell ?? '').replace(/<[^>]*>/g, ''),
-  );
+  const [, name = '', shownId = ''] = /<th[^>]*>(.*) <code>([^<]*)<\/code><\/th>/.exec(row) ?? [];
+  const cells = [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell ?? '');
+  return [name, shownId, ...cells].map((cell) => cell.replace(/<[^>]*>/g, ''));
 };
 
 describe('the Riders page (#5119, ADR 0130 D-7)', () => {
@@ -161,6 +161,13 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
       other.athleteId,
       rider.athleteId,
       'a reported word',
+    );
+    inFile(
+      made,
+      'insert into report (athlete_id, target_athlete_id, reason, created_at, closed_at) values (?, ?, ?, 5, 6) returning id',
+      other.athleteId,
+      rider.athleteId,
+      'a report closed since',
     );
     inFile(
       made,
@@ -191,7 +198,7 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
       String(open),
       'Confirmed',
     ]);
-    expect(Number(open)).toBeGreaterThan(0);
+    expect(Number(open)).toBe(1);
     const [name, , state, , joined, , devices, reports, adult] = rowOf(body, other.athleteId);
     expect([name, state, joined, devices, reports, adult]).toEqual([
       'Ben',
@@ -277,6 +284,84 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
     );
   });
 
+  it('leaves nobody out and shows nobody twice where a page ends among accounts of one second, or of one name but for its case', async () => {
+    const made = await world();
+    manyRiders(made, 120);
+    inFile(
+      made,
+      `update athlete set created_at = 1000 + cast(substr(id, 5, 3) as integer),
+         display_name = (case when cast(substr(id, 8) as integer) % 2 then 'RIDER ' else 'rider ' end) || substr(id, 5, 3)
+       where id like 'many%' returning id`,
+    );
+    for (const [sort, order] of [
+      ['newest', 'created_at desc, id'],
+      ['name', 'display_name collate nocase, id'],
+    ] as const) {
+      const all: string[] = [];
+      let path: string | undefined = `/admin/riders?sort=${sort}`;
+      while (path !== undefined && all.length < 200) {
+        const { body } = await read(local(made), await signedIn(made), path);
+        all.push(...listed(body));
+        path = /href="(\/admin\/riders\?[^"]*)">Next riders/
+          .exec(body)?.[1]
+          ?.replaceAll('&amp;', '&');
+      }
+      expect(all).toEqual(
+        inFile<{ id: string }>(made, `select id from athlete order by ${order}`).map(
+          ({ id }) => id,
+        ),
+      );
+    }
+  });
+
+  it('offers no page after a last one of exactly 50', async () => {
+    const made = await world();
+    manyRiders(made, 50);
+    const { body } = await search(local(made), await signedIn(made), { words: 'Many' });
+    expect(listed(body)).toHaveLength(50);
+    expect(body).not.toContain('Next riders');
+  });
+
+  it('keeps the filter and the search together, in its form and on the next page', async () => {
+    const made = await world();
+    manyRiders(made, 120);
+    inFile(
+      made,
+      `update athlete set suspended_at = 9 where id like 'many%' and id < 'many0060' returning id`,
+    );
+    const session = await signedIn(made);
+    const first = await search(local(made), session, { words: 'Many', state: 'suspended' });
+    expect(first.body).toContain('60 riders match. 50 on this page.');
+    const form = /<form [^>]*aria-label="Find riders">[\s\S]*?<\/form>/.exec(first.body)?.[0] ?? '';
+    expect(form).toContain('name="words" value="Many"');
+    expect(form).toContain('<option value="suspended" selected>');
+    const next = /<form [^>]*aria-label="Next riders">[\s\S]*?<\/form>/.exec(first.body)?.[0] ?? '';
+    const fields = Object.fromEntries(
+      [...next.matchAll(/name="(\w+)" value="([^"]*)"/g)].map(([, name, value]) => [name, value]),
+    ) as Record<string, string>;
+    expect(fields).toMatchObject({ words: 'Many', state: 'suspended', sort: 'newest' });
+    const second = await search(local(made), session, fields);
+    expect(second.body).toContain('60 riders match. 10 on this page.');
+  });
+
+  it('leads from the form with no words to the list’s own address, and reads nothing itself', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const csrf = await csrfOnPage(local(made), session.token, '/admin/status');
+    for (const [form, address] of [
+      [{ words: ' ', state: 'waiting', sort: 'name' }, '/admin/riders?state=waiting&sort=name'],
+      [{ words: '', state: '', sort: 'newest' }, '/admin/riders?sort=newest'],
+    ] as const) {
+      const answer = await local(made).send('POST', '/admin/riders/search', {
+        cookie: session.token,
+        form: { csrf, ...form },
+      });
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get('location')).toBe(address);
+    }
+    expect(listings(made)).toEqual([]);
+  });
+
   it('says so when the account the next page goes on from is gone, and logs a refusal', async () => {
     const made = await world();
     const session = await signedIn(made);
@@ -336,7 +421,7 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
       detail: 'shown=0,searched',
       outcome: 'done',
     });
-    for (const words of ['', '   ', 'a'.repeat(101)]) {
+    for (const words of ['a'.repeat(101), 'A\u0000da', 'A\tda', 'A\u0085da']) {
       const before = listings(made).length;
       expect((await search(local(made), session, { words })).status).toBe(400);
       expect(listings(made)).toHaveLength(before);
@@ -373,7 +458,7 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
     );
     const session = await signedIn(made);
     const { body } = await read(local(made), session, '/admin/riders');
-    expect(body).toContain(`<td>${riderText(hostile)}</td>`);
+    expect(body).toContain(`<th scope="row" role="rowheader">${riderText(hostile)} <code>`);
     expect(riderText(hostile)).toBe(
       '<bdi>&lt;/bdi&gt;&lt;script&gt;x()&lt;/script&gt;&quot; onfocus=&quot;x <code>U+202E</code><code>U+200B</code><code>U+0007</code>&amp;amp;</bdi>',
     );
@@ -454,13 +539,13 @@ describe('the entry a look-up leaves (#5119, ADR 0130 D-6)', () => {
         const session = await signedIn(made, browser);
         const before = listings(made).length;
         expect((await read(browser, session, '/admin/accounts')).body).toContain('Waiting');
-        // The host rides in the room too: one rider, not two.
+        // The host rides in the room too, and is drawn as both.
         expect((await read(browser, session, '/admin/rooms', { site: 'none' })).body).toContain(
           'Host',
         );
         expect(listings(made).slice(before)).toEqual([
           { action: 'accounts_listed', source, detail: 'shown=1', outcome: 'done' },
-          { action: 'rooms_listed', source, detail: 'shown=1,outside', outcome: 'done' },
+          { action: 'rooms_listed', source, detail: 'shown=2,outside', outcome: 'done' },
         ]);
       }
       expect(waiting.athleteId).toBeDefined();
@@ -543,76 +628,39 @@ describe('the day’s count of riders shown (#5119)', () => {
       .map(({ detail }) => detail);
   const DAY = 24 * 60 * 60;
 
-  it('asks the session that reaches 200 for its passkey again, says so in the log once, and goes on after it', async () => {
+  it('tells of each number once a day, over every session and a store opened anew, and forgets what is a day old', async () => {
     const made = await world();
     manyRiders(made, 60);
-    const session = await signedIn(made);
+    earlier(made, 10_000, DAY);
     earlier(made, 100, 60, 'accounts_listed');
     earlier(made, 49, 60, 'rooms_listed');
-    // 199 with this page: not yet.
-    expect((await read(local(made), session, '/admin/riders')).status).toBe(200);
-    expect(reached(made)).toEqual([]);
-    const at = await read(local(made), session, '/admin/riders?state=refused');
-    expect(at.status).toBe(200);
-    expect(reached(made)).toEqual([]);
-    const over = await search(local(made), session, { words: 'many0001' });
-    // What reached it is shown; what comes after it is not.
-    expect(listed(over.body)).toEqual(['many0001']);
-    expect(reached(made)).toEqual(['reached_200']);
-    for (const path of ['/admin/riders', '/admin/accounts', '/admin/rooms', '/admin/log']) {
-      const next = await read(local(made), session, path);
-      expect(next.status, path).toBe(403);
-      expect(next.body, path).toContain('data-passkey="read"');
-    }
-    // A passkey's answer lets it go on, and the same number is not said again that day.
-    const again = await signedIn(made);
-    expect((await read(local(made), again, '/admin/riders')).status).toBe(200);
-    expect((await read(local(made), again, '/admin/riders')).status).toBe(200);
-    expect(reached(made)).toEqual(['reached_200']);
-  });
-
-  it('starts nothing again with a second session, or with the instance started again', async () => {
-    const made = await world();
-    manyRiders(made, 60);
-    earlier(made, 101, 60);
     const first = await signedIn(made);
+    // 199 with this page: not yet.
     await read(local(made), first, '/admin/riders');
     expect(reached(made)).toEqual([]);
-    // The count is the log's own: another session, over a store opened anew, goes on from it.
-    const owner = { athleteId: made.owner.athleteId, ownerKey: made.owner.device.publicKey };
     const second = await signedIn(made);
     const tokenSha256 = await sha256Hex(second.token);
     await made.freshRead((store) =>
       store.listRidersForOwner(
         {
-          owner,
+          owner: { athleteId: made.owner.athleteId, ownerKey: made.owner.device.publicKey },
           tokenSha256,
           source: 'admin_loopback',
           at: Math.floor(made.clock.ms / 1000),
           outside: false,
-          stops: true,
+          answerLasts: 900,
         },
         { state: null, sort: 'newest', search: null, after: null },
       ),
     );
     expect(reached(made)).toEqual(['reached_200']);
-    // It is the session that reached it that is asked.
-    expect((await read(local(made), second, '/admin/riders')).status).toBe(403);
-    expect((await read(local(made), first, '/admin/riders')).status).toBe(200);
-  });
-
-  it('says each number apart, 1,000 and 5,000 too, and forgets what is a day old', async () => {
-    const made = await world();
-    manyRiders(made, 60);
-    earlier(made, 10_000, DAY);
-    earlier(made, 940, 60);
-    const session = await signedIn(made);
-    await read(local(made), session, '/admin/riders');
+    // The day's count tells and does not stop: neither session has shown 200 itself.
+    for (const session of [first, second]) {
+      expect((await read(local(made), session, '/admin/riders')).status).toBe(200);
+    }
     expect(reached(made)).toEqual(['reached_200']);
-    await read(local(made), await signedIn(made), '/admin/riders');
-    expect(reached(made)).toEqual(['reached_200', 'reached_1000']);
-    earlier(made, 4_000, 60);
-    await read(local(made), await signedIn(made), '/admin/riders');
+    earlier(made, 5_000, 60);
+    await read(local(made), first, '/admin/riders');
     expect(reached(made)).toEqual(['reached_200', 'reached_1000', 'reached_5000']);
     // A day on, it is a new count.
     made.clock.ms += DAY * 1000;
@@ -620,14 +668,243 @@ describe('the day’s count of riders shown (#5119)', () => {
     await read(local(made), await signedIn(made), '/admin/riders');
     expect(reached(made).slice(3)).toEqual(['reached_200']);
   });
+});
 
-  it('is nothing with the pages about riders off: Accounts is logged and stops nobody', async () => {
-    const made = await world({ admin: { riderPages: false } });
+describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => {
+  /** What the pages have shown in all: the entries' own numbers. */
+  const shownInAll = (made: ModerationWorld): number =>
+    listings(made).reduce(
+      (sum, { detail }) => sum + Number(/^shown=(\d+)/.exec(detail ?? '')?.[1] ?? 0),
+      0,
+    );
+  /** As though the session had shown so many since its passkey answered. */
+  const hasShown = async (
+    made: ModerationWorld,
+    session: PasskeySession,
+    riders: number,
+  ): Promise<void> => {
+    inFile(
+      made,
+      'update admin_session set riders_shown = ? where token_sha256 = ? returning 1',
+      riders,
+      await sha256Hex(session.token),
+    );
+  };
+  /** The check the page asks for, answered by the session's own passkey: where it leads. */
+  const answerAgain = async (
+    browser: AdminBrowser,
+    session: PasskeySession,
+  ): Promise<string | null> => {
+    const csrf = await csrfOnPage(browser, session.token, '/admin/status');
+    const asked = (await (
+      await browser.send('POST', '/admin/read-check/options', {
+        cookie: session.token,
+        form: { csrf },
+      })
+    ).json()) as { rpId: string; challenge: string };
+    const { credentialId, clientDataJSON, authenticatorData, signature } =
+      await session.authenticator.assert({ ...asked, origin: browser.origin });
+    const answer = await browser.send('POST', '/admin/read-check', {
+      cookie: session.token,
+      form: { csrf, credential: credentialId, clientDataJSON, authenticatorData, signature },
+    });
+    expect(answer.status, await answer.clone().text()).toBe(303);
+    return answer.headers.get('location');
+  };
+  const ASKS =
+    'This page shows information about riders. It asks for your passkey again every 15 minutes, and after 200 riders have been shown.';
+
+  it('is 200, then no page about riders until it answers again, and 200 more, however often and whatever the day’s count has said', async () => {
+    const made = await world();
+    manyRiders(made, 60);
     const session = await signedIn(made);
-    earlier(made, 10_000, 60);
-    expect((await read(local(made), session, '/admin/accounts')).status).toBe(200);
-    expect((await read(local(made), session, '/admin/accounts')).status).toBe(200);
-    expect(reached(made)).toEqual([]);
+    for (const round of [1, 2, 3]) {
+      for (let page = 1; page <= 4; page += 1) {
+        const { status, body } = await read(local(made), session, '/admin/riders');
+        expect([status, listed(body).length], `${String(round)}, ${String(page)}`).toEqual([
+          200, 50,
+        ]);
+      }
+      expect(shownInAll(made)).toBe(round * 200);
+      for (const path of ['/admin/accounts', '/admin/rooms', '/admin/log', '/admin/riders']) {
+        const { status, body } = await read(local(made), session, path);
+        expect(status, path).toBe(403);
+        expect(body, path).toContain(ASKS);
+      }
+      const searched = await search(local(made), session, { words: 'many0001' });
+      expect(searched.status).toBe(403);
+      expect(searched.body).toContain('Your change or search was not made.');
+      expect(shownInAll(made)).toBe(round * 200);
+      expect(await answerAgain(local(made), session)).toBe('/admin/riders');
+    }
+  });
+
+  it('is 249 at the most on Riders: a page of 50 opened at 199', async () => {
+    const made = await world();
+    manyRiders(made, 60);
+    const session = await signedIn(made);
+    for (let page = 1; page <= 3; page += 1) await read(local(made), session, '/admin/riders');
+    for (let one = 1; one <= 49; one += 1) {
+      await made.freshRead(async (store) =>
+        store.listRidersForOwner(
+          {
+            owner: { athleteId: made.owner.athleteId, ownerKey: made.owner.device.publicKey },
+            tokenSha256: await sha256Hex(session.token),
+            source: 'admin_loopback',
+            at: Math.floor(made.clock.ms / 1000),
+            outside: false,
+            answerLasts: 900,
+          },
+          { state: null, sort: 'newest', search: 'many0001', after: null },
+        ),
+      );
+    }
+    expect(shownInAll(made)).toBe(199);
+    expect(listed((await read(local(made), session, '/admin/riders')).body)).toHaveLength(50);
+    expect(shownInAll(made)).toBe(249);
+    expect((await read(local(made), session, '/admin/riders')).status).toBe(403);
+    expect(shownInAll(made)).toBe(249);
+  });
+
+  it('is not more for being asked for all at once: of many pages sent together at 199, one shows riders', async () => {
+    const made = await world({
+      registration: 'approval',
+      config: { registration: 'approval' },
+    });
+    manyRiders(made, 60);
+    await made.rider('Waiting');
+    const paths = ['/admin/riders', '/admin/accounts', '/admin/riders?sort=name'];
+    // Each kind of page goes first once.
+    for (const first of [0, 1, 2]) {
+      const session = await signedIn(made);
+      await hasShown(made, session, 199);
+      const before = listings(made).filter(({ action }) => action !== 'riders_shown').length;
+      const answers = await Promise.all(
+        Array.from({ length: 30 }, (_, index) =>
+          read(local(made), session, paths[(first + index) % 3] ?? ''),
+        ),
+      );
+      expect(answers.filter(({ status }) => status === 200)).toHaveLength(1);
+      for (const { status, body } of answers) {
+        if (status === 200) continue;
+        expect(status).toBe(403);
+        expect(body).toContain(ASKS);
+        expect(body).not.toMatch(/Many 00|Waiting/);
+      }
+      expect(listings(made).filter(({ action }) => action !== 'riders_shown')).toHaveLength(
+        before + 1,
+      );
+    }
+  });
+
+  it.each(['/admin/accounts', '/admin/rooms'])('nor for %s, sixty times at once', async (path) => {
+    const router = fakeRoomRouter();
+    const made = await world({
+      registration: 'approval',
+      config: { registration: 'approval' },
+      operateRooms: router,
+    });
+    const host = await made.rider('Shown Host');
+    for (let index = 0; index < 5; index += 1) await made.rider(`Shown ${String(index)}`);
+    inFile(
+      made,
+      `update athlete set registration_state = 'active', activated_at = 1 where id = ? returning id`,
+      host.athleteId,
+    );
+    const room = await madeRoom(made, host.token, { kind: 'group' });
+    router.held.push({ roomId: room.roomId, phase: 'running', athleteIds: [host.athleteId] });
+    const session = await signedIn(made);
+    await hasShown(made, session, 199);
+    const answers = await Promise.all(
+      Array.from({ length: 60 }, () => read(local(made), session, path)),
+    );
+    expect(answers.filter(({ body }) => body.includes('Shown'))).toHaveLength(1);
+    expect(answers.filter(({ status }) => status === 403)).toHaveLength(59);
+    expect(listings(made).filter(({ action }) => action !== 'riders_shown')).toHaveLength(1);
+  });
+
+  it('nor for thirty searches at once, and those it stopped say that the search was not made', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    await hasShown(made, session, 199);
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () => search(local(made), session, { words: 'Owner' })),
+    );
+    const stopped = answers.filter(({ status }) => status !== 200);
+    expect(stopped).toHaveLength(29);
+    for (const { status, body } of stopped) {
+      expect(status).toBe(403);
+      expect(body).toContain('Your change or search was not made.');
+      expect(listed(body)).toEqual([]);
+    }
+  });
+
+  it('is each session’s own, and a new sign-in is a new answer', async () => {
+    const made = await world();
+    manyRiders(made, 60);
+    const [one, other] = [await signedIn(made), await signedIn(made)];
+    await hasShown(made, one, 199);
+    await read(local(made), one, '/admin/riders');
+    expect((await read(local(made), one, '/admin/riders')).status).toBe(403);
+    expect((await read(local(made), other, '/admin/riders')).status).toBe(200);
+    expect((await read(local(made), await signedIn(made), '/admin/riders')).status).toBe(200);
+  });
+
+  it('counts, stops and tells for Accounts with the pages about riders off, through a tunnel too', async () => {
+    const made = await world({
+      registration: 'approval',
+      config: { registration: 'approval' },
+      admin: { riderPages: false },
+    });
+    await made.rider('Waiting');
+    for (const browser of [local(made), adminBrowser(made.instance.handler)]) {
+      const session = await signedIn(made, browser);
+      await hasShown(made, session, 199);
+      const { status, body } = await read(browser, session, '/admin/accounts');
+      expect(status).toBe(200);
+      expect(body).toContain('Waiting');
+      const next = await read(browser, session, '/admin/accounts');
+      expect(next.status).toBe(403);
+      expect(next.body).not.toContain('Waiting');
+      expect(await answerAgain(browser, session)).toBe('/admin/accounts');
+      expect((await read(browser, session, '/admin/accounts')).status).toBe(200);
+    }
+    inFile(
+      made,
+      `insert into operator_log (at, source, action, detail, outcome) values (?, 'admin_loopback', 'accounts_listed', 'shown=200', 'done') returning id`,
+      Math.floor(made.clock.ms / 1000),
+    );
+    await read(local(made), await signedIn(made), '/admin/accounts');
+    expect(listings(made).at(-1)).toMatchObject({ action: 'riders_shown', detail: 'reached_200' });
+  });
+
+  it('used up by pages sent beside a decision: the decision stands, and the page it is answered with shows nobody', async () => {
+    const made = await world({ registration: 'approval', config: { registration: 'approval' } });
+    const rider = await made.rider('To Approve');
+    await made.rider('Still Waiting');
+    const session = await signedIn(made);
+    const database = openDatabase(made.path);
+    try {
+      database.exec(`create trigger used_up after insert on operator_log when new.action = 'registration_decided'
+        begin update admin_session set passkey_answered_at = null; end`);
+    } finally {
+      database.close();
+    }
+    const answer = await changeOn(
+      local(made),
+      session,
+      '/admin/accounts/approve',
+      'registration_approve',
+      { athleteId: rider.athleteId, reason: 'Known to the club' },
+    );
+    const body = await answer.text();
+    expect(answer.status).toBe(200);
+    expect(body).not.toContain('Still Waiting');
+    expect(body).not.toContain('was not made');
+    expect(listings(made)).toEqual([]);
+    expect(
+      inFile(made, 'select registration_state from athlete where id = ?', rider.athleteId),
+    ).toEqual([{ registration_state: 'active' }]);
   });
 });
 
@@ -679,6 +956,16 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     const { status, body } = await dispatch(made, caller);
     expect(status).toBe(200);
     expect(body).toMatchObject({ total: 2 });
+  });
+
+  it('answers one of sixty calls made at once at 199', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    inFile(made, 'update admin_session set riders_shown = 199 returning 1');
+    const caller = await callerIn(made.owner, session.token);
+    const answers = await Promise.all(Array.from({ length: 60 }, () => dispatch(made, caller)));
+    expect(answers.filter(({ status }) => status === 200)).toHaveLength(1);
+    expect(answers.filter(({ status }) => status === 404)).toHaveLength(59);
   });
 
   it('refuses the main listener, a request with no listener named, another method and another path', async () => {
@@ -748,10 +1035,12 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     expect((await dispatch(made, own)).status).toBe(200);
   });
 
-  it('refuses by itself another account or another key, where what comes after it would let both by', async () => {
+  it('refuses by itself another account, another key, somebody who is not the owner or a passkey that has not just answered, where what comes after it would let both by', async () => {
     const made = await world();
     const own = await callerIn(made.owner, (await signedIn(made)).token);
     let reads = 0;
+    let later = 0;
+    let role: 'owner' | 'deputy' | undefined;
     const data = createRiderData({
       store: {
         findAdminSession: (tokenSha256: string) =>
@@ -762,16 +1051,20 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
         },
       } as unknown as SqlStore,
       ownerKey: () => Promise.resolve(made.owner.device.publicKey),
-      roleOf: () => Promise.resolve('owner'),
-      now: () => Math.floor(made.clock.ms / 1000),
-      idleSeconds: 900,
+      roleOf: () => Promise.resolve(role),
+      now: () => Math.floor(made.clock.ms / 1000) + later,
+      idleSeconds: 9_000,
       readCheckSeconds: 900,
     });
     const statusFor = async (caller: Caller) =>
       (await data.answer('POST', DATA, { caller, outside: false, body: ASKED })).status;
+    for (role of [undefined, 'deputy'] as const) expect(await statusFor(own)).toBe(404);
+    role = 'owner';
     expect(await statusFor({ ...own, athleteId: made.deputy.athleteId })).toBe(404);
     expect(await statusFor({ ...own, deviceKey: made.deputy.device.publicKey })).toBe(404);
+    for (later of [900, -1]) expect(await statusFor(own), String(later)).toBe(404);
     expect(reads).toBe(0);
+    later = 899;
     expect(await statusFor(own)).toBe(200);
     expect(reads).toBe(1);
   });
@@ -782,6 +1075,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     for (const bad of [
       { ...ASKED, search: '' },
       { ...ASKED, search: 'marked'.repeat(20) },
+      { ...ASKED, search: 'marked\u0000' },
       { ...ASKED, state: 'marked' },
       { ...ASKED, sort: 'marked' },
       { ...ASKED, after: 'marked marked' },

@@ -14,8 +14,8 @@
  * calls; here the session is read again by its hash, and has to be live, on
  * the admin listener, opened by a passkey that is confirmed and that answered
  * lately; and the caller has to be the owner by the accounts' own rule, which
- * a deputy is not. The store then checks the owner a third time, where it
- * reads (`rider-admin.ts`). Whatever fails, the answer is `not_found`.
+ * a deputy is not. The store then checks the owner a third time, and that the
+ * passkey's answer still holds, where it reads (`rider-admin.ts`). Whatever fails, the answer is `not_found`.
  *
  * An answer here is a fixed code or the page asked for: never what was
  * searched for, a name or an id in an error.
@@ -78,7 +78,7 @@ function queryOf(body: RiderCall['body']): RidersQuery | undefined {
   if (!isRiderSort(sort)) return undefined;
   if (search !== null) {
     if (typeof search !== 'string' || search === '') return undefined;
-    if ([...search].length > MAXIMUM_SEARCH_LENGTH) return undefined;
+    if ([...search].length > MAXIMUM_SEARCH_LENGTH || /\p{Cc}/u.test(search)) return undefined;
   }
   if (after !== null && (typeof after !== 'string' || !ATHLETE_ID.test(after))) return undefined;
   return { state, sort, search, after };
@@ -125,11 +125,12 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         source: 'admin_loopback',
         at,
         outside,
-        // This table is there only with the pages about riders switched on.
-        stops: true,
+        answerLasts: options.readCheckSeconds,
       };
       try {
         const page = await store.listRidersForOwner(lookUp, query);
+        // The page reads its session again, and asks for the passkey.
+        if (page === 'ask') return errorResponse('not_found');
         return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
       } catch (error) {
         if (error instanceof NotTheOwnerError) return errorResponse('not_found');

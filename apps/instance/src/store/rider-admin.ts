@@ -15,14 +15,26 @@
  * - An error thrown here holds no search, name or id: SQLite's own messages
  *   name columns, and a log line keeps an error's NAME alone (`log.ts`).
  *
+ * ## What one answer of the passkey can show
+ *
+ * Each session holds how many riders it has shown since its passkey last
+ * answered (migration `operator-log-account`). A look-up reads that answer in
+ * the transaction that shows the riders ({@link passkeyAnswered}), and the one
+ * that brings the number to {@link RIDERS_AN_ANSWER} takes the answer away in
+ * the same transaction. So look-ups sent together are counted one after the
+ * other, and none after that one shows anybody. The most one answer can show
+ * is therefore {@link RIDERS_AN_ANSWER} - 1 and one page more: 249 on Riders,
+ * whose page is at most {@link RIDERS_SHOWN}. Accounts and Rooms are one page
+ * each, however many are waiting or riding.
+ *
  * ## The day's count
  *
  * How many riders the look-ups of the last day showed is added up from the
  * log's own entries, over every session, so that neither a restart nor a new
- * sign-in starts it again. A rider shown twice counts twice: a list's entry
- * says how many it showed and not whom. At each of {@link LOOK_UP_STOPS} an
- * entry says so, which is what the owner's phone is told of, and the session
- * that reached it is asked for its passkey before it reads any more.
+ * sign-in starts it again. A rider shown twice counts twice, here and above: a
+ * list's entry says how many it showed and not whom. At each of
+ * {@link DAY_COUNTS} an entry says so, once a day, which is what the owner's
+ * phone is told of. It stops nobody: the session's own number does.
  */
 
 import { sql, type Transaction } from 'kysely';
@@ -36,8 +48,11 @@ export const RIDERS_SHOWN = 50;
 /** The look-ups a day's count goes back over, in seconds. */
 export const LOOK_UP_WINDOW_SECONDS = 24 * 60 * 60;
 
-/** How many riders shown in a day stop a session until its passkey answers, and the word each is logged with. */
-export const LOOK_UP_STOPS = [
+/** How many riders a session shows before its passkey has to answer again. The page that asks says it. */
+export const RIDERS_AN_ANSWER = 200;
+
+/** The numbers of riders shown in a day that the owner's phone is told of, and the word each is logged with. */
+export const DAY_COUNTS = [
   { riders: 200, word: 'reached_200' },
   { riders: 1_000, word: 'reached_1000' },
   { riders: 5_000, word: 'reached_5000' },
@@ -62,8 +77,8 @@ export interface LookUp {
   readonly at: number;
   /** The browser said the page was not opened from the admin pages (ADR 0130 D-2.8). */
   readonly outside: boolean;
-  /** Whether the day's count stops the session: only with the pages about riders switched on. */
-  readonly stops: boolean;
+  /** How long a passkey's answer lasts in a session, in seconds. */
+  readonly answerLasts: number;
 }
 
 /** What a rider's account is, as the pages say it. Suspended before anything else: it is what binds. */
@@ -141,14 +156,55 @@ async function ownerIn(trx: Transaction<InstanceDatabase>, owner: RiderOwner): P
   if (held === undefined) throw new NotTheOwnerError();
 }
 
+/**
+ * Whether the session's passkey has answered lately enough, and not for a
+ * session that has shown its {@link RIDERS_AN_ANSWER} since. ⚠️ Asked in the
+ * transaction that shows the riders: a page that asked before it began may
+ * have been one of many sent together.
+ */
+async function passkeyAnswered(
+  trx: Transaction<InstanceDatabase>,
+  lookUp: LookUp,
+): Promise<boolean> {
+  const session = await trx
+    .selectFrom('admin_session')
+    .select('passkey_answered_at')
+    .where('token_sha256', '=', lookUp.tokenSha256)
+    .where('athlete_id', '=', lookUp.owner.athleteId)
+    .where('owner_key', '=', lookUp.owner.ownerKey)
+    .executeTakeFirst();
+  const answered = session?.passkey_answered_at ?? null;
+  if (answered === null) return false;
+  const ago = lookUp.at - answered;
+  // A time still to come is a clock set back: it proves nothing.
+  return ago >= 0 && ago < lookUp.answerLasts;
+}
+
 const entryOf = (lookUp: LookUp, action: OperatorAction): OperatorEntry => ({
   actor: { source: lookUp.source, athleteId: lookUp.owner.athleteId },
   action,
   at: lookUp.at,
 });
 
-/** The entry of a look-up that shows `shown` riders, and what the day's count then does. */
-export async function logListing(
+/**
+ * The entry of a page that shows riders it read through routes of its own
+ * (Accounts, Rooms), or `'ask'`, with nothing written: its session's passkey
+ * has to answer first, and the page shows nobody.
+ */
+export async function recordListing(
+  trx: Transaction<InstanceDatabase>,
+  append: AppendEntry,
+  lookUp: LookUp,
+  action: 'accounts_listed' | 'rooms_listed',
+  shown: number,
+): Promise<'logged' | 'ask'> {
+  if (!(await passkeyAnswered(trx, lookUp))) return 'ask';
+  await logListing(trx, append, lookUp, action, shown);
+  return 'logged';
+}
+
+/** The entry of a look-up that shows `shown` riders, and its session's number and the day's after it. */
+async function logListing(
   trx: Transaction<InstanceDatabase>,
   append: AppendEntry,
   lookUp: LookUp,
@@ -158,11 +214,21 @@ export async function logListing(
 ): Promise<void> {
   const parts = [`shown=${String(shown)}`, ...words, ...(lookUp.outside ? ['outside'] : [])];
   await append(trx, entryOf(lookUp, action), 'done', parts.join(','));
-  if (lookUp.stops) await stopAtTheDaysCount(trx, append, lookUp);
+  await trx
+    .updateTable('admin_session')
+    .set({
+      riders_shown: sql<number>`riders_shown + ${shown}`,
+      passkey_answered_at: sql<
+        number | null
+      >`case when riders_shown + ${shown} >= ${RIDERS_AN_ANSWER} then null else passkey_answered_at end`,
+    })
+    .where('token_sha256', '=', lookUp.tokenSha256)
+    .execute();
+  await noteTheDaysCount(trx, append, lookUp);
 }
 
-/** One entry for each stop the day's count has reached and no entry of the day says yet. */
-async function stopAtTheDaysCount(
+/** One entry for each number the day's count has reached and no entry of the day says yet. */
+async function noteTheDaysCount(
   trx: Transaction<InstanceDatabase>,
   append: AppendEntry,
   lookUp: LookUp,
@@ -176,7 +242,7 @@ async function stopAtTheDaysCount(
     .where('at', '>', since)
     .where('outcome', '=', 'done')
     .executeTakeFirstOrThrow();
-  const reached = LOOK_UP_STOPS.filter(({ riders }) => Number(counted.n) >= riders);
+  const reached = DAY_COUNTS.filter(({ riders }) => Number(counted.n) >= riders);
   if (reached.length === 0) return;
   const said = new Set(
     (
@@ -188,14 +254,9 @@ async function stopAtTheDaysCount(
         .execute()
     ).map(({ detail }) => detail),
   );
-  const news = reached.filter(({ word }) => !said.has(word));
-  if (news.length === 0) return;
-  for (const { word } of news) await append(trx, entryOf(lookUp, 'riders_shown'), 'done', word);
-  await trx
-    .updateTable('admin_session')
-    .set({ passkey_answered_at: null })
-    .where('token_sha256', '=', lookUp.tokenSha256)
-    .execute();
+  for (const { word } of reached) {
+    if (!said.has(word)) await append(trx, entryOf(lookUp, 'riders_shown'), 'done', word);
+  }
 }
 
 const STATE = sql<RiderState>`case
@@ -208,16 +269,18 @@ const STATE = sql<RiderState>`case
 const containing = (words: string): string => `%${words.replace(/[\\%_]/g, '\\$&')}%`;
 
 /**
- * One page of the riders `query` asks for, or `'gone'` when the account the
- * page would go on from is there no more.
+ * One page of the riders `query` asks for; `'gone'` when the account the page
+ * would go on from is there no more; or `'ask'`, with nothing read or written,
+ * when the session's passkey has to answer first.
  */
 export async function ridersPage(
   trx: Transaction<InstanceDatabase>,
   append: AppendEntry,
   lookUp: LookUp,
   query: RidersQuery,
-): Promise<RidersPage | 'gone'> {
+): Promise<RidersPage | 'gone' | 'ask'> {
   await ownerIn(trx, lookUp.owner);
+  if (!(await passkeyAnswered(trx, lookUp))) return 'ask';
   const { state, sort, search, after } = query;
   if (after !== null) {
     const there = await trx
@@ -270,22 +333,30 @@ export async function ridersPage(
       'athlete.joined_by',
       'athlete.adult_confirmed_at',
     ])
-    .select(
-      sql<number>`(select count(*) from device_key
-        where device_key.athlete_id = athlete.id and device_key.revoked_at is null)`.as('devices'),
-    )
-    .select(
-      sql<number>`(select count(*) from report
-        where report.target_athlete_id = athlete.id and report.closed_at is null)`.as(
-        'open_reports',
-      ),
-    )
     .where(matching)
     .where(further)
     .orderBy(sort === 'name' ? sql`athlete.display_name collate nocase` : sql`created_at desc`)
     .orderBy('athlete.id')
     .limit(RIDERS_SHOWN)
     .execute();
+  // Counted for this page's accounts alone: in the query above, SQLite counts for every account before it sorts.
+  const ids = rows.map(({ id }) => id);
+  const devices = await trx
+    .selectFrom('device_key')
+    .select(['athlete_id as id', sql<number>`count(*)`.as('n')])
+    .where('athlete_id', 'in', ids)
+    .where('revoked_at', 'is', null)
+    .groupBy('athlete_id')
+    .execute();
+  const reports = await trx
+    .selectFrom('report')
+    .select(['target_athlete_id as id', sql<number>`count(*)`.as('n')])
+    .where('target_athlete_id', 'in', ids)
+    .where('closed_at', 'is', null)
+    .groupBy('target_athlete_id')
+    .execute();
+  const countOf = (counts: readonly { id: string | null; n: number }[], id: string): number =>
+    Number(counts.find((each) => each.id === id)?.n ?? 0);
   return {
     riders: rows.map((row) => ({
       id: row.id,
@@ -293,8 +364,8 @@ export async function ridersPage(
       state: row.state,
       createdAt: row.created_at,
       joinedBy: row.joined_by,
-      devices: Number(row.devices),
-      openReports: Number(row.open_reports),
+      devices: countOf(devices, row.id),
+      openReports: countOf(reports, row.id),
       adultConfirmed: row.adult_confirmed_at !== null,
     })),
     total,

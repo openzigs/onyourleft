@@ -322,15 +322,35 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await page.getByRole('link', { name: 'Riders', exact: true }).click();
     await expect(page).toHaveURL(`${own.origin}/admin/riders`);
     await expect(page.getByText('56 riders. 50 on this page.')).toBeVisible();
+    // On a screen 1280 wide: every column in sight without scrolling its box, and a rider without scrolling the page.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const box = page.getByRole('region', { name: 'Riders' });
+    const beyond = () => box.evaluate((region) => region.scrollWidth - region.clientWidth);
+    expect(await beyond()).toBe(0);
+    await expect(page.getByRole('rowheader').first()).toBeInViewport({ ratio: 1 });
+    // On a phone each rider is a block, and still a row of a table under its columns.
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await beyond()).toBe(0);
+    await expect(page.getByRole('columnheader')).toHaveCount(8);
+    await expect(
+      page.getByRole('row').nth(1).getByRole('cell', { name: 'Active', exact: true }),
+    ).toHaveCount(1);
+    await page.setViewportSize({ width: 1280, height: 800 });
     const title = await page.title();
     await page.getByLabel('Show', { exact: true }).selectOption('Refused');
-    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await page.getByRole('button', { name: 'Show riders' }).click();
     await expect(page).toHaveURL(`${own.origin}/admin/riders?state=refused&sort=newest`);
     await expect(page.getByText('1 rider matches. 1 on this page.')).toBeVisible();
 
     await page.getByRole('link', { name: 'Riders', exact: true }).click();
     await page.getByLabel('Name or account id').fill('Example');
-    await page.keyboard.press('Enter');
+    await page.getByLabel('Show', { exact: true }).selectOption('Refused');
+    await page.getByLabel('Name or account id').press('Enter');
+    // The filter and the search go together, and stay in the form.
+    await expect(page.getByText('1 rider matches. 1 on this page.')).toBeVisible();
+    await expect(page.getByLabel('Name or account id')).toHaveValue('Example');
+    await page.getByLabel('Show', { exact: true }).selectOption('Every rider');
+    await page.getByRole('button', { name: 'Show riders' }).click();
     await expect(page.getByText('55 riders match. 50 on this page.')).toBeVisible();
     await page.getByRole('button', { name: 'Next riders' }).click();
     await expect(page.getByText('55 riders match. 5 on this page.')).toBeVisible();

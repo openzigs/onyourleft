@@ -15,7 +15,7 @@
 
 import { escapeHtml } from '../html.ts';
 import type { ListedRider, RidersQuery, RiderState } from '../store/rider-admin.ts';
-import { card, readableMoment, scrollTable } from './pages.ts';
+import { ADMIN_TIME_ZONE, card, readableMoment } from './pages.ts';
 import { MAXIMUM_SEARCH_LENGTH } from './rider-routes.ts';
 
 export interface RidersView {
@@ -68,8 +68,7 @@ const NOT_KEPT = 'Not kept';
 const NOT_KEPT_HERE = 'Not kept here';
 
 const COLUMNS = [
-  'Name',
-  'Account id',
+  'Name and account id',
   'State',
   'Made on',
   'How it joined',
@@ -98,39 +97,60 @@ export function riderText(text: string): string {
 
 const seconds = (at: number): string => new Date(at * 1000).toISOString();
 
-const row = (rider: ListedRider): string =>
-  `<tr>${[
-    riderText(rider.displayName),
-    `<code>${escapeHtml(rider.id)}</code>`,
+/** The day, and the time under it: both in sight, so nobody needs a pointer for either. */
+function madeOn(at: number): string {
+  const iso = seconds(at);
+  return `<time datetime="${iso}">${iso.slice(0, 10)} <small>${iso.slice(11, 16)} ${ADMIN_TIME_ZONE}</small></time>`;
+}
+
+/**
+ * One rider, on a line of the table or, where the screen is narrow, as a block
+ * whose lines the stylesheet labels with `data-label`. The roles are written
+ * out because a browser drops the ones a table has by itself once the
+ * stylesheet draws it as blocks.
+ */
+const row = (rider: ListedRider): string => {
+  const cells = [
     STATE_TEXT[rider.state],
-    readableMoment(seconds(rider.createdAt)),
+    madeOn(rider.createdAt),
     rider.joinedBy === null ? NOT_KEPT : JOINED_TEXT[rider.joinedBy],
     NOT_KEPT_HERE,
     String(rider.devices),
     String(rider.openReports),
     rider.adultConfirmed ? 'Confirmed' : 'Not confirmed',
-  ]
-    .map((cell, index) =>
-      index === 1 || index === 3 ? `<td class="when">${cell}</td>` : `<td>${cell}</td>`,
-    )
-    .join('')}</tr>`;
+  ].map((cell, index) => `<td role="cell" data-label="${COLUMNS[index + 1] ?? ''}">${cell}</td>`);
+  return `<tr role="row"><th scope="row" role="rowheader">${riderText(rider.displayName)} <code>${escapeHtml(rider.id)}</code></th>${cells.join('')}</tr>`;
+};
+
+/** The table of riders. Its caption is for a screen reader: the page's heading says it to the eye. */
+const table = (riders: readonly ListedRider[]): string =>
+  `<div class="scroll" role="region" aria-labelledby="riders-caption" tabindex="0">
+<table class="riders" role="table">
+<caption id="riders-caption" class="unseen">Riders</caption>
+<thead role="rowgroup"><tr role="row">${COLUMNS.map((head) => `<th scope="col" role="columnheader">${head}</th>`).join('')}</tr></thead>
+<tbody role="rowgroup">
+${riders.map(row).join('\n')}
+</tbody>
+</table>
+</div>
+`;
 
 const option = (value: string, label: string, chosen: boolean): string =>
   `<option value="${value}"${chosen ? ' selected' : ''}>${escapeHtml(label)}</option>`;
 
-const choices = (query: RidersQuery): string => `<label for="riders-state">Show</label>
+const choices = (query: RidersQuery): string => `<div><label for="riders-state">Show</label>
 <select id="riders-state" name="state">
 ${option('', 'Every rider', query.state === null)}
 ${Object.entries(STATE_TEXT)
   .map(([state, label]) => option(state, label, query.state === state))
   .join('\n')}
-</select>
-<label for="riders-sort">Order</label>
+</select></div>
+<div><label for="riders-sort">Order</label>
 <select id="riders-sort" name="sort">
 ${Object.entries(SORT_TEXT)
   .map(([sort, label]) => option(sort, label, query.sort === sort))
   .join('\n')}
-</select>
+</select></div>
 `;
 
 const hidden = (name: string, value: string): string =>
@@ -157,17 +177,15 @@ function list(view: RidersView): string {
   const first = '<p><a href="/admin/riders">First page</a></p>';
   if (shown.kind === 'unreadable') return `<p class="problem">${RIDERS_UNREADABLE_TEXT}</p>`;
   if (shown.kind === 'gone') return `<p class="problem">${RIDERS_MOVED_TEXT}</p>\n${first}`;
-  const read = `<p class="hint">Read ${readableMoment(seconds(shown.readAt))}.</p>`;
+  const read = `<span class="hint">Read ${readableMoment(seconds(shown.readAt))}.</span>`;
   const narrowed = query.search !== null || query.state !== null;
   if (shown.total === 0) {
-    return `<p>${narrowed ? NO_RIDER_MATCHES_TEXT : NO_RIDERS_TEXT}</p>\n${read}`;
+    return `<p class="count">${narrowed ? NO_RIDER_MATCHES_TEXT : NO_RIDERS_TEXT} ${read}</p>`;
   }
   const count = shown.total === 1 ? '1 rider' : `${String(shown.total)} riders`;
   const parts = [
-    `<p>${count}${narrowed ? (shown.total === 1 ? ' matches' : ' match') : ''}. ${String(shown.riders.length)} on this page.</p>\n${read}`,
-    shown.riders.length === 0
-      ? '<p>There are no more riders.</p>'
-      : scrollTable('riders-caption', 'Riders', COLUMNS, shown.riders.map(row)),
+    `<p class="count">${count}${narrowed ? (shown.total === 1 ? ' matches' : ' match') : ''}. ${String(shown.riders.length)} on this page. ${read}</p>`,
+    shown.riders.length === 0 ? '<p>There are no more riders.</p>' : table(shown.riders),
     ...(shown.next === null ? [] : [nextPage(view, shown.next)]),
     ...(query.after === null || query.search !== null ? [] : [first]),
   ];
@@ -177,16 +195,10 @@ function list(view: RidersView): string {
 export function ridersBody(view: RidersView): string {
   const { query, csrf } = view;
   return `<p>${RIDERS_INTRO_TEXT}</p>
-${card(`<h2>Find a rider</h2>
-<form method="post" action="/admin/riders/search" autocomplete="off" aria-label="Find a rider">
-${hidden('csrf', csrf)}<label for="riders-words">${RIDERS_SEARCH_LABEL}</label>
-<input type="text" id="riders-words" name="words" value="${escapeHtml(query.search ?? '')}" maxlength="${String(MAXIMUM_SEARCH_LENGTH)}" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="riders-words-hint">
+${card(`<form method="post" action="/admin/riders/search" class="band" autocomplete="off" aria-label="Find riders">
+${hidden('csrf', csrf)}<div class="wide"><label for="riders-words">${RIDERS_SEARCH_LABEL}</label>
+<input type="text" id="riders-words" name="words" value="${escapeHtml(query.search ?? '')}" maxlength="${String(MAXIMUM_SEARCH_LENGTH)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="riders-words-hint"></div>
+${choices(query)}<button type="submit" class="primary">Show riders</button>
 <p class="hint" id="riders-words-hint">${RIDERS_SEARCH_HINT}</p>
-${hidden('state', query.state ?? '')}${hidden('sort', query.sort)}<button type="submit" class="primary">Search</button>
-</form>
-<h3>Show and order</h3>
-<form method="get" action="/admin/riders" autocomplete="off" aria-label="Show and order">
-${choices(query)}<div><button type="submit" class="secondary">Show</button></div>
-</form>`)}${card(`<h2>${query.search === null ? 'The riders' : 'What the search found'}</h2>
-${list(view)}`)}`;
+</form>`)}${card(list(view))}`;
 }

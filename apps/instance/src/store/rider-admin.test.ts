@@ -25,14 +25,15 @@ afterEach(async () => {
 });
 
 const EVERYBODY: RidersQuery = { state: null, sort: 'newest', search: null, after: null };
+const tokenOf = (athlete: string): string => (athlete === ATHLETE_A ? '0' : '1').repeat(64);
 const keyOf = (athlete: string): string => registrationFixture(athlete).key.publicKey;
 const lookUp = (athleteId: string, ownerKey: string): LookUp => ({
   owner: { athleteId, ownerKey },
-  tokenSha256: '0'.repeat(64),
+  tokenSha256: tokenOf(ATHLETE_A),
   source: 'admin_loopback',
   at: 1_790_003_000,
   outside: false,
-  stops: true,
+  answerLasts: 900,
 });
 
 async function twoRiders(): Promise<StoreHarness> {
@@ -41,6 +42,17 @@ async function twoRiders(): Promise<StoreHarness> {
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete({ ...registrationFixture(ATHLETE_B), joinedBy: 'invitation' });
   });
+  // The session of each look-up below, whose passkey answered a minute before.
+  for (const [athleteId, key] of [
+    [ATHLETE_A, keyOf(ATHLETE_A)],
+    [ATHLETE_B, keyOf(ATHLETE_B)],
+  ] as const) {
+    inFile(
+      harness,
+      `insert into admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at, passkey_answered_at)
+       values ('${tokenOf(athleteId)}', '${athleteId}', '${key}', 'loopback', 'passkey', '${tokenOf(athleteId)}', 1790002940, 1790002940, 1790010140, 1790002940)`,
+    );
+  }
   return harness;
 }
 
@@ -60,7 +72,7 @@ describe('listRidersForOwner (#5119)', () => {
   it('answers the owner, with its entry, and how each account joined', async () => {
     const h = await twoRiders();
     const page = await riders(h);
-    if (page === 'gone') throw new Error('no page');
+    if (page === 'gone' || page === 'ask') throw new Error('no page');
     expect(page.riders.map(({ id, joinedBy }) => [id, joinedBy]).sort()).toEqual(
       [
         [ATHLETE_A, null],
@@ -116,4 +128,35 @@ describe('listRidersForOwner (#5119)', () => {
     await expect(riders(h)).rejects.toThrow('integer overflow');
     expect(await entries(h)).toEqual([]);
   });
+
+  it.each([
+    ['has not answered', 'passkey_answered_at = null'],
+    ['answered 15 minutes ago', 'passkey_answered_at = 1790002100'],
+    ['answered at a time still to come', 'passkey_answered_at = 1790003001'],
+    ['opened another account’s session', `athlete_id = '${ATHLETE_B}'`],
+    ['opened it under another owner key', `owner_key = 'another'`],
+  ])('answers `ask` where the session’s passkey %s, and writes no entry', async (_how, set) => {
+    const h = await twoRiders();
+    inFile(h, `update admin_session set ${set} where token_sha256 = '${tokenOf(ATHLETE_A)}'`);
+    expect(await riders(h)).toBe('ask');
+    for (const action of ['accounts_listed', 'rooms_listed'] as const) {
+      const asked = lookUp(ATHLETE_A, keyOf(ATHLETE_A));
+      expect(await h.write((store) => store.recordListing(asked, action, 1))).toBe('ask');
+    }
+    expect(await entries(h)).toEqual([]);
+  });
+
+  it.each(['accounts_listed', 'rooms_listed'] as const)(
+    'logs one %s of many sent together at 199, and asks the rest',
+    async (action) => {
+      const h = await twoRiders();
+      inFile(h, 'update admin_session set riders_shown = 199');
+      const asked = lookUp(ATHLETE_A, keyOf(ATHLETE_A));
+      const answers = await h.write((store) =>
+        Promise.all(Array.from({ length: 20 }, () => store.recordListing(asked, action, 3))),
+      );
+      expect(answers.filter((answer) => answer === 'logged')).toHaveLength(1);
+      expect(await entries(h)).toHaveLength(1);
+    },
+  );
 });

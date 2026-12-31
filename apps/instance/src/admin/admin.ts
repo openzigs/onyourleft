@@ -519,15 +519,29 @@ interface PageCall {
 /**
  * Writes the entry of a page that shows `shown` riders, before it is drawn
  * (#5119, ADR 0130 D-6). `false`: it could not be, so the page shows none.
+ * Throws {@link PasskeyNeededError} when the session's passkey must answer first.
  */
 type Listed = (action: 'accounts_listed' | 'rooms_listed', shown: number) => Promise<boolean>;
 
-/** How many riders a list of rooms names: a host who also rides once. */
+/**
+ * A look-up refused where it was to be logged, because the session's passkey
+ * has to answer again: others sent with it used up what its last answer could
+ * show (`store/rider-admin.ts`). The page asked for is the check instead.
+ */
+class PasskeyNeededError extends Error {
+  override readonly name = 'PasskeyNeededError';
+}
+
+/**
+ * How many names a list of rooms draws. A host who rides too is drawn twice and
+ * counts twice: another rider may have the host's name, and the answer holds
+ * names alone, so taking the two for one could count too few.
+ */
 const ridersIn = (rooms: readonly RoomAnswer[]): number =>
-  rooms.reduce((sum, { host, riders }) => {
-    const named = riders.filter((name) => name !== null);
-    return sum + named.length + (host === null || named.includes(host) ? 0 : 1);
-  }, 0);
+  rooms.reduce(
+    (sum, { host, riders }) => sum + [host, ...riders].filter((name) => name !== null).length,
+    0,
+  );
 
 /** The owner, as the seam calls a route for them. */
 interface Owner {
@@ -1500,19 +1514,32 @@ export function createAdmin(options: AdminOptions): Admin {
     async function mayNotReadRiders(
       session: Session,
       row: AdminRoute,
-      form: boolean,
+      posted: boolean,
     ): Promise<Response | undefined> {
       if (!confirmed(session)) {
         refuse('read_locked');
         return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
-      if (!fresh(session)) {
-        refuse('read_locked');
-        await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
-        return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, form), 403, true);
-      }
+      if (!fresh(session)) return askForPasskey(session, row, posted);
       return reads.allow(session.record.tokenSha256) ? undefined : tooManyPages();
     }
+
+    /** The page that asks for the passkey, in place of the one `row` names, which is where it leads back to. */
+    async function askForPasskey(
+      session: Session,
+      row: AdminRoute,
+      posted: boolean,
+    ): Promise<Response> {
+      refuse('read_locked');
+      await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
+      return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, posted), 403, true);
+    }
+
+    /** {@link askForPasskey}, for a page that learnt it only where it was to be logged. */
+    const orAsk = (session: Session, row: AdminRoute, posted: boolean) => (error: unknown) => {
+      if (error instanceof PasskeyNeededError) return askForPasskey(session, row, posted);
+      throw error;
+    };
 
     const tooManyPages = (): Response =>
       plainAnswer(
@@ -1534,25 +1561,26 @@ export function createAdmin(options: AdminOptions): Admin {
     const listing =
       (view: PageCall): Listed =>
       async (action, shown) => {
-        await store.recordListing(
+        const answer = await store.recordListing(
           {
             owner: { athleteId: view.caller.athleteId, ownerKey: view.caller.deviceKey },
             tokenSha256: view.caller.tokenSha256,
             source,
             at: seconds(),
             outside: view.outside === true,
-            stops: options.riderPages,
+            answerLasts: READ_CHECK_SECONDS,
           },
           action,
           shown,
         );
+        if (answer === 'ask') throw new PasskeyNeededError();
         return true;
       };
 
     /**
      * {@link listing}, for the page a change is answered with: the change is
-     * made by then, and the 500 says that nothing was, so a page that cannot
-     * be logged is drawn with no rider on it.
+     * made by then, and the 500 and the check both say that nothing was, so a
+     * page that cannot be logged, or needs the passkey, is drawn with no rider.
      */
     const listingAfterChange =
       (view: PageCall): Listed =>
@@ -1566,10 +1594,23 @@ export function createAdmin(options: AdminOptions): Admin {
       return ridersAsked(query, null);
     }
 
-    /** What the search form asks for. Names are kept in NFC, so they are looked for in it. */
+    /** What the page's form asks for. Names are kept in NFC, so they are looked for in it. */
     function searchAsked(form: URLSearchParams): RidersQuery | undefined {
       const words = single(form, 'words')?.normalize('NFC').trim();
-      return words === undefined || words === '' ? undefined : ridersAsked(form, words);
+      return words === undefined ? undefined : ridersAsked(form, words === '' ? null : words);
+    }
+
+    /** The form's answer: the list itself or, with no words to keep out of an address, its address. */
+    async function ridersFound(
+      view: PageCall,
+      session: Session,
+      query: RidersQuery | undefined,
+    ): Promise<Response> {
+      if (query === undefined || query.search !== null) return ridersPage(view, session, query);
+      const { state, sort } = query;
+      return seeOther(
+        `/admin/riders?${new URLSearchParams({ ...(state === null ? {} : { state }), sort }).toString()}`,
+      );
     }
 
     function ridersAsked(fields: URLSearchParams, search: string | null): RidersQuery | undefined {
@@ -1608,6 +1649,12 @@ export function createAdmin(options: AdminOptions): Admin {
         body: { ...query },
       });
       if (answer.status === 400) return notAsked();
+      if (answer.status === 404) {
+        // Refused at its own seam. When the session's passkey no longer answers for it, that is why.
+        const now = await store.findAdminSession(session.record.tokenSha256);
+        if (now !== undefined && !fresh({ ...session, record: now }))
+          throw new PasskeyNeededError();
+      }
       const shell = await shellOf('/admin/riders', session);
       const shown: RidersView['shown'] =
         answer.status === 200
@@ -2951,7 +2998,9 @@ export function createAdmin(options: AdminOptions): Admin {
       if (request.method === 'GET') {
         if (path === '/admin') return seeOther(ADMIN_LANDING);
         const outside = request.headers.get('sec-fetch-site') === 'none';
-        return signedInPage(path, url, owner, session, client, seam, outside);
+        return signedInPage(path, url, owner, session, client, seam, outside).catch(
+          orAsk(session, row, false),
+        );
       }
       const analysisAction = ANALYSIS_ACTIONS.get(route);
       if (analysisAction !== undefined) {
@@ -2964,11 +3013,11 @@ export function createAdmin(options: AdminOptions): Admin {
       switch (route) {
         case '/admin/riders/search':
           if (!searches.allow(session.record.tokenSha256)) return tooManyPages();
-          return ridersPage(
+          return ridersFound(
             { caller: callerOf(owner, session), client, seam },
             session,
             searchAsked(form),
-          );
+          ).catch(orAsk(session, row, true));
         case '/admin/backups':
           return backupChange(session, form, owner, client, seam);
         case '/admin/rooms/end':

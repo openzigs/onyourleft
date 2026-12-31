@@ -8,7 +8,7 @@
   [#5120](https://github.com/openzigs/onyourleft/issues/5120)
 - **Number**: **0132**, the next free one after ADR 0131
 - **Supersedes in part**, once accepted: [ADR 0130](0130-administering-riders-from-a-computer.md) **D-2.10**
-  and **D-6**, for the look-up entries of Accounts and Rooms; **D-6**, for the order of the entry and the read;
+  and **D-6**, for the look-up entries of Accounts and Rooms; **D-6**, for the order of the entry and the read, and for when the passkey is asked for again;
   and **D-7**, for the three phone alerts, for a consent that was withdrawn, and for revoking a device of the
   owner's own account. ADR 0130 gains one dated `## Amendments` pointer
   here ([ADR 0013](0013-adr-amendments.md)), and no other word of it is changed
@@ -34,28 +34,39 @@ a few of its sentences turned out not to fit together, or to do less than they w
 
 ## Decision
 
-**D-1. A day's look-ups are counted from the log, over every session.** Each entry for a list says how many
-riders it showed. The numbers of the last 24 hours are added up, whichever session made them. An opened rider
-counts as one. A restart or a new sign-in starts nothing again. The log does not say who was shown, so a rider
-shown twice counts twice.
-
-**D-2. At 200, 1,000 and 5,000 the pages ask for the passkey again.** The look-up that reaches one of them is
-answered. The session it was made in then shows no other page that names a rider until the passkey has answered.
-The log gets an entry, `riders_shown`, with the number reached, at most once for each number in 24 hours. The
-owner's phone is told from that entry. The three sentences ADR 0130 fixed would no longer be true, so they become:
+**D-1. A day's look-ups are counted from the log, over every session, and the owner's phone is told.** Each entry for
+a list says how many riders it showed. The numbers of the last 24 hours are added up, whichever session made them.
+An opened rider counts as one. A restart or a new sign-in starts nothing again. The log does not say who was shown,
+so a rider shown twice counts twice. When the day reaches 200, 1,000 or 5,000, the log gets an entry, `riders_shown`,
+with the number reached, at most once for each number in 24 hours, and the phone is told from that entry. The three
+sentences ADR 0130 fixed would no longer be true, so they become:
 
 > The admin pages have shown riders’ details 200 times in the last day.
 
-and the same with 1,000 and with 5,000. This counts and stops only with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on.
+and the same with 1,000 and with 5,000. The day's count stops nobody. If it did, the owner's own reading would use up
+its three stops for the day, and somebody after them would meet none.
 
-**D-3. Opening Accounts or Rooms is logged on every instance that has admin pages, with the setting on or off.** The
-entry says how many riders were shown, and nothing else about them. The page a decision or an ended room is
-answered with shows riders too, so it has an entry as well.
+**D-2. One answer of the passkey shows 200 riders, and the page that reaches 200 is the last.** Each session holds how many
+riders it has shown since its passkey last answered. The look-up that brings the number to 200 is answered. After it
+the session shows no page about riders until the passkey answers again, which starts the number at 0. So does a new
+sign-in with the passkey, in its own session. This is beside the 15 minutes of ADR 0130 D-6, and whichever comes
+first asks.
+
+- **The most one answer can show** is 199 and one page more. On Riders a page is at most 50, so it is **249**.
+  Accounts shows everybody who is waiting on one page, and Rooms everybody who is in a room, so there it is 199 and
+  that page, however long it is.
+- **Look-ups sent together are no way round it.** The passkey's answer is read, the entry written and the number
+  added to in one transaction, before any rider is shown. One look-up is finished before the next begins.
+
+**D-3. Accounts and Rooms are logged, counted, stopped and told of on every instance that has admin pages**, with
+`OYL_INSTANCE_ADMIN_RIDER_PAGES` on or off. The entry says how many riders were shown, and nothing else about them. On Rooms it counts each
+name the page draws, so a host who rides too counts twice: another rider may have the same name.
+The page a decision or an ended room is answered with shows riders too, so it has an entry as well.
 
 ⚠️ **This makes a published sentence untrue.** The privacy policy and the consumer health data policy say
 *"Reading is not logged"*. Their new words need the maintainer's approval before a server that uses them runs this.
 
-**D-4. The count, the entry and the rows are one transaction, in that order.** First the owner is checked again,
+**D-4. The count, the entry and the rows are one transaction, in that order.** First the owner and the passkey's answer are checked again,
 then the riders are counted, then the entry is written, and only then is a rider read. If any step fails there is
 no page and no entry. Accounts and Rooms read through routes of their own, so there the rows are read first, and
 the entry is written before the page is drawn. If it cannot be written after a decision that was already made, the
@@ -87,10 +98,16 @@ the page points to the app.
 
 ## Consequences
 
-- Somebody at the owner's session is stopped at 200 riders and has to hold the passkey to go on, whatever they
-  restart or sign in to again. An owner at work may be asked once more on a long day.
-- A day on which the owner opens the same ten riders over and over also reaches 200. That is accepted: the count
-  would otherwise need to keep who was shown.
+- Somebody at the owner's session is stopped after 200 riders, or 249 at the most on Riders, and has to hold the
+  passkey to go on. That is so every time, and not three times a day.
+- An owner who reads through a long list is asked after every fourth full page. With 1,000 riders that is 20 pages, and the
+  passkey is asked for four times on the way, beside the 15 minutes.
+- Opening the same ten riders over and over also reaches 200. So does deciding on a long queue: each decision shows
+  the rest of it again, so with 40 waiting the page asks at about the fifth decision, beside the passkey each
+  decision needs anyway. That is accepted for now: the count would otherwise need to keep who was shown.
+  Showing the queue some at a time would ask less often and show less.
+- After the day's count has said 5,000 it says nothing more until 24 hours have passed since. Nothing is stopped by
+  the day's count, then or before. Each session still stops at its own 200, and every look-up still has its entry.
 - The log grows by one line for each page of riders shown. It is limited by the 60 pages a minute of ADR 0130.
 - Once an entry names an account, the database cannot be taken back to before the migration that added it, and
   going back to an earlier version means restoring a backup.
@@ -98,4 +115,4 @@ the page points to the app.
   words, the two published sentences of D-3 included.
 
 **What would make this wrong**: an owner who is asked for the passkey so often that they stop reading why. The
-numbers are in one place in the code, and the log shows how often each was reached.
+numbers are in one place in the code.

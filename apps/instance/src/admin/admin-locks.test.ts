@@ -236,7 +236,9 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
       fields,
     ).then(async (answer) => ({ status: answer.status, body: await answer.text() }));
     expect(approve.status).toBe(403);
-    expect(approve.body).toContain('Your change was not made. Make it again after this check.');
+    expect(approve.body).toContain(
+      'Your change or search was not made. Make it again after this check.',
+    );
     expect(approve.body).not.toContain('Waiting');
     expect(
       await made.freshRead(

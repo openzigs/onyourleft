@@ -164,6 +164,7 @@ import {
   type OperatorAction,
   type OperatorSource,
 } from '../store/sql-store.ts';
+import { DAY_COUNTS, RIDERS_AN_ANSWER } from '../store/rider-admin.ts';
 import { sectionLinks } from './admin-routes.ts';
 import { cardWithCode, qrSvg } from './qr.ts';
 import { ADMIN_STYLE } from './style.ts';
@@ -497,8 +498,11 @@ export function needsPasskeyBody(): string {
 /** The page that asks for the passkey before one that names a rider (ADR 0130 D-2.7, D-6). */
 export const READ_CHECK_HEADING = 'Use your passkey to go on';
 
+/** Why it is asked: `admin.ts` §`READ_CHECK_SECONDS`, and the number of riders one answer lets a session show. */
+export const READ_CHECK_TEXT = `This page shows information about riders. It asks for your passkey again every 15 minutes, and after ${String(RIDERS_AN_ANSWER)} riders have been shown.`;
+
 const readCheckForm = (csrf: string): string =>
-  card(`<p>This page shows information about riders, so it asks for your passkey again every 15 minutes.</p>
+  card(`<p>${READ_CHECK_TEXT}</p>
 <form method="post" action="/admin/read-check" data-passkey="read" data-passkey-supported hidden aria-label="Use your passkey">
 <input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
 <button type="submit">Use your passkey</button>
@@ -508,10 +512,10 @@ const readCheckForm = (csrf: string): string =>
 
 /**
  * What a page about riders answers with in its place: nothing of which page it
- * was, so it is the same for them all. `form`: it was a form's change that was sent.
+ * was, so it is the same for them all. `form`: it was a form's change or search that was sent.
  */
 export const readCheckBody = (csrf: string, form: boolean): string =>
-  `${form ? '<p class="problem" role="alert">Your change was not made. Make it again after this check.</p>\n' : ''}${readCheckForm(csrf)}`;
+  `${form ? '<p class="problem" role="alert">Your change or search was not made. Make it again after this check.</p>\n' : ''}${readCheckForm(csrf)}`;
 
 export const readCheckRefusedBody = (csrf: string): string =>
   `<p class="problem" role="alert">That passkey was not accepted. Use the passkey you signed in with, and do this check in one tab at a time.</p>\n${readCheckForm(csrf)}`;
@@ -566,7 +570,7 @@ function standingText(passkey: PasskeyView): string {
     case 'unconfirmed':
       return `<p>This passkey is not confirmed yet, so it cannot make changes, or open the pages that show information about riders. If you added it yourself at the time shown, confirm it by running this on the server machine:</p>\n${commandBlock(SETUP_COMMANDS.adminPasskeysConfirm.replace('<id>', passkey.id))}`;
     case 'confirmed':
-      return '<p>This passkey opens every page and can make changes. You are asked for it again at each change, and every 15 minutes on a page that shows information about riders.</p>';
+      return `<p>This passkey opens every page and can make changes. You are asked for it again at each change. On the pages that show information about riders, you are asked again every 15 minutes, and after ${String(RIDERS_AN_ANSWER)} riders have been shown.</p>`;
   }
 }
 
@@ -777,6 +781,68 @@ function isoMoment(value: unknown): string | undefined {
   return new Date(ms).toISOString() === value ? value : undefined;
 }
 
+const counted = (n: number, one: string, many: string): string =>
+  `${n === 0 ? 'No' : n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+
+const RIDERS_SHOWN_WORDS = {
+  shown: (n: number) => counted(n, 'rider shown', 'riders shown'),
+  outside: 'opened by its address or a bookmark',
+};
+const SESSIONS_ENDED_WORDS = {
+  sessions_ended: (n: number) => counted(n, 'session ended', 'sessions ended'),
+};
+const EARLIER_CODE_WORDS = { voided_unused: 'an earlier unused code stopped working' };
+
+/**
+ * Plain words for the parts of a detail, by action (#5119). The log keeps the
+ * code. An action is here only where every part it may write is; for any other
+ * the code is drawn as it is kept.
+ */
+const DETAIL_WORDS: {
+  readonly [action in OperatorAction]?: Readonly<Record<string, string | ((n: number) => string)>>;
+} = {
+  accounts_listed: RIDERS_SHOWN_WORDS,
+  rooms_listed: RIDERS_SHOWN_WORDS,
+  riders_listed: { ...RIDERS_SHOWN_WORDS, searched: 'by search', filtered: 'by state' },
+  riders_shown: Object.fromEntries(
+    DAY_COUNTS.map(({ riders, word }) => [
+      word,
+      `${riders.toLocaleString('en-GB')} riders shown in a day`,
+    ]),
+  ),
+  admin_sign_in: { code: 'with a one-time code', passkey: 'with a passkey' },
+  admin_code_minted: EARLIER_CODE_WORDS,
+  setup_code_minted: EARLIER_CODE_WORDS,
+  admin_passkey_revoked: SESSIONS_ENDED_WORDS,
+  admin_address_changed: SESSIONS_ENDED_WORDS,
+  registration_decided: { approved: 'approved', refused: 'refused' },
+  backup_requested: {
+    pending: 'one was already waiting',
+    too_soon: 'a backup ran in the last 15 minutes',
+  },
+  migrate: { applied: (n: number) => counted(n, 'migration applied', 'migrations applied') },
+  load_accounts_add: { added: (n: number) => counted(n, 'account added', 'accounts added') },
+  load_accounts_erase: { erased: (n: number) => counted(n, 'account erased', 'accounts erased') },
+  rider_tokens_revoked: {
+    sessions_revoked: (n: number) => counted(n, 'rider session ended', 'rider sessions ended'),
+    invites_voided: (n: number) => counted(n, 'invite cancelled', 'invites cancelled'),
+  },
+};
+
+/** An entry's detail, already held to its action's vocabulary: in words, or as the code it is. */
+function detailHtml(action: OperatorAction, detail: string): string {
+  const words = DETAIL_WORDS[action];
+  if (words === undefined) return `<code>${escapeHtml(detail)}</code>`;
+  return detail
+    .split(',')
+    .map((part) => {
+      const [key = '', count] = part.split('=');
+      const said = words[key];
+      return escapeHtml(typeof said === 'function' ? said(Number(count)) : (said ?? part));
+    })
+    .join(', ');
+}
+
 /** The log table's columns (#2771). */
 const LOG_COLUMNS = ['When', 'Action', 'Source', 'Outcome', 'Detail'] as const;
 
@@ -793,7 +859,7 @@ function entryLine(entry: LogEntryAnswer): string {
   if (!fits) {
     return `<tr><td colspan="${String(LOG_COLUMNS.length)}">${escapeHtml(LOG_ENTRY_NOT_SHOWN_TEXT)}</td></tr>`;
   }
-  const said = detail === null ? '' : `<code>${escapeHtml(detail)}</code>`;
+  const said = detail === null ? '' : detailHtml(action, detail);
   return `<tr><td class="when">${readableMoment(at)}</td><td><strong>${escapeHtml(ACTION_LABEL[action])}</strong></td><td>${escapeHtml(SOURCE_TEXT[source])}</td><td>${escapeHtml(outcome as string)}</td><td>${said}</td></tr>`;
 }
 
@@ -807,7 +873,7 @@ export function logBody(view: LogView): string {
     return `<p class="problem">That page of the log could not be read: the address does not name a page this instance wrote.</p>\n<p>${newest}</p>`;
   }
   const intro =
-    '<p>Every action taken as the instance’s operator, newest first. Nothing here can be changed.</p>';
+    '<p>Every action taken as the instance’s operator, and each time a page showed riders, newest first. Nothing here can be changed.</p>';
   if (view.entries.length === 0) {
     return `${intro}\n<p>${view.newest ? 'Nothing has been logged yet.' : 'There are no older entries.'}</p>${view.newest ? '' : `\n<p>${newest}</p>`}`;
   }

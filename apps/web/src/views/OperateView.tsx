@@ -250,7 +250,10 @@ function OperatorLog({
   return (
     <section className="oyl-panel" aria-labelledby="oyl-operate-log">
       <h2 id="oyl-operate-log">Operator log</h2>
-      <p>Every operator action, from this app or the host’s command line, newest first.</p>
+      <p>
+        Every action as the instance’s operator, and each time an admin page showed riders, newest
+        first.
+      </p>
       {log.kind !== 'page' ? (
         <StatusMessage tone="warning" label="Not read" live>
           {OPERATOR_LOG_UNREADABLE_TEXT}
