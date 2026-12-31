@@ -226,6 +226,12 @@ const ASKED: readonly Asked[] = KEYS.flatMap(({ key, method, path }) => {
 });
 
 describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
+  it('this file asks with the pages about riders switched off, and the one that imports it with them on', () => {
+    const ran = expect.getState().testPath ?? '';
+    expect(ran).toMatch(/every-route(-rider-pages-on)?\.test\.ts$/);
+    expect(RIDER_PAGES_ON).toBe(ran.endsWith('-rider-pages-on.test.ts'));
+  });
+
   it('and every decision a route: one added to the router’s table with none is refused here', () => {
     expect(KEYS.map(({ key }) => key).sort()).toEqual(Object.keys(DECISIONS).sort());
   });
