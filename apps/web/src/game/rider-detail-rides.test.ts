@@ -40,12 +40,14 @@ import { atStartLine, SIMULATION_STEP_SECONDS } from './simulation';
 import { corridorOrigin } from './terrain';
 
 /**
- * How long each is ridden, in minutes. A runner has five seconds for each. The
+ * How long each is ridden, in minutes, by several cases of five seconds. The
  * group needs the four: in two, no rider in view changes body, and a change in
  * one frame would pass.
  */
 const GROUP_MINUTES = 4;
 const RACE_MINUTES = 2;
+/** The cases the race is ridden in. */
+const RACE_PARTS = 4;
 
 /** How many changes of body a minute, how many of those in view, and how many of those in one frame. */
 const aMinute = (
@@ -149,7 +151,7 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     expect(after.wasted).toBeLessThan(before.wasted);
   });
 
-  it('in a lap race of eight, though the bots pass and are passed', () => {
+  function* raceOfEight() {
     vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((into) => {
       (into as Uint32Array)[0] = 2;
       return into;
@@ -174,7 +176,12 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     let fewest = Infinity;
     let along = 0;
     let speed = 0;
+    let parts = 0;
     for (let at = LAP_RACE_TICK_SECONDS; at < RACE_MINUTES * 60; at += LAP_RACE_TICK_SECONDS) {
+      if (at >= ((parts + 1) * RACE_MINUTES * 60) / RACE_PARTS) {
+        parts += 1;
+        yield;
+      }
       // The rider rides with the pack: at the middle bot's speed, now ahead of it and now behind.
       const pack = lapRaceDrawing(ride, along, 0, false);
       const places = pack.raceBots.map((bot) => bot.distanceMetres).sort((a, b) => a - b);
@@ -203,6 +210,20 @@ describe('another rider keeps their body on a real ride — #5003', () => {
       before.see(markers, camera, false);
       after.see(markers, camera, false);
     }
+    return { before, after, unnamed, fewest };
+  }
+
+  // In parts too, for time (#5173).
+  const race = inParts(raceOfEight);
+  it.each(Array.from({ length: RACE_PARTS - 1 }, (_, part) => part + 1))(
+    'rides in a lap race of eight, part %d',
+    (part) => {
+      race.to(part);
+    },
+  );
+
+  it('in a lap race of eight, though the bots pass and are passed', () => {
+    const { before, after, unnamed, fewest } = race.end();
     report('lap race of eight', RACE_MINUTES, before, after);
     expect(fewest).toBeGreaterThan(3);
     expect(unnamed).toBe(0);

@@ -2131,8 +2131,11 @@ function tipFrom(
   return (low + high) / 2;
 }
 
-/** How far apart in plan the drawn road is `reach` metres before `tip` and as far after it. */
-function chordAcross(
+/**
+ * How far apart in plan the drawn road is `reach` metres before `tip` and as far after it.
+ * Exported for the test that holds {@link chordReader} to it.
+ */
+export function chordAcross(
   profile: RouteProfile,
   origin: CorridorOrigin,
   tip: number,
@@ -2926,9 +2929,14 @@ function foldTip(
  * ⚠️ **The sums of {@link drawnGroundPosition} written out, on purpose**, with
  * nothing called and nothing made for each place: a route that turns back on
  * itself every 40 m asks half a million, before its first frame. A place whose
- * window is not inside one lap is {@link chordAcross}'s own.
+ * window is not well inside one lap is {@link chordAcross}'s own.
+ *
+ * ⚠️ **The last bit counts.** {@link foldTip} compares two chords that may tie, so
+ * one rounded another way can move a corner, or on a coarse grid lose it: 15 of
+ * 146,263 random loops on the 10 m grid did, before `place` below was wrapped
+ * as `distanceOnRoute` wraps it (the review of PR #5183).
  */
-function chordReader(
+export function chordReader(
   profile: RouteProfile,
   origin: CorridorOrigin,
   smoothing: number,
@@ -2937,15 +2945,19 @@ function chordReader(
   const total: number = profile.totalDistance;
   const resolution: number = profile.resolution;
   const last = xs.length - 2;
+  // What `distanceOnRoute` rounds a loop's place by, for a place inside the lap:
+  // `((d % total) + total) % total`, where neither `%` rounds.
+  const wrap = profile.loop ? total : 0;
   return (tip, reach) => {
-    // Off the ends, or across a loop's wrap: not the plain difference below.
-    if (tip - reach - smoothing < 0 || tip + reach + smoothing >= total) {
+    // Off the ends, or across a loop's wrap: not the plain difference below. A
+    // metre is kept from both, which that rounding can take a window over.
+    if (tip - reach - smoothing < 1 || tip + reach + smoothing > total - 1) {
       return chordAcross(profile, origin, tip, reach, smoothing);
     }
     let x = 0;
     let z = 0;
     for (let side = -1; side <= 1; side += 2) {
-      const place = tip + side * reach;
+      const place = tip + side * reach + wrap - wrap;
       let meanX = 0;
       let meanZ = 0;
       for (let end = -1; end <= 1; end += 2) {

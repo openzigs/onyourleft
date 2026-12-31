@@ -52,7 +52,10 @@ in `test:a11y` or nightly. Run `pnpm exec vitest run --coverage --project web .a
 the accessibility half's own figure.
 
 ⚠️ **Since [#5173](https://github.com/openzigs/onyourleft/issues/5173) CI takes it without the 40
-files of `test:coverage:beside`, and it is the same report.** V8's counters make a case that walks a
+files of `test:coverage:beside`, and none of those files took a covered line with it.** The first
+comparison did find one line covered before and not after, `rooms/RaceResult.tsx` line 234, which
+none of them reaches: it runs only where a test file is still going a second after a case has closed
+the view, so a slow run covers it and a quick one does not. V8's counters make a case that walks a
 ride two to four times as long, and those are the heaviest files whose every covered statement,
 function and branch another file of the run covers too; the nightly `beside` job runs them whole,
 with no coverage. A file is there only because that was measured, never because it is slow: each
