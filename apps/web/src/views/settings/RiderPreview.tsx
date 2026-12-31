@@ -147,9 +147,11 @@ export function RiderPreview({
   }, []);
 
   // A turn button that goes takes focus with it: to the reason, which reading
-  // it out says once. A rider who is anywhere else is left there.
+  // it out says once. A rider who is anywhere else is left there: focus that was
+  // lost is on the body by now, and focus that has since moved on is not.
   useLayoutEffect(() => {
-    if (none && hadFocus.current) reason.current?.focus();
+    const lost = hadFocus.current && document.activeElement === document.body;
+    if (none && lost) reason.current?.focus();
   }, [none]);
 
   // Its height follows its words, the text's size and the window's: measured, and again when one changes.

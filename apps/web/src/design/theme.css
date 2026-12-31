@@ -3930,8 +3930,9 @@ a.oyl-button {
 
 /*
  * A finger across it turns the rider, and one up or down it still scrolls the
- * page. It asks for no width: drawing gives a canvas new pixels, which are its
- * own width to the grid, and the buttons' columns moved with them.
+ * page. It asks for no width: drawing gives a canvas new pixels, and it asked
+ * the grid for the width that their height and width together give it at this
+ * height, so the buttons' columns moved.
  */
 .oyl-rider-look__stage > canvas {
   display: block;

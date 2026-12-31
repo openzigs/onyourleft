@@ -320,6 +320,21 @@ describe('the rider in Settings — #5170', () => {
     expect(document.activeElement).toBe(other);
   });
 
+  it('leaves focus where a rider took it between the loss of the picture and its going', async () => {
+    await open();
+    await comeIntoView();
+    act(() => button(WORDS.turnRight).focus());
+    const other = document.querySelector<HTMLElement>('input[value="green"]');
+    act(() => {
+      document.querySelector('canvas')?.dispatchEvent(new Event('webglcontextlost'));
+      expect(button(WORDS.turnRight), 'not gone yet').toBe(document.activeElement);
+      other?.focus();
+    });
+    expect(document.body.textContent).toContain(WORDS.none);
+    expect(other).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
   it('gives the picture up when the screen is left', async () => {
     await open();
     await comeIntoView();
@@ -417,6 +432,7 @@ describe('the rider in Settings — #5170', () => {
       }
       expect(document.body.textContent).toContain(WORDS.none);
       expect(document.querySelector('canvas'), 'no empty box').toBeNull();
+      expect(document.activeElement, 'nothing had focus, so nothing takes it').toBe(document.body);
       expect(queryAll(document.body, 'button').map((each) => each.textContent)).not.toContain(
         WORDS.turnLeft,
       );
