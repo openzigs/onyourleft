@@ -1505,6 +1505,7 @@ the same on the Node server and the Durable Object:
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
 | 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
+| 1013 | `try-again` | the instance could not look the ticket up; the app tries again with a new one |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |
@@ -2399,7 +2400,7 @@ first asks for your passkey, which needs the page's one script.
   and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
   used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
-  migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
+  migration 0072 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.
 

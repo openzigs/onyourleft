@@ -8,7 +8,9 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { appliedMigrations, migrateDownOne, migrateToLatest } from '../store/migrate.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import { openKysely } from '../store/open-sql-store.ts';
 import { createModeration, DEFAULT_MODERATION_LIMITS, MAXIMUM_BLOCKS } from './moderation.ts';
 import {
   codeOf,
@@ -111,6 +113,98 @@ describe('blocks of anybody, bounded (#891)', () => {
     );
     // Another rider's allowance is their own.
     expect((await w.as(bea, 'POST', `/v1/blocks/${'e'.repeat(32)}`)).status).toBe(204);
+  });
+
+  it('takes the id of a block made by row at the limit, and counts that block once', async () => {
+    const w = await start();
+    const anna = await w.rider();
+    const bea = await w.rider('Bea');
+    await w.freshRead(async (store) => {
+      for (let each = 1; each < MAXIMUM_BLOCKS; each += 1) {
+        await store.putBlock(anna.athleteId, each.toString(16).padStart(32, '0'), 1);
+      }
+      await store.putBlock(anna.athleteId, bea.athleteId, 2, 'Bea');
+    });
+    const ids = async () =>
+      ((await w.as(anna, 'GET', '/v1/blocks')).body as { athleteIds: string[] }).athleteIds;
+    const handles = async () =>
+      ((await w.as(anna, 'GET', '/v1/blocks/handles')).body as { blocks: unknown[] }).blocks;
+    const before = await handles();
+    expect(before).toHaveLength(MAXIMUM_BLOCKS);
+    expect(await ids()).not.toContain(bea.athleteId);
+
+    expect((await w.as(anna, 'POST', `/v1/blocks/${bea.athleteId}`)).status).toBe(204);
+    expect(await ids()).toContain(bea.athleteId);
+    // The same blocks, each with its handle, name and time: none added, none replaced.
+    expect(await handles()).toEqual(before);
+    // The limit is where it was: a new one is refused, and fits once one is undone.
+    const another = `/v1/blocks/${'e'.repeat(32)}`;
+    expect((await w.as(anna, 'POST', another)).status).toBe(400);
+    expect((await w.as(anna, 'DELETE', `/v1/blocks/${bea.athleteId}`)).status).toBe(204);
+    expect((await w.as(anna, 'POST', another)).status).toBe(204);
+    expect(await handles()).toHaveLength(MAXIMUM_BLOCKS);
+  });
+});
+
+describe('blocks held since before migration 0070', () => {
+  it('still hold, are listed and exported by handle alone, and are undone by handle or by id', async () => {
+    const w = await start();
+    const anna = await w.rider();
+    const bea = await w.rider('Bea');
+    const cat = await w.rider('Cat');
+    // The world's own file, back to the schema before 0070, given two blocks
+    // as it held them, one with a name and one without, and migrated again.
+    const db = openKysely(w.path) as unknown as Parameters<typeof migrateDownOne>[0];
+    try {
+      while ((await appliedMigrations(db)).includes('0070-block-by-id')) await migrateDownOne(db);
+      const database = openDatabase(w.path);
+      try {
+        const insert = database.prepare(
+          'INSERT INTO block (athlete_id, blocked_athlete_id, created_at, shown_name) VALUES (?, ?, ?, ?)',
+        );
+        insert.run(anna.athleteId, bea.athleteId, 20, 'Bea');
+        insert.run(anna.athleteId, cat.athleteId, 10, null);
+      } finally {
+        database.close();
+      }
+      await migrateToLatest(db);
+    } finally {
+      await db.destroy();
+    }
+    const handles = async () =>
+      (
+        (await w.as(anna, 'GET', '/v1/blocks/handles')).body as {
+          blocks: { handle: string; name: string | null; blockedAt: number }[];
+        }
+      ).blocks;
+    const sees = async (other: { athleteId: string }) =>
+      (await w.as(anna, 'GET', `/v1/athletes/${other.athleteId}`)).status;
+
+    expect((await w.as(anna, 'GET', '/v1/blocks')).body).toEqual({ athleteIds: [] });
+    const held = await handles();
+    expect(held.map(({ name, blockedAt }) => [name, blockedAt])).toEqual([
+      ['Bea', 20],
+      [null, 10],
+    ]);
+    const exported = await w.as(anna, 'GET', '/v1/account/export');
+    expect(exported.status).toBe(200);
+    expect((exported.body as { blocks: unknown }).blocks).toEqual(
+      held.map(({ handle, name, blockedAt }) => ({
+        handle,
+        name,
+        blockedAthleteId: null,
+        createdAt: blockedAt,
+      })),
+    );
+    expect([await sees(bea), await sees(cat)]).toEqual([404, 404]);
+
+    const byHandle = `/v1/blocks/handles/${held[0]?.handle ?? ''}`;
+    expect((await w.as(anna, 'DELETE', byHandle)).status).toBe(204);
+    expect(await handles()).toEqual([held[1]]);
+    expect([await sees(bea), await sees(cat)]).toEqual([200, 404]);
+    expect((await w.as(anna, 'DELETE', `/v1/blocks/${cat.athleteId}`)).status).toBe(204);
+    expect(await handles()).toEqual([]);
+    expect(await sees(cat)).toBe(200);
   });
 });
 

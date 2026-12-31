@@ -461,6 +461,21 @@ describe('pending confirmations are bounded: one a key (#883, #1194)', () => {
 });
 
 describe('sessions (#772)', () => {
+  it('says which of many are held and not revoked', async () => {
+    const opened = await world();
+    const [a, b] = [ATHLETE_A, ATHLETE_B].map((each) => sessionFixture(each).tokenSha256) as [
+      string,
+      string,
+    ];
+    // More than one statement may have parameters, with one nobody holds.
+    const asked = [a, b, ...Array.from({ length: 40_000 }, (_, index) => `none-${String(index)}`)];
+    const held = () => opened.read((store) => store.unrevokedSessions(asked));
+    expect(await held()).toEqual(new Set([a, b]));
+    await opened.write((store) => store.revokeSession(ATHLETE_B, b, 9));
+    expect(await held()).toEqual(new Set([a]));
+    expect(await opened.read((store) => store.unrevokedSessions([]))).toEqual(new Set());
+  });
+
   it('revokes one athlete’s session and refuses to revoke another’s', async () => {
     const opened = await world();
     const token = sessionFixture(ATHLETE_B).tokenSha256;

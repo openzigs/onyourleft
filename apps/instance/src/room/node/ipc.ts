@@ -57,7 +57,12 @@ export type ToWorker =
       /** Bytes the HTTP parser read past the request head, base64 — almost always empty. */
       readonly head: string;
     }
-  | { readonly type: 'admitted'; readonly id: number; readonly admission: Admission | null }
+  /** The answer to `admit`: `null` refuses the ticket, and `unread` says it could not be looked up. */
+  | {
+      readonly type: 'admitted';
+      readonly id: number;
+      readonly admission: Admission | null | 'unread';
+    }
   /** The router's answer to `seat-take` (#3749): whether a new seat may be taken, held until `seat-release`. */
   | { readonly type: 'seat-granted'; readonly id: number; readonly ok: boolean }
   | {
@@ -79,6 +84,8 @@ export type ToWorker =
       readonly roomId: string;
       readonly athleteId: string;
     }
+  /** The session a seated socket was let in with has ended: it is closed. No answer. */
+  | { readonly type: 'disconnect'; readonly socketId: string }
   /** The room's voice link changed (#876): its riders are told, but `withheldFrom`. No answer. */
   | {
       readonly type: 'voice';
@@ -112,6 +119,7 @@ export type FromWorker =
       readonly id: number;
       readonly roomId: string;
       readonly ticket: string;
+      readonly socketId: string;
     }
   | { readonly type: 'result'; readonly roomId: string; readonly result: RoomResult }
   | { readonly type: 'race-started'; readonly roomId: string }
@@ -140,10 +148,10 @@ export type FromWorker =
       readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
     }
   /**
-   * A socket taken on probation has been seated (#3793): a rider is back in
-   * their seat, and its probation place is free for the next one.
+   * A socket has been seated. One taken on probation (#3793) is a rider back
+   * in their seat, and its probation place is free for the next one.
    */
-  | { readonly type: 'probation-seated'; readonly socketId: string }
+  | { readonly type: 'socket-seated'; readonly socketId: string }
   /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
   | { readonly type: 'seat-take'; readonly id: number }
   /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */

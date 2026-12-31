@@ -118,6 +118,7 @@ export const LOGGED_CLOSE_REASONS: ReadonlySet<string> = new Set([
   'server-stopping',
   'room-lost',
   'too-slow',
+  'try-again',
 ]);
 
 /**

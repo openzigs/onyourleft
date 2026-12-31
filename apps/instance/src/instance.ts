@@ -15,6 +15,7 @@ import {
 import { pushToNtfy, readPhoneTopic, type SendPush } from './alerts/phone-push.ts';
 import { createIdentity, type Identity } from './auth/identity.ts';
 import { createRateLimiters, sweepPeriodMs, type RateLimiters } from './auth/rate-limit.ts';
+import { ROOM_SESSIONS_PERIOD_MS } from './auth/room-sessions.ts';
 import { createDiskBlobStore } from './blob/disk-blob-store.ts';
 import { identitySettings, type Config } from './config.ts';
 import { createHandler, mainListenerServesAdmin, type Handler } from './handler.ts';
@@ -223,6 +224,8 @@ export interface InstanceOptions {
    * same code at either length.
    */
   readonly defaultCountdownMs?: number;
+  /** How often a room connection's session is asked after: {@link ROOM_SESSIONS_PERIOD_MS} unless a test's. */
+  readonly roomSessionsPeriodMs?: number;
   /** How long a stop waits for the mail queue (#3781): {@link MAIL_DRAIN_MS} unless a test's. */
   readonly mailDrainMs?: number;
   /** A new room's id: `rooms.ts`'s, from the CSPRNG, unless a test's (#2702). */
@@ -469,6 +472,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let segments: Segments | undefined;
   /** Stops the rate-limit sweeps, once an identity exists to sweep (#892). */
   let stopSweeping = (): void => undefined;
+  let stopCheckingRoomSessions = (): void => undefined;
   // #2610: the owner's tool check, ended when the instance stops.
   const operateStopped = new AbortController();
   let stopRetrying = (): void => undefined;
@@ -594,7 +598,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     // #3749: the operator's ceilings, each none unless set.
     ceilings: server.roomCeilings,
     lookup,
-    admit: (roomId, ticket) => identity?.admitterFor(roomId)(ticket),
+    admit: (roomId, ticket, socketId) => identity?.roomSessions.admit(roomId, ticket, socketId),
+    onSocketSeated: (socketId) => identity?.roomSessions.seated(socketId),
+    onSocketGone: (socketId) => identity?.roomSessions.left(socketId),
     // #3793: whose ticket a socket's rejoin token stands for, before its hello.
     rejoiner: (roomId, rejoinToken) => identity?.rejoinerOf(roomId, rejoinToken),
     onResult: async (roomId, result) => {
@@ -1417,6 +1423,14 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         { periodMs: OWED_NOTICE_PERIOD_MS, run: () => owing.sendOwedNotices() },
         options.sweepTimers,
       );
+      const { roomSessions } = identity;
+      stopCheckingRoomSessions = sweepOnBoundaries(
+        {
+          periodMs: options.roomSessionsPeriodMs ?? ROOM_SESSIONS_PERIOD_MS,
+          run: () => void roomSessions.check(router),
+        },
+        options.sweepTimers,
+      );
       stopSweeping = () => {
         stopRateLimitSweep();
         stopEndingRooms();
@@ -1748,6 +1762,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       operateStopped.abort();
       await analysisJobs?.stop();
       await router.stop();
+      // Not before: riders are in their rooms until the router has stopped.
+      stopCheckingRoomSessions();
       await listening.close();
       await adminLoopback?.close();
       // #3781: a mail in hand gets a short, bounded time to go and its code
