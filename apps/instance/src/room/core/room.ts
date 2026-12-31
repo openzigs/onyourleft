@@ -292,6 +292,13 @@ export interface Room {
    */
   remove(athleteId: string, nowMs: number): Outbound[];
   /**
+   * Closes `connection` `ticket-refused`, because the session it was let in
+   * with has ended. To the room it is a connection that dropped
+   * ({@link Room.disconnect}): the seat is held and nobody else's ride
+   * changes, and the rider may come back with a new ticket.
+   */
+  end(connection: ConnectionId, nowMs: number): Outbound[];
+  /**
    * The room's Discord voice link (#875), said in every welcome from now on —
    * the first and every rejoin — and never in anything else, so a rider the
    * room refuses is never told it. `undefined` is none. A value that is not a
@@ -1253,6 +1260,14 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
         emptySinceMs ??= nowMs;
       }
       return out;
+    },
+
+    end(connection, nowMs) {
+      if (!byConnection.has(connection)) return [];
+      return [
+        ...this.disconnect(connection, nowMs),
+        ...refuseAndClose(connection, 'ticket-refused'),
+      ];
     },
 
     setVoiceInvite(invite, withheldFrom) {

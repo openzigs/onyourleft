@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0071 (#5122, ADR 0130 D-6): **`operator_log.passkey_id`** — for an
+ * Migration 0072 (#5122, ADR 0130 D-6): **`operator_log.passkey_id`** — for an
  * admin sign-in, which passkey was used, by the id the Passkeys page lists.
  *
  * Plain text and not a foreign key: a revoked passkey's row goes, and the
@@ -43,7 +43,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
     where passkey_id is not null`.execute(db);
   if (Number(logged.rows[0]?.n ?? 0) > 0) {
     throw new PasskeyLoggedError(
-      'Migration 0071 cannot be undone: the operator log holds sign-ins that name the passkey they used, which the log before it cannot hold. Nothing was changed.',
+      'Migration 0072 cannot be undone: the operator log holds sign-ins that name the passkey they used, which the log before it cannot hold. Nothing was changed.',
     );
   }
   await db.schema.alterTable('operator_log').dropColumn('passkey_id').execute();

@@ -2797,10 +2797,11 @@ describe('the groups — #3642', () => {
       you: [
         'Units',
         'Your weight',
+        // #5170: the three a picture shows, together beside it.
         'Your rider',
-        'Calorie estimate from heart rate',
         'Your kit',
         'Your bicycle',
+        'Calorie estimate from heart rate',
         'Your thresholds',
       ],
       // #3644: "Sounds" is "Ride sounds", not to be read as the menus'.

@@ -194,11 +194,16 @@ describe('exporting an account (#35)', () => {
     const exported: AccountExport = await readJson(
       await authorised(world, anna!.token, 'GET', '/v1/account/export'),
     );
-    expect(exported.blocks.map(({ createdAt, ...rest }) => [typeof createdAt, rest])).toEqual([
-      ['number', { blockedAthleteId: nobody }],
+    expect(exported.blocks).toEqual([
+      {
+        handle: expect.stringMatching(/^[0-9a-f]{32}$/) as unknown,
+        name: null,
+        blockedAthleteId: nobody,
+        createdAt: expect.any(Number) as unknown,
+      },
     ]);
     expect(exported.reports.map(({ createdAt, ...rest }) => [typeof createdAt, rest])).toEqual([
-      ['number', { targetAthleteId: ben!.athleteId, reason: 'Abusive display name' }],
+      ['number', { targetAthleteId: ben!.athleteId, roomId: null, reason: 'Abusive display name' }],
     ]);
     expect(exported.athlete).toMatchObject({ suspendedAt: null, displayNameHiddenAt: null });
     expect(typeof exported.athlete.activatedAt, 'activatedAt, #893 review F4').toBe('number');

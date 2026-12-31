@@ -46,6 +46,7 @@ import {
 } from './store/testing/index.ts';
 import { startSmtpFake } from './mail/testing/smtp-fake.ts';
 import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
+import { ROOM_SESSIONS_PERIOD_MS } from './auth/room-sessions.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
 import {
@@ -251,6 +252,7 @@ describe('the running instance forgets every rate-limited address when its windo
     const clock = { ms: 1_790_000_000_000 };
     const pending: { at: number; run: () => void }[] = [];
     let cleared = 0;
+    let lastCleared: unknown;
     const timers: SweepTimers = {
       now: () => clock.ms,
       setTimeout: (run, delayMs) => {
@@ -262,6 +264,7 @@ describe('the running instance forgets every rate-limited address when its windo
         const at = pending.indexOf(handle as { at: number; run: () => void });
         if (at >= 0) pending.splice(at, 1);
         cleared += 1;
+        lastCleared = handle;
       },
     };
     const { instance } = await start(
@@ -273,6 +276,9 @@ describe('the running instance forgets every rate-limited address when its windo
     // #784: the rooms' sweep is armed beside it, on the next ten-minute
     // boundary, through the same timers. Held apart here, so what follows
     // reads the rate limits' alone.
+    // The room connections' sessions are asked after on the next even second.
+    const sessionsAsked = pending.find((entry) => entry.at === clock.ms + ROOM_SESSIONS_PERIOD_MS);
+    pending.splice(pending.indexOf(sessionsAsked!), 1);
     expect(pending).toHaveLength(5);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
@@ -317,8 +323,10 @@ describe('the running instance forgets every rate-limited address when its windo
     await instance.stop();
     running = undefined;
     // Every sweep is stopped: the rate limits', the rooms', the jobs', the
-    // notices' and the owed recovery notices'.
-    expect(cleared).toBe(5);
+    // notices', the owed recovery notices' and the room connections'.
+    expect(cleared).toBe(6);
+    // The last is stopped once no rider is in a room.
+    expect(lastCleared).toBe(sessionsAsked);
     expect(pending).toHaveLength(0);
   });
 });
@@ -1307,6 +1315,48 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
     } finally {
       await fresh.close();
     }
+  });
+
+  it('leaves no connection behind when its main process is killed: the room workers go with it', async () => {
+    const dir = await freshDirectory();
+    const path = join(dir, 'instance.sqlite');
+    await migrateForDeploy(path);
+    // As in the case above, in this process.
+    const report = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      await runCommand(['room-open', 'ride-1', '--kind', 'ride', '--length', '10000'], {
+        database: path,
+      });
+    } finally {
+      report.mockRestore();
+    }
+    const child = spawn(process.execPath, [MAIN], {
+      cwd: INSTANCE,
+      env: {
+        ...process.env,
+        OYL_INSTANCE_COMMIT: COMMIT,
+        OYL_INSTANCE_PORT: '0',
+        OYL_INSTANCE_DATABASE: path,
+        OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
+        OYL_INSTANCE_REGISTRATION: 'open',
+        OYL_INSTANCE_ROOM_WORKERS: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    spawned = child;
+    const url = await listeningOn(child);
+    expect((await fetch(`${url}/ready`)).status).toBe(200);
+    const ann = await signIn(url, 'Ann');
+    const socket = await joinRoom(
+      wsUrl(url),
+      'ride-1',
+      await ticket(url, ann.sessionToken, 'ride-1'),
+    );
+    clients.push(socket);
+    await until(() => socket.messages.length > 0, 'a welcome', WELCOMES_WAIT_MS);
+    child.kill('SIGKILL');
+    // No close frame: the worker that held the socket has exited.
+    expect((await socket.closed).code).toBe(1006);
   });
 });
 
