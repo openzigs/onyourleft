@@ -107,9 +107,11 @@ describe('the rules, against text written to break them', () => {
   it('finds a missing field, an over-long one and a broken keyword list', () => {
     const faults = fieldFaults({
       Name: 'x'.repeat(31),
+      "What's New": 'x'.repeat(4001),
       Keywords: 'bike, ride,ok,bike',
     });
     expect(faults).toContain("Name is 31 characters, over Apple's 30");
+    expect(faults).toContain("What's New is 4001 characters, over Apple's 4000");
     expect(faults).toContain('Subtitle is missing');
     expect(faults).toContain('Keywords has a space beside a comma');
     expect(faults).toContain('Keyword "ok" is two characters or fewer');

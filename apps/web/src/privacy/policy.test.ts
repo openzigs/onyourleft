@@ -92,6 +92,29 @@ describe('the published privacy policy', () => {
     expect(erase).toContain('includes every picture you kept, snapshots included.');
   });
 
+  it('says what the app’s export is wherever it names the way to one, and what two newer choices do — #5171', () => {
+    const passages = readFileSync(POLICY, 'utf8')
+      .split(/\n\n|\n(?=- )/)
+      .map((each) => each.replaceAll(/\s+/g, ' '));
+    const exports = passages.filter((each) =>
+      /\*\*Files → (Take everything with you|Export everything)\*\*/.test(each),
+    );
+    expect(exports.length).toBeGreaterThan(0);
+    for (const each of exports) {
+      expect(each).toContain(
+        'In the Android and iOS apps this is one .zip file. Open it first, then import the ride files inside it.',
+      );
+    }
+    // The manifest carries both (`export-everything.test.ts`).
+    expect(passages.join('\n')).toContain(
+      "| Your rider's kit colour and your bicycle's paint | chosen by you in Settings, kept with your rides on this device, and in the account export |",
+    );
+    // #5064: `send-ride.ts` saves a trimmed copy and opens one fixed address.
+    expect(passages.find((each) => each.startsWith('- **A file you export.**'))).toContain(
+      "One button on a ride saves its file, trimmed by your privacy zones, and then opens another site's upload page in your browser. The app sends that site nothing. The site sees what any site you visit sees, and what you give it.",
+    );
+  });
+
   it('says what the side-camera link carries — #529 — and, since #530, the pictures', () => {
     // ADR 0033 D-10: the policy changes in the pull request that sends the
     // first link byte, and the words about pictures land with #530. So this
