@@ -990,3 +990,14 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 - A browser the operator needs in which a passkey does not work with a name under `localhost`.
 - DB-IP changing its licence or asking for an account. The file is then replaced or dropped, and the
   country is `unknown`.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-30** — **[ADR 0131](0131-the-wrong-address-answer-gives-no-address.md) supersedes one part of
+  D-2.9: that the answer at a wrong address gives the right one**, and the same words in D-2's table
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). **Accepted** by the maintainer on that
+  date. The rest of D-2.9 stands. This entry only points there. The body above is not edited.

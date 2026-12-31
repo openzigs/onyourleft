@@ -35,9 +35,11 @@ import {
   type AdminBrowser,
   type HandlerOver,
   type PasskeySession,
+  csrfOnPage,
+  expectNotSignedIn,
+  expectStandalone,
 } from './admin-testing.ts';
 import {
-  ACCOUNTS_READS_ONLY_TEXT,
   DECISION_NOT_SHOWN_TEXT,
   NO_REGISTRATIONS_TEXT,
   REGISTRATIONS_UNREADABLE_TEXT,
@@ -185,7 +187,7 @@ describe('the Accounts page is the routes’ answers, read again on every load (
     const approved = await made.rider('Approved Rider');
     await approvedInApp(made, approved);
     const browser = tunnel(made);
-    const token = await codeSession(made);
+    const { token } = await passkeySession(made);
 
     const before = await counts(made);
     // The owner and the deputy are active from their first sign-in.
@@ -206,14 +208,19 @@ describe('the Accounts page is the routes’ answers, read again on every load (
     expect(await decisionLog(made)).toEqual([]);
   });
 
-  it('draws a reads-only session no decision, and an empty queue as nobody waiting', async () => {
+  it('draws a code session nobody, and an empty queue as nobody waiting', async () => {
     const made = await world();
     const waiting = await made.rider('Waiting');
-    const token = await codeSession(made);
-    const html = await page(tunnel(made), token);
-    expect(html).toContain(escapeHtml(ACCOUNTS_READS_ONLY_TEXT));
-    expect(html).not.toContain('data-step-up');
-    expect(queuedOf(html)).toEqual([waiting.athleteId]);
+    const refused = await tunnel(made).send('GET', '/admin/accounts', {
+      cookie: await codeSession(made),
+    });
+    expect(refused.status).toBe(403);
+    const html = await refused.text();
+    expect(html).toContain('This page needs a confirmed passkey.');
+    expect(html).not.toContain('Waiting');
+    expect(html).not.toContain(waiting.athleteId);
+    const { token } = await passkeySession(made);
+    expect(queuedOf(await page(tunnel(made), token))).toEqual([waiting.athleteId]);
     await approvedInApp(made, waiting);
     expect(await page(tunnel(made), token)).toContain(NO_REGISTRATIONS_TEXT);
   });
@@ -263,7 +270,7 @@ describe('only the four details of a rider waiting, and nobody else’s (#2646, 
         : route,
     );
     const made = await world({ routes: wrapped });
-    const html = await page(tunnel(made), await codeSession(made));
+    const html = await page(tunnel(made), (await passkeySession(made)).token);
     expect(html).toContain(escapeHtml(REGISTRATIONS_UNREADABLE_TEXT));
   });
 });
@@ -419,13 +426,13 @@ describe('no decision without a fresh passkey check made for it (#2646, ADR 0069
     expect(bare.status).toBe(403);
 
     const code = await codeSession(made);
-    const codeCsrf = /name="csrf" value="([0-9a-f]{64})"/.exec(await page(browser, code))?.[1];
+    const codeCsrf = await csrfOnPage(browser, code, '/admin/status');
     const fromCode = await browser.send('POST', '/admin/accounts/approve', {
       cookie: code,
-      form: { csrf: codeCsrf as string, ...fields },
+      form: { csrf: codeCsrf, ...fields },
     });
     expect(fromCode.status).toBe(403);
-    expect(await fromCode.text()).toContain('A change needs a passkey sign-in');
+    expect(await fromCode.text()).toContain('This page needs a confirmed passkey.');
 
     const forRider = await steppedUpForm(browser, session, 'registration_approve', fields, {
       page: '/admin/accounts',
@@ -475,7 +482,7 @@ describe('no decision without a fresh passkey check made for it (#2646, ADR 0069
 
 describe('owner-only, checked on the instance (#2646, the epic’s constraint)', () => {
   it.each(['approve', 'refuse'] as const)(
-    '%s: with no session, sent to sign in; once the owner key names another athlete, refused and the session ended — nothing changed, read back',
+    '%s: with no session, told to sign in; once the owner key names another athlete, refused and the session ended — nothing changed, read back',
     async (decision) => {
       const made = await world();
       const rider = await made.rider('Waiting');
@@ -491,8 +498,7 @@ describe('owner-only, checked on the instance (#2646, the epic’s constraint)',
       const log = await moderationLog(made);
 
       const none = await browser.send('POST', `/admin/accounts/${decision}`, { form });
-      expect(none.status).toBe(303);
-      expect(none.headers.get('location')).toBe('/admin/sign-in');
+      await expectNotSignedIn(none);
 
       const moved = await handlerOver(made.path, made.clock, {
         owner: made.deputy.device.publicKey,
@@ -506,8 +512,7 @@ describe('owner-only, checked on the instance (#2646, the epic’s constraint)',
           form,
         },
       );
-      expect(refused.status).toBe(303);
-      expect(refused.headers.get('location')).toBe('/admin/sign-in');
+      await expectNotSignedIn(refused);
       // Read back through the store and the routes: still waiting, the session gone, both logs unchanged.
       expect(
         await made.freshRead(
@@ -553,7 +558,10 @@ describe('the operator log entry is the decision’s: a log that cannot be writt
       form,
     });
     expect(answer.status).toBe(500);
-    expect(await answer.text()).toContain('Nothing was changed.');
+    const said = await answer.text();
+    expect(said).toContain('Nothing was changed.');
+    // Its stylesheet is in it: what failed may be what serves one (#5122).
+    await expectStandalone(answer.headers.get('content-security-policy'), said);
     expect(await queue(made)).toEqual([rider.athleteId]);
     expect(
       await made.freshRead(

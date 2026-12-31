@@ -34,6 +34,7 @@ const NOTHING: Omit<AlertActivity, 'marks'> = {
   refusedSignIns: 0,
   refusedAddresses: 0,
   refusedChanges: 0,
+  copiedPasskeys: 0,
   reports: 0,
   notices: 0,
 };
@@ -129,6 +130,10 @@ describe('alertActivity (#5124)', () => {
       'step_up,refused=20',
       'step_up_counter,refused=300',
       'step_up_rate_limited,refused=4000',
+      'read_check_counter,refused=5',
+      // The owner's own, after a wait: told to nobody.
+      'read_check,refused=7',
+      'read_locked,refused=7',
       // A stale page's form, and another site's: told to nobody.
       'csrf,refused=7',
       'origin,refused=7',
@@ -140,6 +145,7 @@ describe('alertActivity (#5124)', () => {
       refusedSignIns: 206,
       refusedAddresses: 10,
       refusedChanges: 4321,
+      copiedPasskeys: 5,
     });
   });
 

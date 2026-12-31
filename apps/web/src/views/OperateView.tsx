@@ -119,6 +119,7 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['admin_passkey_enrolled', 'Admin passkey added'],
   ['admin_passkey_revoked', 'Admin passkey revoked'],
   ['admin_passkey_confirmed', 'Admin passkey confirmed on the host'],
+  ['admin_address_changed', 'Admin address changed on the host'],
   // #2612: the Rooms section's.
   ['room_ended', 'Room ended'],
   // #2646: a registration decided from the instance's admin Accounts page.

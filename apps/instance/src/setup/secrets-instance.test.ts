@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { TEST_ORIGIN } from '../auth/identity-testing.ts';
+import { adminCode } from '../operator/commands.ts';
 import { adminBrowser, overHttp, passkeySessionOn, steppedUpForm } from '../admin/admin-testing.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
 import { testConfig } from '../instance-testing.ts';
@@ -197,8 +198,13 @@ describe('where the made secret never is (#2781)', () => {
     const at = await box();
     const lines: string[] = [];
     const { secret, loopback } = await start(at, lines);
+    // The instance's own name, as `operator admin-code` prints it (#5122).
+    const { open } = await adminCode({ database: at.database, blobs: at.blobs }, undefined, {
+      port: String(loopback),
+    });
     const browser = adminBrowser(overHttp(`http://127.0.0.1:${String(loopback)}`), {
       loopback,
+      name: new URL(open ?? '').hostname,
     });
     const session = await passkeySessionOn(
       browser,

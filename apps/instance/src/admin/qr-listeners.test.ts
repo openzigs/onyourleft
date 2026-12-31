@@ -94,10 +94,14 @@ describe('a card-and-code QR never crosses the tunnel listener (#2783)', () => {
       await codeSession(made, through),
       (await passkeySessionOn(through, paths(made), clockOf(made))).token,
     ];
-    for (const token of tokens) {
+    const naming = new Set(
+      ADMIN_ROUTES.filter((route) => route.names === 'riders').map((route) => route.path),
+    );
+    for (const [index, token] of tokens.entries()) {
       for (const path of pages) {
         const answer = await through.send('GET', path, { cookie: token });
-        expect(answer.status, path).toBe(200);
+        // A code's session is refused the pages that name a rider (#5122).
+        expect(answer.status, path).toBe(index === 0 && naming.has(path) ? 403 : 200);
         const html = await answer.text();
         expect(html, path).not.toContain('oyl-instance:');
         expect(html, path).not.toContain('data-oyl-qr');

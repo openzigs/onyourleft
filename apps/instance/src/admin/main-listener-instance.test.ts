@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { TEST_ORIGIN } from '../auth/identity-testing.ts';
+import { TEST_ADMIN_HOST, TEST_ADMIN_LABEL, TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { DEFAULT_BODY_LIMIT_BYTES, readConfig, type Config } from '../config.ts';
 import { mainListenerServesAdmin } from '../handler.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
@@ -97,6 +97,8 @@ async function start(config: Config, server: Partial<ServerConfig> = {}): Promis
   await migrateForDeploy(database);
   const store = await openSqlStore(database);
   await store.registerAthlete(registrationFixture(OWNER));
+  // A name every test here knows, where an instance draws its own (#5122).
+  await store.keepAdminHost(TEST_ADMIN_LABEL, 0);
   await store.close();
   const base = readServerConfig(
     {
@@ -297,7 +299,7 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
     const carried: readonly Readonly<Record<string, string>>[] = [
       { host: HOST, cookie: `${ADMIN_COOKIE}=${token}; ${LOOPBACK_COOKIE}=${token}` },
       { host: HOST, authorization: `Bearer ${token}` },
-      { host: `localhost:${String(loopback)}`, 'x-forwarded-for': '127.0.0.1' },
+      { host: `${TEST_ADMIN_HOST}:${String(loopback)}`, 'x-forwarded-for': '127.0.0.1' },
       { host: 'elsewhere.example', 'x-oyl-listener': 'loopback', listener: 'loopback' },
       { host: HOST, 'x-original-url': '/admin', 'x-rewrite-url': '/admin' },
     ];
@@ -404,13 +406,21 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
   it('the control: the same instance serves both on the admin listener, and its other pages on the main one', async () => {
     const local: Asked = {
       method: 'GET',
-      headers: { host: `localhost:${String(loopback)}`, accept: BROWSER },
+      headers: { host: `${TEST_ADMIN_HOST}:${String(loopback)}`, accept: BROWSER },
     };
     // No owner has claimed it yet: the pages say so, and the first-run setup is open.
     const admin = await send(loopback, '/admin/sign-in', local);
     expect(admin.status).toBe(503);
     expect(admin.body).toContain('The admin pages are unavailable');
-    expect((await send(loopback, '/setup', local)).status).toBe(200);
+    // The setup stays at `localhost` (ADR 0130 D-2.9).
+    expect(
+      (
+        await send(loopback, '/setup', {
+          ...local,
+          headers: { ...local.headers, host: `localhost:${String(loopback)}` },
+        })
+      ).status,
+    ).toBe(200);
     for (const path of ['/', '/health', '/legal']) {
       expect((await send(main, path, { ...local, headers: { host: HOST } })).status, path).toBe(
         200,
@@ -435,7 +445,7 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
     try {
       const loopback = portOf(box.instance.adminLoopback);
       const main = portOf(box.instance.listening);
-      const local = `localhost:${String(loopback)}`;
+      const local = `${TEST_ADMIN_HOST}:${String(loopback)}`;
       const { code } = await adminCode({ database: box.database, blobs: `${box.database}.blobs` });
       const opened = await send(loopback, '/admin/sign-in', {
         method: 'POST',
@@ -448,12 +458,12 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
       const cookie = `${LOOPBACK_COOKIE}=${String(token)}; ${ADMIN_COOKIE}=${String(token)}`;
       const there = await send(loopback, '/admin/status', {
         method: 'GET',
-        headers: { host: local, cookie },
+        headers: { host: local, cookie, 'sec-fetch-site': 'same-origin' },
       });
       expect(there.status).toBe(200);
       // The owner can see that the lock is on.
       expect(there.body).toContain(
-        'This instance’s main address has no admin pages. They open only at the server’s own admin address, which starts with http://localhost.',
+        `<p>This instance’s main address has no admin pages. They open only at the server’s own admin address.</p>\n<p><code>http://${local}/admin</code></p>`,
       );
       const asked: Asked = { method: 'GET', headers: { host: HOST, cookie, accept: BROWSER } };
       const missing = await send(main, MADE_UP, asked);
@@ -462,8 +472,12 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
       }
       // And it is still a session: the main listener looked nothing up, so it ended nothing.
       expect(
-        (await send(loopback, '/admin/status', { method: 'GET', headers: { host: local, cookie } }))
-          .status,
+        (
+          await send(loopback, '/admin/status', {
+            method: 'GET',
+            headers: { host: local, cookie, 'sec-fetch-site': 'same-origin' },
+          })
+        ).status,
       ).toBe(200);
     } finally {
       await box.close();

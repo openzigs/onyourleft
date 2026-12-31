@@ -347,7 +347,10 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['no path named', step('tailnet', () => pages.tailnetBody(tailnet({ path: null })))],
   ],
   '/setup/passkey': [
-    ['explained', step('passkey', () => pages.passkeyBody('http://localhost:8788/admin'))],
+    [
+      'explained',
+      step('passkey', () => pages.passkeyBody('http://oyl-test1234.localhost:8788/admin')),
+    ],
   ],
   '/setup/secrets': [
     ['the kit offered', step('secrets', () => pages.secretsBody('offer', CSRF))],
@@ -565,8 +568,8 @@ describe.each(Object.entries(PAGES))('the setup page %s (#2784)', (path, states)
       expect(doc.querySelectorAll('main')).toHaveLength(1);
       expect(doc.documentElement.lang).toBe('en');
       expect(html).not.toMatch(/\sstyle=|\son[a-z]+=|<script/i);
-      if (state === 'finished') {
-        // Served after /setup/setup.css has gone: the same sheet, inline, and no link to fail.
+      if (state === 'finished' || state === 'the wrong address') {
+        // Shown where /setup/setup.css cannot be fetched: the same sheet, inline, and no link to fail.
         expect(doc.querySelector('link[rel=stylesheet]')).toBeNull();
         expect(doc.querySelectorAll('style')).toHaveLength(1);
         expect(doc.querySelector('style')?.textContent).toBe(pages.FINISHED_PAGE_STYLE);

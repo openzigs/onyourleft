@@ -37,9 +37,10 @@
  *
  * ## Passkeys (#2642, ADR 0069 D-1, and the owner's answers to Q-A and Q-C)
  *
- * - **A code session can read every page and enrol ONE passkey**, and
- *   nothing else, on either listener (Q-A: no). Enrolling ends it, and the
- *   owner signs in with the new passkey, which proves it works.
+ * - **A code session can enrol ONE passkey and read the pages that name no
+ *   rider**, and nothing else, on either listener (Q-A: no; ADR 0130 D-2.5).
+ *   Enrolling ends it, and the owner signs in with the new passkey, which
+ *   proves it works.
  * - **The RP ID is the host of `OYL_INSTANCE_ORIGIN`** and the origin is
  *   checked exactly; a passkey whose stored RP ID is another host stays
  *   listed, marked not usable here, until it is revoked. `userVerification:
@@ -49,10 +50,15 @@
  *   under**: once the operator names another key, it signs nobody in until
  *   it is revoked, as a session of the old key ends (the epic's owner-only
  *   constraint, read for passkeys).
- * - **A passkey enrolled through the tunnel reads, and changes nothing,
- *   until `operator admin-passkeys confirm <id>` is run on the host** (Q-C,
- *   limit 2): an edge that substituted its own credential at enrolment
- *   cannot confirm it.
+ * - **A passkey enrolled on either listener reads only the pages that name no
+ *   rider, and changes nothing, until `operator admin-passkeys confirm <id>`
+ *   is run on the host** (Q-C, limit 2; ADR 0130 D-2.6): an edge that
+ *   substituted its own credential at enrolment cannot confirm it. Read from
+ *   the passkey's own record on every request.
+ * - **A page that names a rider needs that passkey to have answered in THIS
+ *   session in the last 15 minutes** (#5122, ADR 0130 D-6): at the sign-in, or
+ *   at a read check, whose challenge has a purpose of its own and is never
+ *   taken for a change's.
  * - **Every change needs a fresh step-up** (D-4, `step-up.ts`): an assertion
  *   by a CONFIRMED passkey, in the same `POST`, over a challenge the instance
  *   issued for this session, for that action and the SHA-256 of its fields,
@@ -64,8 +70,9 @@
  * The main one, through the tunnel: origin `OYL_INSTANCE_ORIGIN`, cookie
  * `__Host-oyl-admin`, RP ID its host, log source `admin_tunnel`. And, when
  * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` is set, the loopback one: origin
- * `http://localhost:<port>`, cookie {@link LOOPBACK_COOKIE}, RP ID
- * `localhost`, source `admin_loopback`. Which one a request came in on is
+ * `http://<name>.localhost:<port>`, the instance's own name (`host.ts`, #5122,
+ * ADR 0130 D-2.9), cookie {@link LOOPBACK_COOKIE}, RP ID that name, source
+ * `admin_loopback`. Which one a request came in on is
  * `ClientInfo.listener`, written by the adapter that owns the listener and
  * never by a header or a peer address; a session or a passkey of one is
  * nothing on the other. ⚠️ The loopback listener grants NOTHING the tunnel
@@ -80,16 +87,26 @@
  * `SameSite=Strict`; a synchronizer token in every form of a session, refused
  * when absent or another session's; and every `POST` refused unless its
  * `Origin` is exactly `OYL_INSTANCE_ORIGIN` and its `Sec-Fetch-Site`, when
- * sent, is `same-origin` (the loopback listener's own origin there). The token is the SHA-256 of `oyl-admin-csrf:` and
+ * sent, is `same-origin` (the loopback listener's own origin there). A
+ * signed-in `GET` is refused unless its `Sec-Fetch-Site` is `same-origin` or
+ * `none` (#5122, ADR 0130 D-2.8), before anything is read, logged or counted. The token is the SHA-256 of `oyl-admin-csrf:` and
  * the session's token — 256 bits nobody without the cookie can compute — so
  * the page can render it while the store keeps only ITS SHA-256 too. A
  * refused `POST` changes nothing. A `GET` changes nothing but the session's
  * own last-seen time.
  *
  * ⚠️ **`Host` is checked on every request** (DNS rebinding): it must be the
- * host of `OYL_INSTANCE_ORIGIN` — `localhost:<port>` on the loopback
- * listener — and any other is told which address to open,
- * with no form and no session read.
+ * host of `OYL_INSTANCE_ORIGIN` — the instance's own name and the port on
+ * the loopback listener — and any other, `localhost` included, is told which
+ * address to open, with no form and no session read.
+ *
+ * ## The order of the checks (#5122, ADR 0130 D-2)
+ *
+ * The listener (`handler.ts`), `Host`, the settings, the session unless the
+ * route is one of {@link WITHOUT_SESSION}, the path and the method, where the
+ * request came from, a confirmed passkey, its last answer, the limit. The
+ * first that fails answers, in one place, and nothing after it runs. Only
+ * what passes them all restarts the idle clock.
  *
  * ## Rate limits and the log
  *
@@ -142,17 +159,18 @@ import type {
   AdminPasskeyRecord,
   AdminSessionRecord,
   AdminSource,
+  FoundAdminSession,
   OperatorChange,
   SqlStore,
 } from '../store/sql-store.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
-import { ADMIN_LANDING, ADMIN_ROUTES } from './admin-routes.ts';
+import { ADMIN_LANDING, ADMIN_ROUTES, type AdminRoute } from './admin-routes.ts';
 import { adminCodeSha256 } from './code.ts';
-import { adminResponse } from './headers.ts';
+import { adminResponse, inlineStylePolicy } from './headers.ts';
+import { adminAddress, adminHostLabel, adminHostName } from './host.ts';
 import {
   accountsBody,
-  adminPage,
   analysisBody,
   backupsBody,
   keysBody,
@@ -160,10 +178,21 @@ import {
   roomsBody,
   isSaveProblem,
   logBody,
+  NEEDS_PASSKEY_HEADING,
+  needsPasskeyBody,
+  NOT_OPENED_HERE,
+  NOT_SIGNED_IN,
+  NOTHING_HERE,
   passkeysBody,
+  plainPage,
+  type PlainPage,
+  READ_CHECK_HEADING,
+  readCheckBody,
+  readCheckRefusedBody,
   shellPage,
   signInPage,
   mainAddressLine,
+  WRONG_ADDRESS,
   statusBody,
   type AccountsNotice,
   type BackupRecordAnswer,
@@ -246,6 +275,9 @@ export const MAX_ADMIN_PASSKEYS = 10;
 /** The longest name the owner may give a passkey, in characters. */
 export const PASSKEY_LABEL_LIMIT = 60;
 
+/** For how long a passkey's answer opens the pages that name a rider, in seconds (ADR 0130 D-6). */
+export const READ_CHECK_SECONDS = 15 * 60;
+
 export interface AdminLimits {
   /** Sign-in attempts per client address. */
   readonly perAddress: RateLimit;
@@ -253,12 +285,15 @@ export interface AdminLimits {
   readonly overall: RateLimit;
   /** Step-up challenges per session (#2642); 30 a minute unless a test sets its own. */
   readonly stepUpPerSession?: RateLimit;
+  /** Pages that name a rider, per session (#5122, ADR 0130 D-2); 60 a minute unless a test sets its own. */
+  readonly readsPerSession?: RateLimit;
 }
 
 export const DEFAULT_ADMIN_LIMITS: Required<AdminLimits> = {
   perAddress: { limit: 10, windowMs: 60_000 },
   overall: { limit: 30, windowMs: 60_000 },
   stepUpPerSession: { limit: 30, windowMs: 60_000 },
+  readsPerSession: { limit: 60, windowMs: 60_000 },
 };
 
 /**
@@ -279,6 +314,11 @@ export type AdminRefusal =
   | 'step_up'
   | 'step_up_counter'
   | 'step_up_rate_limited'
+  // And a passkey check for reading that did not pass (#5122).
+  | 'read_check'
+  | 'read_check_counter'
+  // Or a page that names a rider, asked for with no such check, or by no confirmed passkey.
+  | 'read_locked'
   // A form with no token of the session's, or from another site.
   | 'csrf'
   | 'origin';
@@ -327,8 +367,8 @@ export interface AdminOptions {
   readonly limits?: AdminLimits;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port the
-   * loopback listener is on, and so its origin `http://localhost:<port>` —
-   * or `undefined`, and there is none.
+   * loopback listener is on, at the instance's own name (`host.ts`) — or
+   * `undefined`, and there is none.
    */
   readonly loopbackPort?: number;
   /**
@@ -376,13 +416,23 @@ export function isAdminPath(pathname: string): boolean {
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' } as const;
 
-function htmlAnswer(
-  title: string,
-  body: string,
+function plainAnswer(
+  page: PlainPage,
   status: number,
   extra: Readonly<Record<string, string>> = {},
 ): Response {
-  return adminResponse(adminPage(title, body), status, { ...HTML, ...extra });
+  return adminResponse(plainPage(page), status, { ...HTML, ...extra });
+}
+
+/** The policy of a page with the stylesheet in it: the same sheet each time, so hashed once. */
+const STANDALONE_POLICY = inlineStylePolicy(ADMIN_STYLE);
+
+/** {@link plainAnswer}, where `/admin/admin.css` is not to be had: at another address, or with no pages. */
+export async function standaloneAnswer(page: PlainPage, status: number): Promise<Response> {
+  return adminResponse(plainPage(page, true), status, {
+    ...HTML,
+    'content-security-policy': await STANDALONE_POLICY,
+  });
 }
 
 /** A ceremony's options, or its refusal, for the page's own script. */
@@ -393,10 +443,13 @@ const seeOther = (location: string, extra: Readonly<Record<string, string>> = {}
   adminResponse(null, 303, { location, ...extra });
 
 /** The page an `/admin` request that threw is answered with: no message, no stack. */
-export function adminInternalError(): Response {
-  return htmlAnswer(
-    'Something went wrong',
-    '<h1>Something went wrong</h1>\n<p>The instance could not answer this page. Nothing was changed. Try again.</p>',
+export function adminInternalError(): Promise<Response> {
+  return standaloneAnswer(
+    {
+      title: 'Something went wrong',
+      heading: 'Something went wrong',
+      text: '<p>The server could not finish this. Nothing was changed. Go back, and try again.</p>',
+    },
     500,
   );
 }
@@ -415,6 +468,15 @@ const UNAVAILABLE: Readonly<Record<Unavailable, string>> = {
     'No account holds the device key OYL_INSTANCE_OWNER_KEY names, or the one the owner’s claim recorded. Sign in to this instance once from the app on that device, then come back.',
 };
 
+const unavailable = (why: Unavailable): PlainPage => ({
+  title: 'Unavailable',
+  heading: 'The admin pages are unavailable',
+  text: `<p>${escapeHtml(UNAVAILABLE[why])}</p>`,
+});
+
+/** The next step of a page that has no nearer one. */
+const ADMIN_PAGES = { path: '/admin', label: 'Go to the admin pages' } as const;
+
 /** What a signed-in page calls the seam with. */
 interface PageCall {
   readonly caller: Caller;
@@ -429,14 +491,20 @@ interface Owner {
   readonly standing: Caller['standing'];
 }
 
-/** A cookie's value from a `Cookie` header, or `undefined`. */
+/**
+ * A cookie's value from a `Cookie` header, or `undefined` — and `undefined`
+ * when the name is there twice (#5122, ADR 0130 D-2.9): a cookie another
+ * local server set for `localhost` can reach this listener's name in WebKit,
+ * and must never stand in for the real one.
+ */
 function cookieValue(header: string | null, name: string): string | undefined {
   if (header === null) return undefined;
+  const values: string[] = [];
   for (const part of header.split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+    if (at > 0 && part.slice(0, at).trim() === name) values.push(part.slice(at + 1).trim());
   }
-  return undefined;
+  return values.length === 1 ? values[0] : undefined;
 }
 
 /** A session token as {@link randomToken} writes 32 bytes: 43 base64url characters. */
@@ -510,15 +578,41 @@ function labelFrom(form: URLSearchParams): string | undefined {
 const PASSKEY_ID = /^[0-9a-f]{16}$/;
 const REVOKE_PATH = /^\/admin\/passkeys\/([^/]+)\/revoke$/;
 
-/** The paths the admin layer answers, and the methods each takes: the admin route table's. */
-const METHODS: ReadonlyMap<string, readonly string[]> = new Map(
-  ADMIN_ROUTES.map((route) => [route.path, route.methods]),
+/** The admin route table, by path. */
+const ROWS: ReadonlyMap<string, AdminRoute> = new Map(
+  ADMIN_ROUTES.map((route) => [route.path, route]),
 );
 
-/** The paths served on the loopback listener only (#2781): not found through the tunnel. */
-const LOOPBACK_ONLY: ReadonlySet<string> = new Set(
-  ADMIN_ROUTES.filter((route) => route.loopbackOnly === true).map((route) => route.path),
+const takes = (row: AdminRoute, method: string): boolean =>
+  (row.methods as readonly string[]).includes(method);
+
+/**
+ * ⚠️ **The six that are answered with no session, and no others** (#5122,
+ * ADR 0130 D-2.4). A list here and not a property of a route, so a new route
+ * is refused until somebody writes it here AND in `every-route.test.ts`,
+ * which holds a copy.
+ */
+export const WITHOUT_SESSION: ReadonlySet<string> = new Set([
+  'GET /admin/sign-in',
+  'POST /admin/sign-in',
+  'POST /admin/sign-in/passkey-options',
+  'POST /admin/sign-in/passkey',
+  'GET /admin/admin.css',
+  'GET /admin/passkey.js',
+]);
+
+/** The paths of those six: another method there is told which it takes, as it says nothing. */
+const OPEN_PATHS: ReadonlySet<string> = new Set(
+  [...WITHOUT_SESSION].map((asked) => asked.slice(asked.indexOf(' ') + 1)),
 );
+
+/** The forms the page's own script posts, which reads a fixed word rather than a page. */
+const ASKED_BY_SCRIPT: ReadonlySet<string> = new Set([
+  '/admin/sign-in/passkey-options',
+  '/admin/passkeys/options',
+  '/admin/step-up',
+  '/admin/read-check/options',
+]);
 
 /** A page of the operator log, as the app's Operate area reads one. */
 export const LOG_PAGE_SIZE = 50;
@@ -844,6 +938,7 @@ export function createAdmin(options: AdminOptions): Admin {
   const perAddress = rateLimiters.make(limits.perAddress);
   const overall = rateLimiters.make(limits.overall);
   const stepUps = rateLimiters.make(limits.stepUpPerSession);
+  const reads = rateLimiters.make(limits.readsPerSession);
   const seconds = (): number => Math.floor(options.now() / 1000);
   const expected = options.origin === null ? null : new URL(options.origin);
   /** Refusals since the last flush, by listener's source and kind. */
@@ -1069,7 +1164,7 @@ export function createAdmin(options: AdminOptions): Admin {
   }
 
   /** Status: `GET /v1/operate/status`'s answer, drawn as operate-text's rows. */
-  async function statusPage(view: PageCall, shell: ShellView): Promise<string> {
+  async function statusPage(view: PageCall, shell: ShellView, address: string): Promise<string> {
     const answer = await read(view.seam, '/v1/operate/status', view.caller, view.client);
     const status =
       typeof answer === 'object' && answer !== null ? (answer as OperateStatusAnswer) : undefined;
@@ -1080,7 +1175,11 @@ export function createAdmin(options: AdminOptions): Admin {
       // An answer not in the route's shape is as good as none.
       body = statusBody(undefined, options.now());
     }
-    return shellPage(shell, 'Status', `${body}\n${mainAddressLine(options.mainServesAdmin)}`);
+    return shellPage(
+      shell,
+      'Status',
+      `${body}\n${mainAddressLine(options.mainServesAdmin, address)}`,
+    );
   }
 
   /** The operator log: one page of `GET /v1/operate/log`, newest first, older by the route's cursor. */
@@ -1134,25 +1233,13 @@ export function createAdmin(options: AdminOptions): Admin {
   /**
    * The admin pages as one listener serves them (#2643, ADR 0069 D-4, D-5):
    * its origin, `Host`, RP ID, cookie and operator log source. A session or
-   * a passkey of one listener is nothing on the other. `origin` is the
+   * a passkey of one listener is nothing on the other. `served` is where this
+   * listener's pages are. `origin` is the
    * tunnel's `OYL_INSTANCE_ORIGIN`, set: {@link Admin.handle} says the pages
    * are unavailable without it before it gets here.
    */
-  function placeFor(listener: AdminListener, origin: URL): AdminSeamHandler {
-    const loopbackPort = options.loopbackPort;
-    if (listener === 'loopback' && loopbackPort === undefined) {
-      // The adapter marks a request loopback only when it owns that listener,
-      // which exists only with a port; never mix the tunnel's origin in.
-      throw new Error('a loopback admin request arrived with no loopback port configured');
-    }
-    const place =
-      listener === 'loopback'
-        ? {
-            origin: `http://localhost:${String(loopbackPort)}`,
-            host: `localhost:${String(loopbackPort)}`,
-            rpId: 'localhost',
-          }
-        : { origin: origin.origin, host: origin.host, rpId: origin.hostname };
+  function placeFor(listener: AdminListener, origin: URL, served: URL): AdminSeamHandler {
+    const place = { origin: served.origin, host: served.host, rpId: served.hostname };
     const source: AdminSource = listener === 'loopback' ? 'admin_loopback' : 'admin_tunnel';
     const cookieName = listener === 'loopback' ? LOOPBACK_COOKIE : ADMIN_COOKIE;
     // The tunnel's is `__Host-` and `Secure`; the loopback's neither, because
@@ -1178,14 +1265,16 @@ export function createAdmin(options: AdminOptions): Admin {
     }
 
     interface Session {
-      readonly record: AdminSessionRecord;
+      readonly record: FoundAdminSession;
       readonly token: string;
     }
 
     /**
-     * The live session the request carries, its idle clock restarted; or
-     * `undefined`, and a session that is over — idle, too old, or no longer
-     * the current owner's — is ended on the way.
+     * The live session the request carries; or `undefined`, and a session
+     * that is over — idle, too old, no longer the current owner's, or opened
+     * by a passkey that is revoked or was made for another name — is ended on
+     * the way. ⚠️ It does not restart the idle clock: a request that is
+     * refused must not (ADR 0130 D-2.8), so {@link used} does, past the checks.
      */
     async function sessionOf(request: Request, owner: Owner): Promise<Session | undefined> {
       const cookie = await presented(request);
@@ -1198,14 +1287,19 @@ export function createAdmin(options: AdminOptions): Admin {
         record.lastSeenAt + ADMIN_IDLE_SECONDS > at &&
         record.listener === listener &&
         record.ownerKey === owner.ownerKey &&
-        record.athleteId === owner.athleteId;
+        record.athleteId === owner.athleteId &&
+        (record.strength === 'code' ||
+          (record.passkey !== null && usableHere(record.passkey, owner, false)));
       if (!live) {
         await store.endAdminSession(cookie.sha);
         return undefined;
       }
-      await store.touchAdminSession(cookie.sha, at);
       return { record, token: cookie.token };
     }
+
+    /** The session was used: its idle clock starts again. */
+    const used = (session: Session): Promise<void> =>
+      store.touchAdminSession(session.record.tokenSha256, seconds());
 
     /** Layer 3: the request came from this origin's own page. */
     function fromOurPage(request: Request): boolean {
@@ -1237,16 +1331,23 @@ export function createAdmin(options: AdminOptions): Admin {
     }
 
     const notListed = (): Response =>
-      htmlAnswer(
-        'Not from here',
-        '<h1>Not signed in</h1>\n<p>This instance takes an admin sign-in through the tunnel only from the addresses its operator listed. Sign in on the server machine instead.</p>',
+      plainAnswer(
+        {
+          title: 'Not from here',
+          heading: 'Not signed in',
+          text: '<p>This instance takes an admin sign-in through the tunnel only from the addresses its operator listed. Sign in on the server machine instead.</p>',
+        },
         403,
       );
 
     const tooMany = (): Response =>
-      htmlAnswer(
-        'Too many attempts',
-        '<h1>Too many sign-in attempts</h1>\n<p>Wait a minute, then <a href="/admin/sign-in">try again</a>.</p>',
+      plainAnswer(
+        {
+          title: 'Too many attempts',
+          heading: 'Too many sign-in attempts',
+          text: '<p>Wait a minute, then try again.</p>',
+          next: { path: '/admin/sign-in', label: 'Go to the sign-in page' },
+        },
         429,
         { 'retry-after': '60' },
       );
@@ -1255,11 +1356,20 @@ export function createAdmin(options: AdminOptions): Admin {
       adminResponse(signInPage(options.name, notice), status, HTML);
 
     const refusedForm = (): Response =>
-      htmlAnswer(
-        'Not accepted',
-        '<h1>That form was not accepted</h1>\n<p>It did not come from this instance’s own admin page, so nothing was changed. <a href="/admin">Go back to the admin pages</a> and try again.</p>',
+      plainAnswer(
+        {
+          title: 'Not accepted',
+          heading: 'That form was not accepted',
+          text: '<p>It did not come from this instance’s own admin page, so nothing was changed. Go back to the admin pages and try again.</p>',
+          next: ADMIN_PAGES,
+        },
         403,
       );
+
+    /** A form from somebody with no live session: one page, whatever was asked for. */
+    const signInFirst = (): Response => plainAnswer(NOT_SIGNED_IN, 403);
+
+    const notOpenedHere = (): Response => plainAnswer(NOT_OPENED_HERE, 403);
 
     const nothingChanged = (
       status: number,
@@ -1269,35 +1379,100 @@ export function createAdmin(options: AdminOptions): Admin {
         what: 'the passkeys',
       },
     ): Response =>
-      htmlAnswer(
-        'Nothing changed',
-        `<h1>Nothing was changed</h1>\n<p>${escapeHtml(why)}</p>\n<p><a href="${back.path}">Go back to ${back.what}</a>.</p>`,
+      plainAnswer(
+        {
+          title: 'Nothing changed',
+          heading: 'Nothing was changed',
+          text: `<p>${escapeHtml(why)}</p>`,
+          next: { path: back.path, label: `Go back to ${back.what}` },
+        },
         status,
       );
 
-    /**
-     * A `POST` of a signed-in page: from this origin's page, in a live session,
-     * carrying that session's CSRF token — or the answer that refuses it, having
-     * changed nothing.
-     */
-    async function signedInPost(
-      request: Request,
-      form: URLSearchParams,
-      owner: Owner,
-    ): Promise<Session | Response> {
-      if (!fromOurPage(request)) {
-        refuse('origin');
-        return refusedForm();
-      }
-      const session = await sessionOf(request, owner);
-      if (session === undefined)
-        return seeOther('/admin/sign-in', { 'set-cookie': CLEARED_COOKIE });
+    /** Whether `form` carries the session's own CSRF token, once. */
+    async function carriesToken(form: URLSearchParams, session: Session): Promise<boolean> {
       const sent = single(form, 'csrf');
-      if (sent === undefined || !sameText(await sha256Hex(sent), session.record.csrfSha256)) {
-        refuse('csrf');
-        return refusedForm();
+      return sent !== undefined && sameText(await sha256Hex(sent), session.record.csrfSha256);
+    }
+
+    /** What a refusal answers where the page's own script asked, with `status`; else `page`. */
+    const refusalOf = (
+      scripted: boolean,
+      word: string,
+      status: number,
+      page: () => Response,
+    ): Response => (scripted ? jsonAnswer({ error: word }, status) : page());
+
+    /**
+     * Whether a signed-in `GET` was opened by the pages, by a typed address or
+     * by a bookmark (#5122, ADR 0130 D-2.8), by the header every browser the
+     * pages work in sends. Absent or anything else is another site, another
+     * port of this computer, or no browser.
+     */
+    function openedHere(request: Request): boolean {
+      const site = request.headers.get('sec-fetch-site');
+      return site === 'same-origin' || site === 'none';
+    }
+
+    /** Whether the passkey that opened the session is confirmed on the host NOW (ADR 0130 D-2.6). */
+    const confirmed = (session: Session): boolean =>
+      session.record.strength === 'passkey' &&
+      session.record.passkey !== null &&
+      session.record.passkey.confirmedAt !== null;
+
+    /** Whether that passkey has answered in this session lately (ADR 0130 D-2.7). */
+    function fresh(session: Session): boolean {
+      const answered = session.record.passkeyAnsweredAt;
+      if (answered === null) return false;
+      const ago = seconds() - answered;
+      // A time still to come is a clock set back: it proves nothing.
+      return ago >= 0 && ago < READ_CHECK_SECONDS;
+    }
+
+    /** A signed-in page that says one thing, the same whichever route it answers. */
+    const saying = async (
+      session: Session,
+      heading: string,
+      body: (csrf: string) => string,
+      status: number,
+      script = false,
+    ): Promise<Response> => {
+      const shell = await shellOf('', session);
+      return adminResponse(shellPage(shell, heading, body(shell.csrf), script), status, HTML);
+    };
+
+    /**
+     * Checks 7 to 9 of ADR 0130 D-2's order, for a route that names a rider:
+     * a passkey the host confirmed, that answered in this session lately, and
+     * no more than so many a minute. Answers the refusal, or `undefined`.
+     */
+    async function mayNotReadRiders(
+      session: Session,
+      row: AdminRoute,
+      form: boolean,
+    ): Promise<Response | undefined> {
+      if (!confirmed(session)) {
+        refuse('read_locked');
+        return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
-      return session;
+      if (!fresh(session)) {
+        refuse('read_locked');
+        await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
+        return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, form), 403, true);
+      }
+      if (!reads.allow(session.record.tokenSha256)) {
+        return plainAnswer(
+          {
+            title: 'Too many pages',
+            heading: 'Too many pages at once',
+            text: '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>',
+            next: { path: ADMIN_LANDING, label: 'Go to Status' },
+          },
+          429,
+          { 'retry-after': '60' },
+        );
+      }
+      return undefined;
     }
 
     /** The shell's view of this session, for the page at `path`. */
@@ -1330,7 +1505,8 @@ export function createAdmin(options: AdminOptions): Admin {
       if (path === '/admin/passkeys') return passkeysPage(owner, session);
       const shell = await shellOf(path, session);
       const view = { caller: callerOf(owner, session), client, seam };
-      if (path === '/admin/status') return adminResponse(await statusPage(view, shell), 200, HTML);
+      if (path === '/admin/status')
+        return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
         // #2651: `GET /v1/operate/logs`, read as the owner on every load; read-only.
         const problems = problemsOf(
@@ -1446,6 +1622,8 @@ export function createAdmin(options: AdminOptions): Admin {
         createdAt: at,
         lastSeenAt: at,
         expiresAt: at + ADMIN_LIFETIME_SECONDS,
+        // The sign-in is an answer in this session: the first one (ADR 0130 D-6).
+        passkeyAnsweredAt: strength === 'passkey' ? at : null,
       };
     }
 
@@ -1624,19 +1802,14 @@ export function createAdmin(options: AdminOptions): Admin {
       return signedIn(request, token);
     }
 
-    async function signOut(
-      request: Request,
-      body: Uint8Array | null,
-      owner: Owner,
-    ): Promise<Response> {
-      const session = await signedInPost(request, formOf(body), owner);
-      if (session instanceof Response) return session;
+    async function signOut(session: Session): Promise<Response> {
       await store.endAdminSession(session.record.tokenSha256);
       return seeOther('/admin/sign-in', { 'set-cookie': CLEARED_COOKIE });
     }
 
     async function passkeysPage(owner: Owner, session: Session): Promise<Response> {
       const { rpId } = relyingParty();
+      const served = await servedRpIds();
       const passkeys = (await store.listAdminPasskeys()).map((passkey): PasskeyView => ({
         id: passkey.id,
         label: passkey.label,
@@ -1647,7 +1820,9 @@ export function createAdmin(options: AdminOptions): Admin {
           passkey.ownerKey !== owner.ownerKey
             ? 'other-owner'
             : passkey.rpId !== rpId
-              ? 'other-host'
+              ? served.includes(passkey.rpId)
+                ? 'other-listener'
+                : 'other-host'
               : passkey.confirmedAt === null
                 ? 'unconfirmed'
                 : 'confirmed',
@@ -1664,13 +1839,7 @@ export function createAdmin(options: AdminOptions): Admin {
       return adminResponse(shellPage(shell, 'Passkeys', body, true), 200, HTML);
     }
 
-    async function enrolOptions(
-      request: Request,
-      body: Uint8Array | null,
-      owner: Owner,
-    ): Promise<Response> {
-      const session = await signedInPost(request, formOf(body), owner);
-      if (session instanceof Response) return session;
+    async function enrolOptions(session: Session): Promise<Response> {
       if (session.record.strength !== 'code') {
         refuse('enrol');
         return jsonAnswer({ error: 'not_a_code_session' }, 403);
@@ -1710,14 +1879,7 @@ export function createAdmin(options: AdminOptions): Admin {
       );
     }
 
-    async function enrol(
-      request: Request,
-      body: Uint8Array | null,
-      owner: Owner,
-    ): Promise<Response> {
-      const form = formOf(body);
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
+    async function enrol(session: Session, form: URLSearchParams, owner: Owner): Promise<Response> {
       if (session.record.strength !== 'code') {
         refuse('enrol');
         return nothingChanged(403, 'A passkey is added from a one-time code’s session.');
@@ -1812,13 +1974,10 @@ export function createAdmin(options: AdminOptions): Admin {
     }
 
     async function stepUpOptions(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
     ): Promise<Response> {
-      const form = formOf(body);
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
       // A code session changes nothing (ADR 0069 Q-A), so it is issued no step-up.
       if (session.record.strength !== 'passkey') {
         refuse('step_up');
@@ -1903,15 +2062,148 @@ export function createAdmin(options: AdminOptions): Admin {
       return proved;
     }
 
+    /** Whether a form is a read check's answer and nothing more: it names no page and no address. */
+    const readCheckFields = (form: URLSearchParams, expected: readonly string[]): boolean => {
+      const names = [...form.keys()];
+      return names.length === expected.length && expected.every((name) => names.includes(name));
+    };
+
+    /**
+     * A read check's challenge (#5122, ADR 0130 D-6): bound to the one action
+     * `read` and to this session, and answerable by the passkey that opened
+     * it alone. A purpose of its own, so neither it nor a change's is ever
+     * taken for the other.
+     */
+    async function readCheckOptions(
+      session: Session,
+      form: URLSearchParams,
+      search: string,
+    ): Promise<Response> {
+      const { passkey } = session.record;
+      if (!confirmed(session) || passkey === null) {
+        refuse('read_check');
+        return jsonAnswer({ error: 'not_confirmed' }, 403);
+      }
+      if (search !== '' || !readCheckFields(form, ['csrf'])) {
+        refuse('read_check');
+        return jsonAnswer({ error: 'refused' }, 400);
+      }
+      if (!stepUps.allow(session.record.tokenSha256)) {
+        refuse('read_check');
+        return adminResponse(JSON.stringify({ error: 'rate_limited' }), 429, {
+          'content-type': 'application/json',
+          'retry-after': '60',
+        });
+      }
+      const at = seconds();
+      const { challenge, sha } = await newChallenge();
+      await store.issueAdminChallenge(
+        {
+          challengeSha256: sha,
+          purpose: 'read',
+          sessionSha256: session.record.tokenSha256,
+          action: 'read',
+          fieldsSha256: null,
+          userHandle: null,
+          expiresAt: at + ADMIN_CHALLENGE_SECONDS,
+        },
+        at,
+      );
+      return jsonAnswer(
+        {
+          challenge,
+          rpId: relyingParty().rpId,
+          allowCredentials: [passkey.credentialId],
+          timeout: ADMIN_CHALLENGE_SECONDS * 1000,
+        },
+        200,
+      );
+    }
+
+    /**
+     * A read check answered (#5122, ADR 0130 D-6). Right, and the session's
+     * time is set and the owner goes back to the page that asked, as THIS
+     * server noted it and as the route table still has it; with nothing
+     * noted, to Status. The request names no page, and one that does is
+     * refused.
+     */
+    async function readCheck(
+      session: Session,
+      form: URLSearchParams,
+      owner: Owner,
+      search: string,
+    ): Promise<Response> {
+      const refusal = (status: number): Promise<Response> => {
+        refuse('read_check');
+        return saying(session, READ_CHECK_HEADING, readCheckRefusedBody, status, true);
+      };
+      const at = seconds();
+      const answers = [
+        'csrf',
+        'credential',
+        'clientDataJSON',
+        'authenticatorData',
+        'signature',
+      ] as const;
+      const assertion =
+        search === '' && readCheckFields(form, answers) ? assertionFrom(form) : undefined;
+      const challenge =
+        assertion === undefined ? undefined : namedChallenge(assertion.response.clientDataJSON);
+      // Taken, once, whatever the rest of the answer is. ⚠️ By the challenge it answers: an older
+      // tab's answer, whose challenge a newer one replaced, leaves the newer tab's alone.
+      const issued =
+        challenge === undefined
+          ? undefined
+          : await store.takeAdminChallenge(
+              'read',
+              {
+                sessionSha256: session.record.tokenSha256,
+                challengeSha256: await sha256Hex(challenge),
+              },
+              at,
+            );
+      if (!confirmed(session)) {
+        refuse('read_check');
+        return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
+      }
+      if (
+        issued === undefined ||
+        assertion === undefined ||
+        challenge === undefined ||
+        assertion.credentialId !== session.record.passkey?.credentialId
+      ) {
+        return refusal(400);
+      }
+      const proved = await verified(assertion, challenge, owner, true);
+      if (typeof proved === 'string') {
+        if (proved !== 'counter') return refusal(400);
+        refuse('read_check_counter');
+        return saying(session, READ_CHECK_HEADING, readCheckRefusedBody, 400, true);
+      }
+      const recorded = await store.recordAdminReadCheck({
+        tokenSha256: session.record.tokenSha256,
+        passkeyId: proved.passkey.id,
+        signCountWas: proved.passkey.signCount,
+        signCount: proved.signCount,
+        at,
+      });
+      if (recorded === 'refused') return refusal(400);
+      const back = ADMIN_ROUTES.find(
+        (row) =>
+          row.path === recorded.page &&
+          row.kind === 'page' &&
+          row.names === 'riders' &&
+          (row.loopbackOnly !== true || listener === 'loopback'),
+      );
+      return seeOther(back?.path ?? ADMIN_LANDING);
+    }
+
     async function revoke(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       pathId: string,
     ): Promise<Response> {
-      const form = formOf(body);
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
       if (session.record.strength !== 'passkey') {
         refuse('step_up');
         return nothingChanged(
@@ -1974,17 +2266,14 @@ export function createAdmin(options: AdminOptions): Admin {
      * reads AFTER the call, never from the form.
      */
     async function analysisChange(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       client: ClientInfo,
       seam: AdminSeam,
       action: AnalysisAction,
     ): Promise<Response> {
       const back = { path: '/admin/analysis', what: 'the AI backend' };
-      const form = formOf(body);
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
       if (session.record.strength !== 'passkey') {
         refuse('step_up');
         return nothingChanged(
@@ -2063,17 +2352,13 @@ export function createAdmin(options: AdminOptions): Admin {
      * having changed nothing.
      */
     async function gatedChange(
-      request: Request,
+      session: Session,
       form: URLSearchParams,
       owner: Owner,
       action: AdminChange,
       back: { readonly path: string; readonly what: string },
       valid: (fields: Readonly<Record<string, string>>) => boolean,
-    ): Promise<
-      { readonly session: Session; readonly fields: Readonly<Record<string, string>> } | Response
-    > {
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
+    ): Promise<{ readonly fields: Readonly<Record<string, string>> } | Response> {
       if (session.record.strength !== 'passkey') {
         refuse('step_up');
         return nothingChanged(
@@ -2106,7 +2391,7 @@ export function createAdmin(options: AdminOptions): Admin {
         refuse('step_up_counter');
         return nothingChanged(409, 'That passkey was just used elsewhere. Try again.', back);
       }
-      return { session, fields };
+      return { fields };
     }
 
     /**
@@ -2120,23 +2405,23 @@ export function createAdmin(options: AdminOptions): Admin {
      * queue read back.
      */
     async function registrationChange(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       client: ClientInfo,
       seam: AdminSeam,
       decision: RegistrationDecision,
     ): Promise<Response> {
       const gated = await gatedChange(
-        request,
-        formOf(body),
+        session,
+        form,
         owner,
         `registration_${decision}`,
         { path: '/admin/accounts', what: 'Accounts' },
         (fields) => ATHLETE_ID.test(fields.athleteId ?? ''),
       );
       if (gated instanceof Response) return gated;
-      const { session, fields } = gated;
+      const { fields } = gated;
       const athleteId = fields.athleteId as string;
       const caller = callerOf(owner, session);
       const answer = await seam.dispatch(
@@ -2173,22 +2458,21 @@ export function createAdmin(options: AdminOptions): Admin {
      * the page drawn again from the route's read AFTER the call.
      */
     async function backupChange(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       client: ClientInfo,
       seam: AdminSeam,
     ): Promise<Response> {
       const gated = await gatedChange(
-        request,
-        formOf(body),
+        session,
+        form,
         owner,
         'backup_now',
         { path: '/admin/backups', what: 'Backups' },
         () => true,
       );
       if (gated instanceof Response) return gated;
-      const { session } = gated;
       const caller = callerOf(owner, session);
       const answer = await seam.dispatch('POST', BACKUPS_ROUTE, caller, client, {});
       const asked = answer.status === 202;
@@ -2220,15 +2504,15 @@ export function createAdmin(options: AdminOptions): Admin {
      * the page drawn again from the route's read AFTER the call.
      */
     async function roomChange(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       client: ClientInfo,
       seam: AdminSeam,
     ): Promise<Response> {
       const gated = await gatedChange(
-        request,
-        formOf(body),
+        session,
+        form,
         owner,
         'room_end',
         { path: '/admin/rooms', what: 'Rooms' },
@@ -2238,7 +2522,7 @@ export function createAdmin(options: AdminOptions): Admin {
           (fields.confirm ?? '').length <= 64,
       );
       if (gated instanceof Response) return gated;
-      const { session, fields } = gated;
+      const { fields } = gated;
       const roomId = fields.roomId as string;
       const caller = callerOf(owner, session);
       const answer = await seam.dispatch('POST', `${ROOMS_ROUTE}/${roomId}/end`, caller, client, {
@@ -2272,22 +2556,22 @@ export function createAdmin(options: AdminOptions): Admin {
      * the keys read AFTER the call.
      */
     async function keyChange(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
       client: ClientInfo,
       seam: AdminSeam,
     ): Promise<Response> {
       const gated = await gatedChange(
-        request,
-        formOf(body),
+        session,
+        form,
         owner,
         'key_rotate',
         { path: '/admin/keys', what: 'Keys' },
         (fields) => (fields.confirm ?? '').length <= 16,
       );
       if (gated instanceof Response) return gated;
-      const { session, fields } = gated;
+      const { fields } = gated;
       const caller = callerOf(owner, session);
       const answer = await seam.dispatch('POST', '/v1/operate/keys/rotate', caller, client, {
         confirm: (fields.confirm ?? '').trim(),
@@ -2326,14 +2610,11 @@ export function createAdmin(options: AdminOptions): Admin {
      * downloads it once. `Cache-Control: no-store` is the admin headers'.
      */
     async function emergencyKit(
-      request: Request,
-      body: Uint8Array | null,
+      session: Session,
+      form: URLSearchParams,
       owner: Owner,
     ): Promise<Response> {
       const back = { path: '/admin/keys', what: 'Keys' };
-      const form = formOf(body);
-      const session = await signedInPost(request, form, owner);
-      if (session instanceof Response) return session;
       if (session.record.strength !== 'passkey') {
         refuse('step_up');
         return nothingChanged(
@@ -2401,48 +2682,20 @@ export function createAdmin(options: AdminOptions): Admin {
     return async (request, body, client, seam) => {
       // Against DNS rebinding: the page is this listener's, or it is not served.
       if (request.headers.get('host') !== place.host) {
-        return htmlAnswer(
-          'Wrong address',
-          `<h1>Open the admin pages at their own address</h1>\n<p>They are served at <a href="${escapeHtml(place.origin)}/admin">${escapeHtml(place.origin)}/admin</a> only.</p>`,
-          421,
-        );
+        return standaloneAnswer(WRONG_ADDRESS[listener], 421);
       }
       const url = new URL(request.url);
       const path = url.pathname;
       const revokeId = REVOKE_PATH.exec(path)?.[1];
       const route = revokeId === undefined ? path : '/admin/passkeys/{id}/revoke';
-      // #2781: a loopback-only path is, through the tunnel, a path with no route.
-      const methods =
-        listener === 'tunnel' && LOOPBACK_ONLY.has(route) ? undefined : METHODS.get(route);
-      if (methods === undefined) {
-        return htmlAnswer(
-          'Not found',
-          '<h1>Not found</h1>\n<p>There is no admin page at this address. <a href="/admin">Go to the admin pages</a>.</p>',
-          404,
-        );
-      }
-      if (!methods.includes(request.method)) {
-        return htmlAnswer(
-          'Not allowed',
-          '<h1>Not allowed</h1>\n<p>This admin page does not take that request.</p>',
-          405,
-          { allow: methods.join(', ') },
-        );
-      }
-      if (route === '/admin/admin.css') {
+      const asked = `${request.method} ${route}`;
+      if (asked === 'GET /admin/admin.css') {
         return adminResponse(ADMIN_STYLE, 200, { 'content-type': 'text/css; charset=utf-8' });
       }
-      if (route === '/admin/passkey.js') {
+      if (asked === 'GET /admin/passkey.js') {
         return adminResponse(PASSKEY_SCRIPT, 200, {
           'content-type': 'text/javascript; charset=utf-8',
         });
-      }
-      if (body === 'too-large') {
-        return htmlAnswer(
-          'Too large',
-          '<h1>That form was too large</h1>\n<p>Nothing was changed.</p>',
-          413,
-        );
       }
       const owner = await ownerNow();
       if (typeof owner === 'string') {
@@ -2451,77 +2704,177 @@ export function createAdmin(options: AdminOptions): Admin {
           const cookie = await presented(request);
           if (cookie !== undefined) await store.endAdminSession(cookie.sha);
         }
-        return htmlAnswer(
-          'Unavailable',
-          `<h1>The admin pages are unavailable</h1>\n<p>${escapeHtml(UNAVAILABLE[owner])}</p>`,
-          503,
+        return plainAnswer(unavailable(owner), 503);
+      }
+      const tooLarge = (): Response =>
+        plainAnswer(
+          {
+            title: 'Too large',
+            heading: 'That form was too large',
+            text: '<p>Nothing was changed.</p>',
+            next: ADMIN_PAGES,
+          },
+          413,
+        );
+      const notAllowed = (methods: readonly string[]): Response =>
+        plainAnswer(
+          {
+            title: 'Not allowed',
+            heading: 'Not allowed',
+            text: '<p>This admin page does not take that request.</p>',
+            next: ADMIN_PAGES,
+          },
+          405,
+          { allow: methods.join(', ') },
+        );
+      const scripted = ASKED_BY_SCRIPT.has(route);
+
+      if (WITHOUT_SESSION.has(asked)) {
+        if (body === 'too-large') return refusalOf(scripted, 'too_large', 413, tooLarge);
+        switch (asked) {
+          case 'POST /admin/sign-in':
+            return signIn(request, body, owner, client);
+          case 'POST /admin/sign-in/passkey-options':
+            return passkeySignInOptions(request, owner, client);
+          case 'POST /admin/sign-in/passkey':
+            return passkeySignIn(request, body, owner, client);
+          default:
+            // The page a browser may open from anywhere, so it restarts no idle clock.
+            return (await sessionOf(request, owner)) !== undefined
+              ? seeOther(ADMIN_LANDING)
+              : signInAnswer(url.searchParams.has('enrolled') ? 'enrolled' : null, 200);
+        }
+      }
+      const row = ROWS.get(route);
+      if (row !== undefined && OPEN_PATHS.has(route) && !takes(row, request.method)) {
+        return notAllowed(row.methods);
+      }
+
+      // Refused by default (ADR 0130 D-2.4): every other request needs a live session, asked
+      // here once and before the path, the method or the form is looked at, so that none of
+      // them is told apart by somebody who has none.
+      const session = await sessionOf(request, owner);
+      if (session === undefined) {
+        return request.method === 'GET' || request.method === 'HEAD'
+          ? seeOther('/admin/sign-in')
+          : signInFirst();
+      }
+
+      if (row === undefined || (row.loopbackOnly === true && listener !== 'loopback')) {
+        // #2781: a loopback-only path is, through the tunnel, a path with no route.
+        return plainAnswer(
+          {
+            title: 'Not found',
+            heading: 'There is no page here',
+            text: '<p>There is no admin page at this address.</p>',
+            next: ADMIN_PAGES,
+          },
+          404,
         );
       }
+      if (!takes(row, request.method)) return notAllowed(row.methods);
+
+      const form = formOf(body === 'too-large' ? null : body);
       if (request.method === 'POST') {
-        const analysisAction = ANALYSIS_ACTIONS.get(route);
-        if (analysisAction !== undefined) {
-          return analysisChange(request, body, owner, client, seam, analysisAction);
+        if (body === 'too-large') return refusalOf(scripted, 'too_large', 413, tooLarge);
+        const ours = fromOurPage(request);
+        if (!ours || !(await carriesToken(form, session))) {
+          refuse(ours ? 'csrf' : 'origin');
+          return refusalOf(scripted, 'refused', 403, refusedForm);
         }
-        if (route === '/admin/backups') return backupChange(request, body, owner, client, seam);
-        if (route === '/admin/rooms/end') return roomChange(request, body, owner, client, seam);
-        if (route === '/admin/keys/rotate') return keyChange(request, body, owner, client, seam);
-        if (route === '/admin/keys/emergency-kit') return emergencyKit(request, body, owner);
-        const decision = REGISTRATION_ACTIONS.get(route);
-        if (decision !== undefined) {
-          return registrationChange(request, body, owner, client, seam, decision);
-        }
-        switch (route) {
-          case '/admin/sign-in':
-            return signIn(request, body, owner, client);
-          case '/admin/sign-in/passkey-options':
-            return passkeySignInOptions(request, owner, client);
-          case '/admin/sign-in/passkey':
-            return passkeySignIn(request, body, owner, client);
-          case '/admin/passkeys/options':
-            return enrolOptions(request, body, owner);
-          case '/admin/passkeys/add':
-            return enrol(request, body, owner);
-          case '/admin/step-up':
-            return stepUpOptions(request, body, owner);
-          case '/admin/passkeys/{id}/revoke':
-            return revoke(request, body, owner, revokeId as string);
-          default:
-            return signOut(request, body, owner);
-        }
+      } else if (!openedHere(request)) {
+        return notOpenedHere();
       }
-      const session = await sessionOf(request, owner);
-      if (path === '/admin/sign-in') {
-        if (session !== undefined) return seeOther(ADMIN_LANDING);
-        const enrolled = url.searchParams.has('enrolled');
-        return signInAnswer(enrolled ? 'enrolled' : null, 200);
+      if (row.names === 'riders') {
+        const refusal = await mayNotReadRiders(session, row, request.method === 'POST');
+        if (refusal !== undefined) return refusal;
       }
-      // Every other GET is a signed-in page: nothing of the instance's state without a session.
-      if (session === undefined) return seeOther('/admin/sign-in');
-      if (path === '/admin') return seeOther(ADMIN_LANDING);
-      return signedInPage(path, url, owner, session, client, seam);
+      await used(session);
+
+      if (request.method === 'GET') {
+        if (path === '/admin') return seeOther(ADMIN_LANDING);
+        return signedInPage(path, url, owner, session, client, seam);
+      }
+      const analysisAction = ANALYSIS_ACTIONS.get(route);
+      if (analysisAction !== undefined) {
+        return analysisChange(session, form, owner, client, seam, analysisAction);
+      }
+      const decision = REGISTRATION_ACTIONS.get(route);
+      if (decision !== undefined) {
+        return registrationChange(session, form, owner, client, seam, decision);
+      }
+      switch (route) {
+        case '/admin/backups':
+          return backupChange(session, form, owner, client, seam);
+        case '/admin/rooms/end':
+          return roomChange(session, form, owner, client, seam);
+        case '/admin/keys/rotate':
+          return keyChange(session, form, owner, client, seam);
+        case '/admin/keys/emergency-kit':
+          return emergencyKit(session, form, owner);
+        case '/admin/passkeys/options':
+          return enrolOptions(session);
+        case '/admin/passkeys/add':
+          return enrol(session, form, owner);
+        case '/admin/step-up':
+          return stepUpOptions(session, form, owner);
+        case '/admin/read-check/options':
+          return readCheckOptions(session, form, url.search);
+        case '/admin/read-check':
+          return readCheck(session, form, owner, url.search);
+        case '/admin/passkeys/{id}/revoke':
+          return revoke(session, form, owner, revokeId as string);
+        case '/admin/sign-out':
+          return signOut(session);
+        default:
+          // A form in the route table with nothing to answer it is a defect, not a sign-out.
+          throw new Error('an admin form with no handler');
+      }
     };
   }
 
-  const tunnel = expected === null ? undefined : placeFor('tunnel', expected);
-  const loopback =
-    expected === null || options.loopbackPort === undefined
-      ? undefined
-      : placeFor('loopback', expected);
+  const tunnel = expected === null ? undefined : placeFor('tunnel', expected, expected);
+  /** The admin listener's pages, at the name they were last asked under. */
+  let loopback: { readonly label: string; readonly handler: AdminSeamHandler } | undefined;
+
+  /** The RP IDs the admin pages are served at now, on either listener: a passkey for any other works nowhere. */
+  async function servedRpIds(): Promise<readonly string[]> {
+    return [
+      ...(expected !== null && options.mainServesAdmin ? [expected.hostname] : []),
+      ...(options.loopbackPort === undefined
+        ? []
+        : [adminHostName(await adminHostLabel(store, seconds()))]),
+    ];
+  }
+
+  /**
+   * The admin listener's pages, at the instance's own name (#5122, ADR 0130
+   * D-2.9), read on every request: a command on the host may have changed it.
+   */
+  async function loopbackNow(origin: URL, port: number): Promise<AdminSeamHandler> {
+    const label = await adminHostLabel(store, seconds());
+    if (loopback?.label !== label) {
+      const served = new URL(adminAddress(label, port));
+      loopback = { label, handler: placeFor('loopback', origin, served) };
+    }
+    return loopback.handler;
+  }
 
   return {
     async handle(request, body, client, seam) {
       if (expected === null) {
-        return htmlAnswer(
-          'Unavailable',
-          `<h1>The admin pages are unavailable</h1>\n<p>${escapeHtml(UNAVAILABLE.origin)}</p>`,
-          503,
-        );
+        return standaloneAnswer(unavailable('origin'), 503);
       }
       // The listener is the ADAPTER's word (`ClientInfo.listener`), never a
       // header's or a peer address's (ADR 0069 D-5).
-      const place = client.listener === 'loopback' ? loopback : tunnel;
+      const place =
+        client.listener !== 'loopback'
+          ? tunnel
+          : options.loopbackPort === undefined
+            ? undefined
+            : await loopbackNow(expected, options.loopbackPort);
       if (place === undefined) {
-        return htmlAnswer('Not found', '<h1>Not found</h1>', 404);
+        return standaloneAnswer(NOTHING_HERE, 404);
       }
       return place(request, body, client, seam);
     },
