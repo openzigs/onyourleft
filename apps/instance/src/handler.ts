@@ -692,6 +692,9 @@ export function createHandler(options: HandlerOptions): Handler {
       response = await admin.handle(request, body === TOO_LARGE ? 'too-large' : body, client, {
         dispatch: dispatchAsOwner,
         riders: dispatchRiders,
+        failed: (error) => {
+          logUnhandled(options.log, ADMIN_ROUTE, error);
+        },
       });
     } catch (error) {
       logUnhandled(options.log, ADMIN_ROUTE, error);

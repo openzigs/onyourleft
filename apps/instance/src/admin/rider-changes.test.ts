@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { testDevice, type TestDevice } from '../auth/identity-testing.ts';
 import {
@@ -22,6 +22,7 @@ import {
 } from '../moderation/moderation-testing.ts';
 import { sealedCall } from '../sealed/sealed-testing.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import type { AdminSeam } from './admin.ts';
 import {
   adminBrowser,
   changeOn,
@@ -137,6 +138,19 @@ const change = async (
     }),
   );
 
+/** Hands the pages another seam to the routes than the handler's. */
+function throughSeam(made: ModerationWorld, other: (seam: AdminSeam) => AdminSeam): void {
+  const admin = made.admin;
+  if (admin === undefined) throw new Error('This world has no admin pages.');
+  const handle = admin.handle.bind(admin);
+  vi.spyOn(admin, 'handle').mockImplementation((request, body, client, seam) =>
+    handle(request, body, client, other(seam)),
+  );
+}
+
+const LAST_DEVICE =
+  'This is the account’s last working device, so it cannot be revoked here: the rider could be left with no way in.';
+
 const SUSPENSION: Fields = {
   reportId: '',
   reason: 'Third time this month',
@@ -150,6 +164,9 @@ const SUSPENSION: Fields = {
 /** What a page says at its top of the change it answers. */
 const outcome = (body: string): string =>
   /<p class="[^"]*"[^>]*role="(?:status|alert)"[^>]*>([^<]*)<\/p>/.exec(body)?.[1] ?? '';
+
+const NOT_SURE =
+  'The server did not say whether the change was made. The state of the account says it. What you typed was not kept. Type it again.';
 
 /** A second device of `rider`'s, with a session. */
 async function withDevice(made: ModerationWorld, rider: Rider): Promise<TestDevice> {
@@ -491,11 +508,14 @@ describe('a suspension from the pages about riders (#5119)', () => {
         made,
         `create trigger no_entry before insert on ${table} when ${column} begin select raise(abort, 'full'); end`,
       );
-      const failed = await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION).catch(
-        () => undefined,
-      );
-      expect(failed?.status ?? 500, table).toBeGreaterThanOrEqual(500);
-      expect(failed?.body ?? '', table).not.toContain('is suspended');
+      const failed = await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION);
+      // Whether it was made is not known to the page, so it says to look, and not that nothing was changed.
+      expect([failed.status, outcome(failed.body)], table).toEqual([503, NOT_SURE]);
+      expect(failed.body, table).toContain('<bdi>Ada</bdi>');
+      expect(failed.body, table).not.toContain('Nothing was changed');
+      // The operator's log still has the line of the error, and none of its words.
+      expect(made.instance.lines.at(-2), table).toContain('"event":"unhandled"');
+      expect(made.instance.lines.join('\n'), table).not.toContain('Third time');
       expect([logged(made), moderated(made), sessionsOf(made, ada.athleteId)], table).toEqual([
         left,
         [],
@@ -504,6 +524,77 @@ describe('a suspension from the pages about riders (#5119)', () => {
       inFile(made, 'drop trigger no_entry');
     }
     expect((await made.as(ada, 'GET', '/v1/auth/session')).status).toBe(200);
+  });
+
+  it.each([
+    ['active', 'The suspension is lifted. The rider can sign in again.'],
+    ['pending', 'The suspension is lifted. The account still waits for approval.'],
+    [
+      'refused',
+      'The suspension is lifted. The account was refused, so the rider still cannot sign in.',
+    ],
+  ])('says after a lift what the account is then: %s', async (state, says) => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const session = await signedIn(made);
+    await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION);
+    inFile(
+      made,
+      `update athlete set registration_state = '${state}' where id = '${ada.athleteId}'`,
+    );
+    const page = await open(made, session, `${ada.athleteId}/suspend`);
+    expect(page.body).toContain(
+      '<p>The rider can sign in again, unless the account waits for approval or was refused.</p>',
+    );
+    const lifted = await change(made, session, ada.athleteId, 'rider_unsuspend', {
+      reason: 'It is over',
+    });
+    expect([lifted.status, outcome(lifted.body)]).toEqual([200, says]);
+    made.clock.ms += 60_000;
+    // What it says is so: a refused account's device is not let in.
+    expect((await made.signIn(ada.device)).status === 200).toBe(state !== 'refused');
+  });
+
+  it('does not say that nothing was changed when the server’s answer is an error of its own', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const session = await signedIn(made);
+    throughSeam(made, (seam) => ({
+      ...seam,
+      dispatch: (...asked) =>
+        asked[0] === 'POST'
+          ? Promise.resolve(new Response(null, { status: 500 }))
+          : seam.dispatch(...asked),
+    }));
+    for (const [action, fields] of [
+      ['rider_suspend', SUSPENSION],
+      ['rider_unsuspend', { reason: 'It is over' }],
+    ] as const) {
+      const failed = await change(made, session, ada.athleteId, action, fields);
+      expect([failed.status, outcome(failed.body)], action).toEqual([503, NOT_SURE]);
+    }
+  });
+
+  it('says that there is no such account when it was erased meanwhile, with no link to its page', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    for (const [action, fields] of [
+      ['rider_suspend', SUSPENSION],
+      ['rider_unsuspend', { reason: 'It is over' }],
+    ] as const) {
+      const { athleteId: id } = await made.rider('Ada');
+      const form = await steppedUpForm(local(made), session, action, { athleteId: id, ...fields });
+      inFile(made, `delete from athlete where id = '${id}'`);
+      const answer = await got(
+        await local(made).send('POST', `/admin/riders/${id}/${String(PATH[action])}`, {
+          cookie: session.token,
+          form,
+        }),
+      );
+      expect(answer.status, action).toBe(404);
+      expect(answer.body, action).toContain('<h1>There is no such account</h1>');
+      expect(answer.body, action).not.toContain(id);
+    }
   });
 
   it('refuses the owner’s own account and the deputy’s, draws no form for them, and logs the attempt twice', async () => {
@@ -709,6 +800,77 @@ describe('the sessions and the devices of one rider (#5119)', () => {
     ]);
   });
 
+  it('lets the owner end a deputy’s sessions and revoke their device, and does not point to a Suspend that is not there', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const { deputy } = made;
+    const revoke = (deviceKey: string): Promise<Got> =>
+      change(made, session, deputy.athleteId, 'rider_revoke_device', { deviceKey, why: 'other' });
+    const page = await open(made, session, deputy.athleteId);
+    expect(page.body).toContain(`<p>${LAST_DEVICE}</p>`);
+    expect(page.body).not.toContain('use Suspend');
+    const last = await revoke(deputy.device.publicKey);
+    expect([last.status, outcome(last.body)]).toEqual([409, `Nothing was changed. ${LAST_DEVICE}`]);
+    const second = await withDevice(made, deputy);
+    expect((await revoke(second.publicKey)).status).toBe(200);
+    const ended = await change(made, session, deputy.athleteId, 'rider_end_sessions', {
+      why: 'other',
+    });
+    expect([ended.status, sessionsOf(made, deputy.athleteId)]).toEqual([200, 0]);
+    // The control: a rider's page offers Suspend, and says so; a suspended one's does not.
+    const ada = await made.rider('Ada');
+    expect((await open(made, session, ada.athleteId)).body).toContain(
+      `<p>${LAST_DEVICE} To stop the account, use Suspend.</p>`,
+    );
+    const suspended = await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION);
+    expect(suspended.body).toContain(`<p>${LAST_DEVICE}</p>`);
+  });
+
+  it('revokes a device that was added in the app, with a link code', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const minted = await made.as(ada, 'POST', '/v1/auth/link-codes');
+    expect(minted.status, JSON.stringify(minted.body)).toBeLessThan(300);
+    const added = await testDevice();
+    const linkCode = (minted.body as { linkCode: string }).linkCode;
+    const linked = await made.call('POST', '/v1/auth/link', {
+      body: {
+        ...(await added.statement(await made.nonceFor(added), { purpose: 'oyl-link-v1' })),
+        linkCode,
+      },
+    });
+    expect(linked.status, JSON.stringify(linked.body)).toBe(200);
+    made.clock.ms += 60_000;
+    expect((await made.signIn(added)).status).toBe(200);
+    // A device names its key first of all here, and one in any other spelling goes no further.
+    for (const publicKey of [
+      added.publicKey.toUpperCase(),
+      added.publicKey.slice(1),
+      'g'.repeat(64),
+    ]) {
+      expect((await made.call('POST', '/v1/auth/challenge', { body: { publicKey } })).status).toBe(
+        400,
+      );
+    }
+    // Every key there is came by a sign-in or that link, and has the form the route takes.
+    for (const [key] of rows(made, 'select public_key from device_key') as [string][]) {
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+    }
+    const session = await signedIn(made);
+    const { body } = await open(made, session, ada.athleteId);
+    expect(body).toContain(`<input type="hidden" name="deviceKey" value="${added.publicKey}">`);
+    const done = await change(made, session, ada.athleteId, 'rider_revoke_device', {
+      deviceKey: added.publicKey,
+      why: 'other',
+    });
+    expect([done.status, outcome(done.body)]).toEqual([
+      200,
+      'The device is revoked. 1 session ended.',
+    ]);
+    made.clock.ms += 60_000;
+    expect((await made.signIn(added)).status).not.toBe(200);
+  });
+
   it('refuses both on the owner’s own account, and draws neither form there', async () => {
     const made = await world();
     await withDevice(made, made.owner);
@@ -877,6 +1039,75 @@ describe('each of the four (#5119, ADR 0069 D-4)', () => {
         expect((await made.signIn(ada.device)).status).toBe(200);
       }
     }
+  });
+
+  it('says what came of it also where the rider’s page cannot be drawn after it', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const lost = await withDevice(made, ada);
+    const session = await signedIn(made);
+    // Every page about a rider needs its entry, and there is room for none.
+    const noPage = (action: AdminChange): void =>
+      inFile(
+        made,
+        `create trigger no_page before insert on operator_log when new.action = 'rider_opened' begin select raise(abort, '${action}'); end`,
+      );
+    for (const [action, fields, says] of [
+      [
+        'rider_revoke_device',
+        { why: 'other', deviceKey: lost.publicKey },
+        'The device is revoked. 1 session ended.',
+      ],
+      ['rider_end_sessions', { why: 'other' }, 'Every device is signed out. 1 session ended.'],
+      [
+        'rider_suspend',
+        SUSPENSION,
+        'The account is suspended. The rider is signed out everywhere, and is shown your statement.',
+      ],
+      ['rider_unsuspend', { reason: 'It is over' }, 'The suspension is lifted.'],
+    ] as const) {
+      noPage(action);
+      const done = await change(made, session, ada.athleteId, action, fields);
+      expect([done.status, outcome(done.body)], action).toEqual([200, says]);
+      expect(done.body, action).toContain(
+        `<a href="/admin/riders/${ada.athleteId}">Go back to that rider’s page</a>`,
+      );
+      expect(done.body, action).not.toMatch(
+        /<bdi>Ada|could not be read|Nothing was changed|data-passkey/,
+      );
+      inFile(made, 'drop trigger no_page');
+    }
+    expect(logged(made)).toHaveLength(4);
+    // And what was refused is said as well, with no page to draw it on.
+    noPage('rider_unsuspend');
+    const refused = await change(made, session, ada.athleteId, 'rider_unsuspend', {
+      reason: 'It is over',
+    });
+    expect([refused.status, outcome(refused.body)]).toEqual([
+      409,
+      expect.stringMatching(/^Nothing was changed\. /),
+    ]);
+  });
+
+  it('says what came of it also when the account was erased just after it, and leads to Riders', async () => {
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const session = await signedIn(made);
+    throughSeam(made, (seam) => ({
+      ...seam,
+      riders: async (method, path, ...asked) => {
+        const answer = await seam.riders(method, path, ...asked);
+        if (path.includes('end-sessions')) inFile(made, `delete from athlete where id = '${id}'`);
+        return answer;
+      },
+    }));
+    const done = await change(made, session, id, 'rider_end_sessions', { why: 'other' });
+    expect([done.status, outcome(done.body)]).toEqual([
+      200,
+      'Every device is signed out. 1 session ended.',
+    ]);
+    expect(done.body).toContain('<a href="/admin/riders">Go to Riders</a>');
+    expect(done.body).not.toContain(id);
   });
 
   it('says what came of it also where the rider’s page may not be shown after it, with the passkey check that leads there', async () => {

@@ -33,6 +33,7 @@ import {
   riderPath,
   type Closing,
 } from './rider-closing.ts';
+import type { RiderState } from '../store/rider-admin.ts';
 import { RIDER_STATE_TEXT, riderText } from './rider-pages.ts';
 
 /** The longest texts of this page, in characters: together with the passkey's answer they fit a form. */
@@ -45,17 +46,19 @@ export const NOT_KEPT_TEXT =
 export const SUSPEND_TEXT =
   'The rider is signed out everywhere and cannot sign in. Nothing they own is deleted. They are shown the statement you write here, and can appeal.';
 export const LONGER_TEXT = 'For a longer statement, suspend from the app’s Moderation screen.';
-export const LIFT_TEXT = 'The rider can sign in again.';
+export const LIFT_TEXT =
+  'The rider can sign in again, unless the account waits for approval or was refused.';
 export const OWN_ACCOUNT_TEXT =
   'This is your own account. End its sessions or revoke a device in the app.';
 export const MODERATOR_TEXT =
   'This account is a moderator’s. It cannot be suspended, and a suspension of it cannot be lifted, from here.';
-export const LAST_DEVICE_TEXT =
-  'This is the account’s last working device, so it cannot be revoked here: the rider could be left with no way in. To stop the account, use Suspend.';
+/** Why the last device stays; `canSuspend`: whether the page offers that in its place. */
+export const lastDeviceText = (canSuspend: boolean): string =>
+  `This is the account’s last working device, so it cannot be revoked here: the rider could be left with no way in.${canSuspend ? ' To stop the account, use Suspend.' : ''}`;
 const END_SESSIONS_TEXT =
   'This signs every device out once. A device that is still set up signs in again by itself. To stop one device, revoke it below.';
 const REVOKE_TEXT =
-  'A device you revoke can never sign in to this account again. The rider sees in their app that you did this.';
+  'A device you revoke can never sign in to this account again. A current version of the rider’s app tells them that you did this. An older one does not.';
 /** Said in the form, before anything is sent, when the session's own answer has run out. */
 export const START_AGAIN_FIRST_TEXT =
   'Nothing was changed: these pages need your passkey again before they show a rider. Copy what you have typed, go back to that rider’s page and start again.';
@@ -114,16 +117,27 @@ const sessions = (ended: number): string =>
       ? '1 session ended.'
       : `${String(ended)} sessions ended.`;
 
+/** The rider the page after a change shows, or `null` where it cannot be drawn. */
+export interface RiderAfter {
+  readonly state: RiderState;
+  readonly who: 'own' | 'moderator' | 'rider';
+}
+
+/** Whether the pages offer to suspend this account. */
+export const canSuspend = (rider: RiderAfter | null): boolean =>
+  rider !== null && rider.who === 'rider' && rider.state !== 'suspended';
+
 /** What came of ending sessions or revoking a device; not for `'ask'` or `'unknown'`, which are pages of their own. */
 export function changeText(
   change: 'sessions' | 'device',
   outcome: Exclude<RiderChangeOutcome, 'ask' | 'unknown'>,
+  after: RiderAfter | null,
 ): string {
   switch (outcome) {
     case 'own':
       return `Nothing was changed. ${OWN_ACCOUNT_TEXT}`;
     case 'last_device':
-      return `Nothing was changed. ${LAST_DEVICE_TEXT}`;
+      return `Nothing was changed. ${lastDeviceText(canSuspend(after))}`;
     case 'no_device':
       return 'Nothing was changed. That device is revoked already, or is not this account’s.';
     default:
@@ -131,18 +145,27 @@ export function changeText(
   }
 }
 
+/** What a lifted suspension leaves, by the state the account is in then. */
+const LIFTED_TEXT: Readonly<Record<RiderState, string>> = {
+  active: ' The rider can sign in again.',
+  waiting: ' The account still waits for approval.',
+  refused: ' The account was refused, so the rider still cannot sign in.',
+  suspended: ' The account has been suspended again since.',
+};
+
 /** What came of a suspension, or of its lifting. */
 export const decisionText = (
   change: 'suspend' | 'unsuspend',
   came: 'done' | 'refused' | 'unsure',
   reportId: number | null,
+  after: RiderAfter | null,
 ): string =>
   came === 'refused'
     ? 'Nothing was changed. The account or the report has changed since you opened that page, or the account is a moderator’s.'
     : came === 'unsure'
       ? 'The server did not say whether the change was made. The state of the account says it.'
       : change === 'unsuspend'
-        ? 'The suspension is lifted. The rider can sign in again.'
+        ? `The suspension is lifted.${after === null ? '' : LIFTED_TEXT[after.state]}`
         : `The account is suspended. The rider is signed out everywhere, and is shown your statement.${reportId === null ? '' : ` Report ${String(reportId)} is closed.`}`;
 
 type Fields = Readonly<Record<string, string>>;

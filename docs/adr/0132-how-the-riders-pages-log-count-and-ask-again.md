@@ -203,3 +203,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - **The limit this leaves is one of accessibility.** Somebody who writes slowly, or who uses a switch or their voice,
     may need longer than 12 minutes and can lose the text. They can write it elsewhere and paste it, or suspend from
     the app's Moderation screen, which does not close by itself.
+  - A moderator's account cannot be suspended, here or in the app. **Ending the sessions and revoking a device do work on a
+    deputy's account**, with the same locks and entries, so that the owner can act when a deputy's device is lost. They do
+    not on the owner's own account (D-6).

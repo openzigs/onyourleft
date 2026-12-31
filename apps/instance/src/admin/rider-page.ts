@@ -29,7 +29,8 @@ import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { card, logCells, outcomeHtml, readableMoment, stepUpForm } from './pages.ts';
 import {
   endSessionsForm,
-  LAST_DEVICE_TEXT,
+  canSuspend,
+  lastDeviceText,
   OWN_ACCOUNT_TEXT,
   revokeForm,
   suspensionPart,
@@ -219,7 +220,7 @@ function devicesPart(view: RiderView): string {
   const revoke = (publicKey: string, row: number): string =>
     rider.devices > 1
       ? revokeForm(rider.id, view.csrf, publicKey, row)
-      : `<p>${LAST_DEVICE_TEXT}</p>`;
+      : `<p>${lastDeviceText(canSuspend({ state: rider.state, who: view.who }))}</p>`;
   const top = own
     ? `<p>${OWN_ACCOUNT_TEXT}</p>\n`
     : rider.devices === 0

@@ -239,6 +239,7 @@ import {
   reportNamed,
   START_AGAIN_FIRST_TEXT,
   statementOf,
+  type RiderAfter,
   SUSPEND_HEADING,
   suspensionProblem,
 } from './rider-changes.ts';
@@ -394,6 +395,8 @@ export interface AdminSeam {
    * `not_found` for anybody and anywhere else.
    */
   riders(method: string, path: string, client: ClientInfo, call: RiderCall): Promise<Response>;
+  /** Writes the problem line of an error that a page answers for itself (#5119): its name, and no more. */
+  failed(error: unknown): void;
 }
 
 export interface AdminOptions {
@@ -648,6 +651,12 @@ interface CameFrom {
   readonly page?: number;
   /** The report a suspension answers, by its number. */
   readonly report?: number | null | undefined;
+}
+
+/** What came of a change to one rider, in words that may depend on the rider as they are after it. */
+interface AfterChange {
+  readonly ok: boolean;
+  readonly text: (after: RiderAfter | null) => string;
 }
 
 /** The report's part of the address of the page to suspend an account. */
@@ -1806,7 +1815,7 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       id: string,
       asked: RiderCall['body'] | 'email' | undefined,
-      notice: RiderView['notice'] = null,
+      notice: AfterChange | null = null,
     ): Promise<Response> {
       if (asked === undefined) return noSuchList();
       const page = riderPath(id);
@@ -1876,7 +1885,16 @@ export function createAdmin(options: AdminOptions): Admin {
         older,
         closing,
         who: whose(view, id, moderator),
-        notice,
+        notice:
+          notice === null
+            ? null
+            : {
+                ok: notice.ok,
+                text: notice.text({
+                  state: record.rider.state,
+                  who: whose(view, id, moderator),
+                }),
+              },
       });
       return adminResponse(shellPage(shell, RIDER_HEADING, body, true), 200, {
         ...HTML,
@@ -2006,17 +2024,22 @@ export function createAdmin(options: AdminOptions): Admin {
       view: PageCall,
       session: Session,
       id: string,
-      notice: NonNullable<RiderView['notice']>,
+      notice: AfterChange,
       status: number,
     ): Promise<Response> {
       let asks = false;
+      let gone = false;
       try {
         const drawn = await riderPage(view, session, id, { list: null, before: null }, notice);
         if (drawn.status === 200) {
           return new Response(drawn.body, { status, headers: drawn.headers });
         }
+        // Erased since: that is why nothing was changed, and no link leads to its page.
+        gone = drawn.status === 404;
+        if (gone && !notice.ok) return drawn;
       } catch (error) {
         asks = error instanceof PasskeyNeededError;
+        if (!asks) view.seam.failed(error);
       }
       if (asks) {
         await store
@@ -2027,7 +2050,7 @@ export function createAdmin(options: AdminOptions): Admin {
         session,
         RIDER_HEADING,
         (csrf) =>
-          `${outcomeHtml(notice.ok, notice.text)}${asks ? readCheckBody(csrf, false) : `<p class="reach"><a href="${riderPath(id)}">${BACK_TO_RIDER}</a></p>`}`,
+          `${outcomeHtml(notice.ok, notice.text(null))}${asks ? readCheckBody(csrf, false) : `<p class="reach"><a href="${gone ? GO_TO_RIDERS.path : riderPath(id)}">${gone ? GO_TO_RIDERS.label : BACK_TO_RIDER}</a></p>`}`,
         status,
         asks,
       );
@@ -2062,29 +2085,35 @@ export function createAdmin(options: AdminOptions): Admin {
       if (gated instanceof Response) return gated;
       const { fields } = gated;
       const reportId = reportNamed(fields.reportId) ?? null;
-      const answer = await view.seam.dispatch(
-        'POST',
-        `/v1/moderation/athletes/${id}/${change}`,
-        view.caller,
-        view.client,
-        {
-          reason: fields.reason,
-          ...(reportId === null ? {} : { reportId }),
-          ...(change === 'suspend' ? { statement: statementOf(fields) } : {}),
-        },
-      );
-      const done = answer.status === 200;
-      const text = decisionText(
-        change,
-        done ? 'done' : answer.status >= 500 ? 'unsure' : 'refused',
-        reportId,
-      );
+      let came: 'done' | 'refused' | 'unsure';
+      try {
+        const { status } = await view.seam.dispatch(
+          'POST',
+          `/v1/moderation/athletes/${id}/${change}`,
+          view.caller,
+          view.client,
+          {
+            reason: fields.reason,
+            ...(reportId === null ? {} : { reportId }),
+            ...(change === 'suspend' ? { statement: statementOf(fields) } : {}),
+          },
+        );
+        came = status === 200 ? 'done' : status >= 500 ? 'unsure' : 'refused';
+      } catch (error) {
+        // It may have failed after the change: the page for an error would say that nothing was changed.
+        view.seam.failed(error);
+        came = 'unsure';
+      }
+      const again = came === 'done' ? '' : ` ${TYPE_IT_AGAIN_TEXT}`;
       return afterChange(
         view,
         session,
         id,
-        { ok: done, text: done ? text : `${text} ${TYPE_IT_AGAIN_TEXT}` },
-        done ? 200 : answer.status >= 500 ? 503 : 409,
+        {
+          ok: came === 'done',
+          text: (after) => `${decisionText(change, came, reportId, after)}${again}`,
+        },
+        { done: 200, refused: 409, unsure: 503 }[came],
       );
     }
 
@@ -2118,7 +2147,8 @@ export function createAdmin(options: AdminOptions): Admin {
       const outcome = (await answer.json()) as
         { readonly ended: number } | { readonly refused: 'own' | 'last_device' | 'no_device' };
       const refused = 'refused' in outcome;
-      const text = changeText(change, refused ? outcome.refused : outcome);
+      const text = (after: RiderAfter | null): string =>
+        changeText(change, refused ? outcome.refused : outcome, after);
       return afterChange(view, session, id, { ok: !refused, text }, answer.status);
     }
 

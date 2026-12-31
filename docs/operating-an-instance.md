@@ -2388,7 +2388,7 @@ first asks for your passkey, which needs the page's one script.
   no file of it to download.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
-  key, when it was added, and whether it was revoked), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
+  key, when it was added, and whether it was revoked; the form that revokes a device holds its whole public key, unseen), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
   decided about them, and what an admin did with this account, your own look-ups included. Reports, appeals and
   decisions are in the words they were written in, and each says whose words they are. Of a report a room made
   by itself, it says so and shows no figure. When a reporter's account is erased, their reports go with it, and so
@@ -2407,7 +2407,7 @@ first asks for your passkey, which needs the page's one script.
   - **End sessions** signs every device of the rider out once. A device that is still set up signs in again by itself.
   - **Revoke**, beside a device that works, stops that device for good. A recovery address that it added in the last
     7 days goes with it, as when the rider revokes a device. The last working device cannot be revoked here, because the
-    rider could be left with no way in. The rider's app lists the change and says that the operator made it. An app from
+    rider could be left with no way in. Both work on a deputy's account too. The rider's app lists the change and says that the operator made it. An app from
     before this version does not list it, so write to the rider when you can.
   - **Suspend this account** and **Lift the suspension** open a page of their own. They are the same actions as on the app's
     Moderation screen, with the same statement of reasons, notice to the rider and entry in the moderation log.
