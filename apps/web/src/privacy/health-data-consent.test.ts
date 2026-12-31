@@ -216,11 +216,32 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     expect(asProse(PAGE)).toContain('Zylos Labs LLC operates it for the project');
   });
 
-  it('says reading is not logged, on the policy and the page (Fable finding 1)', () => {
+  it('says what the operator log keeps of a rider after their account is erased (#5119)', () => {
+    expect(POLICY).toContain(
+      'It also keeps its operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.',
+    );
+  });
+
+  it('says that the owner can be shown a recovery address, and that each try is logged (#5119)', () => {
+    expect(POLICY).toContain(
+      'The owner of the server can show this address on its admin pages, to answer you when you write. Each time it is shown is logged, and so is a try that was refused.',
+    );
+  });
+
+  it('says that a server with the pages about riders keeps how an account was made (#5119)', () => {
+    expect(POLICY).toContain(
+      'On a server where the owner has turned on the pages about riders, your account also keeps how it was made: by invitation, by approval or by open sign-up. The owner can see it. It is erased with your account.',
+    );
+  });
+
+  it('says what the log keeps when the owner looks riders up, on the policy and the page (#5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('every action taken there is written');
       expect(text).not.toContain('every action there is written');
-      expect(text).toContain('Reading is not logged');
+      expect(text).not.toContain('Reading is not logged');
+      expect(text).toContain(
+        `When the owner looks riders up on the server's admin pages, that is logged: when, which list or which rider's page, how many names it showed, whether a list was searched or narrowed, and each time an email address was shown, but never the words that were looked for. An entry about a list does not say who was on it. One about a rider's page or email address holds that rider's account id, and it stays when the account is erased. So does an entry for a time the address was asked for and not shown. A rider's page also names the accounts that reported the rider or decided about them. Its entry counts them, and does not say whose they are. When many riders have been shown in one day, the log notes that number too, and names no account. Other reading is not logged, and the owner, who signs in to the server itself, can also read its database and backup files directly, which leaves no entry anywhere.`,
+      );
     }
   });
 
