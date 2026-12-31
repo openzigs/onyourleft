@@ -974,8 +974,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         every "Settings → <place>" in the source must name a
                         group label (`settings-places.test.ts`). Since #5170
                         `RiderPreview.tsx` keeps a picture of the rider in view
-                        of the choices that dress them: `import()`ed when it
-                        comes into view, drawn only when something changed, one
+                        of the choices that dress them, wherever they keep room
+                        beside it at the page's own text size (`rider-preview.ts`
+                        §`pictureStays`, asked of measured heights and never of
+                        a width): `import()`ed when it comes into view, drawn only when something changed, one
                         graphics context given back on leaving. ⚠️ In a browser
                         it draws the STANDARD rider and asks for no realistic
                         file: that set is a ride's download (ADR 0026 D-7), and

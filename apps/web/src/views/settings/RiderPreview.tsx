@@ -11,10 +11,13 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type JSX,
   type PointerEvent,
   type ReactNode,
@@ -31,6 +34,7 @@ import {
   PREVIEW_DRAG_TURN,
   PREVIEW_FIRST_TURN,
   PREVIEW_TURN_STEP,
+  pictureStays,
   previewWorld,
   type RiderPreviewChoice,
   type RiderPreviewPicture,
@@ -57,11 +61,12 @@ export const RIDER_PREVIEW_WORDS = {
   standard: 'This is your rider in the standard world, where your bicycle’s paint does not show.',
   /** In a browser that rides in the realistic world. */
   inBrowser:
-    'This is your rider in the standard world, without your bicycle’s paint. A browser downloads the realistic one when a ride starts.',
+    'This is your rider in the standard world, without your bicycle’s paint. A browser downloads the realistic one when a ride starts in the trainer game.',
   /** The realistic rider's files could not be read. */
   notLoaded:
     'This is your rider in the standard world, without your bicycle’s paint. The realistic one could not be loaded.',
-  none: 'This device cannot show a picture of your rider here. Your choices are saved all the same.',
+  /** For whatever reason, on this device or this time: so it gives none, and says nothing of the store. */
+  none: 'The picture of your rider cannot be shown here.',
 } as const;
 
 /** What the picture is doing: nothing yet, showing a world's rider, or not to be had. */
@@ -77,6 +82,38 @@ async function pictureOn(
   return createRiderPreview(canvas, world);
 }
 
+/** Where a picture that stays in view leaves the choices. */
+interface Held {
+  readonly stays: boolean;
+  /** How far down the picture reaches over the choices, in CSS pixels: 0 beside them. */
+  readonly covers: number;
+}
+const LOOSE: Held = { stays: false, covers: 0 };
+
+/** Pixels out of a computed length, and 0 for `auto`. */
+const pixels = (length: string): number => Number.parseFloat(length) || 0;
+
+/** Whether `picture` can stay in view of `choices` as the page is laid out now. @see pictureStays */
+function heldNow(picture: HTMLElement, choices: HTMLElement): Held {
+  const root = document.documentElement;
+  const page = getComputedStyle(root);
+  let pane = picture.parentElement;
+  while (pane !== null && !/^(auto|scroll)$/.test(getComputedStyle(pane).overflowY)) {
+    pane = pane.parentElement;
+  }
+  const top = pixels(getComputedStyle(picture).top);
+  // The page's own scroll padding is what it says is fixed over it: the navigation, on a phone.
+  const port =
+    pane === null || pane === root || pane === document.body
+      ? window.innerHeight - pixels(page.scrollPaddingBottom)
+      : pane.clientHeight;
+  const box = picture.getBoundingClientRect();
+  const beside = choices.getBoundingClientRect().left >= box.right;
+  const room = { port: port - top, picture: box.height, beside, text: pixels(page.fontSize) };
+  if (!pictureStays(room)) return LOOSE;
+  return { stays: true, covers: beside ? 0 : Math.ceil(top + box.height) };
+}
+
 /** The picture, and `children`: the choices it is kept in view of. */
 export function RiderPreview({
   body,
@@ -86,6 +123,9 @@ export function RiderPreview({
 }: RiderPreviewChoice & { readonly children: ReactNode }): JSX.Element {
   const described = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
+  const figure = useRef<HTMLElement>(null);
+  const choices = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState(LOOSE);
   const picture = useRef<RiderPreviewPicture | undefined>(undefined);
   const turn = useRef(PREVIEW_FIRST_TURN);
   const drag = useRef<{ readonly pointer: number; x: number } | undefined>(undefined);
@@ -97,6 +137,32 @@ export function RiderPreview({
   const [shown, setShown] = useState<Shown>(() =>
     typeof IntersectionObserver === 'function' ? 'waiting' : 'none',
   );
+
+  const none = shown === 'none';
+  // What was drawn, once it is known: an answer about a choice made over since says nothing.
+  const tell = useCallback((world: RiderPreviewWorld | undefined): void => {
+    if (world !== undefined) setShown((was) => (was === 'none' ? was : world));
+  }, []);
+
+  // Its height follows its words, the text's size and the window's: measured, and again when one changes.
+  useLayoutEffect(() => {
+    const over = figure.current;
+    const under = choices.current;
+    if (none || over === null || under === null) return undefined;
+    const measure = (): void => {
+      const now = heldNow(over, under);
+      setHeld((was) => (was.stays === now.stays && was.covers === now.covers ? was : now));
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(over);
+    sizes.observe(under);
+    window.addEventListener('resize', measure);
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [none]);
 
   useEffect(() => {
     const drawn = canvas.current;
@@ -121,8 +187,7 @@ export function RiderPreview({
       picture.current = made;
       made.turnTo(turn.current);
       size.observe(drawn);
-      const world = await made.show(choice.current);
-      if (!left) setShown((was) => (was === 'none' ? was : world));
+      tell(await made.show(choice.current));
     };
     const seen = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
@@ -140,18 +205,12 @@ export function RiderPreview({
       picture.current?.destroy();
       picture.current = undefined;
     };
-  }, [asked]);
+  }, [asked, tell]);
 
   useEffect(() => {
     choice.current = { body, kit, paint };
-    let stale = false;
-    void picture.current?.show(choice.current).then((world) => {
-      if (!stale) setShown((was) => (was === 'none' ? was : world));
-    });
-    return () => {
-      stale = true;
-    };
-  }, [body, kit, paint]);
+    void picture.current?.show(choice.current).then(tell);
+  }, [body, kit, paint, tell]);
 
   function turnBy(radians: number): void {
     turn.current += radians;
@@ -178,9 +237,14 @@ export function RiderPreview({
     none: words.none,
   };
   return (
-    <div className="oyl-rider-look" data-oyl-rider-look={shown}>
-      {shown === 'none' ? null : (
-        <figure className="oyl-rider-look__picture">
+    <div
+      className="oyl-rider-look"
+      data-oyl-rider-look={shown}
+      data-oyl-rider-stays={!none && held.stays}
+      style={{ '--oyl-rider-look-covers': `${String(none ? 0 : held.covers)}px` } as CSSProperties}
+    >
+      {none ? null : (
+        <figure ref={figure} className="oyl-rider-look__picture">
           <div className="oyl-rider-look__stage">
             <canvas
               ref={canvas}
@@ -220,7 +284,7 @@ export function RiderPreview({
           <figcaption id={described}>{words.described({ body, kit, paint })}</figcaption>
         </figure>
       )}
-      <div className="oyl-rider-look__choices">
+      <div ref={choices} className="oyl-rider-look__choices">
         {said[shown] === undefined ? null : (
           <StatusMessage tone="info">{said[shown]}</StatusMessage>
         )}

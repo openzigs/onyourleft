@@ -39,6 +39,8 @@ const renderer = vi.hoisted(() => ({
   }[],
   /** What a picture answers it was drawn in, or `none` for a device with no graphics context. */
   answers: undefined as 'realistic' | 'stylised' | 'none' | undefined,
+  /** What the next pictures are told, one a choice, in place of `answers`. */
+  told: [] as Promise<'realistic' | 'stylised' | undefined>[],
 }));
 
 vi.mock('../game/three-renderer', () => {
@@ -55,7 +57,7 @@ vi.mock('../game/three-renderer', () => {
       return {
         show: (choice: RiderPreviewChoice) => {
           made.shown.push(choice);
-          return Promise.resolve(answers ?? world);
+          return renderer.told.shift() ?? Promise.resolve(answers ?? world);
         },
         turnTo: (radians) => void made.turns.push(radians),
         resize: () => undefined,
@@ -165,6 +167,7 @@ function expectClean(where: string): void {
 beforeEach(() => {
   renderer.made.length = 0;
   renderer.answers = undefined;
+  renderer.told.length = 0;
   watching = [];
   refuses = false;
   localStorage.clear();
@@ -307,6 +310,50 @@ describe('the rider in Settings — #5170', () => {
     await comeIntoView();
     expect(renderer.made[0]?.world).toBe('stylised');
     expect(document.body.textContent).toContain(WORDS.standard);
+  });
+
+  it('says nothing has failed while a choice made over the first is still loading', async () => {
+    inShell();
+    let ready: (world: 'realistic') => void = () => undefined;
+    renderer.told.push(
+      Promise.resolve(undefined),
+      new Promise((resolve) => {
+        ready = resolve;
+      }),
+    );
+    await open();
+    await act(async () => {
+      for (const each of watching) if (each.live) each.tell(true);
+      await vi.waitFor(() => {
+        expect(renderer.made[0]?.shown).toHaveLength(1);
+      });
+    });
+    await choose('black-green');
+    expect(renderer.made[0]?.shown).toHaveLength(2);
+    expect(document.body.textContent).toContain(WORDS.loading);
+    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+    await act(async () => {
+      ready('realistic');
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).not.toContain(WORDS.loading);
+    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+  });
+
+  it('gives up a picture that is ready only after the screen is left', async () => {
+    await open();
+    act(() => {
+      for (const each of watching) if (each.live) each.tell(true);
+    });
+    // Asked for, and not here yet.
+    expect(renderer.made).toHaveLength(0);
+    mounted?.unmount();
+    mounted = undefined;
+    await vi.waitFor(() => {
+      expect(renderer.made).toHaveLength(1);
+      expect(renderer.made[0]?.destroyed).toBe(1);
+    });
+    expect(renderer.made[0]?.shown).toEqual([]);
   });
 
   it('says so when the realistic rider could not be loaded', async () => {

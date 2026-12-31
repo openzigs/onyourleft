@@ -13,6 +13,7 @@ import { KIT_PALETTE, riderKitFor } from './bicycle';
 import { blindCanvas, blindWebGl2, losableCanvas } from './blind-webgl-testing';
 import {
   PREVIEW_FIRST_TURN,
+  pictureStays,
   previewMarker,
   previewWorld,
   type RiderPreviewChoice,
@@ -87,6 +88,24 @@ describe('which world the picture is in — #5170', () => {
     expect(marker).toMatchObject({ kind: 'rider', x: 0, y: 0, z: 0, lean: 0, body: 'female' });
     expect(marker.headingX).toBeCloseTo(1);
     expect(marker.headingZ).toBeCloseTo(0);
+  });
+});
+
+describe('whether the picture stays in view — #5170', () => {
+  const phone = { port: 760, picture: 313, beside: false, text: 16 };
+  it('does where the choices under it keep fourteen lines of the page’s own text', () => {
+    expect(pictureStays(phone)).toBe(true);
+    expect(pictureStays({ ...phone, port: 313 + 14 * 16 })).toBe(true);
+    expect(pictureStays({ ...phone, port: 313 + 14 * 16 - 1 })).toBe(false);
+  });
+  it('does not where larger text has taken that room, in the same window', () => {
+    expect(pictureStays({ ...phone, picture: 500, text: 32 })).toBe(false);
+    // The picture no taller, and the text alone larger.
+    expect(pictureStays({ ...phone, text: 32 })).toBe(false);
+  });
+  it('does beside the choices wherever it fits in the window itself', () => {
+    expect(pictureStays({ ...phone, beside: true, picture: 760, text: 32 })).toBe(true);
+    expect(pictureStays({ ...phone, beside: true, picture: 761 })).toBe(false);
   });
 });
 
@@ -238,6 +257,72 @@ describe('when the picture draws — #5170', () => {
     expect(run()).toBe(0);
     picture?.destroy();
     expect(lost()).toBe(1);
+  });
+
+  it('says nothing about a choice another was made over while its files were loading', async () => {
+    const { canvas } = losableCanvas();
+    const picture = createRiderPreview(canvas, 'realistic', missing().loaders);
+    if (picture === undefined) throw new Error('no picture');
+    const [first, second] = await Promise.all([picture.show(PURPLE), picture.show(HOUSE)]);
+    expect([first, second]).toEqual([undefined, 'stylised']);
+    picture.destroy();
+  });
+
+  it('says nothing about a choice another was made over, however late it is ready', async () => {
+    // A device that links beside the page, and has not linked yet.
+    let linked = false;
+    const parallel = { COMPLETION_STATUS_KHR: 'linked yet' };
+    const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    const context = new Proxy(blind, {
+      get(target, property): unknown {
+        const answer: unknown = Reflect.get(target, property, target);
+        if (property === 'getExtension') {
+          return (name: string) => (name === 'KHR_parallel_shader_compile' ? parallel : null);
+        }
+        if (property === 'isContextLost') return () => false;
+        if (property === 'getProgramParameter') {
+          return (program: unknown, asked: unknown) =>
+            asked === parallel.COMPLETION_STATUS_KHR
+              ? linked
+              : (answer as (...args: unknown[]) => unknown)(program, asked);
+        }
+        return answer;
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement;
+    const picture = createRiderPreview(canvas, 'stylised');
+    if (picture === undefined) throw new Error('no picture');
+    picture.resize(300, 200, 1);
+    const answers: unknown[] = [];
+    const first = picture.show(HOUSE).then((world) => answers.push(['first', world]));
+    await new Promise((later) => setTimeout(later, 60));
+    // Not said to be drawn, and not drawn, before its shaders are there.
+    expect(answers).toEqual([]);
+    expect(run()).toBe(0);
+    const second = picture.show(PURPLE).then((world) => answers.push(['second', world]));
+    linked = true;
+    await Promise.all([first, second]);
+    expect(answers).toContainEqual(['first', undefined]);
+    expect(answers).toContainEqual(['second', 'stylised']);
+    picture.destroy();
+  });
+
+  it('lets go of the realistic rider’s files and their loaders when it is left', async () => {
+    let released = 0;
+    const loaders = (): RealisticLoaders => ({
+      ...missing().loaders,
+      dispose: () => {
+        released += 1;
+      },
+    });
+    const { canvas } = losableCanvas();
+    const picture = createRiderPreview(canvas, 'realistic', loaders());
+    await picture?.show(HOUSE);
+    expect(released).toBe(0);
+    picture?.destroy();
+    await vi.waitFor(() => {
+      expect(released).toBe(1);
+    });
   });
 
   it('is not to be had without a context, and says so rather than throwing', () => {

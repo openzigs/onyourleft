@@ -42793,7 +42793,12 @@ export class RiderPreviewModels {
   }
 
   #texture(file: string): Promise<Texture> {
-    return heldOnce(this.#textures, file, () => this.#loaders.texture(realisticUrl(file)));
+    // A copy, which shares the picture's bytes and nothing on a GPU: a request
+    // a ride's load has joined hands both the SAME texture (`KTX2Loader`
+    // §`_taskCache`), and leaving Settings would free the ride's.
+    return heldOnce(this.#textures, file, async () =>
+      (await this.#loaders.texture(realisticUrl(file))).clone(),
+    );
   }
 
   #model(file: string): Promise<Object3D> {
@@ -42957,6 +42962,7 @@ class ThreeRiderPreview implements RiderPreviewPicture {
   readonly #stage: RiderPreviewScene;
   readonly #camera = new PerspectiveCamera(PREVIEW_CAMERA.fieldOfViewDegrees, 1, 0.5, 60);
   #shown = false;
+  #asked: RiderPreviewChoice | undefined;
   #frame: number | undefined;
   #destroyed = false;
 
@@ -42967,10 +42973,11 @@ class ThreeRiderPreview implements RiderPreviewPicture {
     renderer.setClearColor(0x000000, 0);
   }
 
-  async show(choice: RiderPreviewChoice): Promise<RiderPreviewWorld> {
+  async show(choice: RiderPreviewChoice): Promise<RiderPreviewWorld | undefined> {
+    this.#asked = choice;
     const world = await this.#stage.show(choice);
     // Another was asked for since, or the screen was left: that one answers for the picture.
-    if (world === undefined || this.#destroyed) return this.#world();
+    if (world === undefined || this.#destroyed) return undefined;
     const { scene } = this.#stage;
     if (world === 'realistic') scene.environment ??= previewRoom(this.#renderer);
     scene.environmentIntensity = PREVIEW_REALISTIC.room;
@@ -42986,14 +42993,10 @@ class ThreeRiderPreview implements RiderPreviewPicture {
       () => renderer.info.programs ?? [],
       () => this.#destroyed,
     );
-    if (this.#destroyed) return world;
+    if (this.#destroyed || this.#asked !== choice) return undefined;
     this.#shown = true;
     this.#ask();
     return world;
-  }
-
-  #world(): RiderPreviewWorld {
-    return this.#stage.belt instanceof RealisticRiderBelt ? 'realistic' : 'stylised';
   }
 
   turnTo(radians: number): void {

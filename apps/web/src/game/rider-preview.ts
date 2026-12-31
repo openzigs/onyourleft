@@ -26,9 +26,10 @@ export interface RiderPreviewPicture {
   /**
    * Draws `choice`, and answers with the world it was drawn in: the realistic
    * one was asked for and could not be had when it says `'stylised'` then.
-   * Of two at once, the last one asked for is drawn.
+   * Of two at once, the last one asked for is drawn, and the other is answered
+   * `undefined`: nothing was found out about it.
    */
-  readonly show: (choice: RiderPreviewChoice) => Promise<RiderPreviewWorld>;
+  readonly show: (choice: RiderPreviewChoice) => Promise<RiderPreviewWorld | undefined>;
   /** Turns the rider to `radians` ({@link previewMarker}). */
   readonly turnTo: (radians: number) => void;
   /** The size the canvas is laid out at. */
@@ -52,6 +53,33 @@ export interface RiderPreviewPicture {
  */
 export function previewWorld(inShell: boolean, realisticChosen: boolean): RiderPreviewWorld {
   return inShell && realisticChosen ? 'realistic' : 'stylised';
+}
+
+/**
+ * The least height of choices left beside a picture that stays over them, in
+ * the page's own text size: a heading, its question and a few answers.
+ */
+export const PREVIEW_CHOICES_ROOM = 14;
+
+/** What the page has, in CSS pixels, and `text`: the size of its text. */
+export interface PreviewRoom {
+  /** The height the picture and the choices scroll in, clear of what is fixed over it. */
+  readonly port: number;
+  /** The height of the picture with its buttons and its line of words. */
+  readonly picture: number;
+  /** The choices stand next to the picture rather than under it. */
+  readonly beside: boolean;
+  readonly text: number;
+}
+
+/**
+ * Whether the picture stays in view while the choices scroll. ⚠️ **Asked of
+ * the room that is left, never of the window's width**: at large text the
+ * picture's words and buttons grow until it covers every choice it is kept
+ * beside (WCAG 2.2 SC 1.4.4, 2.4.11). It then scrolls with the page.
+ */
+export function pictureStays({ port, picture, beside, text }: PreviewRoom): boolean {
+  return beside ? picture <= port : port - picture >= PREVIEW_CHOICES_ROOM * text;
 }
 
 /** How the rider first stands: three quarters on, riding to the right, the chain toward the viewer. */

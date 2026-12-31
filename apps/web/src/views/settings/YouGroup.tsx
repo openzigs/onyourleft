@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Settings → You — #3642: units, weight, the rider, the calorie estimate's
- * inputs and the kit. Every section is moved here from `views/SettingsView.tsx`
- * unchanged, in the order `./groups.ts` names.
+ * Settings → You — #3642: units, weight, the rider, the kit and the bicycle
+ * beside their picture (#5170), the calorie estimate's inputs, and where
+ * thresholds are set. The sections came here from `views/SettingsView.tsx`.
  */
 
 import { useState, type JSX } from 'react';
@@ -781,7 +781,7 @@ export type YouGroupProps = Pick<
   | 'calorieInputs'
 >;
 
-/** Settings → You: Units, Your weight, Your rider, the calorie estimate's inputs, Your kit, Your bicycle. */
+/** Settings → You: Units, Your weight, Your rider, Your kit, Your bicycle, the calorie estimate's inputs, Your thresholds. */
 export function YouGroup({
   port,
   units,

@@ -6644,6 +6644,64 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
     stage.dispose();
   });
 
+  it('frees its own copies on leaving, and never a texture a ride’s load has joined it in', async () => {
+    vi.resetModules();
+    const renderer = await import('./three-renderer');
+    const { realisticUrl, REALISTIC_RIDER_MAPS } = await import('./realistic-assets');
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    undo.push(() => vi.unstubAllEnvs());
+    const loaders = (): import('./three-renderer').RealisticLoaders =>
+      renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    const mine = loaders();
+    const handed: { dispose(): void; addEventListener(type: 'dispose', on: () => void): void }[] =
+      [];
+    const stage = new renderer.RiderPreviewScene(
+      new renderer.RiderPreviewModels({
+        ...mine,
+        texture: async (url) => {
+          const texture = await mine.texture(url);
+          handed.push(texture);
+          return texture;
+        },
+      }),
+    );
+    // Both ask at once, as a ride started while the picture still loads would.
+    const showing = stage.show({ body: undefined, kit: undefined, paint: undefined });
+    const ride = loaders();
+    const [world, ridden] = await Promise.all([
+      showing,
+      ride.texture(realisticUrl(REALISTIC_RIDER_MAPS.colour)),
+    ]);
+    expect(world).toBe('realistic');
+    // Non-vacuity: three did hand both the one texture.
+    expect(handed).toContain(ridden);
+    let freed = 0;
+    ridden.addEventListener('dispose', () => {
+      freed += 1;
+    });
+    const drawnWith: unknown[] = [];
+    let copies = 0;
+    stage.belt.group.traverse((node) => {
+      const { material } = node as unknown as { readonly material?: unknown };
+      for (const each of [material].flat() as ({ readonly map?: unknown } | undefined)[]) {
+        const map = each?.map as (typeof handed)[number] | null | undefined;
+        if (!map || drawnWith.includes(map)) continue;
+        drawnWith.push(map);
+        map.addEventListener('dispose', () => {
+          copies += 1;
+        });
+      }
+    });
+    expect(drawnWith.length).toBeGreaterThan(1);
+    expect(drawnWith).not.toContain(ridden);
+    stage.dispose();
+    await vi.waitFor(() => {
+      expect(copies).toBeGreaterThanOrEqual(drawnWith.length);
+    });
+    expect(freed).toBe(0);
+    ride.dispose?.();
+  });
+
   it('is drawn in the open, whatever shade and light the last ride left behind, and puts those back', async () => {
     vi.resetModules();
     const renderer = await import('./three-renderer');

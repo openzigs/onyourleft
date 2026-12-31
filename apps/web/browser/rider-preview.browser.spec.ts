@@ -5,8 +5,10 @@
  * in the pinned Chromium: what no jsdom can see of it.
  *
  * - It stays in view while the kit and the bicycle are chosen, on a phone and a
- *   tablet each way up, nothing scrolls sideways, and a control the keyboard
- *   reaches is never under it (WCAG 2.2 SC 2.4.11).
+ *   tablet each way up, and nothing scrolls sideways.
+ * - At six sizes and three sizes of text, every choice can be brought wholly
+ *   clear of it and none the keyboard is on is under any of it (WCAG 2.2 SC
+ *   1.4.4, 2.4.11): where large text leaves too little room it scrolls away.
  * - It draws a rider, a choice and a turn each change what is drawn, and
  *   nothing is drawn while nothing changes, reduced motion or not.
  * - The renderer's chunk is asked for when it comes into view and not before,
@@ -92,7 +94,8 @@ async function open(page: Page, { app = false, blind = false }: Device = {}): Pr
 
 /** Brings the picture into view and waits until a rider is in it. */
 async function picture(page: Page): Promise<void> {
-  await page.locator('.oyl-rider-look').scrollIntoViewIfNeeded();
+  // Its own stage: where it scrolls with the page, the middle of the choices is not where it is.
+  await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
   await expect(page.getByRole('button', { name: WORDS.turnRight })).toBeVisible();
   await settled(page);
 }
@@ -116,7 +119,10 @@ async function settled(page: Page): Promise<void> {
 /** The picture as a rider sees it, to be compared with another of itself. */
 async function looks(page: Page): Promise<string> {
   await settled(page);
-  return (await page.locator('.oyl-rider-look__stage > canvas').screenshot()).toString('base64');
+  // Over one flat colour: the backdrop's gradient is not rounded alike in every frame.
+  const style = '.oyl-rider-look__stage { background: #888 !important; }';
+  const canvas = page.locator('.oyl-rider-look__stage > canvas');
+  return (await canvas.screenshot({ style })).toString('base64');
 }
 
 const choose = async (page: Page, value: string): Promise<void> => {
@@ -173,26 +179,137 @@ for (const { name, width, height, beside } of SIZES) {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
-
-    // Back up through the choices with the keyboard: none is reached under the picture.
-    for (let press = 0; press < 12; press += 1) {
-      await page.keyboard.press('Shift+Tab');
-      const under = await page.evaluate(() => {
-        const at = document.activeElement;
-        const stage = document.querySelector('.oyl-rider-look__picture');
-        if (at === null || stage === null || !at.closest('.oyl-rider-look__choices')) return '';
-        const one = (at.closest('label') ?? at).getBoundingClientRect();
-        const other = stage.getBoundingClientRect();
-        const covered =
-          one.left < other.right &&
-          one.right > other.left &&
-          one.top >= other.top - 1 &&
-          one.bottom <= other.bottom + 1;
-        return covered ? at.outerHTML : '';
-      });
-      expect(under).toBe('');
-    }
   });
+}
+
+/** Sideways, upright, small and large: each at the browser's text size, half as large again, and twice. */
+const ROOMS: readonly {
+  readonly width: number;
+  readonly height: number;
+  /** Whether the picture stays in view at 100, 150 and 200 % text. */
+  readonly stays: readonly [boolean, boolean, boolean];
+}[] = [
+  { width: 320, height: 568, stays: [true, false, false] },
+  { width: 360, height: 640, stays: [true, false, false] },
+  { width: 390, height: 844, stays: [true, false, false] },
+  { width: 844, height: 390, stays: [true, false, false] },
+  { width: 800, height: 1280, stays: [true, true, true] },
+  { width: 1280, height: 800, stays: [true, false, false] },
+];
+
+/**
+ * The most of each choice that is clear of the picture, and of what is fixed
+ * over the page, at any place the page or its pane can be scrolled to: 1 where
+ * all of it can be seen at once.
+ */
+function clearest(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(() => {
+    const look = document.querySelector('.oyl-rider-look');
+    const picture = look?.querySelector('.oyl-rider-look__picture');
+    if (!look || !picture) throw new Error('no picture');
+    let pane: Element | null = look;
+    while (pane !== null && !/^(auto|scroll)$/.test(getComputedStyle(pane).overflowY)) {
+      pane = pane.parentElement;
+    }
+    const scroller = pane ?? document.documentElement;
+    const nav = document.querySelector('.oyl-nav')?.getBoundingClientRect();
+    const best: Record<string, number> = {};
+    const labels = [...look.querySelectorAll('.oyl-rider-look__choices label')];
+    for (let at = 0; at <= scroller.scrollHeight; at += 10) {
+      scroller.scrollTop = at;
+      const over = picture.getBoundingClientRect();
+      const inside = pane?.getBoundingClientRect();
+      const from = Math.max(0, inside?.top ?? 0);
+      let to = Math.min(innerHeight, inside?.bottom ?? innerHeight);
+      // The navigation is along the bottom of a phone, and beside the page elsewhere.
+      if (nav !== undefined && nav.top > innerHeight / 2) to = Math.min(to, nav.top);
+      for (const label of labels) {
+        const box = label.getBoundingClientRect();
+        const value = label.querySelector('input')?.value ?? '';
+        const top = Math.max(box.top, from);
+        const bottom = Math.min(box.bottom, to);
+        const across = box.left < over.right && box.right > over.left;
+        const covered = across
+          ? Math.max(0, Math.min(bottom, over.bottom) - Math.max(top, over.top))
+          : 0;
+        const share = Math.max(0, bottom - top - covered) / box.height;
+        best[value] = Math.max(best[value] ?? 0, share);
+      }
+    }
+    return best;
+  });
+}
+
+/** How much of the choice the keyboard is on, with its ring, is under the picture, if it is on one. */
+function underPicture(
+  page: Page,
+): Promise<{ name: string; choice: boolean; others: number; covered: number } | undefined> {
+  return page.evaluate(() => {
+    const on = document.activeElement;
+    const over = document.querySelector('.oyl-rider-look__picture');
+    if (on === null || over === null || !on.closest('.oyl-rider-look__choices')) return undefined;
+    const radio = on instanceof HTMLInputElement && on.type === 'radio' ? on : undefined;
+    const box = (on.closest('label') ?? on).getBoundingClientRect();
+    const other = over.getBoundingClientRect();
+    const ring = 5;
+    const across = box.left - ring < other.right && box.right + ring > other.left;
+    const covered = Math.min(box.bottom + ring, other.bottom) - Math.max(box.top - ring, other.top);
+    return {
+      name: radio?.value ?? on.textContent,
+      choice: radio !== undefined,
+      others: radio ? document.querySelectorAll(`input[name="${radio.name}"]`).length - 1 : 0,
+      covered: across ? Math.max(0, covered) : 0,
+    };
+  });
+}
+
+for (const { width, height, stays } of ROOMS) {
+  for (const [at, percent] of [100, 150, 200].entries()) {
+    test(`leaves every choice to be seen and reached at ${String(width)}×${String(height)} with text at ${String(percent)} %`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await open(page);
+      await page.addStyleTag({ content: `html { font-size: ${String(percent)}% !important; }` });
+      await picture(page);
+      await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
+        'data-oyl-rider-stays',
+        String(stays[at]),
+      );
+      const seen = await clearest(page);
+      expect(Object.keys(seen)).toHaveLength(10);
+      for (const [value, share] of Object.entries(seen)) {
+        expect(share, `${value} can be brought clear of the picture`).toBeGreaterThan(0.999);
+      }
+
+      // With the keyboard, down through every choice of every group and back up:
+      // no pixel of the one it is on, nor of the ring round it, is under the picture.
+      const reached = { Tab: new Set<string>(), 'Shift+Tab': new Set<string>() };
+      await page.getByRole('button', { name: WORDS.turnRight }).focus();
+      for (const [key, arrow] of [
+        ['Tab', 'ArrowDown'],
+        ['Shift+Tab', 'ArrowUp'],
+      ] as const) {
+        // Until all ten were reached: a choice made can add a control between two groups.
+        for (let press = 0; press < 24 && reached[key].size < 10; press += 1) {
+          await page.keyboard.press(key);
+          let on = await underPicture(page);
+          for (let more = on?.others ?? 0; on !== undefined; more -= 1) {
+            expect(on.covered, `${key} to ${on.name}`).toBe(0);
+            if (on.choice) reached[key].add(on.name);
+            if (more <= 0) break;
+            await page.keyboard.press(arrow);
+            // Saved, or the next Tab goes to the choice of this group still made.
+            await expect(page.locator('input:focus')).toBeChecked();
+            on = await underPicture(page);
+          }
+        }
+        expect([...reached[key]].sort(), key).toEqual(Object.keys(seen).sort());
+        // Past the last of them, for the way back.
+        await page.keyboard.press('Tab');
+      }
+    });
+  }
 }
 
 test('draws a rider, draws each change once, and draws nothing while nothing changes', async ({
