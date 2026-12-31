@@ -146,12 +146,15 @@ const search = async (
 const listed = (body: string): string[] =>
   [...body.matchAll(/<th scope="row".*<code>([^<]*)<\/code><\/th>/g)].map(([, id]) => id ?? '');
 
+/** What a cell says, without its elements: read here, and drawn nowhere. */
+const textOf = (cell: string): string => cell.split(/<[^>]*>/).join('');
+
 /** One rider's row, as text. */
 const rowOf = (body: string, id: string): string[] => {
   const row = body.split('\n').find((line) => line.includes(`<code>${id}</code>`)) ?? '';
   const [, name = '', shownId = ''] = /<th[^>]*>(.*) <code>([^<]*)<\/code><\/th>/.exec(row) ?? [];
   const cells = [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => cell ?? '');
-  return [name, shownId, ...cells].map((cell) => cell.replace(/<[^>]*>/g, ''));
+  return [name, shownId, ...cells].map(textOf);
 };
 
 describe('the Riders page (#5119, ADR 0130 D-7)', () => {
@@ -481,7 +484,7 @@ describe('the Riders page (#5119, ADR 0130 D-7)', () => {
     ];
     expect(cells.map(([, label]) => label)).toEqual(heads.slice(1));
     const said = Object.fromEntries(
-      cells.map(([, label, cell]) => [label, (cell ?? '').replace(/<[^>]*>/g, '')]),
+      cells.map(([, label, cell]) => [label, textOf(cell ?? '')]),
     ) as Record<string, string>;
     const { 'Made on': day, ...rest } = said;
     expect(day).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
