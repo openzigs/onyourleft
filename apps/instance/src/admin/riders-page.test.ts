@@ -38,7 +38,7 @@ import {
   type AdminRequestOptions,
   type PasskeySession,
 } from './admin-testing.ts';
-import { TYPE_IT_AGAIN_TEXT } from './pages.ts';
+import { TYPE_IT_AGAIN_TEXT, WAITING_SHOWN } from './pages.ts';
 import { riderText } from './rider-pages.ts';
 import { createRiderData } from './rider-routes.ts';
 
@@ -118,6 +118,14 @@ const listings = (made: ModerationWorld) =>
     `select action, source, detail, outcome from operator_log
      where action like '%\\_listed' escape '\\' or action = 'riders_shown' order by id`,
   );
+
+/** The account ids Accounts lists as waiting, in the order it has them. */
+const waitingOn = (body: string): string[] =>
+  [
+    ...(/<ul class="registrations items">([\s\S]*?)<\/ul>/.exec(body)?.[1] ?? '').matchAll(
+      /Account <code>([^<]*)</g,
+    ),
+  ].map(([, id]) => id ?? '');
 
 const read = async (
   browser: AdminBrowser,
@@ -932,11 +940,12 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     decision: 'approve' | 'refuse',
     athleteId: string,
     reason = 'Known to the club',
+    page = 1,
   ): Promise<{ status: number; body: string }> => {
     const answer = await changeOn(
       local(made),
       session,
-      `/admin/accounts/${decision}`,
+      `/admin/accounts/${decision}${page === 1 ? '' : `?page=${String(page)}`}`,
       `registration_${decision}`,
       { athleteId, reason },
     );
@@ -962,6 +971,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
       const session = await signedIn(made);
       for (const [index, decision] of (['approve', 'refuse', 'approve'] as const).entries()) {
         const rider = `many000${String(index)}`;
+        await hasShown(made, session, 190);
         const { status, body } = await read(local(made), session, '/admin/accounts');
         expect([status, body.includes(rider)]).toEqual([200, true]);
         // The list used the 200 up: nothing more is read, and the decision is made all the same.
@@ -993,7 +1003,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
           `next${String(index)}`,
         );
       }
-      expect(shownInAll(made)).toBe(waiting * 3);
+      expect(shownInAll(made)).toBe(WAITING_SHOWN * 3);
     },
   );
 
@@ -1001,13 +1011,14 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     const made = await world(approval);
     manyRiders(made, 40, 'pending');
     const session = await signedIn(made);
+    await hasShown(made, session, 150);
     await read(local(made), session, '/admin/accounts');
     for (let index = 0; index < 12; index += 1) {
       const rider = `many${String(index).padStart(4, '0')}`;
       const answer = await decide(made, session, 'approve', rider, `Reason ${String(index)}`);
       expect([answer.status, stateOf(made, rider)], rider).toEqual([200, 'active']);
-      if (index >= 5) showsNobodyAndAsks(answer.body);
-      else expect(answer.body).toContain('Many 0039');
+      if (index >= 4) showsNobodyAndAsks(answer.body);
+      else expect(waitingOn(answer.body).at(-1)).toBe(`many${String(index + 10).padStart(4, '0')}`);
       made.clock.ms += 10_000;
     }
     expect(
@@ -1015,8 +1026,178 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
         ({ reason }) => reason,
       ),
     ).toEqual(Array.from({ length: 12 }, (_, index) => `Reason ${String(index)}`));
-    // 40, then 39 to 35: the next page would have been past 200.
-    expect(shownInAll(made)).toBe(40 + 39 + 38 + 37 + 36 + 35);
+    // The page that was opened and four after a decision: with the 150 before them, 200.
+    expect(shownInAll(made)).toBe(5 * WAITING_SHOWN);
+  });
+
+  describe('Accounts, ten who wait at a time (#5119, ADR 0132, its amendment)', () => {
+    const name = (index: number): string => `many${String(index).padStart(4, '0')}`;
+    const from = (first: number, last: number): string[] =>
+      Array.from({ length: last - first + 1 }, (_, index) => name(first + index));
+    const linkTo = (body: string, label: string): string | undefined =>
+      new RegExp(`<a href="([^"]*)">${label}</a>`).exec(body)?.[1];
+    const countOn = (body: string): string | undefined =>
+      /<p class="count">([^<]*)<\/p>/.exec(body)?.[1];
+
+    it.each([0, 1, 10, 11, 200, 250])(
+      'with %i waiting shows each once, oldest first, with an entry and a count for each page, and asks at 200',
+      async (waiting) => {
+        const made = await world(approval);
+        manyRiders(made, waiting, 'pending');
+        const session = await signedIn(made);
+        const pages = Math.max(1, Math.ceil(waiting / WAITING_SHOWN));
+        const seen: string[] = [];
+        let next: string | undefined = '/admin/accounts';
+        for (let page = 1; next !== undefined; page += 1) {
+          let opened = await read(local(made), session, next);
+          if (page === 21) {
+            // Twenty pages are the 200 of one answer; the check leads back to the page asked for.
+            expect(opened.status).toBe(403);
+            showsNobodyAndAsks(opened.body);
+            expect(await answerAgain(local(made), session)).toBe('/admin/accounts?page=21');
+            opened = await read(local(made), session, next);
+          }
+          expect(opened.status, next).toBe(200);
+          const here = waitingOn(opened.body);
+          expect(here.length, next).toBeLessThanOrEqual(WAITING_SHOWN);
+          expect(
+            listings(made)
+              .filter(({ action }) => action === 'accounts_listed')
+              .at(-1),
+          ).toEqual({
+            action: 'accounts_listed',
+            source: 'admin_loopback',
+            detail: `shown=${String(here.length)}`,
+            outcome: 'done',
+          });
+          expect(linkTo(opened.body, 'Previous riders')).toBe(
+            page === 1
+              ? undefined
+              : page === 2
+                ? '/admin/accounts'
+                : `/admin/accounts?page=${String(page - 1)}`,
+          );
+          expect(linkTo(opened.body, 'First page')).toBe(page > 2 ? '/admin/accounts' : undefined);
+          if (waiting === 0) expect(opened.body).toContain('Nobody is waiting for approval.');
+          if (waiting > 10) {
+            expect(countOn(opened.body)).toBe(
+              `${String(waiting)} riders, the longest wait first. ${String(here.length)} on this page, page ${String(page)} of ${String(pages)}.`,
+            );
+          }
+          seen.push(...here);
+          next = linkTo(opened.body, 'Next riders');
+          expect(next === undefined, String(page)).toBe(page === pages);
+        }
+        expect(seen).toEqual(from(0, waiting - 1));
+        expect(shownInAll(made)).toBe(waiting);
+      },
+    );
+
+    it.each([10, 11, 200, 250])(
+      'with %i waiting a decision is answered with the page it was made on, where the next rider has moved up',
+      async (waiting) => {
+        const made = await world(approval);
+        manyRiders(made, waiting, 'pending');
+        const session = await signedIn(made);
+        // The first of the first page.
+        const first = await decide(made, session, 'approve', name(0));
+        expect([first.status, stateOf(made, name(0))]).toEqual([200, 'active']);
+        expect(waitingOn(first.body)).toEqual(from(1, Math.min(10, waiting - 1)));
+        if (waiting < 200) return;
+        // One in the middle of the third: its own page again, and one more from behind.
+        const middle = await decide(made, session, 'refuse', name(24), 'Not known', 3);
+        expect([middle.status, stateOf(made, name(24))]).toEqual([200, 'refused']);
+        expect(waitingOn(middle.body)).toEqual([...from(21, 23), ...from(25, 31)]);
+        expect(countOn(middle.body)).toContain(`page 3 of ${String(waiting / 10)}.`);
+        expect(middle.body).toContain('action="/admin/accounts/approve?page=3"');
+        expect(middle.body).toContain('action="/admin/accounts/refuse?page=3"');
+        expect(listings(made).at(-1)?.detail).toBe('shown=10');
+      },
+    );
+
+    it('goes to the page before when the last rider of the last page is decided', async () => {
+      const made = await world(approval);
+      manyRiders(made, 11, 'pending');
+      const session = await signedIn(made);
+      expect(waitingOn((await read(local(made), session, '/admin/accounts?page=2')).body)).toEqual([
+        name(10),
+      ]);
+      const last = await decide(made, session, 'approve', name(10), 'Known', 2);
+      expect([last.status, waitingOn(last.body)]).toEqual([200, from(0, 9)]);
+      expect(last.body).toContain('Approved.');
+      expect(last.body).toContain('action="/admin/accounts/approve"');
+      expect(countOn(last.body)).toBe('10 riders, the longest wait first.');
+    });
+
+    it('keeps the page where a decision is refused, or its page asks for the passkey first', async () => {
+      const made = await world(approval);
+      manyRiders(made, 40, 'pending');
+      const session = await signedIn(made);
+      const blank = await decide(made, session, 'approve', name(20), '  ', 3);
+      expect([blank.status, waitingOn(blank.body)]).toEqual([400, from(20, 29)]);
+      const bare = await local(made).send('POST', '/admin/accounts/approve?page=3', {
+        cookie: session.token,
+        form: {
+          csrf: /name="csrf" value="([0-9a-f]{64})"/.exec(blank.body)?.[1] ?? '',
+          athleteId: name(20),
+          reason: 'x',
+        },
+      });
+      expect(bare.status).toBe(403);
+      expect(await bare.text()).toContain('href="/admin/accounts?page=3"');
+      expect(stateOf(made, name(20))).toBe('pending');
+      await hasShown(made, session, 190);
+      await read(local(made), session, '/admin/accounts');
+      const answer = await decide(made, session, 'approve', name(20), 'Known', 3);
+      expect(answer.status).toBe(200);
+      showsNobodyAndAsks(answer.body);
+      expect(await answerAgain(local(made), session)).toBe('/admin/accounts?page=3');
+    });
+
+    it('takes what is no page’s number for the first page, and one past the end for the last', async () => {
+      const made = await world(approval);
+      manyRiders(made, 25, 'pending');
+      const session = await signedIn(made);
+      for (const [asked, first] of [
+        ...['0', '-1', 'x', '1.5', '02', '1e1', '2&page=3', '9999999999', ''].map((each) => [
+          each,
+          0,
+        ]),
+        ['3', 20],
+        ['999999999', 20],
+      ] as const) {
+        const { status, body } = await read(
+          local(made),
+          session,
+          `/admin/accounts?page=${String(asked)}`,
+        );
+        expect([status, waitingOn(body)[0]], String(asked)).toEqual([200, name(Number(first))]);
+      }
+    });
+
+    it('has every lock on every page of it', async () => {
+      const made = await world(approval);
+      manyRiders(made, 15, 'pending');
+      const session = await signedIn(made);
+      const path = '/admin/accounts?page=2';
+      const entries = listings(made).length;
+      for (const site of ['cross-site', 'same-site', null]) {
+        const { status, body } = await read(local(made), session, path, { site });
+        expect([status, waitingOn(body)], String(site)).toEqual([403, []]);
+      }
+      made.clock.ms += 14 * 60_000;
+      await read(local(made), session, '/admin/status');
+      made.clock.ms += 2 * 60_000;
+      const stale = await read(local(made), session, path);
+      expect([stale.status, waitingOn(stale.body)]).toEqual([403, []]);
+      showsNobodyAndAsks(stale.body);
+      expect(listings(made)).toHaveLength(entries);
+      expect(await answerAgain(local(made), session)).toBe(path);
+      expect(waitingOn((await read(local(made), session, path, { site: 'none' })).body)).toEqual(
+        from(10, 14),
+      );
+      expect(listings(made).at(-1)?.detail).toBe('shown=5,outside');
+    });
   });
 
   it('nor does a passkey that last answered more than 15 minutes ago', async () => {
@@ -1081,6 +1262,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     const made = await world(approval);
     manyRiders(made, 200, 'pending');
     const session = await signedIn(made);
+    await hasShown(made, session, 190);
     await read(local(made), session, '/admin/accounts');
     const database = openDatabase(made.path);
     try {
@@ -1104,6 +1286,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     const before = states();
     const session = await signedIn(made);
     const browser = local(made);
+    await hasShown(made, session, 190);
     await read(browser, session, '/admin/accounts');
     const csrf = await csrfOnPage(browser, session.token, '/admin/status');
     const fields = { athleteId: 'many0000', reason: 'Known to the club' };
@@ -1146,7 +1329,7 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
     expect(states()).toEqual(before);
     expect(router.asked).toEqual([]);
     expect((await read(browser, session, '/admin/accounts')).status).toBe(403);
-    expect(shownInAll(made)).toBe(200);
+    expect(shownInAll(made)).toBe(WAITING_SHOWN);
   });
 
   it('a decision with no reason, and one past the minute’s limit, say that what was typed is gone', async () => {

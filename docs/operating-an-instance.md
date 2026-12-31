@@ -2275,11 +2275,13 @@ whether it is on, the switches for what the instance offers riders, the models o
 with *Check it calls tools*, the queue, and *Return to .env*; and since
 [#2646](https://github.com/openzigs/onyourleft/issues/2646) **Accounts** (`/admin/accounts`): how
 many accounts await approval, are approved and are suspended, the registration mode with the steps to
-change it in `.env`, and the riders waiting for approval — each one's display name, account id, when
+change it in `.env`, and the riders waiting for approval, the longest wait first and 10 to a page
+([#5119](https://github.com/openzigs/onyourleft/issues/5119)) — each one's display name, account id, when
 they asked and whether they confirmed they are 18 or over, and nothing more (ADR 0069 D-9). A passkey
 session can **approve or refuse** each, with a reason, through the same moderation route the app's
 Moderation screen uses; the decision is written to the moderation log and, as
-`registration_decided`, to the operator log in the same transaction. Suspensions and invitations stay
+`registration_decided`, to the operator log in the same transaction. After a decision you are on the same page
+of the queue, where the riders behind have moved up. Suspensions and invitations stay
 on the app's Moderation screen; and since [#2647](https://github.com/openzigs/onyourleft/issues/2647)
 **Backups** (`/admin/backups`): the newest 50 records the backup service wrote, each in the app's
 words with its database SHA-256, the snapshots it removed and the free space where snapshots and
@@ -2364,13 +2366,13 @@ first asks for your passkey, which needs the page's one script.
   Each session also counts the riders its pages have shown since the passkey last answered
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
   twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
-  riders on Riders, where a page holds 50; Accounts and Rooms are one page each, however long.
+  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10; Rooms is one page, however long.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
   through 1,000 riders.
   **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
   anyway, so it is made even when the 15 minutes or the 200 riders are used up. The page then says at its top what came of it,
-  shows no rider, and asks for the passkey before it shows the list again. On a long queue that is often:
-  with 40 waiting, from the sixth decision on, and with 200 or more waiting, after every one. If a change is
+  shows no rider, and asks for the passkey before it shows the list again. After the check you are back
+  on the page of the queue you were on. With more than 10 waiting that is about once in 20 decisions. If a change is
   refused, what you typed is not kept, and the page says so.
 - **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
   with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside

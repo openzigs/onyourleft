@@ -307,16 +307,25 @@ const reportsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
  * ⚠️ Its number alone does not say so: a report goes with its reporter's
  * account, and a later one, about anybody, can be given the number again. What
  * an entry decided closed its report in the same step, with the same time and
- * moderator; and a refusal closed none, and is not older than its report.
+ * moderator, and of two such entries of one second only the newer closed the
+ * report that is there now. A refusal closed none: it is newer than its
+ * report, or it says no number.
  */
 const itsReport = (id: string) =>
   sql<boolean>`exists (select 1 from report as its
     where its.id = moderation_log.report_id
       and its.target_athlete_id = ${id}
-      and its.created_at <= moderation_log.at
-      and (moderation_log.action like 'refused%'
-        or (its.closed_at = moderation_log.at
-          and its.closed_by_athlete_id = moderation_log.actor_athlete_id)))`;
+      and case when moderation_log.action like 'refused%'
+        then its.created_at < moderation_log.at
+        else its.closed_at = moderation_log.at
+          and its.closed_by_athlete_id = moderation_log.actor_athlete_id
+          and not exists (select 1 from moderation_log as newer
+            where newer.report_id = moderation_log.report_id
+              and newer.at = moderation_log.at
+              and newer.actor_athlete_id = moderation_log.actor_athlete_id
+              and newer.id > moderation_log.id
+              and newer.action not like 'refused%')
+        end)`;
 
 /**
  * The moderation log's entries that name the account, and those that name nobody and are about

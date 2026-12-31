@@ -293,7 +293,7 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(page.getByRole('heading', { level: 1, name: 'Rooms' })).toBeVisible();
   });
 
-  test('200 waiting: a decision after the list has used the passkey’s answer up is made, and the page it is answered with asks before it shows who waits (#5119)', async ({
+  test('200 waiting, ten at a time: a decision on the page that has used the passkey’s answer up is made, asks before it shows who waits, and leads back to that page (#5119)', async ({
     page,
   }) => {
     await instance.close();
@@ -321,7 +321,15 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await instance.confirm(kept?.id as string);
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
     await page.getByRole('link', { name: 'Accounts', exact: true }).click();
-    for (const rider of ['Example Rider 000', 'Example Rider 001']) {
+    // The way through all of them is twenty pages, the 200 riders one answer shows.
+    const waiting = page.locator('.registrations h3');
+    for (let at = 2; at <= 20; at += 1) {
+      await page.getByRole('link', { name: 'Next riders' }).click();
+      await expect(page).toHaveURL(`${own.origin}/admin/accounts?page=${String(at)}`);
+      await expect(waiting).toHaveCount(10);
+    }
+    await expect(page.getByRole('link', { name: 'Next riders' })).toHaveCount(0);
+    for (const rider of ['Example Rider 190', 'Example Rider 191']) {
       const form = page.getByRole('form', { name: `Approve ${rider}` });
       await form.getByLabel(`Reason for approving ${rider}`).fill('Known to the club');
       await form.getByRole('button', { name: 'Approve' }).click();
@@ -329,16 +337,18 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       const outcome = page.getByText('Approved.', { exact: true });
       await expect(outcome).toBeInViewport({ ratio: 1 });
       await expect(outcome).toBeFocused();
-      if (rider.endsWith('000')) {
+      if (rider.endsWith('190')) {
         await expect(page.getByText('Example Rider')).toHaveCount(0);
         const use = page.getByRole('button', { name: 'Use your passkey' });
         await expect(use).toBeInViewport({ ratio: 1 });
         await use.click();
-        await expect(page).toHaveURL(`${own.origin}/admin/accounts`);
+        await expect(page).toHaveURL(`${own.origin}/admin/accounts?page=20`);
         await expect(page.getByRole('heading', { name: rider })).toHaveCount(0);
       }
     }
-    await expect(page.getByRole('heading', { name: 'Example Rider 001' })).toHaveCount(0);
+    await expect(waiting).toHaveText(
+      Array.from({ length: 8 }, (_, index) => `Example Rider ${String(192 + index)}`),
+    );
   });
 
   test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({
@@ -585,10 +595,20 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     const stay = page.getByRole('link', { name: 'Stay on this page' });
     await page.clock.runFor(440_000);
     await expect(stay).toBeHidden();
-    await page.evaluate(() => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
+    // It appears over nothing that has the focus: here a link at the very top of what is seen.
+    const back = page.getByRole('link', { name: 'Back to Riders' });
+    await back.focus();
+    await back.evaluate((node) => {
+      node.scrollIntoView({ block: 'start' });
     });
     await page.clock.runFor(40_000);
+    const clear = (): Promise<boolean> =>
+      back.evaluate((node) => {
+        const { top, bottom } = node.getBoundingClientRect();
+        const note = document.querySelector('.closing')?.getBoundingClientRect();
+        return note !== undefined && top >= note.bottom && bottom <= window.innerHeight;
+      });
+    expect(await clear()).toBe(true);
     // Where large text makes it most of a small screen, it covers nothing that has the focus.
     const size = page.viewportSize();
     await page.setViewportSize({ width: 320, height: 640 });
@@ -597,10 +617,9 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     });
     await page.clock.runFor(1_000);
     const warning = page.locator('.closing');
-    expect(await warning.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThan(
-      640 / 3,
-    );
-    const back = page.getByRole('link', { name: 'Back to Riders' });
+    const heightOf = (): Promise<number> =>
+      warning.evaluate((node) => node.getBoundingClientRect().height);
+    expect(await heightOf()).toBeGreaterThan(640 / 2);
     await back.focus();
     expect(
       await back.evaluate((node) => {
@@ -613,6 +632,22 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
         };
       }),
     ).toEqual({ height: 96, seen: true });
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await expect(warning).not.toBeInViewport();
+    // On a somewhat larger one it is up to half of the screen: it stays in sight, and what is
+    // takes the focus from below stops under it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.runFor(1_000);
+    expect(await heightOf()).toBeGreaterThan(844 / 3);
+    await back.blur();
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await expect(stay).toBeInViewport({ ratio: 1 });
+    await back.focus();
+    expect(await clear()).toBe(true);
     if (size !== null) await page.setViewportSize(size);
     await page.evaluate(() => {
       document.documentElement.style.fontSize = '';
