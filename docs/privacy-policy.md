@@ -531,14 +531,17 @@ rooms you made or joined, ending every room you made and deleting its route; and
 which the other riders in those races then see as "a rider". It keeps its moderation log, the record
 of what its moderators did and to whom, and, on an instance that offers free write-ups, the
 fingerprint of an email address described under **How long it keeps things** below, if your account
-used any of a new account's free write-ups. It also keeps its operator log. Where the owner opened
-the page about you, or asked to see your email address, that entry holds your account id, and never
-your name or your address. These entries have no end date today. The app asks with a statement
-signed just then by this device's key, as well as its sign-in, so a sign-in taken from this device
-is not enough to erase your account. Erasing cannot reach a copy anybody already saved, or another
-instance. **Nothing on this device is deleted**: every ride stays here, and this device forgets the
-instance's address and its sign-in, as *Disconnect* does. If your account there was suspended, the
-same button is under **Decisions about your account**, on the same screen.
+used any of a new account's free write-ups. It also keeps its operator log. If the owner opened a
+page about you, asked to see your email address, suspended your account or lifted that, ended its
+sessions or revoked one of its devices on the admin pages, the entry holds your account id, and
+never your name, your address or anything the owner typed. An entry for a try that was refused can
+hold your account id too. For ended sessions and a revoked device, it also holds a reason from a
+short list, such as that a device was lost. These entries have no end date today. The app asks with
+a statement signed just then by this device's key, as well as its sign-in, so a sign-in taken from
+this device is not enough to erase your account. Erasing cannot reach a copy anybody already saved,
+or another instance. **Nothing on this device is deleted**: every ride stays here, and this device
+forgets the instance's address and its sign-in, as *Disconnect* does. If your account there was
+suspended, the same button is under **Decisions about your account**, on the same screen.
 
 **What only the operator can do.** On the Instance screen you can also revoke another of your
 devices, change your name there with *Change my name*, remove a hosted model key you stored there and

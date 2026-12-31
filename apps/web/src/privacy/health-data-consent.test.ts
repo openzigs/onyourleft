@@ -218,14 +218,14 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
 
   it('says what the operator log keeps of a rider after their account is erased (#5119)', () => {
     expect(POLICY).toContain(
-      'It also keeps its operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.',
+      'It also keeps its operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.',
     );
   });
 
   it('says the same on the page about deleting an account, under what is kept (#5119)', () => {
     const page = asProse(read('docs/delete-your-account.md'));
     expect(page.slice(page.indexOf('Kept:'))).toContain(
-      "The instance's operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.",
+      "The instance's operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.",
     );
   });
 
