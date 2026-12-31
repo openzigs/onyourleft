@@ -1116,8 +1116,9 @@ second apart, each at most 2 % up from the one before, until that flat road) —
 keeps the easy setting rather than the ride's last climb or target.
 
 ⚠️ **What ending on a descent does not cover.** Everything here about a descent, the walk up included,
-is what the app SENDS, checked against the simulated trainer. As of 2026-12-30 nobody has reported
-riding it on a real one, so nothing here says how it feels or what a real trainer holds afterwards:
+is what the app SENDS, checked against the simulated trainer. The maintainer rode it on a real trainer
+on 2026-12-31 and reported that everything looked good. That report was general: nothing was measured,
+and the cases below were not reported on one by one:
 
 - A trainer that takes **longer than one second to answer a step** still gets the single step to flat
   that every descent ended in before. So does one whose app goes to the background part-way.
