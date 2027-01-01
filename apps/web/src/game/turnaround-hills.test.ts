@@ -123,7 +123,7 @@ describe('the hills beside the road stand still on the way to a turnaround — #
   it('from 4 m to 40 m past the turn on a return 9.5 m over, where 670 places moved', () => {
     const { tall, asked } = furthestJump(outAndBackRoute({ offset: 9.5 }), 4, 40);
     expect(asked).toBeGreaterThan(10_000);
-    expect(tall).toBeLessThan(60);
+    expect(tall).toBe(0);
   });
   it('from 170 m to 155 m before the turn on a return 7 m over, where 155 places moved', () => {
     const { tall, asked } = furthestJump(outAndBackRoute({ offset: 7 }), -170, -155);
