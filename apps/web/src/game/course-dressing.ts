@@ -318,7 +318,7 @@ function station(
     seed,
     farthest - 60,
     middle + 60,
-    { maxItems: Number.POSITIVE_INFINITY, riderMetres: middle },
+    { maxItems: Number.POSITIVE_INFINITY, riderMetres: middle, everyBoundary: true },
     undefined,
     land,
   );

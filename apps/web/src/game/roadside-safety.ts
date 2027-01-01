@@ -722,6 +722,47 @@ function withinChord(
 
 // --- The scene's site -----------------------------------------------------
 
+/** How far from the road's middle a wall is that a guard rail stands in front of: **8 m**. */
+export const WALL_BY_RAIL_METRES = 8;
+
+/**
+ * `items` with no field wall along a stretch a guard rail runs — #5242: each
+ * is there to keep a car on the road, and nobody builds both.
+ * ⚠️ Asked after the rails are placed, which are placed clear of `items`.
+ */
+export function wallsClearOfRails(
+  items: readonly ScatterItem[],
+  corridor: RoadCorridor,
+  { rails, railedAt }: Pick<RoadsideInView, 'rails' | 'railedAt'>,
+): readonly ScatterItem[] {
+  if (rails.length === 0) return items;
+  return items.filter((item) => {
+    if (item.kind !== 'wall') return true;
+    const { centre, vertices } = corridor;
+    let nearest = WALL_BY_RAIL_METRES;
+    let along = 0;
+    let side: RoadSide | undefined;
+    for (let row = 0; row + 1 < centre.length; row += 1) {
+      const here = centre[row] as CorridorPoint;
+      const next = centre[row + 1] as CorridorPoint;
+      const [dx, dz] = [next.x - here.x, next.z - here.z];
+      const [px, pz] = [item.x - here.x, item.z - here.z];
+      const long = dx * dx + dz * dz;
+      const t = long > 0 ? Math.min(1, Math.max(0, (px * dx + pz * dz) / long)) : 0;
+      const away = Math.hypot(px - dx * t, pz - dz * t);
+      if (away >= nearest) continue;
+      nearest = away;
+      along = here.along + (next.along - here.along) * t;
+      // The ribbon's first column is the side 1 edge. @see edgeAt
+      const edge = row * ROAD_COLUMNS * 3;
+      const ex = (vertices[edge] as number) - here.x;
+      const ez = (vertices[edge + 2] as number) - here.z;
+      side = px * ex + pz * ez > 0 ? 1 : -1;
+    }
+    return side === undefined || !railedAt(along, side);
+  });
+}
+
 /** What the scene hands {@link roadsideInView}. */
 export interface RoadsideScene {
   readonly profile: RouteProfile;
