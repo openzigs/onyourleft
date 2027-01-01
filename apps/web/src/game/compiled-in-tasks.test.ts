@@ -21,6 +21,9 @@
  * is written and before the next object is, a slice a task. The programs are
  * doubles that write down when three would read them back.
  *
+ * And since #4709 **the scene's textures, uploaded ahead of the ride**
+ * (§`texturesInTasks`): three uploads one on the first frame that shows it.
+ *
  * ⚠️ What this cannot say: that the programs are the ones one pass builds.
  * That needs a GPU: `game.browser.spec.ts` §"#2663" and §"#4709" count the
  * programs linked in a prepared view's first frame, which is none.
@@ -29,7 +32,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LOADING_SLICE_MS, nextTask } from './steps';
-import { compiledInTasks, FirstUses, usedInTasks } from './three-renderer';
+import { compiledInTasks, FirstUses, texturesInTasks, usedInTasks } from './three-renderer';
 
 type Scene = Parameters<typeof compiledInTasks>[1];
 type Camera = Parameters<typeof compiledInTasks>[2];
@@ -403,5 +406,82 @@ describe('each program’s first use, ahead of the first draw — #4761', () => 
     gone = true;
     await stopped;
     expect(events).toHaveLength(3);
+  });
+});
+
+describe('the scene’s textures uploaded before the ride, a slice a task — #4709', () => {
+  type Uploader = Parameters<typeof texturesInTasks>[0];
+  const texture = (name: string, more: object = {}): unknown => ({
+    isTexture: true,
+    name,
+    ...more,
+  });
+  const wearing = (name: string, material: unknown): Node =>
+    Object.assign(mesh(name), { material });
+  let uploads: string[] = [];
+  const renderer = {
+    initTexture(each: { name: string }) {
+      uploads.push(each.name);
+      // Each takes half a slice.
+      clock += LOADING_SLICE_MS / 2;
+    },
+  } as unknown as Uploader;
+  const asScene = (root: Node): Scene => root as unknown as Scene;
+
+  beforeEach(() => {
+    uploads = [];
+  });
+
+  it('uploads each once, a hidden mesh’s and a shader’s uniforms’ too, and none the GPU draws itself', async () => {
+    const shared = texture('bark');
+    const hidden = wearing('a tree out of reach', { map: texture('leaves'), normalMap: shared });
+    hidden.visible = false;
+    const root = node('scene', {}, [
+      wearing('a tree', { map: shared, normalMap: null, color: { r: 1 } }),
+      node('a group', {}, [
+        hidden,
+        wearing('distant trees', {
+          uniforms: {
+            strip: { value: texture('strip') },
+            sun: { value: 2 },
+            none: { value: null },
+          },
+        }),
+      ]),
+      wearing('a house', [{ map: texture('wall') }, { map: texture('roof') }]),
+      wearing('a reflection', { envMap: texture('sky', { isRenderTargetTexture: true }) }),
+    ]);
+    await texturesInTasks(renderer, asScene(root), () => false);
+    expect(uploads).toEqual(['bark', 'leaves', 'strip', 'wall', 'roof']);
+  });
+
+  it('hands the thread back once a slice is spent, and reads the scene again then', async () => {
+    const root = node(
+      'scene',
+      {},
+      [0, 1, 2, 3, 4].map((at) => wearing(`mesh ${String(at)}`, { map: texture(String(at)) })),
+    );
+    let settled = false;
+    const done = texturesInTasks(renderer, asScene(root), () => false).then(() => {
+      settled = true;
+    });
+    const tasks: number[] = [];
+    while (!settled) {
+      const before = uploads.length;
+      await nextTask();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      if (uploads.length > before) tasks.push(uploads.length - before);
+      // After the first slice the last mesh goes, and its texture with it.
+      if (tasks.length === 1 && root.children.length === 5) root.children.pop();
+    }
+    await done;
+    expect(tasks).toEqual([2, 2]);
+    expect(uploads).toEqual(['0', '1', '2', '3']);
+  });
+
+  it('uploads nothing once the view has gone', async () => {
+    const root = node('scene', {}, [wearing('a tree', { map: texture('leaves') })]);
+    await texturesInTasks(renderer, asScene(root), () => true);
+    expect(uploads).toEqual([]);
   });
 });
