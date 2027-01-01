@@ -483,7 +483,7 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
     inFile(
       h,
       `pragma foreign_keys = off;
-              insert into report (id, athlete_id, target_athlete_id, reason, created_at, closed_at, closed_by_athlete_id) values (10, null, 'rider-one', 'x', 1, 5, 'closer'), (11, 'rider-two', 'rider-one', 'x', 1, null, null);
+       insert into report (id, athlete_id, target_athlete_id, reason, created_at, closed_at, closed_by_athlete_id) values (10, null, 'rider-one', 'x', 1, 5, 'closer'), (11, 'rider-two', 'rider-one', 'x', 1, null, null);
        insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason) values (10, 1, 'suspend', 'actor', 'rider-one', 'x'), (11, 1, 'suspend', 'closer', 'rider-one', 'x'), (12, 1, 'activate_moderator_key', 'rider-one', 'rider-one', 'x');`,
     );
     // The rider, two reporters, the one who closed a report and acted too, the owner who dismissed, one who acted.
@@ -533,7 +533,7 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
          (23, 9, 'refused_remove_from_room', '${ATHLETE_A}', 'rider-three', 30, 'with the number of another’s'),
          (24, 8, 'suspend', 'gone', 'rider-one', 30, 'an earlier report that had the number'),
          (25, 9, 'suspend', '${ATHLETE_A}', 'rider-one', 30, 'by somebody who closed another'),
-         (26, 4, 'refused_suspend', '${ATHLETE_A}', 'rider-one', 30, 'before there was this one');`,
+         (26, 5, 'refused_suspend', '${ATHLETE_A}', 'rider-one', 30, 'in the second this one was made, so perhaps before');`,
     );
     expect(await said('rider-one')).toEqual([
       [26, null],
@@ -551,12 +551,27 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
     expect(await said('rider-three')).toEqual([[23, null]]);
     inFile(h, `update report set closed_at = 11, closed_by_athlete_id = 'gone' where id = 30`);
     expect(await said('rider-three')).toEqual([[23, null]]);
-    expect(await said('rider-one')).toEqual([
+    const left = [
       [26, null],
       [25, null],
       [24, null],
       [22, null],
+    ];
+    expect(await said('rider-one')).toEqual(left);
+    // Decided in the very second of the decision that had the number, by the same moderator.
+    inFile(
+      h,
+      `update report set created_at = 9, closed_at = 9 where id = 30;
+       insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, report_id, reason) values
+         (27, 9, 'dismiss_report', 'gone', null, 30, 'the later report'),
+         (28, 9, 'refused_dismiss_report', 'gone', 'rider-three', 30, 'refused after it');`,
+    );
+    expect(await said('rider-three')).toEqual([
+      [28, null],
+      [27, 30],
+      [23, null],
     ]);
+    expect(await said('rider-one')).toEqual(left);
   });
 
   it('refuses more than 20 addresses of one account as more than an hour ever shows, with one entry', async () => {

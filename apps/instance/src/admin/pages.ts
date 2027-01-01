@@ -1269,7 +1269,10 @@ export interface AccountsNotice {
 /** What the Accounts page draws: the status read, the queue read, the session, and the last decision. */
 export interface AccountsView {
   readonly status: OperateStatusAnswer | undefined;
+  /** The riders of this page of the queue alone, of {@link WAITING_SHOWN} at the most. */
   readonly registrations: readonly RegistrationAnswer[] | undefined;
+  /** How many wait in all, and which page of them this is, from 1. */
+  readonly waiting: { readonly total: number; readonly page: number };
   /** No registrations, because the session's passkey has to answer first: only after a decision. */
   readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
@@ -1292,6 +1295,19 @@ export const ACCOUNTS_MODE_SHOWN_TEXT =
   'These pages show the mode and cannot change it. On the instance’s host:';
 
 export const REGISTRATIONS_HEADING = 'Waiting for approval';
+
+/** How many riders who wait one page of Accounts shows (ADR 0132, its amendment). */
+export const WAITING_SHOWN = 10;
+
+/** How many pages `total` riders who wait take. */
+export const waitingPages = (total: number): number =>
+  Math.max(1, Math.ceil(total / WAITING_SHOWN));
+
+const pageOf = (path: string, page: number): string =>
+  page === 1 ? path : `${path}?page=${String(page)}`;
+
+/** The address of one page of Accounts. ⚠️ A number and nobody's id. */
+export const accountsPath = (page: number): string => pageOf('/admin/accounts', page);
 export const NO_REGISTRATIONS_TEXT = 'Nobody is waiting for approval.';
 export const REGISTRATIONS_UNREADABLE_TEXT =
   'The riders waiting for approval could not be read from the instance, so none is shown here.';
@@ -1353,7 +1369,8 @@ function registrationItem(
             const id = `${decision}-reason-${String(index)}`;
             const words = DECISION_TEXT[decision];
             return stepUpForm(
-              `/admin/accounts/${decision}`,
+              // Which page the decision was made on, and is answered with.
+              pageOf(`/admin/accounts/${decision}`, view.waiting.page),
               `registration_${decision}`,
               view.csrf,
               `${words.button} ${registration.displayName}`,
@@ -1386,9 +1403,33 @@ function registrationsPart(view: AccountsView): string {
   if (view.registrations.length === 0) {
     return card(`${heading}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
   }
-  return card(`${heading}${reads}<ul class="registrations items">
+  return card(`${heading}${reads}<p class="count">${waitingCount(view)}</p>
+<ul class="registrations items">
 ${view.registrations.map((each, index) => registrationItem(view, each, index)).join('\n')}
-</ul>`);
+</ul>${waitingPager(view)}`);
+}
+
+function waitingCount({ registrations, waiting: { total, page } }: AccountsView): string {
+  const count = total === 1 ? '1 rider' : `${String(total)} riders, the longest wait first`;
+  const pages = waitingPages(total);
+  return pages === 1
+    ? `${count}.`
+    : `${count}. ${String(registrations?.length ?? 0)} on this page, page ${String(page)} of ${String(pages)}.`;
+}
+
+/** The way to the pages before and after, in the words of the list of riders. */
+function waitingPager({ waiting: { total, page } }: AccountsView): string {
+  const links = [
+    ...(page > 1 ? [[page - 1, 'Previous riders']] : []),
+    ...(page < waitingPages(total) ? [[page + 1, 'Next riders']] : []),
+    ...(page > 2 ? [[1, 'First page']] : []),
+  ] as const;
+  return links
+    .map(
+      ([to, label]) =>
+        `\n<p class="pager"><a href="${accountsPath(Number(to))}">${String(label)}</a></p>`,
+    )
+    .join('');
 }
 
 function modePart(status: OperateStatusAnswer): string {

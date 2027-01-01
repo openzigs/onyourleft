@@ -168,6 +168,10 @@ describe('the link-code screen shows the PINNED card, not the instance’s (#119
       getItem: (key) => map.get(key) ?? null,
       setItem: (key, value) => void map.set(key, value),
       removeItem: (key) => void map.delete(key),
+      get length() {
+        return map.size;
+      },
+      key: (index) => [...map.keys()][index] ?? null,
     };
     // A real X25519 key, because the link code is minted SEALED (#1192): this
     // stand-in opens the request and seals its answer back, as the instance

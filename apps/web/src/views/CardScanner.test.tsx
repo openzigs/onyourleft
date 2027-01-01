@@ -102,6 +102,10 @@ async function realPort(pin?: string): Promise<{ port: InstancePort; storage: In
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => void map.set(key, value),
     removeItem: (key) => void map.delete(key),
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
   };
   const pair = await webCryptoHpkePrimitives.generateX25519KeyPair();
   const statement = {

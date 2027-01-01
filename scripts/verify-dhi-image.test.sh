@@ -26,6 +26,9 @@
 # signature cannot be fetched or is not good (#5156): one word a line, one line
 # a call, each a case of cosign_says below; with no line left it answers as
 # above. `sleep` is faked too, so a wait is a line in the calls and no time.
+# A case that writes two digests' hex to ${tmp}/fake/meet has the calls for them
+# overlap: each has its answer ready before either gives it, and has given it
+# before either ends (#5279).
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -103,6 +106,15 @@ printf 'cosign %s\n' "$*" >> "${fake}/calls"
 [ "$1" = verify ] || { printf 'fake cosign: unexpected %s\n' "$*" >&2; exit 99; }
 hex="${*: -1}"
 hex="${hex##*@sha256:}"
+# meet <what>: says that this call is so far, and waits for the others to be.
+meet() {
+  local other i
+  grep -qxF -- "${hex}" "${fake}/meet" 2>/dev/null || return 0
+  : > "${fake}/$1-${hex}"
+  while read -r other; do
+    for ((i = 0; i < 100; i++)); do [ -e "${fake}/$1-${other}" ] && break; /bin/sleep 0.1; done
+  done < "${fake}/meet"
+}
 if [ -s "${fake}/says-${hex}" ]; then
   kind="$(head -n 1 "${fake}/says-${hex}")"
   tail -n +2 "${fake}/says-${hex}" > "${fake}/left-${hex}"
@@ -110,10 +122,14 @@ if [ -s "${fake}/says-${hex}" ]; then
   # shellcheck disable=SC1091
   . "${fake}/cosign-says.sh"
   if [ "${kind}" != good ]; then
-    cosign_says "${kind}" "${hex}" > "${fake}/said"
+    # A file of this call's own: the attestations are verified side by side (#5279).
+    said="${fake}/said-$$"
+    cosign_says "${kind}" "${hex}" > "${said}"
     ends="${cosign_exit:-10}"
+    meet ready
     # The registry's answers are in the log only when it is asked for with -d.
-    case " $* " in *' -d '*) cat "${fake}/said" >&2 ;; *) grep -v ' <-- ' "${fake}/said" >&2 ;; esac
+    case " $* " in *' -d '*) cat "${said}" >&2 ;; *) grep -v ' <-- ' "${said}" >&2 ;; esac
+    meet gave
   fi
 fi
 # An end that is not 0 comes with the payload of a good signature on stdout, so
@@ -722,9 +738,12 @@ asked_times 1 "${VEX}" 'and is never tried again'
 new_fixture
 says "${PROV#sha256:}" list-503 list-503 list-503
 says "${VEX#sha256:}" another-key
+printf '%s\n' "${PROV#sha256:}" "${VEX#sha256:}" > "${tmp}/fake/meet"
 run_verify "${IMAGE}"
 assert_exit 'one attestation not fetched and one by another key fail' 1
 assert_says 'naming the one by another key' "FAIL ${IMAGE}: DHI003 the VEX attestation ${VEX} is not signed"
+asked_times 3 "${PROV}" 'though both are answered at once: the one not fetched is tried again'
+asked_times 1 "${VEX}" 'and the one by another key is not'
 
 # cosign's own error is in the log, and nothing secret is.
 new_fixture
