@@ -650,7 +650,8 @@ check "first run: the cap's unit retries on failure, from 30 s backing off to 5 
 
 # --- a second run changes nothing ----------------------------------------------
 
-find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
+# Not through the link to a file of the kernel: one touch stops there.
+find "${ROOT}" "${S}" ! -type l -exec touch -t 200001010000 {} +
 before_files="$(cd "${tmp}" && find root state -type f | sort)"
 before_actions="$(wc -l < "${S}/actions")"
 run_bootstrap
@@ -1497,7 +1498,7 @@ check "ufw words the tailscale0 rule with a comment: the rule is kept, never del
   '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw delete allow in on tailscale0" "${S}/actions"'
 check "ufw words the tailscale0 rule with a comment: public 22 closed only with SSH on tailscale0 left" \
   'grep -q "^ufw delete allow 22/tcp" "${S}/actions" && grep -qxF "${TS_RULE}" "${S}/ufw-rules" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
-find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
+find "${ROOT}" "${S}" ! -type l -exec touch -t 200001010000 {} +
 before_actions="$(wc -l < "${S}/actions")"
 run_bootstrap
 check "ufw words the tailscale0 rule with a comment: a second run deletes nothing" \
