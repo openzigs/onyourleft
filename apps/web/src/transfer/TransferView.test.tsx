@@ -1893,7 +1893,25 @@ describe('TransferView — did you mean a route?', () => {
     expect(rides).toHaveLength(1);
   });
 
-  it('offers nothing for a file that was never a GPX', async () => {
+  it.each(['nominal-ride.gpx', 'nominal-ride.tcx', 'nominal-outdoor-ride.fit'])(
+    'makes a route from %s, one of the three types its words name — #5205',
+    async (name) => {
+      const port = await openPort();
+      mounted = await mount(<TransferView selection="import" port={port} />);
+      const corpus = join(import.meta.dirname, '../../../../packages/fit/fixtures/corpus');
+      await choose([new File([readFileSync(join(corpus, name))], name)]);
+      await activateWithKeyboard(buttonNamed('Import 1 file'));
+      await runToCompletion(finished, 'the batch to finish');
+      expect(document.body.textContent?.replace(/\s+/g, ' ')).toContain(
+        'Any GPX, TCX or FIT file you just chose can be made into one here',
+      );
+      await activateWithKeyboard(buttonNamed(`Make a route from ${name}`));
+      await waitForBody('as a route');
+      expect(await storedRoutes()).toHaveLength(1);
+    },
+  );
+
+  it('offers nothing for a file that is none of the three', async () => {
     const port = await openPort();
     mounted = await mount(<TransferView selection="import" port={port} />);
 

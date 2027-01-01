@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * What each of this app's two GPX importers makes — #232's third criterion.
+ * What each of this app's two importers makes — #232's third criterion.
  *
  * ## The confusion these sentences exist to end
  *
- * A `.gpx` means two different things in this product, and there are two
- * importers on two different screens with no relationship between them:
+ * A `.gpx`, `.tcx` or `.fit` file means two different things in this product,
+ * and there are two importers on two different screens with no relationship
+ * between them:
  *
  * | Screen | What it makes | Read by |
  * | --- | --- | --- |
@@ -41,8 +42,8 @@
  */
 export const FILES_IMPORT_MEANS =
   'A file you import here becomes a ride you already did. A course you plan to ride is a ' +
-  'route, and the Trainer game rides routes — every GPX you choose here can be made into one ' +
-  'below, without finding the file again.';
+  'route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here can be ' +
+  'made into one below, without finding the file again.';
 
 /** Said on the **Routes** screen, beside its own file picker. */
 export const ROUTES_IMPORT_MEANS =
@@ -60,6 +61,6 @@ export const ROUTES_IMPORT_MEANS =
  */
 export const NO_ROUTES_YET =
   'You have no saved routes yet. This screen rides routes, which are courses you plan to do — ' +
-  'not the rides in your activities. A GPX imported on the Files screen becomes a ride and will ' +
-  'not appear here; that screen offers to make a route from it too. There are two ways to get ' +
-  'one:';
+  'not the rides in your activities. A GPX, TCX or FIT file imported on the Files screen ' +
+  'becomes a ride and will not appear here; that screen offers to make a route from it too. There ' +
+  'are two ways to get one:';

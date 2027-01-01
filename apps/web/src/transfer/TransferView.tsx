@@ -920,8 +920,9 @@ function CoursePanel({
       <h3 id="oyl-transfer-courses-heading">Did you mean a route?</h3>
       <p className="oyl-muted">
         A route is a course you plan to ride, and it is what the{' '}
-        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX you just chose can be
-        made into one here — the file is read again from your device, so there is nothing to find.
+        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX, TCX or FIT file you
+        just chose can be made into one here — the file is read again from your device, so there is
+        nothing to find.
       </p>
       <ul>
         {offers.map((offer) => (
