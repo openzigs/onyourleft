@@ -53,7 +53,7 @@
  *
  * | Constant | Where it came from |
  * |---|---|
- * | The tree line | `world.ts`'s {@link treeLineMetres}, whose two anchors are published — equatorial tree lines in the Andes and on Kilimanjaro near 3 900–4 000 m, and the northern tree line reaching the coast near 70° N. The straight line between them is this repository's own approximation |
+ * | The tree line | `tree-line.ts`'s {@link treesStopMetres}, since #5214: published lines by latitude and by how far the sea is, each named there. Until then it was `world.ts`'s `treeLineMetres`, which still colours the ground and starts the snow |
  * | {@link BOREAL_LATITUDE_DEGREES} | Anchored on the published fact that the boreal/taiga belt dominates roughly 50–60° of latitude. **The ramp to it is this repository's own**, not anybody's table |
  * | {@link STEEP_GRADE_PERCENT} | **This repository's own.** A pitch at which a road is cut into the hillside rather than laid on it, so the planting beside it is scrub rather than standing timber |
  * | {@link TIGHT_BEND_RADIANS_PER_METRE} | **This repository's own**, stated as a radius: 1/50 m⁻¹, a bend tight enough that a real road would be posted |
@@ -122,6 +122,7 @@ import {
   localGroundPosition,
   type CorridorOrigin,
 } from './terrain';
+import { treesStopMetres } from './tree-line';
 import { treeLineMetres } from './world';
 
 /**
@@ -880,7 +881,9 @@ export const AMBIGUOUS_CHORD_SHARE =
   (CURVATURE_WINDOW_METRES / AMBIGUOUS_TURN_RADIUS_METRES);
 
 /**
- * How far up the local tree line people still build: a fifth of the way.
+ * How far up the local tree line people still build: a fifth of the way —
+ * ⚠️ up `world.ts` §`treeLineMetres`, which it was set by eye against, and not
+ * up the line trees are planted to since #5214.
  * Read by `settlements.ts` since #460, which places every building; it stays
  * here beside the tree line it is a share of.
  */
@@ -1617,6 +1620,8 @@ export function cellSpanMetres(profile: RouteProfile): number {
 interface Place {
   readonly altitude: number;
   readonly treeLine: number;
+  /** The height every tree is a conifer from: `world.ts` §`treeLineMetres`, which the share was set by. */
+  readonly coniferLine: number;
   readonly latitude: number;
   /** Magnitude, in percent. Which way the road tilts does not change the trees. */
   readonly steepness: number;
@@ -2025,7 +2030,7 @@ function plantedConiferShare(place: Place): number {
     Math.max(
       (place.latitude - PLANTED_BROADLEAF_LATITUDE_DEGREES) /
         (BOREAL_LATITUDE_DEGREES - PLANTED_BROADLEAF_LATITUDE_DEGREES),
-      place.altitude / place.treeLine,
+      place.altitude / place.coniferLine,
     ),
   );
 }
@@ -2315,7 +2320,8 @@ function placeAt(profile: RouteProfile, origin: CorridorOrigin, at: number): Pla
   const latitude = Math.abs(positionAt(profile, at).latitude);
   return {
     altitude: elevationAt(profile, at),
-    treeLine: treeLineMetres(latitude),
+    treeLine: treesStopMetres(latitude, origin),
+    coniferLine: treeLineMetres(latitude),
     latitude,
     steepness: Math.abs(gradeAt(profile, at)),
     curvature: curvatureAt(profile, origin, at),
@@ -2409,9 +2415,10 @@ function densityAt(place: Place): number {
 /**
  * Whether this point is above the local tree line.
  *
- * The same test `world.ts` §`groundColour` applies to decide whether the ground
- * is vegetation or rock, and deliberately the same one: a world whose ground is
- * painted as rock while conifers stand on it is two answers to one question.
+ * The same test the realistic ground's scree goes by (`ground-blend.ts`
+ * §`treeLineHeight`), so no tree stands on scree. ⚠️ Not `world.ts`'s, which
+ * still shades the bare ground toward rock by its own, lower line: since #5214
+ * a high forest stands on stony ground.
  */
 function aboveTheTrees(place: Place): boolean {
   return place.altitude >= place.treeLine;
@@ -2467,7 +2474,7 @@ function kindWeights(place: Place): readonly number[] {
  *
  * ⚠️ Called only from the branches that use it, which is what keeps a tree line
  * of exactly zero out of the division: at and above
- * `TREE_LINE_SEA_LEVEL_LATITUDE_DEGREES` the tree line *is* zero, and any
+ * `world.ts` §`TREE_LINE_SEA_LEVEL_LATITUDE_DEGREES` the tree line *is* zero, and any
  * altitude at or above zero takes the above-the-trees branch instead. What is
  * left is polar land **below** sea level, where `-430 / 0` is `-Infinity`, the
  * latitude term wins outright and the answer is 1. That is the same
@@ -2477,7 +2484,7 @@ function kindWeights(place: Place): readonly number[] {
  */
 function coniferShare(place: Place): number {
   return clamp01(
-    Math.max(place.latitude / BOREAL_LATITUDE_DEGREES, place.altitude / place.treeLine),
+    Math.max(place.latitude / BOREAL_LATITUDE_DEGREES, place.altitude / place.coniferLine),
   );
 }
 

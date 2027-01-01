@@ -789,11 +789,11 @@ export function routeLatitudeMagnitude(profile: RouteProfile): number {
  * below zero: past {@link TREE_LINE_SEA_LEVEL_LATITUDE_DEGREES} there is no
  * altitude at which trees start, which is what tundra is.
  *
- * ⚠️ **Exported since #243, so that the scenery and the ground under it agree.**
- * `scatter.ts` decides whether a place carries conifers or bare rock, and this
- * file decides whether the ground beneath them is painted as vegetation or as
- * rock. Two copies of this approximation would let a world paint bare rock and
- * stand a forest on it, which is one question with two answers.
+ * ⚠️ **Not where trees are planted to, since #5214**: that is `tree-line.ts`
+ * §`treesStopMetres`, which knows how far the sea is and is up to 1 800 m
+ * higher inland. This one shades the bare ground toward rock, starts the snow
+ * and bounds where there are houses and walls, and each of those was set
+ * against it.
  */
 export function treeLineMetres(latitudeDegrees: number): number {
   return Math.max(

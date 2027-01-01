@@ -358,7 +358,7 @@ describe('the kind comes from the geography', () => {
 
   it('reads a valley floor, the ground above the trees and a steep pitch as three different places', () => {
     const valley = place(eastRoute({ latitude, altitude: 0 }), 0, 460);
-    const alpine = place(eastRoute({ latitude, altitude: 1800 }), 0, 460);
+    const alpine = place(eastRoute({ latitude, altitude: 4100 }), 0, 460);
     const pitch = place(eastRoute({ latitude, altitude: 0, gradePercent: 12 }), 0, 460);
 
     const dominant = [dominantKind(valley), dominantKind(alpine), dominantKind(pitch)];
@@ -375,7 +375,7 @@ describe('the kind comes from the geography', () => {
     // right places and would draw a dense forest on a scree slope.
     const valley = place(eastRoute({ latitude, altitude: 0 }), 0, 460).length;
     const pitch = place(eastRoute({ latitude, altitude: 0, gradePercent: 12 }), 0, 460).length;
-    const alpine = place(eastRoute({ latitude, altitude: 1800 }), 0, 460).length;
+    const alpine = place(eastRoute({ latitude, altitude: 4100 }), 0, 460).length;
 
     expect(alpine).toBeLessThan(pitch);
     expect(pitch).toBeLessThan(valley);
@@ -389,7 +389,7 @@ describe('the kind comes from the geography', () => {
     for (const profile of [
       eastRoute({ latitude: 5, altitude: 0 }), // broadleaf
       eastRoute({ latitude: 55, altitude: 0 }), // conifer
-      eastRoute({ latitude, altitude: 1800 }), // rock and shrub above the trees
+      eastRoute({ latitude, altitude: 4100 }), // rock and shrub above the trees
       circuit(40), // a bend tight enough to be posted
     ]) {
       for (const item of place(profile, 0, Math.min(460, profile.totalDistance))) {

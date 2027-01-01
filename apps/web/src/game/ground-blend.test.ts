@@ -20,16 +20,10 @@ import { REALISTIC_SURFACES } from './realistic-assets';
 import { hillRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { corridorOrigin, MARKING_COLOUR, roadCorridor } from './terrain';
+import { treesStopMetres } from './tree-line';
 import { FAR_AIR_GLSL } from './far-air';
 import { breathesTheFarAir, photographicGroundMaterial } from './three-renderer';
-import {
-  groundColourIn,
-  roofSnowIn,
-  snowCoverIn,
-  treeLineMetres,
-  vergeSlushIn,
-  worldStyle,
-} from './world';
+import { groundColourIn, roofSnowIn, snowCoverIn, vergeSlushIn, worldStyle } from './world';
 
 const up = (degrees: number): number => Math.cos((degrees * Math.PI) / 180);
 
@@ -69,7 +63,7 @@ describe('the realistic ground’s blend — #627', () => {
     const route = hillRoute();
     const origin = corridorOrigin(route);
     expect(treeLineHeight(origin)).toBeCloseTo(
-      treeLineMetres(Math.abs(origin.latitude)) - origin.elevation,
+      treesStopMetres(Math.abs(origin.latitude), origin) - origin.elevation,
       9,
     );
     // And the landform carries it to the renderer with every mesh.
