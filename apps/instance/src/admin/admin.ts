@@ -249,6 +249,7 @@ import { ridersBody, type RidersView } from './rider-pages.ts';
 import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
 import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
 import {
+  AfterEntryError,
   AUDIT_DATA_ROUTE,
   createRiderData,
   isRiderSort,
@@ -2241,6 +2242,12 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       }
       if (form && asked.words === null) return seeOther(auditPath(asked));
+      let wasRead = false;
+      const failed = (error: unknown): AuditView['shown'] => {
+        const isAfter = error instanceof AfterEntryError;
+        view.seam.failed(isAfter ? error.cause : error);
+        return { kind: wasRead || isAfter ? 'not-shown' : 'unreadable' };
+      };
       // A read that throws changed nothing, its own entry included: the page says so.
       const answer = await view.seam
         .riders('POST', AUDIT_DATA_ROUTE, view.client, {
@@ -2248,26 +2255,29 @@ export function createAdmin(options: AdminOptions): Admin {
           outside: view.outside === true,
           body: { ...asked },
         })
-        .catch((error: unknown) => {
-          view.seam.failed(error);
-          return undefined;
-        });
-      if (answer?.status === 404) await askIfNeeded(session);
+        .catch(failed);
+      const isAnswer = answer instanceof Response;
+      if (isAnswer && answer.status === 404) await askIfNeeded(session);
       const shell = await shellOf('/admin/audit', session);
-      const shown: AuditView['shown'] =
-        answer?.status === 200
-          ? { kind: 'page', ...((await answer.json()) as AuditPage & { readonly readAt: number }) }
-          : { kind: 'unreadable' };
-      const { csrf } = shell;
-      return adminResponse(
-        shellPage(
-          shell,
-          AUDIT_HEADING,
-          auditBody({ csrf, owner: view.caller.athleteId, asked, shown }),
-        ),
-        shown.kind === 'page' ? 200 : 503,
-        HTML,
-      );
+      const drawn = (shown: AuditView['shown']): Response =>
+        adminResponse(
+          shellPage(
+            shell,
+            AUDIT_HEADING,
+            auditBody({ csrf: shell.csrf, owner: view.caller.athleteId, asked, shown }),
+          ),
+          shown.kind === 'page' ? 200 : 503,
+          HTML,
+        );
+      if (!isAnswer) return drawn(answer);
+      if (answer.status !== 200) return drawn({ kind: 'unreadable' });
+      wasRead = true;
+      try {
+        const page = (await answer.json()) as AuditPage & { readonly readAt: number };
+        return drawn({ kind: 'page', ...page });
+      } catch (error) {
+        return drawn(failed(error));
+      }
     }
 
     /** The shell's view of this session, for the page at `path`. */

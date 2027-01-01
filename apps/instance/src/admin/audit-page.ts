@@ -39,7 +39,10 @@ export interface AuditView {
   readonly asked: AuditAsked;
   readonly shown:
     | ({ readonly kind: 'page'; /** Unix seconds. */ readonly readAt: number } & AuditPage)
-    | { readonly kind: 'unreadable' };
+    /** Nothing was read or written. */
+    | { readonly kind: 'unreadable' }
+    /** Read, with its entry written, and then not drawn. */
+    | { readonly kind: 'not-shown' };
 }
 
 export const AUDIT_HEADING = 'Audit log';
@@ -55,6 +58,7 @@ export const NO_ENTRIES_TEXT = 'Nothing has been logged yet.';
 export const NO_ENTRY_MATCHES_TEXT = 'No entry matches.';
 export const NO_OLDER_ENTRIES_TEXT = 'There are no older entries.';
 export const AUDIT_UNREADABLE_TEXT = 'The logs could not be read. Nothing was changed. Try again.';
+export const AUDIT_NOT_SHOWN_TEXT = 'The logs could not be shown. Try again.';
 
 const LOG_TEXT: Readonly<Record<AuditLog, string>> = {
   operator: 'Operator log',
@@ -168,7 +172,7 @@ function row(entry: AuditEntry, owner: string): { head: string; cells: string[] 
     `<strong>${riderText(moderationText(action))}</strong>`,
     '',
     '',
-    quoted(whose(action, reason ?? ''), reason ?? ''),
+    reason === null ? '' : quoted(whose(action, reason.text, by?.id === owner), reason),
   ];
   const who = by === null ? ACTOR_TEXT.nobody : by.id === owner ? YOU : account(by);
   return {
@@ -200,6 +204,7 @@ ${hidden('csrf', csrf)}${fields}${hidden('before', before)}<button type="submit"
 function list(view: AuditView): string {
   const { shown, asked } = view;
   if (shown.kind === 'unreadable') return `<p class="problem">${AUDIT_UNREADABLE_TEXT}</p>`;
+  if (shown.kind === 'not-shown') return `<p class="problem">${AUDIT_NOT_SHOWN_TEXT}</p>`;
   const read = `<span class="hint">Read ${readableMoment(inSeconds(shown.readAt))}.</span>`;
   const narrowed = isNarrowed(asked);
   if (shown.total === 0) {

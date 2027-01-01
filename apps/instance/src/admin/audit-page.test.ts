@@ -7,8 +7,9 @@
  * its data route answers `riders-page.test.ts`'s.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_BODY_LIMIT_BYTES } from '../config.ts';
 import {
   startModerationWorld,
   TEST_STATEMENT,
@@ -18,6 +19,7 @@ import {
 import { SETUP_INVITE_REASON } from '../setup/setup-routes.ts';
 import { AUDIT_ROWS_SHOWN } from '../store/audit.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import { TEXT_SHOWN } from '../store/rider-admin.ts';
 import { OPERATOR_ACTIONS } from '../store/sql-store.ts';
 import {
   adminBrowser,
@@ -32,12 +34,13 @@ import type { AdminLimits } from './admin.ts';
 import {
   AUDIT_ACTOR_HINT,
   AUDIT_DATES_HINT,
+  AUDIT_NOT_SHOWN_TEXT,
   AUDIT_SEARCH_HINT,
   AUDIT_UNREADABLE_TEXT,
 } from './audit-page.ts';
 import { auditAsked, auditQueryOf } from './audit-query.ts';
 import { LOG_ENTRY_NOT_SHOWN_TEXT } from './pages.ts';
-import { MODERATION_ACTIONS } from './rider-page.ts';
+import { MODERATION_ACTIONS, TEXT_CUT_TEXT } from './rider-page.ts';
 
 const PORT = 8788;
 const MANY = { limit: 100_000, windowMs: 60_000 };
@@ -474,13 +477,15 @@ describe('the Audit log page (#5123, ADR 0130 D-7)', () => {
     const WHOSE = [
       ['mint_invite', SETUP_INVITE_REASON, 'The server’s words'],
       ['mint_invite', 'For the club ride', 'The moderator’s words'],
+      // The same sentence by somebody who is not the owner is their own.
+      ['mint_invite', SETUP_INVITE_REASON, 'The moderator’s words', made.deputy.athleteId],
       ['suspend', SETUP_INVITE_REASON, 'The moderator’s words'],
       ['activate_moderator_key', 'a sentence', 'The server’s words'],
       ['rotate_voice', 'a sentence', 'The server’s words'],
       ['refused_host_remove_from_room', 'a sentence', 'The host’s words'],
     ] as const;
-    WHOSE.forEach(([action, reason], index) => {
-      moderationEntry(made, { at: at - index, action, reason });
+    WHOSE.forEach(([action, reason, , by = made.owner.athleteId], index) => {
+      moderationEntry(made, { at: at - index, action, reason, actor_athlete_id: by });
     });
     const { body } = await open(made, session);
     expect(
@@ -488,6 +493,86 @@ describe('the Audit log page (#5123, ADR 0130 D-7)', () => {
         .slice(0, WHOSE.length)
         .map((row) => row[6]),
     ).toEqual(WHOSE.map(([, reason, by]) => `${by} ${reason}`));
+  });
+
+  it('shows the start of a long reason and says so, and weighs no more for what was stored', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const at = Math.floor(made.clock.ms / 1000) + 100;
+    // As long as a request could carry before a reason had a limit everywhere, in
+    // characters that are drawn as their numbers.
+    const stored = '\u007f'.repeat(DEFAULT_BODY_LIMIT_BYTES - 100);
+    for (let each = 0; each < AUDIT_ROWS_SHOWN; each += 1) {
+      moderationEntry(made, { at, action: 'mint_invite', reason: stored });
+    }
+    const { status, body } = await open(made, session);
+    expect(status).toBe(200);
+    expect(rowsOf(body)).toHaveLength(AUDIT_ROWS_SHOWN);
+    expect(body.split(TEXT_CUT_TEXT)).toHaveLength(AUDIT_ROWS_SHOWN + 1);
+    expect(body.split('<code>U+007F</code>')).toHaveLength(AUDIT_ROWS_SHOWN * TEXT_SHOWN + 1);
+    expect(Buffer.byteLength(body)).toBeLessThan(2_200_000);
+  });
+
+  it('cuts a reason after its last character that fits and no sooner, and finds only what it shows', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const at = Math.floor(made.clock.ms / 1000) + 100;
+    // Two bytes and two units each, so that a limit in either would cut it sooner.
+    const whole = '\u{1f6b2}'.repeat(TEXT_SHOWN);
+    const ids = [
+      moderationEntry(made, { at: at + 2, reason: whole }),
+      moderationEntry(made, { at: at + 1, reason: `${whole}beyond` }),
+      // SQLite's own functions read a text to its first NUL.
+      moderationEntry(made, { at, reason: 'before\u0000after' }),
+    ];
+    const details = rowsOf((await open(made, session)).body)
+      .slice(0, 3)
+      .map((row) => row[6]);
+    expect(details).toEqual([
+      `The moderator’s words ${whole}`,
+      `The moderator’s words ${whole} ${TEXT_CUT_TEXT}`,
+      'The moderator’s words before U+0000 after',
+    ]);
+    expect(entriesOn((await ask(made, session, { words: 'beyond' })).body)).toEqual([]);
+    expect(entriesOn((await ask(made, session, { words: '\u{1f6b2}' })).body)).toEqual([
+      `moderation ${String(ids[0])}`,
+      `moderation ${String(ids[1])}`,
+    ]);
+  });
+
+  it('does not say that nothing was changed once its entry is written', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    // No such moment can be drawn.
+    moderationEntry(made, { at: 1e15, reason: 'a marked reason' });
+    const before = made.instance.lines.length;
+    const { status, body } = await open(made, session);
+    expect(status).toBe(503);
+    expect(openedEntries(made)).toHaveLength(1);
+    expect(body).toContain(`<p class="problem">${AUDIT_NOT_SHOWN_TEXT}</p>`);
+    expect(body).not.toContain('Nothing was changed');
+    expect(body).not.toContain('a marked reason');
+    expect(made.instance.lines.slice(before).join('\n')).toContain('"event":"unhandled"');
+  });
+
+  it('does not say it either where the answer itself cannot be made', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const real = JSON.stringify;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation((...given: unknown[]) => {
+      const [value] = given;
+      if (typeof value === 'object' && value !== null && 'entries' in value) {
+        throw new RangeError('Invalid string length');
+      }
+      return real(...(given as Parameters<typeof real>));
+    });
+    const { status, body } = await open(made, session).finally(() => {
+      spy.mockRestore();
+    });
+    expect(status).toBe(503);
+    expect(openedEntries(made)).toHaveLength(1);
+    expect(body).toContain(AUDIT_NOT_SHOWN_TEXT);
+    expect(body).not.toContain('Nothing was changed');
   });
 
   it('says a field’s hint at the field itself: UTC at the two dates, and what No account is at Who', async () => {

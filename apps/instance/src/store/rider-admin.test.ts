@@ -6,12 +6,21 @@
  * its caller had checked, and an entry and its page are both there or neither.
  */
 
+import { sql } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { AuditQuery } from './audit.ts';
 import { openDatabase } from './node-sqlite.ts';
+import { openKysely } from './open-sql-store.ts';
 import { EMAILS_AN_HOUR, LOG_ROWS_SHOWN, ROWS_SHOWN, type RiderQuery } from './one-rider.ts';
-import type { LookUp, RidersQuery } from './rider-admin.ts';
+import {
+  cutOf,
+  excerpt,
+  startOf,
+  TEXT_SHOWN,
+  type LookUp,
+  type RidersQuery,
+} from './rider-admin.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -609,5 +618,32 @@ describe('readRiderForOwner (#5119, ADR 0130 D-7)', () => {
       ['rider_opened', 'done', 'shown=1', ATHLETE_B],
       ['rider_opened', 'refused', null, null],
     ]);
+  });
+});
+
+describe('the start of a stored text (#5123)', () => {
+  it('is bounded in the query itself, and says whether there is more, whatever its characters take', async () => {
+    const db = openKysely(':memory:');
+    try {
+      for (const character of ['a', '\u0000', '\u00ad', '\u20ac', '\u{1f6b2}']) {
+        for (const length of [0, 1, TEXT_SHOWN, TEXT_SHOWN + 1, TEXT_SHOWN * 9]) {
+          const whole = character.repeat(length);
+          const { rows } = await sql<{ start: string; cut: number }>`
+            select ${startOf('it')} as start, ${cutOf('it')} as cut from (select ${whole} as it)`.execute(
+            db,
+          );
+          const [{ start, cut } = { start: '', cut: 0 }] = rows;
+          const said = `${String(length)} of ${character.codePointAt(0)?.toString(16) ?? ''}`;
+          // One half character at the end may be drawn as one of three bytes.
+          expect(Buffer.byteLength(start), said).toBeLessThanOrEqual(TEXT_SHOWN * 4 + 2);
+          expect(excerpt(start, cut), said).toEqual({
+            text: character.repeat(Math.min(length, TEXT_SHOWN)),
+            cut: length > TEXT_SHOWN,
+          });
+        }
+      }
+    } finally {
+      await db.destroy();
+    }
   });
 });
