@@ -58,7 +58,7 @@
     "This screen rides routes, which are courses you plan to do — not the rides in your activities.",
     "A GPX imported on the Files screen becomes a ride and will not appear here; that screen offers to make a route from it too.",
     "There are two ways to get one:",
-    "Import a GPX file on the Routes screen — a course from a route planner, read on this device.",
+    "Import a route file on the Routes screen — a course from a route planner, read on this device.",
     "Draw one on this device — place waypoints on a map or from a list, and save the route here.",
     "Ride with others",
     "Help with Ride with others",
@@ -1302,7 +1302,7 @@
     "No saved routes yet",
     "You have no saved routes yet.",
     "Each game is ridden on one of your saved routes.",
-    "Import a GPX file on the Routes screen"
+    "Import a route file on the Routes screen"
   ],
   "lap-race-courses empty": [
     "Lap race: choose a course",
@@ -1311,7 +1311,7 @@
     "No saved routes yet",
     "You have no saved routes yet.",
     "Each game is ridden on one of your saved routes.",
-    "Import a GPX file on the Routes screen"
+    "Import a route file on the Routes screen"
   ],
   "side-camera empty": [
     "Side camera",

@@ -449,6 +449,11 @@
  * switches moved above *Ride* with a line under them; what a group ride is
  * ("A line of riders takes turns…", "Nobody is left behind…") is said with the
  * group's settings once its switch is on, and its ⓘ says it before that.
+ *
+ * ⚠️ **Edited by #5024, awaiting the owner's approval of its wording**: the
+ * button to the Routes screen says "a route file" on the trainer game's empty
+ * chooser and the two course pickers. It said "a GPX file", and TCX and FIT
+ * files have made routes since #4104.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
