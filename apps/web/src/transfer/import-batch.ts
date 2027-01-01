@@ -133,7 +133,7 @@ export const FAILURE_SENTENCE: Readonly<Record<ImportFailureCode, string>> = {
   'compressed-unopened':
     'This compressed file could not be opened. Unpack it on your device first, then choose the file from it. If it can’t be unpacked, it may be empty, damaged or incomplete.',
   'compressed-unsupported':
-    'This browser can’t open compressed files. Unpack it on your device first, then choose the file from it.',
+    'This browser can’t open a compressed file. Unpack it on your device first, then choose the file from it.',
   'compressed-twice':
     'This file was compressed twice. Unpack it on your device first, then choose the file from it.',
   'opens-too-large': 'The file in this compressed file is larger than this app can import.',

@@ -209,7 +209,7 @@ describe('a compressed file that is not one ride', () => {
       ['imported', undefined],
     ]);
     expect(FAILURE_SENTENCE['compressed-unsupported']).toBe(
-      'This browser can’t open compressed files. Unpack it on your device first, then choose the file from it.',
+      'This browser can’t open a compressed file. Unpack it on your device first, then choose the file from it.',
     );
   });
 
