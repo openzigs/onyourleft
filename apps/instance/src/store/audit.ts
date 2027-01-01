@@ -127,6 +127,9 @@ interface AuditRow {
 
 type Condition = RawBuilder<unknown>;
 
+/** With each typographic apostrophe a straight one: a keyboard types one, and the page's words have the other. */
+export const straight = (words: string): string => words.replaceAll('’', "'");
+
 /** `words` as a `like` pattern: its own wildcards are letters. */
 const containing = (words: string): string => `%${words.replace(/[\\%_]/g, '\\$&')}%`;
 
@@ -188,7 +191,7 @@ function moderationRows(query: AuditQuery, owner: string, said: string): Conditi
         ? []
         : [
             sql`(actor_athlete_id = ${search.words} or target_athlete_id = ${search.words}
-              or reason like ${containing(search.words)} escape '\\'
+              or replace(reason, '’', '''') like ${containing(straight(search.words))} escape '\\'
               or action in (select value from json_each(${said})))`,
           ]),
     ])}`;

@@ -727,6 +727,12 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
     // log each time (owner, 2026-11-19): it asks for no code once the setup is done.
     const logged = await openSqlStore(at.path);
     try {
+      // The Audit log page knows the setup's own sentence by these words (#5123).
+      expect(
+        (await logged.listModerationLogPage(undefined, 50))
+          .filter(({ action }) => action === 'mint_invite')
+          .map(({ reason }) => reason),
+      ).toEqual(['Invited from the setup page on the server machine']);
       const minted = (await logged.listOperatorLogPage(undefined, 200))
         .filter((entry) => entry.action === 'setup_code_minted')
         .map((entry) => entry.outcome);

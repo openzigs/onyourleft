@@ -15,6 +15,7 @@ import {
   type ModerationWorld,
   type Rider,
 } from '../moderation/moderation-testing.ts';
+import { SETUP_INVITE_REASON } from '../setup/setup-routes.ts';
 import { AUDIT_ROWS_SHOWN } from '../store/audit.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import { OPERATOR_ACTIONS } from '../store/sql-store.ts';
@@ -28,6 +29,12 @@ import {
   type PasskeySession,
 } from './admin-testing.ts';
 import type { AdminLimits } from './admin.ts';
+import {
+  AUDIT_ACTOR_HINT,
+  AUDIT_DATES_HINT,
+  AUDIT_SEARCH_HINT,
+  AUDIT_UNREADABLE_TEXT,
+} from './audit-page.ts';
 import { auditAsked, auditQueryOf } from './audit-query.ts';
 import { LOG_ENTRY_NOT_SHOWN_TEXT } from './pages.ts';
 import { MODERATION_ACTIONS } from './rider-page.ts';
@@ -460,15 +467,59 @@ describe('the Audit log page (#5123, ADR 0130 D-7)', () => {
     }
   });
 
+  it('marks the three reasons the server writes itself as its own, and a moderator’s invitation as theirs', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const at = Math.floor(made.clock.ms / 1000) + 100;
+    const WHOSE = [
+      ['mint_invite', SETUP_INVITE_REASON, 'The server’s words'],
+      ['mint_invite', 'For the club ride', 'The moderator’s words'],
+      ['suspend', SETUP_INVITE_REASON, 'The moderator’s words'],
+      ['activate_moderator_key', 'a sentence', 'The server’s words'],
+      ['rotate_voice', 'a sentence', 'The server’s words'],
+      ['refused_host_remove_from_room', 'a sentence', 'The host’s words'],
+    ] as const;
+    WHOSE.forEach(([action, reason], index) => {
+      moderationEntry(made, { at: at - index, action, reason });
+    });
+    const { body } = await open(made, session);
+    expect(
+      rowsOf(body)
+        .slice(0, WHOSE.length)
+        .map((row) => row[6]),
+    ).toEqual(WHOSE.map(([, reason, by]) => `${by} ${reason}`));
+  });
+
+  it('says a field’s hint at the field itself: UTC at the two dates, and what No account is at Who', async () => {
+    const made = await world();
+    const { body } = await open(made, await signedIn(made));
+    const hintOf = (id: string): string => {
+      const field = new RegExp(`<(?:input|select)[^>]* id="${id}"[^>]*>`).exec(body)?.[0] ?? '';
+      const hint = /aria-describedby="([^"]*)"/.exec(field)?.[1] ?? 'none';
+      return new RegExp(`id="${hint}">([^<]*)<`).exec(body)?.[1] ?? 'none';
+    };
+    expect(['audit-words', 'audit-from', 'audit-to', 'audit-who', 'audit-log'].map(hintOf)).toEqual(
+      [AUDIT_SEARCH_HINT, AUDIT_DATES_HINT, AUDIT_DATES_HINT, AUDIT_ACTOR_HINT, 'none'],
+    );
+  });
+
   it('says so where the logs cannot be read, and shows nothing', async () => {
     const made = await world();
     const session = await signedIn(made);
     moderationEntry(made, { reason: 'a marked reason' });
     await open(made, session);
     run(made, 'alter table moderation_log rename to elsewhere');
-    const { status, body } = await open(made, session);
-    expect(status).toBe(500);
-    expect(body).not.toContain('a marked reason');
+    for (const read of [() => open(made, session), () => ask(made, session, { words: 'marked' })]) {
+      const before = made.instance.lines.length;
+      const { status, body } = await read();
+      expect(made.instance.lines.slice(before).join('\n')).toContain('"event":"unhandled"');
+      expect(status).toBe(503);
+      expect(body).toContain(
+        '<p class="problem">The logs could not be read. Nothing was changed. Try again.</p>',
+      );
+      expect(body).not.toContain('a marked reason');
+      expect(rowsOf(body)).toEqual([]);
+    }
   });
 });
 
@@ -542,6 +593,29 @@ describe('a search of the Audit log (#5123)', () => {
       who: 'owner',
     });
     expect(entriesOn(both.body)).toEqual([mod(reason.about)]);
+  });
+
+  it('finds a word whichever apostrophe it or the entry has', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const reasons = [
+      moderationEntry(made, { reason: 'The rider’s own words' }),
+      moderationEntry(made, { reason: "The rider's own words" }),
+    ].map((id) => `moderation ${String(id)}`);
+    const removed = [
+      `moderation ${String(moderationEntry(made, { action: 'host_remove_from_room' }))}`,
+    ];
+    for (const [straightOne, curly, found] of [
+      ["rider's own", 'rider’s own', reasons],
+      ["room's host", 'room’s host', removed],
+    ] as const) {
+      for (const words of [straightOne, curly]) {
+        const { body } = await ask(made, session, { words });
+        expect(entriesOn(body).sort(), words).toEqual([...found].sort());
+        // Drawn back as it was typed.
+        expect(body).toContain(`value="${words.replace("'", '&#39;')}"`);
+      }
+    }
   });
 
   it('goes on by a form, its words in no address, entry, log line or title, and with none leads to the filters’ own address', async () => {
@@ -636,7 +710,8 @@ describe('the entry of the Audit log page, and what it counts (#5123, ADR 0130 D
       `create trigger no_entry before insert on operator_log when new.action = 'audit_opened' begin select raise(abort, 'refused'); end`,
     );
     const failed = await open(made, session);
-    expect(failed.status).toBe(500);
+    expect(failed.status).toBe(503);
+    expect(failed.body).toContain(AUDIT_UNREADABLE_TEXT);
     expect(failed.body).not.toContain('a marked reason');
     run(made, 'drop trigger no_entry');
     expect((await open(made, session)).body).toContain('a marked reason');
@@ -750,7 +825,7 @@ describe('what is drawn of an entry, and what never is (#5123, ADR 0130 D-7, D-8
     const mine = inFile<{ id: number }>(
       made,
       `insert into report (athlete_id, target_athlete_id, reason, created_at, room_id, flag_duration_seconds, flag_ceiling_watts_per_kilogram)
-       values (null, ?, 'held 7.77 W/kg for 888 s', 5, 'room', 888, 7.77) returning id`,
+       values (null, ?, 'held 7.654321 W/kg for 9876543 s', 5, 'room', 9876543, 7.654321) returning id`,
       ada.athleteId,
     )[0]?.id;
     for (const id of inFile<{ id: number }>(made, 'select id from report').map((each) => each.id)) {
@@ -778,7 +853,9 @@ describe('what is drawn of an entry, and what never is (#5123, ADR 0130 D-7, D-8
     const { body } = await open(made, session);
     expect(body).toContain(`decided on ${String(mine)}`);
     expect(body).toContain('the moderator typed this');
-    for (const never of ['the reporter typed this', 'the rider appealed so', '7.77', '888']) {
+    // Figures too long to stand in a random id or token by chance.
+    const figures = ['7.654321', '9876543'];
+    for (const never of ['the reporter typed this', 'the rider appealed so', ...figures]) {
       expect(body).not.toContain(never);
       expect(rowsOf((await ask(made, session, { words: never })).body), never).toEqual([]);
     }
