@@ -43,7 +43,12 @@ import {
   type ThrowState,
   type ThrowTarget,
 } from './delivery/throw';
-import type { DeliveryInView, DeliveryObstacleKind, DeliveryPiece } from './port';
+import type {
+  DeliveryInView,
+  DeliveryObstacleKind,
+  DeliveryObstaclePiece,
+  DeliveryPiece,
+} from './port';
 import type { CorridorPoint } from './terrain';
 import {
   DELIVERY_MARKER_TRIANGLES,
@@ -52,6 +57,7 @@ import {
   DeliveryBelt,
   PARKED_CAR_PAINTS,
   deliveryObstacleVertexDrawn,
+  drawnAsKind,
   deliveryPieceShape,
   MARKER_MOST_SCALE,
   MARKER_DIAMOND_HEIGHTS,
@@ -76,6 +82,8 @@ const KINDS: readonly DeliveryPieceKind[] = ['parcels', 'markers', 'obstacles'];
 const ROSTER: readonly DeliveryObstacleKind[] = Object.keys(
   OBSTACLE_KINDS,
 ) as readonly ObstacleKind[];
+/** The kind number an instance of `kind` draws by: a slow car's is a car pulling out's (#4556). */
+const DRAWN_AS = (kind: DeliveryObstacleKind): number => ROSTER.indexOf(drawnAsKind(kind));
 
 /** `count` of each piece, a metre apart, every obstacle kind in turn. */
 function pieces(count: number): DeliveryInView {
@@ -165,7 +173,7 @@ function drawnBy(belt: DeliveryBelt, kind: DeliveryObstacleKind): ObstacleVertex
   const colour = geometry.getAttribute('color');
   const found: ObstacleVertex[] = [];
   for (let at = 0; at < position.count; at += 1) {
-    if (!deliveryObstacleVertexDrawn(kinds.getX(at), also.getX(at), ROSTER.indexOf(kind))) continue;
+    if (!deliveryObstacleVertexDrawn(kinds.getX(at), also.getX(at), DRAWN_AS(kind))) continue;
     found.push({
       x: position.getX(at),
       y: position.getY(at),
@@ -382,6 +390,63 @@ describe('Delivery’s belt — #1814', () => {
       expect(lamps.some((lamp) => lamp.x > 0.4)).toBe(true);
     }
     belt.dispose();
+  });
+
+  it('draws a slow car ahead as a car pulling out, its hazard lights its own: out while it waits, both flashing once it is going — #4556', () => {
+    for (const world of ['stylised', 'realistic'] as const) {
+      // With no committed car, so this file's own car in either world.
+      const belt = new DeliveryBelt(world);
+      const geometry = belt.meshOf('obstacles').geometry;
+      const lampsOf = (car: DeliveryObstaclePiece['car'], kind: DeliveryObstacleKind) => {
+        const at = { x: 0, y: 0, z: 0, yaw: 0 };
+        const uploaded = (geometry.getAttribute('oylCarLamps') as { version: number }).version;
+        belt.update({
+          parcels: [],
+          markers: [],
+          obstacles: [
+            { ...at, kind: 'bin' },
+            { ...at, kind, ...(car ? { car } : {}) },
+          ],
+        });
+        const lamps = geometry.getAttribute('oylCarLamps');
+        // Sent to the GPU, and not only written.
+        expect((lamps as unknown as { version: number }).version).toBeGreaterThan(uploaded);
+        return [lamps.getX(1), lamps.getY(1)];
+      };
+      const going = { travelledMetres: 0, speedMetresPerSecond: 0, steerRadians: 0, braking: 0 };
+      expect(lampsOf(going, 'slow-car')).toEqual([0, 0]);
+      expect(lampsOf({ ...going, indicator: 'both' }, 'slow-car')).toEqual([1, 1]);
+      const flash = (seconds: number) =>
+        lampsOf({ ...going, indicator: 'both', indicatorSeconds: seconds }, 'slow-car');
+      expect(flash(0.1)).toEqual([1, 1]);
+      expect(flash(0.4)).toEqual([0, 0]);
+      expect(belt.drawn('obstacles').map((each) => each.kind)).toEqual(['bin', 'slow-car']);
+      expect(geometry.getAttribute('oylObstacle').getW(1)).toBe(DRAWN_AS('car-pulling-out'));
+      // A car pulling out's are always lit on this car, as they were (#2506).
+      expect(lampsOf(going, 'car-pulling-out')).toEqual([1, 1]);
+      // One lamp each side of the tail, its own left at +x, and no other vertex a lamp.
+      const [kinds, position] = [
+        geometry.getAttribute('oylPiece'),
+        geometry.getAttribute('position'),
+      ];
+      const sides = [0, 0];
+      for (let at = 0; at < kinds.count; at += 1) {
+        const lamp = kinds.getW(at);
+        if (lamp === 0) continue;
+        sides[lamp - 1] = (sides[lamp - 1] as number) + 1;
+        expect(Math.sign(position.getX(at))).toBe(lamp === 1 ? 1 : -1);
+        expect(position.getZ(at)).toBeLessThan(-2);
+      }
+      expect(sides).toEqual([6, 6]);
+      // And the program collapses a lamp that is out.
+      belt.setShading('lit');
+      const { vertexShader } = compiled(belt.meshOf('obstacles').material as unknown as Compilable);
+      expect(vertexShader).toContain('attribute vec3 oylCarLamps;');
+      expect(vertexShader).toContain(
+        'transformed *= oylPiece.w < 0.5 ? 1.0 : ( oylPiece.w < 1.5 ? oylCarLamps.x : oylCarLamps.y );',
+      );
+      belt.dispose();
+    }
   });
 
   it('draws a car pulling out’s hazard marker at least 24 px tall on a 1280×800 frame from the chase camera, the car 20 m ahead of the rider, and the small kinds’ marker is not — #2506', () => {
@@ -787,12 +852,12 @@ describe('Delivery’s belt — #1814', () => {
 
   it('places an obstacle the frame hands it, by its kind, on the instance it is drawn with', () => {
     const belt = new DeliveryBelt('stylised');
-    const obstacles: Obstacle[] = ROSTER.map((kind, index) => ({
-      kind,
-      along: 100 + 50 * index,
-      from: 'left',
-      startAfter: 0,
-    }));
+    const obstacles: Obstacle[] = ROSTER.map((kind, index) => {
+      const along = 30 + 45 * index;
+      return kind === 'slow-car'
+        ? { kind, along, from: 'right', to: 2.05, pace: 0.4 }
+        : { kind, along, from: 'left', startAfter: 0 };
+    });
     belt.update(
       deliveryInView({
         corridor: CORRIDOR,
@@ -1081,7 +1146,10 @@ describe('a parked car looks like one — #2362, the owner’s ruling on PR #237
       seen.add(kinds.getX(at));
       if (kinds.getX(at) === ROSTER.indexOf('car-pulling-out')) pullingOutOwn += 1;
     }
-    expect([...seen].sort()).toEqual(ROSTER.map((_, index) => index));
+    // #4556: a slow car has none of its own, being drawn as the car pulling out is.
+    expect([...seen].sort()).toEqual(
+      ROSTER.map((_, index) => index).filter((index) => ROSTER[index] !== 'slow-car'),
+    );
     expect(pullingOutOwn / 3).toBe(6 + 2 * 2);
     // Its body, and only its body, takes the instance's paint.
     const painted = geometry.getAttribute('oylPiece');

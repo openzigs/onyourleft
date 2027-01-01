@@ -52,10 +52,10 @@ import { ROAD_SIDE } from '../racing-line';
 import {
   footprintCorners,
   obstacleFootprint,
+  sinceSetGoing,
   type Obstacle,
   type ObstacleState,
 } from './obstacles';
-import { DELIVERY_TICK_SECONDS } from './throw';
 
 /** How far behind the rider the chase camera's eye stands, metres: `camera.ts` §`CAMERA_BEHIND_METRES`, pinned by the test. */
 export const CAMERA_BEHIND_RIDER_METRES = 4.5;
@@ -96,7 +96,8 @@ function smoothStep(from: number, to: number, at: number): number {
  * where it has driven to by `state`'s tick and turned as it is drawn and met
  * (`obstacles.ts` §`obstacleFootprint`): the eye is held off the turned car's
  * own reach along and across the road. Given no `state` it is not met, as it
- * is drawn nowhere until it is set going.
+ * is drawn nowhere until it is set going. A slow car (#4556, ADR 0114 D-10.8)
+ * is one too, where it is for `riderAlong`, the rider's drawn distance.
  *
  * `traffic` is the round's oncoming cars in reach at `riderAlong` (#4554,
  * `traffic.ts` §`DeliveryTraffic.oncomingAt`).
@@ -111,22 +112,24 @@ export function eyeLateralBesideParkedCars(
   const eyeAlong = riderAlong - CAMERA_BEHIND_RIDER_METRES;
   let lateral = riderLateral;
   for (const [index, obstacle] of obstacles.entries()) {
-    let seconds: number;
+    let since: number | undefined;
     if (obstacle.kind === 'parked-car' && obstacle.stands !== undefined) {
-      seconds = 0;
-    } else if (obstacle.kind === 'car-pulling-out' && state !== undefined) {
-      const started = state.startedAt[index];
-      if (started === undefined) continue;
-      // It drives out, so it is beside the eye where it has driven to.
-      seconds = (state.tick - started) * DELIVERY_TICK_SECONDS;
-    } else {
-      continue;
+      since = 0;
+    } else if (
+      (obstacle.kind === 'car-pulling-out' || obstacle.kind === 'slow-car') &&
+      state !== undefined
+    ) {
+      // It drives, so it is beside the eye where it has driven to.
+      since = sinceSetGoing(obstacle, index, state, riderAlong);
     }
-    const footprint = obstacleFootprint(obstacle, seconds);
+    if (since === undefined) continue;
+    const footprint = obstacleFootprint(obstacle, since);
     const corners = footprintCorners(footprint);
     const alongs = corners.map(([along]) => along);
     const acrosses = corners.map(([, across]) => across);
-    const beside = besideCar(Math.min(...alongs), Math.max(...alongs), eyeAlong, 1);
+    // #4556: a slow car drives on ahead of the eye, which closes on it at the rest.
+    const closing = 1 - (obstacle.pace ?? 0);
+    const beside = besideCar(Math.min(...alongs), Math.max(...alongs), eyeAlong, closing);
     if (beside === 0) continue;
     // The car's road side, and the eye's limit that far inside it.
     const onTheRight = footprint.across > 0;

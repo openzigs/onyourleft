@@ -37,6 +37,9 @@ import {
   RIDER_AHEAD_METRES,
   RIDER_BEHIND_METRES,
   RIDER_HALF_WIDTH_METRES,
+  obstacleReach,
+  sinceSetGoing,
+  SLOW_CAR_LANE_METRES,
   startObstacles,
   type Obstacle,
 } from './obstacles';
@@ -1065,6 +1068,69 @@ describe('a round on a built-in level — #2362, ADR 0065', () => {
     expect(rideTo(paused, hazard.along).crashes).toBe(1);
   });
 
+  it('meets a slow car ahead where the rider is DRAWN: one crash, both stopped together, the rider at its road side until past it — #4556, ADR 0114 D-10.3', () => {
+    const car: Obstacle = {
+      kind: 'slow-car',
+      along: 300,
+      from: 'right',
+      to: SLOW_CAR_LANE_METRES,
+      pace: 0.4,
+    };
+    const roadSide =
+      SLOW_CAR_LANE_METRES -
+      OBSTACLE_KINDS['slow-car'].halfWidth -
+      RIDER_HALF_WIDTH_METRES -
+      PARKED_CAR_CLEARANCE_METRES;
+    const end = obstacleReach(car).to;
+    const ridden = (obstacles: readonly Obstacle[], lane: number) => {
+      let ride: DeliveryRide = {
+        ...steered(withoutObstacles(started()), lane),
+        obstacles,
+        obstacleState: startObstacles(obstacles),
+      };
+      const scores = { crashes: 0, stopped: 0, beside: 0 };
+      let held: number | undefined;
+      while (ride.along < end + 10) {
+        const stepped = stepDeliveryRide(ride, {
+          ticks: 1,
+          along: ride.rideAlong + SPEED * DELIVERY_TICK_SECONDS,
+          speed: SPEED,
+        });
+        ride = stepped.ride;
+        scores.crashes += stepped.crashes;
+        const since = sinceSetGoing(car, 0, ride.obstacleState, ride.along);
+        if (obstacles.length === 0 || since === undefined) continue;
+        const at = obstacleAlong(car, since);
+        if (ride.stopSeconds > 0) {
+          // Down, the rider does not move, and so neither does the car, while the ride goes on.
+          held ??= at;
+          expect(at).toBe(held);
+          scores.stopped += 1;
+        }
+        const half = OBSTACLE_KINDS['slow-car'].halfLength;
+        if (ride.obstacleState.crashed[0] !== true) continue;
+        if (ride.along + RIDER_AHEAD_METRES <= at - half) continue;
+        if (ride.along - RIDER_BEHIND_METRES >= at + half) continue;
+        scores.beside += 1;
+        expect(ride.steer.offset).toBeCloseTo(roadSide, 9);
+        expect(ride.steer.lane).toBe(lane);
+      }
+      return { ...scores, ride };
+    };
+    const hit = ridden([car], 2);
+    expect(hit.crashes).toBe(1);
+    expect(hit.stopped).toBeGreaterThan(20);
+    expect(hit.beside).toBeGreaterThan(hit.stopped);
+    // Eased back to the lane they steer to, once past it.
+    expect(hit.ride.steer.offset).toBe(LANE_OFFSETS_METRES[2]);
+    // The ride itself never stopped: a crash is a drawing (ADR 0094 D-2).
+    expect(hit.ride.rideAlong).toBeGreaterThanOrEqual(hit.ride.along);
+    // Passed in the middle lane, it costs and moves nothing.
+    const past = ridden([car], 1);
+    expect([past.crashes, past.stopped]).toEqual([0, 0]);
+    expect(past.ride.steer.offset).toBe(LANE_OFFSETS_METRES[1]);
+  });
+
   it('places no obstacle with the assist at none', () => {
     const assist: DeliveryAssist = { obstacles: 'none', widerWindows: false, noFail: false };
     const ride = onLevel(storageOf({ [DELIVERY_ASSIST_STORAGE_KEY]: assist }));
@@ -1748,7 +1814,7 @@ describe('a recorded round replays to the same score, crashes and deliveries —
    * The recorded round: the committed synthetic town (`delivery-town-testing.ts`)
    * at this seed, on a level as dense in standing and moving hazards as a
    * level may ask, so a dog runs out and the rider, who never changes lane,
-   * crashes twice and misses two houses.
+   * crashes once and misses two houses.
    */
   const RECORDED_SEED = 16;
   const RECORDED_LEVEL = {
@@ -1778,8 +1844,13 @@ describe('a recorded round replays to the same score, crashes and deliveries —
    *
    * A person throws by eye, so neither is a house a rider must lose; but for
    * 12 s after a crash the throw is timed as at a quarter more speed.
+   *
+   * ⚠️ All of that was measured before #4556, at a score of 3, two crashes and
+   * 4 delivered. This seed now draws a slow car ahead, whose longer stretch
+   * moves the obstacles round it, so it is another round: one crash, and 6
+   * delivered. The rules of the stop and the payout did not change.
    */
-  const RECORDED = { score: 3, crashes: 2, delivered: 4 } as const;
+  const RECORDED = { score: 5, crashes: 1, delivered: 6 } as const;
 
   /**
    * The recorded round ridden at {@link SPEED} in its middle lane, a parcel

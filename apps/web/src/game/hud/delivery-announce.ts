@@ -58,7 +58,8 @@
  * within {@link MOVING_HAZARD_AHEAD_METRES}, where it is set going: "A dog
  * ahead, from the left.", "A car pulling out ahead, on the right.", "A rider
  * coming the other way, in the left lane." — where it comes from, as the
- * rider faces it.
+ * rider faces it. A slow car ahead (#4556) is "Slow car ahead.", ADR 0114
+ * D-10.4's words: it is always in the rider's own lane.
  *
  * ## A house ahead that must not get a parcel, on a level (#2365, ADR 0065 D-10.5)
  *
@@ -78,6 +79,7 @@ import {
   MOVING_HAZARD_KINDS,
   MOVING_HAZARD_SIGHT_METRES,
   OBSTACLE_SIGHT_METRES,
+  obstacleReach,
   type Obstacle,
   type ObstacleKind,
 } from '../delivery/obstacles';
@@ -162,6 +164,7 @@ const OBSTACLE_SAID: Readonly<Record<ObstacleKind, string>> = {
   dog: 'A dog',
   'car-pulling-out': 'A car pulling out',
   'oncoming-rider': 'A rider coming the other way',
+  'slow-car': 'Slow car',
 };
 
 /**
@@ -175,6 +178,8 @@ export function obstacleAheadSentence(obstacle: Obstacle): string {
     if (obstacle.kind === 'oncoming-rider') {
       return `${OBSTACLE_SAID[obstacle.kind]}, in the ${obstacle.from} lane.`;
     }
+    // #4556: ADR 0114 D-10.4's words. It is always in the rider's own lane.
+    if (obstacle.kind === 'slow-car') return `${OBSTACLE_SAID[obstacle.kind]} ahead.`;
     if (obstacle.kind === 'car-pulling-out') {
       return `${OBSTACLE_SAID[obstacle.kind]} ahead, on the ${obstacle.from}.`;
     }
@@ -191,10 +196,20 @@ export function obstacleAheadSentence(obstacle: Obstacle): string {
 }
 
 /**
+ * From where along the route an obstacle is no longer ahead: where it was
+ * placed, and for a slow car (#4556), which drives on from there, the far end
+ * of its way. One still waiting to be said as the rider reaches the place it
+ * came out at is a car still in front of them.
+ */
+function passedFrom(obstacle: Obstacle): number {
+  return obstacle.pace === undefined ? obstacle.along : obstacleReach(obstacle).to;
+}
+
+/**
  * Owe the nearest standing obstacle within {@link OBSTACLE_AHEAD_METRES}, or
  * moving hazard within {@link MOVING_HAZARD_AHEAD_METRES} (#2364), of the
  * rider at `along` that has not been said, and drop one still owed that
- * the rider has passed. After the round's end, nothing.
+ * the rider has passed ({@link passedFrom}). After the round's end, nothing.
  */
 export function oweObstacleAhead(
   owed: DeliveryOwed,
@@ -203,9 +218,8 @@ export function oweObstacleAhead(
 ): DeliveryOwed {
   if (owed.roundOver !== undefined) return owed;
   let ahead = owed.ahead;
-  if (ahead !== undefined && !((obstacles[ahead.index]?.along ?? -Infinity) > along)) {
-    ahead = undefined;
-  }
+  const waiting = ahead === undefined ? undefined : obstacles[ahead.index];
+  if (waiting === undefined || passedFrom(waiting) <= along) ahead = undefined;
   if (ahead === undefined) {
     let nearest: number | undefined;
     obstacles.forEach((obstacle, index) => {

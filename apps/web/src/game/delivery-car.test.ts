@@ -776,7 +776,9 @@ describe('the belt’s programs fit WebGL’s vertex attributes — PR #2548', (
     // The markers carry the kinds since #2365: the matrix, the four, the
     // piece, the vec4 and the instance's obstacle, 11.
     expect(counted['realistic, the cars lit obstacles']).toBe(14);
-    expect(counted['realistic, no car lit obstacles']).toBe(11);
+    // #4556: and this file's own car's its lamps, where it is drawn.
+    expect(counted['realistic, no car lit obstacles']).toBe(12);
+    expect(counted['stylised lit obstacles']).toBe(12);
     expect(counted['realistic, the cars lit markers']).toBe(11);
     // And none of them binds three's `uv`: the atlas is read through the piece.
     expect(realistic.meshOf('obstacles').geometry.getAttribute('uv')).toBeUndefined();
@@ -812,6 +814,30 @@ describe('a car’s pose — #2540', () => {
     }
     expect([...carKinds]).toEqual([Object.keys(OBSTACLE_KINDS).indexOf('car-pulling-out')]);
     belt.dispose();
+  });
+
+  it('draws a slow car ahead as one of the cars, with hazard lights: both lamps flashing together, steady with no clock, and none while it waits — #4556', () => {
+    const slow = (car: DeliveryCarMotion): DeliveryObstaclePiece => ({
+      ...carAt(0, car),
+      kind: 'slow-car',
+    });
+    const lamps = (car: DeliveryCarMotion): readonly (number | undefined)[] => {
+      const [pose] = drawnPoses([slow(car)]);
+      return [pose?.left, pose?.right];
+    };
+    expect(lamps({ ...MOVING, indicator: 'both' })).toEqual([1, 1]);
+    const half = 0.5 / INDICATOR_FLASHES_PER_SECOND;
+    expect(lamps({ ...MOVING, indicator: 'both', indicatorSeconds: 0.5 * half })).toEqual([1, 1]);
+    expect(lamps({ ...MOVING, indicator: 'both', indicatorSeconds: 1.5 * half })).toEqual([0, 0]);
+    expect(lamps(MOVING)).toEqual([0, 0]);
+    // One side alone is a car pulling out's, still.
+    expect(lamps({ ...MOVING, indicator: 'left' })).toEqual([1, 0]);
+    expect(lamps({ ...MOVING, indicator: 'right' })).toEqual([0, 1]);
+    const [drawn] = drawnCars([slow({ ...MOVING, travelledMetres: 1, steerRadians: 0.2 })]);
+    expect(drawn?.kind).toBe('slow-car');
+    expect(drawn?.paint).toBeGreaterThanOrEqual(0);
+    expect(drawn?.pose?.steer).toBeCloseTo(0.2, 6);
+    expect(drawn?.pose?.roll).toBeCloseTo(1 / FIRST.wheelRadius, 5);
   });
 
   it('rolls its wheels through the distance it moves, so they turn with its speed', () => {

@@ -53,6 +53,7 @@ const KINDS: readonly DeliveryObstacleKind[] = [
   'dog',
   'car-pulling-out',
   'oncoming-rider',
+  'slow-car',
 ];
 
 /** #2367: every marker kind, in turn (#2365's mailbox and no-delivery among them). */

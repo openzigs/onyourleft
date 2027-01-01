@@ -873,10 +873,18 @@ export interface WaterFrame {
  * the roster, so a kind added there and not here does not typecheck. A car
  * pulling out (#2364) is drawn as a parked car's body with, since #2506, a
  * hazard marker overhead and lit amber indicators of its own, so that it
- * reads apart from a parked car (`three-renderer.ts` §`obstacleShape`).
+ * reads apart from a parked car (`three-renderer.ts` §`obstacleShape`). A
+ * slow car ahead (#4556) is drawn as the car pulling out is, its lights its own.
  */
 export type DeliveryObstacleKind =
-  'bin' | 'trolley' | 'cone' | 'parked-car' | 'dog' | 'car-pulling-out' | 'oncoming-rider';
+  | 'bin'
+  | 'trolley'
+  | 'cone'
+  | 'parked-car'
+  | 'dog'
+  | 'car-pulling-out'
+  | 'oncoming-rider'
+  | 'slow-car';
 
 /** One Delivery piece, in the corridor's local metres, and its yaw: three's, so its own `+z` faces `yaw`. */
 export interface DeliveryPiece {
@@ -915,7 +923,8 @@ export interface DeliveryObstaclePiece extends DeliveryPiece {
 /**
  * How a car among Delivery's obstacles is moving — #2540. Numbers in the
  * car's own terms; the view turns them into a pose and nothing else reads
- * them. The car pulling out (#2364, #2506) is what hands one.
+ * them. The car pulling out (#2364, #2506) hands one, and the slow car ahead
+ * (#4556).
  */
 export interface DeliveryCarMotion {
   /** How far it has moved since it was set going, in metres: its wheels roll through this. */
@@ -926,8 +935,11 @@ export interface DeliveryCarMotion {
   readonly steerRadians: number;
   /** How hard it is braking, `0` to `1`: its nose dips. */
   readonly braking: number;
-  /** Which indicator is on, if either. */
-  readonly indicator?: 'left' | 'right';
+  /**
+   * Which indicator is on, if any: `'both'` is hazard lights, the two together
+   * — #4556, the slow car ahead's (ADR 0114 D-10.4).
+   */
+  readonly indicator?: 'left' | 'right' | 'both';
   /**
    * How long the indicator has been on, in seconds: it flashes from then.
    * Absent, an indicator that is on is lit steadily — what a frame hands

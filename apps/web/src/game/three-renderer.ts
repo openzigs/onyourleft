@@ -18165,6 +18165,7 @@ const DELIVERY_OBSTACLE_FOOTPRINTS: Readonly<
   dog: { halfLength: 0.2, halfWidth: 0.45 },
   'car-pulling-out': { halfLength: 2.2, halfWidth: 0.9 },
   'oncoming-rider': { halfLength: 0.85, halfWidth: 0.3 },
+  'slow-car': { halfLength: 2.2, halfWidth: 0.9 },
 };
 
 /** The roster, in order: a kind's index is its number in both attributes. */
@@ -18191,9 +18192,19 @@ export const PARKED_CAR_PAINTS: readonly number[] = [
   0x4a6a8c, 0x8f3a30, 0xc4c7cb, 0xe8e8e4, 0x2e3134, 0x33503a, 0xb8a888, 0x1f2f4a,
 ];
 
-/** Whether a kind is drawn with the car's body, and so wears one of {@link PARKED_CAR_PAINTS}: a parked car, and a car pulling out (#2506). */
+/** Whether a kind is drawn with the car's body, and so wears one of {@link PARKED_CAR_PAINTS}: a parked car, a car pulling out (#2506) and a slow car ahead (#4556). */
 function isCarKind(kind: DeliveryObstacleKind): boolean {
-  return kind === 'parked-car' || kind === 'car-pulling-out';
+  return kind === 'parked-car' || kind === 'car-pulling-out' || kind === 'slow-car';
+}
+
+/**
+ * Which kind's vertices an instance draws: its own, except a slow car ahead
+ * (#4556), which is a car pulling out's — the one car in the geometry, that
+ * kind's marker and its indicators — and adds no triangle. Its lights are its
+ * own (`port.ts` §`DeliveryCarMotion.indicator`).
+ */
+export function drawnAsKind(kind: DeliveryObstacleKind): DeliveryObstacleKind {
+  return kind === 'slow-car' ? 'car-pulling-out' : kind;
 }
 
 /** Which of {@link PARKED_CAR_PAINTS} a car piece wears: by its place on the round, so it keeps its colour for the ride. */
@@ -18278,6 +18289,40 @@ function withObstacleKinds<M extends Material>(material: M): M {
     );
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-delivery-kinds`;
+  return material;
+}
+
+/**
+ * Teaches this file's own car's obstacles its hazard lights — #4556, ADR 0114
+ * D-10.1: an indicator's vertices ({@link DELIVERY_PIECE_ATTRIBUTE}'s `w`, 1
+ * the left and 2 the right) are collapsed where the instance's
+ * {@link DELIVERY_CAR_LAMPS_ATTRIBUTE} says that one is off. So a slow car
+ * waiting off the kerb shows none, and its hazard lights flash in the stylised
+ * world as in the realistic one, whose program reads the same attribute
+ * ({@link withDeliveryCarPose}). A car pulling out's are always lit here, as
+ * they were (#2506). One attribute, no triangle and no call.
+ */
+function withCarLamps<M extends Material>(material: M): M {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4556's hazard lights";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\nattribute vec3 ${DELIVERY_CAR_LAMPS_ATTRIBUTE};`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n\ttransformed *= ${DELIVERY_PIECE_ATTRIBUTE}.w < 0.5 ? 1.0 : ( ${DELIVERY_PIECE_ATTRIBUTE}.w < 1.5 ? ${DELIVERY_CAR_LAMPS_ATTRIBUTE}.x : ${DELIVERY_CAR_LAMPS_ATTRIBUTE}.y );`,
+      'vertex',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-delivery-lamps`;
   return material;
 }
 
@@ -20038,7 +20083,9 @@ function obstacleShape(car?: DeliveryCarGeometry, trim = true): BufferGeometry {
   const pullingOut = DELIVERY_OBSTACLE_ORDER.indexOf('car-pulling-out');
   for (const [made, colour] of parkedCarParts(body)) {
     if (colour === DELIVERY_PAINT.indicator) {
-      parts.push({ made, colour, glows: true, kind: pullingOut });
+      // #4556: which lamp it is, the car's own left being its `+x`. @see withCarLamps
+      const carLamp = made.getAttribute('position').getX(0) > 0 ? 1 : 2;
+      parts.push({ made, colour, glows: true, kind: pullingOut, carLamp });
       continue;
     }
     parts.push({
@@ -20296,6 +20343,11 @@ export function indicatorLit(seconds: number | undefined): number {
   return phase < 0.5 ? 1 : 0;
 }
 
+/** Whether hazard lights are lit now — #4556: both lamps of `motion`, on this file's own car, which has no other pose. */
+function hazardLampsLit(motion: DeliveryCarMotion | undefined): number {
+  return motion?.indicator === 'both' ? indicatorLit(motion.indicatorSeconds) : 0;
+}
+
 /**
  * A car's pose from how it is moving — #2540. Its wheels roll through the
  * distance it has moved, over their radius; its front wheels steer as it
@@ -20322,8 +20374,8 @@ export function deliveryCarPose(
       MOST_LEAN_RADIANS,
       Math.max(-MOST_LEAN_RADIANS, LEAN_RADIANS_PER_METRE_PER_SECOND_SQUARED * turned),
     ),
-    left: motion.indicator === 'left' ? lit : 0,
-    right: motion.indicator === 'right' ? lit : 0,
+    left: motion.indicator === 'right' ? 0 : lit,
+    right: motion.indicator === 'left' ? 0 : lit,
   };
 }
 
@@ -20869,6 +20921,8 @@ export class DeliveryBelt {
   );
   /** Which of the paints each obstacle instance wears, for {@link drawn}. */
   readonly #paintOf = new Int8Array(DELIVERY_PIECE_CAPACITY);
+  /** Which of the roster each obstacle instance is, by its index, for {@link drawn}: a slow car's is not the kind it is drawn as (#4556). */
+  readonly #kindOf = new Int8Array(DELIVERY_PIECE_CAPACITY);
   /** The realistic cars (#2540, #2847), where the belt draws them; its parked cars are this file's own otherwise. */
   readonly #car: DeliveryCarGeometry | undefined;
   /** Each obstacle instance's {@link DeliveryCarPose}: roll, steer, pitch, lean (#2540). */
@@ -20899,7 +20953,9 @@ export class DeliveryBelt {
   constructor(world: 'stylised' | 'realistic', car?: DeliveryCarGeometry) {
     this.#car = world === 'realistic' ? car : undefined;
     const posed = <M extends Material>(material: M): M =>
-      this.#car === undefined ? material : withDeliveryCarPose(material, this.#car.atlas);
+      this.#car === undefined
+        ? withCarLamps(material)
+        : withDeliveryCarPose(material, this.#car.atlas);
     this.#materials = decorationMaterials(world);
     const obstacle = decorationMaterials(world);
     const lit = posed(withObstacleKinds(obstacle.lit));
@@ -20923,9 +20979,9 @@ export class DeliveryBelt {
     if (this.#car !== undefined) {
       this.#poses.setUsage(DynamicDrawUsage);
       obstacles.setAttribute(DELIVERY_CAR_POSE_ATTRIBUTE, this.#poses);
-      this.#lamps.setUsage(DynamicDrawUsage);
-      obstacles.setAttribute(DELIVERY_CAR_LAMPS_ATTRIBUTE, this.#lamps);
     }
+    this.#lamps.setUsage(DynamicDrawUsage);
+    obstacles.setAttribute(DELIVERY_CAR_LAMPS_ATTRIBUTE, this.#lamps);
     const made = (geometry: BufferGeometry, material: Material): InstancedMesh => {
       const mesh = new InstancedMesh(geometry, material, DELIVERY_PIECE_CAPACITY);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -21071,7 +21127,9 @@ export class DeliveryBelt {
       packed[at * 4] = DELIVERY_PAINT_COLOUR.r;
       packed[at * 4 + 1] = DELIVERY_PAINT_COLOUR.g;
       packed[at * 4 + 2] = DELIVERY_PAINT_COLOUR.b;
-      packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf(piece.kind);
+      // #4556: a slow car is drawn as the car pulling out is.
+      packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf(drawnAsKind(piece.kind));
+      this.#kindOf[at] = DELIVERY_OBSTACLE_ORDER.indexOf(piece.kind);
       // #2540: a car's pose, from how it moves; anything else, and a parked car, at rest.
       // #2847: a car's body, by its place on the round; anything else, the first's.
       // #3288: a dog's, its legs trotting through how far it has run.
@@ -21094,14 +21152,17 @@ export class DeliveryBelt {
         lamps[at * 3] = pose.left;
         lamps[at * 3 + 1] = pose.right;
         lamps[at * 3 + 2] = body;
+      } else {
+        // #4556: a slow car's hazard lights; every other kind's are lit, as they were (#2506).
+        const slow = piece.kind === 'slow-car';
+        const lit = slow ? hazardLampsLit(piece.car) : 1;
+        (this.#lamps.array as Float32Array).fill(lit, at * 3, at * 3 + 2);
       }
     }
     if (count + driving > 0) {
       this.#obstacles.needsUpdate = true;
-      if (this.#car !== undefined) {
-        this.#poses.needsUpdate = true;
-        this.#lamps.needsUpdate = true;
-      }
+      this.#lamps.needsUpdate = true;
+      if (this.#car !== undefined) this.#poses.needsUpdate = true;
     }
   }
 
@@ -21139,6 +21200,7 @@ export class DeliveryBelt {
       DELIVERY_PAINT_COLOUR.set(PARKED_CAR_PAINTS[paint] as number);
       DELIVERY_PAINT_COLOUR.toArray(packed, at * 4);
       packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf('parked-car');
+      this.#kindOf[at] = DELIVERY_OBSTACLE_ORDER.indexOf('parked-car');
       poses.set([pose.roll, pose.steer, pose.pitch, pose.lean], at * 4);
       lamps.set([pose.left, pose.right, body], at * 3);
     }
@@ -21180,13 +21242,12 @@ export class DeliveryBelt {
     const mesh = this.#meshes[what];
     if (!mesh.visible) return [];
     const matrices = mesh.instanceMatrix.array;
-    const packed = this.#obstacles.array;
     const markerKinds = this.#markerKinds.array;
     const drawn: DrawnDeliveryPiece[] = [];
     for (let at = 0; at < mesh.count; at += 1) {
       const kind =
         what === 'obstacles'
-          ? DELIVERY_OBSTACLE_ORDER[packed[at * 4 + 3] as number]
+          ? DELIVERY_OBSTACLE_ORDER[this.#kindOf[at] as number]
           : what === 'markers'
             ? DELIVERY_MARKER_ORDER[markerKinds[at * 4 + 3] as number]
             : undefined;

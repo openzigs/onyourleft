@@ -66,6 +66,9 @@ import {
   obstacleFootprint,
   obstacleReach,
   obstacleSightMetres,
+  sinceSetGoing,
+  SLOW_CAR_LANE_METRES,
+  SLOW_CAR_PACE,
   parkedCarStands,
   RIDER_AHEAD_METRES,
   RIDER_BEHIND_METRES,
@@ -529,6 +532,9 @@ function obstacleOf(
       const to = side === 'left' ? LEFT : -LEFT;
       return { kind, along, from: side, startAfter: 0, to, rides: -5 };
     }
+    // #4556: on the rider's own side whichever kerb is asked for, at its fastest, so its longest reach.
+    case 'slow-car':
+      return { kind, along, from: 'right', to: SLOW_CAR_LANE_METRES, pace: SLOW_CAR_PACE[1] };
     default: {
       const shape = OBSTACLE_KINDS[kind];
       const kerb = ROAD_WIDTH_METRES / 2 + shape.halfWidth;
@@ -583,7 +589,8 @@ function ridePast(obstacle: Obstacle, { speed, stops }: (typeof RIDES)[number]):
   let state = startObstacles([obstacle]);
   let rider = obstacle.along - MOVING_HAZARD_SIGHT_METRES - 2;
   const left = stops.map(([short, stopped]) => ({ at: obstacle.along - short, stopped }));
-  while (rider < obstacle.along + 12) {
+  // #4556: a slow car drives on, and is passed past where it came out.
+  while (rider < Math.max(obstacle.along, obstacleReach(obstacle).to) + 12) {
     const stop = left[0];
     let now = speed;
     if (stop !== undefined && rider >= stop.at) {
@@ -596,9 +603,9 @@ function ridePast(obstacle: Obstacle, { speed, stops }: (typeof RIDES)[number]):
       rider: { along: rider, lateral: 50, speed: now },
       obstacles: [obstacle],
     }).state;
-    const started = state.startedAt[0];
-    if (started === undefined) continue;
-    const footprint = obstacleFootprint(obstacle, (state.tick - started) * DELIVERY_TICK_SECONDS);
+    const since = sinceSetGoing(obstacle, 0, state, rider);
+    if (since === undefined) continue;
+    const footprint = obstacleFootprint(obstacle, since);
     const alongs = footprintCorners(footprint).map(([along]) => along);
     moments.push({ rider, footprint, near: Math.min(...alongs), far: Math.max(...alongs) });
   }
@@ -614,13 +621,15 @@ const HAZARD_COUNT = 72;
 
 /** One of the hazard every 130 m of a long straight main road, from either kerb in turn. */
 function hazardsAlong(make: MakeObstacle): readonly Obstacle[] {
-  return Array.from({ length: HAZARD_COUNT }, (_, index) =>
+  const placed = Array.from({ length: HAZARD_COUNT }, (_, index) =>
     make(
       200 + index * HAZARD_GAP_METRES + (index % 7) * 0.9,
       index % 2 === 0 ? 'left' : 'right',
       rideOf(index).speed,
     ),
   );
+  // #4556: a slow car's stretch and its sight are longer than the gap, so every other one.
+  return placed.filter((each, index) => each.pace === undefined || index % 2 === 0);
 }
 
 const HAZARD_ROAD = straightRoad(400 + HAZARD_COUNT * HAZARD_GAP_METRES);
@@ -715,7 +724,11 @@ describe('no car on a hazard’s stretch — ADR 0114 D-2.2', () => {
         return found;
       };
       expect(met(deliveryTraffic(HAZARD_ROAD, placement({ obstacles })))).toBe(0);
-      expect(met(deliveryTraffic(HAZARD_ROAD, placement()))).toBeGreaterThan(0);
+      const unruled = met(deliveryTraffic(HAZARD_ROAD, placement()));
+      // #4556: a slow car holds the right-hand lane, and the ease out of the
+      // left one stops short of its box, whatever is on the road.
+      if (obstacles.every((each) => each.kind === 'slow-car')) expect(unruled).toBe(0);
+      else expect(unruled).toBeGreaterThan(0);
     });
   }
 });
@@ -888,7 +901,7 @@ describe('a crossing car and a hazard’s stretch — ADR 0114 D-2.2', () => {
           const cars = traffic.crossingAt(rider, junctions);
           if (traffic === ruled) kept += cars.length;
           for (const obstacle of obstacles) {
-            const end = obstacle.along + OBSTACLE_KINDS[obstacle.kind].halfLength;
+            const end = obstacleReach(obstacle).to;
             if (rider < obstacle.along - obstacleSightMetres(obstacle) || rider > end) continue;
             for (const each of cars) {
               const alongs = movingCarOutline(crossingPoseAt(each.car, each.s))

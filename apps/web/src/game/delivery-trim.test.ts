@@ -40,7 +40,7 @@ import { parseLevelFile } from './delivery/levels/level-file';
 import { LEVEL_CATALOGUE } from './delivery/levels/catalogue';
 import { levelRoute } from './delivery/levels/levels';
 import type { DeliveryInView, DeliveryMarkerKind, DeliveryObstacleKind } from './port';
-import { DeliveryBelt, deliveryPieceShape } from './three-renderer';
+import { DeliveryBelt, deliveryPieceShape, drawnAsKind } from './three-renderer';
 
 type Vector = readonly [number, number, number];
 
@@ -330,7 +330,8 @@ describe('PR #2518’s trim is invisible — the owner’s ruling of 2026-11-13'
       const view: DeliveryInView = { parcels: [], markers: [], obstacles: [{ ...at, kind }] };
       const triangles = drawnOf(
         deliveryPieceShape('obstacles', true),
-        ROSTER.indexOf(kind),
+        // #4556: a slow car by the kind it is drawn as.
+        ROSTER.indexOf(drawnAsKind(kind)),
         placedBy(belt, 'obstacles', view, eye),
       );
       expect(seenFromBelow(triangles), kind).toBeGreaterThan(0);
@@ -368,7 +369,12 @@ describe('PR #2518’s trim is invisible — the owner’s ruling of 2026-11-13'
     readonly kind: string;
     readonly world: 'stylised' | 'realistic';
   }[] = [
-    ...ROSTER.map((kind) => ({ what: 'obstacles' as const, kind, world: 'stylised' as const })),
+    // #4556: a slow car is drawn as a kind already here.
+    ...ROSTER.filter((kind) => drawnAsKind(kind) === kind).map((kind) => ({
+      what: 'obstacles' as const,
+      kind,
+      world: 'stylised' as const,
+    })),
     ...MARKERS.map((kind) => ({ what: 'markers' as const, kind, world: 'stylised' as const })),
     // #3288: the realistic world's own mailbox, its post's top inside its body.
     { what: 'markers', kind: 'mailbox', world: 'realistic' },

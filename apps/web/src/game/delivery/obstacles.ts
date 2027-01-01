@@ -103,6 +103,18 @@
  * changing lane. `moving-hazards.test.ts` sweeps every one at every avoidable speed
  * and lane.
  *
+ * ## The slow car ahead (#4556, ADR 0114 D-10)
+ *
+ * The fourth moving hazard, on a level only: a car that waits off the
+ * right-hand kerb, comes out as the rider comes within
+ * {@link MOVING_HAZARD_SIGHT_METRES} and drives on ahead in the rider's own
+ * lane, slower than they ride, to be steered round. **It moves with the
+ * rider's drawn distance and with nothing else** ({@link slowCarAt}): a rider
+ * who stops holds it where it is, as a crash does, so nobody is run down by
+ * it and waiting behind it costs nothing. Only touching it scores. Its whole
+ * way, from where it waits to where the rider has passed it, is inside its
+ * own stretch ({@link SLOW_CAR_STRETCH_METRES}), where no other obstacle is.
+ *
  * ## A level's obstacles: parked cars and bins, standing (#2362, ADR 0065 D-10.1)
  *
  * A built-in level's round adds a **parked car**, which stands at the kerb
@@ -229,7 +241,14 @@ export const RIDER_HALF_WIDTH_METRES = 0.2;
 
 /** What an obstacle is. */
 export type ObstacleKind =
-  'bin' | 'trolley' | 'cone' | 'parked-car' | 'dog' | 'car-pulling-out' | 'oncoming-rider';
+  | 'bin'
+  | 'trolley'
+  | 'cone'
+  | 'parked-car'
+  | 'dog'
+  | 'car-pulling-out'
+  | 'oncoming-rider'
+  | 'slow-car';
 
 export interface ObstacleShape {
   /** Half its size along the road, in metres. */
@@ -249,7 +268,9 @@ export interface ObstacleShape {
  * pulling out is a parked car's size and DRIVES out ({@link carPullingOut}),
  * so its `speed` here is read by nothing; another rider is
  * a bicycle's size, 1.7 m along and 0.6 m across, riding out from the kerb at
- * 1.5 m/s and then toward the rider at {@link ONCOMING_RIDER_METRES_PER_SECOND}.
+ * 1.5 m/s and then toward the rider at {@link ONCOMING_RIDER_METRES_PER_SECOND};
+ * and the slow car ahead (#4556) is a parked car's size and moves with the
+ * rider's drawn distance ({@link slowCarAt}), so its `speed` is nought.
  * This project's own numbers, for the owner's approval in #2364's pull request.
  */
 export const OBSTACLE_KINDS: Readonly<Record<ObstacleKind, ObstacleShape>> = Object.freeze({
@@ -260,13 +281,17 @@ export const OBSTACLE_KINDS: Readonly<Record<ObstacleKind, ObstacleShape>> = Obj
   dog: Object.freeze({ halfLength: 0.2, halfWidth: 0.45, speed: 3 }),
   'car-pulling-out': Object.freeze({ halfLength: 2.2, halfWidth: 0.9, speed: 1.5 }),
   'oncoming-rider': Object.freeze({ halfLength: 0.85, halfWidth: 0.3, speed: 1.5 }),
+  'slow-car': Object.freeze({ halfLength: 2.2, halfWidth: 0.9, speed: 0 }),
 });
 
 /**
  * The moving hazards a level places (#2364, ADR 0065 D-10.2), in the order
  * placement draws from: a dog that runs out across the road, a car pulling
- * out of a driveway into its kerb lane, and another rider who rides out from
- * the kerb and comes the other way in its kerb lane. Each comes onto the
+ * out of a driveway into its kerb lane, another rider who rides out from
+ * the kerb and comes the other way in its kerb lane, and since #4556 (ADR 0114
+ * D-10) a slow car ahead, driving the rider's way in the rider's own lane, in
+ * a stretch long enough to hold it ({@link SLOW_CAR_STRETCH_METRES}). Each has
+ * an equal share (the owner's ruling of 2026-12-17). Each comes onto the
  * carriageway from off it, never appears in a lane, and is set going and said
  * {@link MOVING_HAZARD_SIGHT_METRES} ahead.
  */
@@ -274,6 +299,7 @@ export const MOVING_HAZARD_KINDS: readonly ObstacleKind[] = Object.freeze([
   'dog',
   'car-pulling-out',
   'oncoming-rider',
+  'slow-car',
 ]);
 
 /**
@@ -367,10 +393,10 @@ export const LEVEL_PARKED_CAR_SHARE = 0.75;
 
 /**
  * One obstacle on the round, in memory for the ride only: one that crosses
- * the road, one that stands in a lane, or one that comes out into a lane and
- * stays in it (#2364).
+ * the road, one that stands in a lane, one that comes out into a lane and
+ * stays in it (#2364), or a slow car ahead (#4556).
  */
-export type Obstacle = CrossingObstacle | StandingObstacle | LaneObstacle;
+export type Obstacle = CrossingObstacle | StandingObstacle | LaneObstacle | SlowCarObstacle;
 
 /** An obstacle that crosses the carriageway, and is dodged by timing. */
 export interface CrossingObstacle {
@@ -387,6 +413,8 @@ export interface CrossingObstacle {
   readonly to?: undefined;
   /** It never rides along the road. @see LaneObstacle.rides */
   readonly rides?: undefined;
+  /** It does not drive with the rider. @see SlowCarObstacle.pace */
+  readonly pace?: undefined;
 }
 
 /**
@@ -409,6 +437,34 @@ export interface LaneObstacle {
   readonly rides: number;
   /** It stands in no lane from the start. */
   readonly stands?: undefined;
+  /** It does not drive with the rider. @see SlowCarObstacle.pace */
+  readonly pace?: undefined;
+}
+
+/**
+ * A slow car ahead — #4556, ADR 0114 D-10: it waits off the right-hand kerb,
+ * comes out into the rider's own lane as the rider comes within
+ * {@link MOVING_HAZARD_SIGHT_METRES}, and drives on ahead at a share of the
+ * rider's pace, to be steered round. ⚠️ **No tick, frame count or clock moves
+ * it**: where it is is {@link slowCarAt}'s, a function of the rider's DRAWN
+ * distance and of these numbers, so a rider who stops, and a crash, hold it.
+ */
+export interface SlowCarObstacle {
+  readonly kind: 'slow-car';
+  /** Where it waits off the kerb, along the route, in metres: ADR 0114's `w`. */
+  readonly along: number;
+  /** Its kerb: the rider's own side, always. */
+  readonly from: 'right';
+  /** The lane it holds once out, metres right of the centre line: {@link SLOW_CAR_LANE_METRES}. */
+  readonly to: number;
+  /** How far it drives for each metre the rider is drawn to ride: ADR 0114's `k`, {@link SLOW_CAR_PACE}. */
+  readonly pace: number;
+  /** It stands in no lane from the start. */
+  readonly stands?: undefined;
+  /** It waits for no time: it is set going and driving at once. */
+  readonly startAfter?: undefined;
+  /** It has no speed of its own. */
+  readonly rides?: undefined;
 }
 
 /** An obstacle that stands still in one lane, on a round the rider can steer, and is dodged by changing lane — #1820. */
@@ -430,6 +486,8 @@ export interface StandingObstacle {
   readonly to?: undefined;
   /** It never rides along the road. @see LaneObstacle.rides */
   readonly rides?: undefined;
+  /** It does not drive with the rider. @see SlowCarObstacle.pace */
+  readonly pace?: undefined;
 }
 
 /** Points off the round's score. ⚠️ No other field: no grade, no power, no resistance (DL5). */
@@ -609,6 +667,91 @@ export function carPullingOut(obstacle: LaneObstacle, seconds: number): CarPulli
 }
 
 /**
+ * The slow car's pace, as a share of the rider's: **0.3** to **0.45**, seeded
+ * (ADR 0114 D-10.2). The author's proposal, to be tuned after a tablet ride,
+ * as are {@link SLOW_CAR_PULL_OUT_METRES} and {@link SLOW_CAR_STRETCH_METRES}.
+ */
+export const SLOW_CAR_PACE = [0.3, 0.45] as const;
+
+/** How far the rider is drawn to ride while the slow car comes out into its lane, metres: **20** (D-10.2). */
+export const SLOW_CAR_PULL_OUT_METRES = 20;
+
+/** The shortest stretch a slow car is placed in, metres: **180**, its 90 m of sight and its reach, with margin (D-10.6). */
+export const SLOW_CAR_STRETCH_METRES = 180;
+
+/** Where the slow car's middle holds its lane, metres right of the centre line: `moving-cars.ts` §`MOVING_CAR_LANE_METRES`, pinned by the test. */
+export const SLOW_CAR_LANE_METRES = 2.05;
+
+/** How far past the slow car's front the rider's back is when it is passed, metres: `moving-cars.ts` §`MOVING_CAR_CLEAR_METRES`, pinned by the test. */
+export const SLOW_CAR_CLEAR_METRES = 1;
+
+/** The slow car at one moment, in {@link CarPullingOut}'s terms. */
+export type SlowCar = Pick<CarPullingOut, 'along' | 'across' | 'heading' | 'travelled' | 'steer'>;
+
+/**
+ * Where the slow car is, and how it is turned, once the rider has been drawn
+ * `ridden` metres on from where it was set going ({@link sinceSetGoing}) —
+ * ADR 0114 D-10.2. It drives `pace` of them, from where it waits; and over the
+ * first {@link SLOW_CAR_PULL_OUT_METRES} its path crosses from off the kerb to
+ * its lane by a smoother step, whose slope and bend are both nought at each
+ * end, so its nose and its front wheels are straight as it sets off and once
+ * it is out, and neither jumps.
+ */
+export function slowCarAt(obstacle: SlowCarObstacle, ridden: number): SlowCar {
+  const gone = Math.max(0, ridden);
+  const way = kerbOffset(OBSTACLE_KINDS['slow-car']) - obstacle.to;
+  const run = obstacle.pace * SLOW_CAR_PULL_OUT_METRES;
+  const out = Math.min(1, gone / SLOW_CAR_PULL_OUT_METRES);
+  const left = 1 - out;
+  // Toward the road's middle, so toward the rider's left: negative.
+  const slope = (-way * 30 * out * out * left * left) / run;
+  const bend = (-way * 60 * out * left * (1 - 2 * out)) / (run * run) / (1 + slope * slope) ** 1.5;
+  return {
+    along: obstacle.along + obstacle.pace * gone,
+    across: obstacle.to + way * (1 - out * out * out * (10 - 15 * out + 6 * out * out)),
+    heading: Math.atan(slope) + 0,
+    travelled: obstacle.pace * gone,
+    steer: -Math.atan(PULL_OUT_WHEELBASE_METRES * bend) + 0,
+  };
+}
+
+/**
+ * How far past where it set the slow car going the rider is drawn once they
+ * have passed it, metres: their back {@link SLOW_CAR_CLEAR_METRES} past its
+ * front. It closes at `1 − pace` of their way.
+ */
+export function slowCarPassedAfter(obstacle: SlowCarObstacle): number {
+  const { halfLength } = OBSTACLE_KINDS['slow-car'];
+  return (
+    (MOVING_HAZARD_SIGHT_METRES + halfLength + RIDER_BEHIND_METRES + SLOW_CAR_CLEAR_METRES) /
+    (1 - obstacle.pace)
+  );
+}
+
+/**
+ * How far along its own way obstacle `index` is: what {@link obstacleFootprint},
+ * {@link obstacleAlong} and {@link obstacleAcross} place it by. For every kind
+ * but one, the **seconds** since it was set going on the round's tick, plus
+ * `sinceStep` of the tick being drawn. ⚠️ For a **slow car** (#4556), the
+ * **metres** the rider has been drawn to ride since, from `riderAlong`, their
+ * drawn distance (ADR 0094 D-2), and no clock. `undefined` while it waits.
+ */
+export function sinceSetGoing(
+  obstacle: Obstacle,
+  index: number,
+  state: Pick<ObstacleState, 'tick' | 'startedAt'>,
+  riderAlong: number,
+  sinceStep = 0,
+): number | undefined {
+  const started = state.startedAt[index];
+  if (started === undefined) return undefined;
+  if (obstacle.pace !== undefined) {
+    return Math.max(0, riderAlong - (obstacle.along - MOVING_HAZARD_SIGHT_METRES));
+  }
+  return (state.tick - started + sinceStep) * DELIVERY_TICK_SECONDS;
+}
+
+/**
  * What of an obstacle meets the rider, at one moment: a rectangle on the road,
  * its middle at {@link along} and {@link across}, its length turned
  * {@link heading} from the road's. @see obstacleFootprint
@@ -627,14 +770,16 @@ export interface ObstacleFootprint {
 }
 
 /**
- * What of `obstacle` meets the rider `seconds` after it was set going: its
- * roster shape where it is, along the road, except a car pulling out, which
- * is its roster shape turned as it is drawn ({@link carPullingOut}).
+ * What of `obstacle` meets the rider `seconds` after it was set going, or for
+ * a slow car, metres ({@link sinceSetGoing}): its roster shape where it is,
+ * along the road, except a car pulling out and a slow car, each its roster
+ * shape turned as it is drawn ({@link carPullingOut}, {@link slowCarAt}).
  */
 export function obstacleFootprint(obstacle: Obstacle, seconds: number): ObstacleFootprint {
   const { halfLength, halfWidth } = OBSTACLE_KINDS[obstacle.kind];
-  if (obstacle.to !== undefined && pullsOut(obstacle)) {
-    const car = carPullingOut(obstacle, seconds);
+  if (obstacle.pace !== undefined || (obstacle.to !== undefined && pullsOut(obstacle))) {
+    const car =
+      obstacle.pace === undefined ? carPullingOut(obstacle, seconds) : slowCarAt(obstacle, seconds);
     return { along: car.along, across: car.across, heading: car.heading, halfLength, halfWidth };
   }
   return {
@@ -741,10 +886,12 @@ export function footprintAcrossWithin(
  * Where the middle of `obstacle` is across the road, `seconds` after it was
  * set going, in metres right of the centre line. Off the near kerb until its
  * `startAfter`, then crossing, then off the far kerb for good. #1814 draws it
- * here. A {@link StandingObstacle} is where it stands, at every moment.
+ * here. A {@link StandingObstacle} is where it stands, at every moment, and a
+ * slow car's `seconds` are metres ({@link sinceSetGoing}).
  */
 export function obstacleAcross(obstacle: Obstacle, seconds: number): number {
   if (obstacle.stands !== undefined) return obstacle.stands;
+  if (obstacle.pace !== undefined) return slowCarAt(obstacle, seconds).across;
   // A car pulling out drives out along its own path. @see carPullingOut
   if (obstacle.to !== undefined && pullsOut(obstacle)) {
     return carPullingOut(obstacle, seconds).across;
@@ -763,9 +910,11 @@ export function obstacleAcross(obstacle: Obstacle, seconds: number): number {
  * set going, in metres — #2364: where it was placed, except another rider,
  * who rides toward the rider from the moment they are in their lane, and a
  * car pulling out, which drives up to where it was placed as it comes out
- * ({@link carPullingOut}).
+ * ({@link carPullingOut}), and a slow car, which drives on from there with the
+ * rider ({@link slowCarAt}; its `seconds` are metres, {@link sinceSetGoing}).
  */
 export function obstacleAlong(obstacle: Obstacle, seconds: number): number {
+  if (obstacle.pace !== undefined) return slowCarAt(obstacle, seconds).along;
   if (obstacle.to === undefined) return obstacle.along;
   if (pullsOut(obstacle)) return carPullingOut(obstacle, seconds).along;
   if (obstacle.rides === 0) return obstacle.along;
@@ -797,11 +946,18 @@ export interface ObstacleReach {
  * - **Another rider**: from where they ride out back to where they have passed
  *   the rider, who may have stopped the moment they were set going,
  *   {@link obstacleSightMetres} short.
+ * - A **slow car** (#4556, ADR 0114 D-10.6): from where it waits to its front
+ *   when the rider has passed it ({@link slowCarPassedAfter}), at most about
+ *   80 m on. Turned as it comes out, its back reaches no further.
  *
  * `traffic.test.ts` sweeps every kind of {@link OBSTACLE_KINDS} against it.
  */
 export function obstacleReach(obstacle: Obstacle): ObstacleReach {
   const { halfLength } = OBSTACLE_KINDS[obstacle.kind];
+  if (obstacle.pace !== undefined) {
+    const passed = slowCarAt(obstacle, slowCarPassedAfter(obstacle)).along;
+    return { from: obstacle.along - halfLength, to: passed + halfLength };
+  }
   const to = obstacle.along + halfLength;
   if (obstacle.to === undefined) return { from: obstacle.along - halfLength, to };
   if (pullsOut(obstacle)) {
@@ -1001,21 +1157,24 @@ export function placeObstacles(
     mix === undefined
       ? new Set<number>()
       : seededChoice(base, standing, levelCarCount(standing.length), 6);
+  // #4556: which of them are slow cars, each with a stretch that can hold it.
+  const drivers = slots.filter((slot) => moving.has(slot) && drawsSlowCar(mixInto(base, slot)));
+  const { slow, startOf, lengthOf } = stretchesFor(drivers, count, from, to, spacing);
   const obstacles: Obstacle[] = [];
   for (const slot of slots) {
     const hash = mixInto(base, slot);
+    const [start, length] = [startOf(slot), lengthOf(slot)];
     if (moving.has(slot)) {
-      obstacles.push(movingHazard(hash, from + slot * spacing, spacing));
+      obstacles.push(
+        movingHazard(slow.has(slot) ? 'slow-car' : otherKind(hash), hash, start, length),
+      );
       continue;
     }
     const kind = CROSSING_OBSTACLE_KINDS[
       Math.floor(uniformFrom(hash, 1) * CROSSING_OBSTACLE_KINDS.length)
     ] as ObstacleKind;
     const along =
-      from +
-      slot * spacing +
-      OBSTACLE_SIGHT_METRES +
-      uniformFrom(hash, 0) * (spacing - OBSTACLE_SIGHT_METRES);
+      start + OBSTACLE_SIGHT_METRES + uniformFrom(hash, 0) * (length - OBSTACLE_SIGHT_METRES);
     if (steering && uniformFrom(hash, 4) < standingShare) {
       // #2969: a level's are its seeded cars, and bins the rest.
       const stands =
@@ -1050,12 +1209,81 @@ export function placeObstacles(
   return obstacles;
 }
 
+/** The moving hazards any stretch can hold: every one but the slow car (#4556). */
+const STANDARD_MOVING_KINDS: readonly ObstacleKind[] = Object.freeze(
+  MOVING_HAZARD_KINDS.filter((kind) => kind !== 'slow-car'),
+);
+
+/**
+ * Whether a moving hazard drawn from `hash` is a slow car, where there is room
+ * for one — #4556: one in {@link MOVING_HAZARD_KINDS}' length, so the four
+ * kinds have an equal share (ADR 0114 D-10.10). A draw of its own, so every
+ * hazard that is not one is the kind it was before there were slow cars.
+ */
+function drawsSlowCar(hash: number): boolean {
+  return uniformFrom(hash, 9) < 1 / MOVING_HAZARD_KINDS.length;
+}
+
+/** The kind of a moving hazard drawn from `hash` that is not a slow car, each an equal share. */
+function otherKind(hash: number): ObstacleKind {
+  return STANDARD_MOVING_KINDS[
+    Math.floor(uniformFrom(hash, 8) * STANDARD_MOVING_KINDS.length)
+  ] as ObstacleKind;
+}
+
+/** A round's stretches, and which of them hold a slow car. @see stretchesFor */
+interface Stretches {
+  readonly slow: ReadonlySet<number>;
+  readonly startOf: (slot: number) => number;
+  readonly lengthOf: (slot: number) => number;
+}
+
+/**
+ * The round's `count` stretches from `from` to `to`, `drivers` the slots that
+ * drew a slow car — #4556, ADR 0114 D-10.6. They are equal, `spacing` long,
+ * unless a slow car needs more: its way is {@link SLOW_CAR_STRETCH_METRES},
+ * and every shipped level with moving hazards places one obstacle each 143 to
+ * 167 m. Then each slow car's stretch is that long and the others share what
+ * is left equally, none under {@link LEVEL_SHORTEST_STRETCH_METRES}. So the
+ * count, the density and every obstacle's own room are what they were. A slow
+ * car there is no room for is not one: its slot draws another kind.
+ */
+function stretchesFor(
+  drivers: readonly number[],
+  count: number,
+  from: number,
+  to: number,
+  spacing: number,
+): Stretches {
+  const wide = SLOW_CAR_STRETCH_METRES;
+  if (drivers.length === 0 || spacing >= wide) {
+    return {
+      slow: new Set(drivers),
+      startOf: (slot) => from + slot * spacing,
+      lengthOf: () => spacing,
+    };
+  }
+  const shortest = LEVEL_SHORTEST_STRETCH_METRES;
+  const room = Math.floor((to - from - count * shortest) / (wide - shortest));
+  const held = drivers.slice(0, Math.max(0, room));
+  const slow = new Set(held);
+  const rest = (to - from - held.length * wide) / (count - held.length);
+  return {
+    slow,
+    startOf: (slot) => {
+      const before = held.filter((each) => each < slot).length;
+      return from + before * wide + (slot - before) * rest;
+    },
+    lengthOf: (slot) => (slow.has(slot) ? wide : rest),
+  };
+}
+
 /**
  * A moving hazard in the stretch from `start`, `spacing` long — #2364: at
  * least {@link MOVING_HAZARD_SIGHT_METRES} into it, so it is out of sight at
  * the stretch's start, and another rider's whole way toward the rider, from
  * the moment they are set going until they meet, is inside the stretch, where
- * no other obstacle is. Its kind and kerb are the seed's.
+ * no other obstacle is. Its kind ({@link drawsSlowCar}, {@link otherKind}) and kerb are the seed's.
  *
  * - A **dog** crosses the whole road as a crossing obstacle does, timed so a
  *   rider at their seeded on-time speed meets it on the centre line.
@@ -1065,11 +1293,19 @@ export function placeObstacles(
  * - **Another rider** rides out into the middle of their kerb lane as soon as
  *   they are set going, then toward the rider at
  *   {@link ONCOMING_RIDER_METRES_PER_SECOND}.
+ * - A **slow car** (#4556, ADR 0114 D-10.6) waits off the right-hand kerb as
+ *   far into the stretch as leaves its whole reach inside it, at a seeded
+ *   {@link SLOW_CAR_PACE}. Only a stretch of {@link SLOW_CAR_STRETCH_METRES}
+ *   or more is given one ({@link stretchesFor}).
  */
-function movingHazard(hash: number, start: number, spacing: number): Obstacle {
-  const kind = MOVING_HAZARD_KINDS[
-    Math.floor(uniformFrom(hash, 8) * MOVING_HAZARD_KINDS.length)
-  ] as ObstacleKind;
+function movingHazard(kind: ObstacleKind, hash: number, start: number, spacing: number): Obstacle {
+  if (kind === 'slow-car') {
+    const [slowest, fastest] = SLOW_CAR_PACE;
+    const pace = slowest + uniformFrom(hash, 3) * (fastest - slowest);
+    const car = { kind, along: 0, from: 'right', to: SLOW_CAR_LANE_METRES, pace } as const;
+    const room = spacing - MOVING_HAZARD_SIGHT_METRES - obstacleReach(car).to;
+    return { ...car, along: start + MOVING_HAZARD_SIGHT_METRES + uniformFrom(hash, 0) * room };
+  }
   const along =
     start +
     MOVING_HAZARD_SIGHT_METRES +
@@ -1161,12 +1397,11 @@ export function stepObstacles(state: ObstacleState, input: ObstacleInput): Obsta
     ) {
       startedAt[index] = tick;
     }
-    const started = startedAt[index];
-    if (started === undefined || crashed[index] === true) return;
-    const seconds = (tick - started) * DELIVERY_TICK_SECONDS;
+    const since = sinceSetGoing(obstacle, index, { tick, startedAt }, rider.along);
+    if (since === undefined || crashed[index] === true) return;
     // Its roster shape where it is now (#2364: another rider comes toward the
-    // rider), or a car pulling out's turned as it is drawn.
-    const meets = footprintMeets(obstacleFootprint(obstacle, seconds), {
+    // rider), or a car pulling out's or a slow car's turned as it is drawn.
+    const meets = footprintMeets(obstacleFootprint(obstacle, since), {
       back: riderBack,
       front: riderFront,
       low: rider.lateral - RIDER_HALF_WIDTH_METRES,
@@ -1209,16 +1444,17 @@ export function clearOfParkedCars(
 ): DrawnLane | undefined {
   let moved: DrawnLane | undefined;
   obstacles.forEach((obstacle, index) => {
-    // #2364: a car pulling out is a parked car's body too, drawn as one is.
+    // #2364: a car pulling out is a parked car's body too, drawn as one is,
+    // and so since #4556 is a slow car.
     const car =
       (obstacle.kind === 'parked-car' && obstacle.stands !== undefined) ||
-      obstacle.kind === 'car-pulling-out';
+      obstacle.kind === 'car-pulling-out' ||
+      obstacle.kind === 'slow-car';
     if (!car || state.crashed[index] !== true) return;
-    const started = state.startedAt[index] ?? state.tick;
-    const seconds = (state.tick - started) * DELIVERY_TICK_SECONDS;
-    // A car pulling out is beside the rider where it has driven to, turned
-    // as it is drawn and as it was met (stepObstacles).
-    const footprint = obstacleFootprint(obstacle, seconds);
+    // A car pulling out, or a slow car, is beside the rider where it has
+    // driven to, turned as it is drawn and as it was met (stepObstacles).
+    const since = sinceSetGoing(obstacle, index, state, rider.along) ?? 0;
+    const footprint = obstacleFootprint(obstacle, since);
     const beside = footprintAcrossWithin(
       footprint,
       rider.along - RIDER_BEHIND_METRES,
