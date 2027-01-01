@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { forbiddenInTheTree, plantedOver, seamViolations } from './cannot-reach-trainer-testing';
 import {
   FIRST_CLIMB_WAIT_MS,
   LATE_BLOCKS_IN_WINDOW,
@@ -536,5 +537,97 @@ describe('a ride gets its quality back, and does not swing — #4933', () => {
     const late = moves.filter((move) => move.at > 1800);
     expect(late.map(({ to }) => to)).toEqual([1, 0]);
     expect((late[1]?.at ?? 0) - (late[0]?.at ?? 0)).toBeLessThan(75);
+  });
+});
+
+describe('an hour of riding, on a device that draws less work sooner — #4933', () => {
+  const MINUTE = 60;
+
+  /**
+   * Rides `length` seconds of a device whose frames are the heavy stretch's
+   * where `load` is over what the rung it is on has given up, and the town's
+   * where it is not. A recording cannot do this: it never gets cheaper.
+   */
+  function rideLoaded(
+    length: number,
+    load: (second: number) => number,
+  ): { readonly moves: readonly Move[]; readonly state: WorldQualityState } {
+    let state = realisticWorldArrived(ARRIVING_REALISTIC_QUALITY);
+    let ms = 0;
+    const moves: Move[] = [];
+    for (let at = 0; ms < length * 1000; at += 1) {
+      const frameMs = (load(ms / 1000) > state.quality.level ? heavy : town)(at);
+      ms += frameMs;
+      const next = nextWorldQuality(state, { frameMs });
+      const [from, to] = [state.quality.level, next.quality.level];
+      if (from !== to) moves.push({ at: ms / 1000, from, to, rule: next.steppedBy });
+      state = next;
+    }
+    return { moves, state };
+  }
+
+  it('gives up one rung at a time as a device gets hot, no more than it needs, and keeps the realistic world', () => {
+    // Hotter by one rung every quarter of an hour, from the tenth minute on.
+    const load = (second: number): number => Math.max(0, (second / MINUTE - 10) / 15 + 1e-6);
+    const { moves, state } = rideLoaded(60 * MINUTE, load);
+    expect(state.realistic).toBe(true);
+    // At the end it needs the fourth, and it is on it, or back from trying the third.
+    expect(Math.ceil(load(60 * MINUTE))).toBe(4);
+    expect(state.quality.level).toBeGreaterThanOrEqual(3);
+    for (const [index, { at, from, to, rule }] of moves.entries()) {
+      expect(Math.abs(to - from)).toBe(1);
+      // Sharpness, then scenery: never past the rung that is smooth at the time.
+      expect(to).toBeLessThanOrEqual(Math.ceil(load(at)));
+      if (to > from) expect(rule).toBe('late-share');
+      else expect(at - (moves[index - 1]?.at ?? 0)).toBeGreaterThan(FIRST_CLIMB_WAIT_MS / 1000);
+    }
+    // Each new rung comes within seconds of being needed.
+    for (const rung of [1, 2, 3, 4]) {
+      const needed = (10 + 15 * (rung - 1)) * MINUTE;
+      const first = moves.find(({ to }) => to === rung)?.at ?? Infinity;
+      expect(first - needed, String(rung)).toBeGreaterThan(0);
+      expect(first - needed, String(rung)).toBeLessThan(15);
+    }
+    // A handful of climbs tried and lost in the hour, and not one a minute.
+    expect(moves.filter(({ to, from }) => to < from).length).toBeLessThan(12);
+  });
+
+  it('gives every rung back once the device has cooled', () => {
+    const { moves, state } = rideLoaded(60 * MINUTE, (second) => (second < 20 * MINUTE ? 3 : 0));
+    expect(Math.max(...moves.map(({ to }) => to))).toBe(3);
+    expect(state.quality.level).toBe(0);
+  });
+
+  it('does not step for one long frame at every re-plan, ten seconds apart, for an hour', () => {
+    const replans = seconds(60 * MINUTE, (at) => (at % 600 === 300 ? 250 : VSYNC));
+    expect(replans.filter((ms) => ms === 250).length).toBeGreaterThan(300);
+    expect(ride(replans).moves).toEqual([]);
+  });
+
+  it('does not step for a phone put away every two minutes, with late frames as it goes and as it comes back', () => {
+    // Four blocks of stutter each side of the gap: together they would step it.
+    const late = Array.from({ length: LATE_BLOCK_FRAMES * 4 }, (_, at) => heavy(at));
+    const away = Array.from({ length: 20 }, () => [
+      ...seconds(120, town),
+      ...late,
+      45_000,
+      ...late,
+    ]);
+    expect(ride(away.flat()).moves).toEqual([]);
+  });
+});
+
+describe('the ladder and the trainer — #4933', () => {
+  const LADDER = 'apps/web/src/game/late-frames.ts';
+  const ROOTS = [LADDER, 'apps/web/src/game/quality.ts'];
+
+  it('reaches no module that commands a trainer, so a step changes the picture and nothing else', () => {
+    expect(seamViolations(ROOTS, forbiddenInTheTree())).toEqual([]);
+    // The control: an import planted in the ladder is found.
+    const planted = plantedOver({
+      [LADDER]:
+        "import { createGradientSession } from './gradient';\nvoid createGradientSession;\n",
+    });
+    expect(seamViolations([LADDER], forbiddenInTheTree(), planted)).not.toEqual([]);
   });
 });
