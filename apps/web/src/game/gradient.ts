@@ -70,7 +70,8 @@
  * {@link GradientSession.stop} calls `control.letGo()`, which is the ride
  * controller's ONE release: after a gradient it writes a flat road and then
  * sends a Stop, so what a retaining machine keeps is the flat road, not the
- * climb. The value of it being one method is that the next time hardware says
+ * climb. After a descent, where flat is the heavier road, it first walks up to
+ * it, at most 2 % a second (`ride/controller.ts` §`beginRelease`). The value of it being one method is that the next time hardware says
  * what a release should send, it changes in one place.
  *
  * ⚠️ If the machine refuses or does not answer the Stop, the rider is told the
@@ -319,6 +320,13 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
   const followed = new Proxy({} as RouteProfile, {
     get: (_target, key) => Reflect.get(road.profile, key) as unknown,
   });
+  /**
+   * The descent the trainer may still hold from before this ride
+   * ({@link GradientTrainer.startsFrom}), read until a write is made; it takes
+   * the place of `walkFrom` and of flat. The rate is still the road's own.
+   */
+  let heldBefore: number | undefined;
+  const firstFrom = (): number => heldBefore ?? options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT;
   /** The ride distance of the last sample, where {@link GradientSession.follow} compares the roads. */
   let lastDistance: number | undefined;
   const roadGrade = (on: { readonly profile: RouteProfile; readonly origin: number }): number => {
@@ -371,7 +379,8 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
    * walked from the grade last handed to the writer by the domain's
    * `limitGradeChange`: at most `MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`
    * from it, and never past `MAX_SIMULATED_GRADE_PERCENT`. With nothing handed
-   * yet it walks from `walkFrom`, or flat. `sample` offers nothing while a
+   * yet it walks from the descent the trainer may still hold, `walkFrom`, or
+   * flat. `sample` offers nothing while a
    * write is unanswered, so the grade last handed to the writer is the grade
    * on the wire, and after a refusal it is put back to the one last confirmed.
    *
@@ -384,7 +393,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
    */
   const send = (wanted: number, at: number): number => {
     const from = sent ?? {
-      grade: options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT,
+      grade: firstFrom(),
       at: Number.NEGATIVE_INFINITY,
     };
     const grade = limitGradeChange(from.grade, wanted, at - from.at);
@@ -408,7 +417,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // may not hold.
       driver.restart(
         held(
-          acknowledged ?? options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT,
+          acknowledged ?? firstFrom(),
           acknowledged === undefined
             ? Number.NEGATIVE_INFINITY
             : (sent?.at ?? Number.NEGATIVE_INFINITY),
@@ -476,7 +485,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       sent ??
       (options.walkFrom === undefined
         ? undefined
-        : { grade: options.walkFrom, at: Number.NEGATIVE_INFINITY });
+        : { grade: firstFrom(), at: Number.NEGATIVE_INFINITY });
     let grade = target;
     if (last !== undefined) {
       if (!(at - last.at >= SIMULATION_SETPOINT_INTERVAL_SECONDS)) return;
@@ -559,6 +568,16 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // once the machine has answered the next sample steps one step from the
       // grade it answered (or, after a refusal, the one it last confirmed).
       if (writer.busy()) return;
+      if (sent === undefined && control.startsFrom !== undefined) {
+        const from = control.startsFrom();
+        // The last ride's release is not over: nothing is written behind it.
+        if (from === undefined) return;
+        const descent = from < 0 ? from : undefined;
+        if (descent !== heldBefore) {
+          heldBefore = descent;
+          driver.restart(held(firstFrom(), Number.NEGATIVE_INFINITY));
+        }
+      }
       // #5056: the ride goes on after a pause that eased the trainer, from the
       // grade it holds and a write interval after the last write. On a road
       // whose rides start at the gentler rate, back at that rate.
@@ -580,9 +599,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // a write refused before any was confirmed) and a grade to walk from,
       // the first write is a step from that grade, never the road's at once.
       const first = sent === undefined && options.walkFrom !== undefined;
-      const last = first
-        ? { grade: options.walkFrom as number, at: Number.NEGATIVE_INFINITY }
-        : sent;
+      const last = first ? { grade: firstFrom(), at: Number.NEGATIVE_INFINITY } : sent;
       if (first) owed = true;
       if (owed && last !== undefined) {
         // #782: toward the road at a bounded rate, on the driver's own clock.

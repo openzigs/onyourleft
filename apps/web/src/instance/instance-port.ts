@@ -1108,16 +1108,26 @@ export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undef
  */
 let instanceErasures = 0;
 
-export function instanceEraser(storage: Pick<InstanceStorage, 'removeItem'> | undefined): {
+export function instanceEraser(
+  storage: Pick<InstanceStorage, 'getItem' | 'removeItem'> | undefined,
+): {
+  /** Whether any of what `forget` removes is there (#5097). */
+  held(): boolean;
   forget(): void;
 } {
+  const keys = [
+    INSTANCE_SESSION_STORAGE_KEY,
+    INSTANCE_ACCOUNT_STORAGE_KEY,
+    // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
+    ...INSTANCE_AGREEMENT_STORAGE_KEYS,
+    // #3913: and what this device knew of its post-quantum key, kept by its address.
+    HYBRID_STATE_STORAGE_KEY,
+  ];
   return {
+    held: () => keys.some((key) => (storage?.getItem(key) ?? null) !== null),
     forget: () => {
       instanceErasures += 1;
-      storage?.removeItem(INSTANCE_SESSION_STORAGE_KEY);
-      storage?.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
-      // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
-      for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) storage?.removeItem(key);
+      for (const key of keys) storage?.removeItem(key);
     },
   };
 }

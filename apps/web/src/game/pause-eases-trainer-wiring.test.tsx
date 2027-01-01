@@ -29,6 +29,7 @@ import { roomPortOver } from '../net/room-port';
 import { ManualClock, ScriptedRoom } from '../net/testing';
 import type { RecordingCheckpointStore } from '../recording/recorder';
 import { createRideController } from '../ride/controller';
+import { RideSession } from '../ride/RideSession';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
@@ -175,6 +176,10 @@ async function onTheBench() {
   return {
     controller,
     trainer: bench.device(deviceId('kickr')),
+    /** A second of the ride controller's own clock, which no timer here moves. */
+    secondPasses: () => {
+      bench.advance(seconds(1));
+    },
     /** Another app has the machine: it grants this one no control from here on. */
     refuseControl: () => {
       refuseControl = true;
@@ -381,6 +386,99 @@ describe('the HUD’s Pause on a climb eases the trainer to a flat road — #505
     await press(button('Resume'));
     await rideFor(4);
     expect(bench.told()).toStrictEqual(['2 %', 'ask for control']);
+  });
+});
+
+describe('a ride that ends on a descent walks the trainer up to a flat road, then stops it', () => {
+  /**
+   * The rest of the walk after its first step to −4 %. The road's own grade is a
+   * few hundredths past 6 %, so the step before the flat road is those
+   * hundredths, which `said` rounds away.
+   */
+  const THE_REST = ['-2 %', '0 %', '0 %', 'stop'];
+
+  /** On the 6 % descent, with the app's own ride clock mounted above the screen, as `AppShell` mounts it. */
+  async function descending(): Promise<{ readonly bench: Bench; readonly clock: Mounted }> {
+    const bench = await onTheBench();
+    const clock = await mount(<RideSession controller={bench.controller} />);
+    await start(bench, DESCENT);
+    await rideFor(15);
+    expect(bench.told().at(-1)).toBe('-6 %');
+    bench.secondPasses();
+    return { bench, clock };
+  }
+  /** `count` seconds after the ride: the page's timers and the ride's clock. */
+  async function secondsAfter(bench: Bench, count: number): Promise<void> {
+    for (let each = 0; each < count; each += 1) {
+      bench.secondPasses();
+      await waitFor(1);
+      await settle();
+    }
+  }
+
+  it('ended by its button: the picker is back at once, and the walk goes on under it', async () => {
+    const { bench, clock } = await descending();
+    await press(button('End ride'));
+    await press(endRideAnswer(document, 'Discard ride'));
+    await press(endRideAnswer(document, 'Discard ride'));
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    expect(queryAll(root(), 'button').some((each) => each.textContent?.startsWith('Ride '))).toBe(
+      true,
+    );
+    await secondsAfter(bench, 6);
+    expect(bench.told()).toStrictEqual(THE_REST);
+    clock.unmount();
+  });
+
+  it('left by leaving the screen: the same, with the game gone', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    await secondsAfter(bench, 6);
+    expect(bench.told()).toStrictEqual(THE_REST);
+    clock.unmount();
+  });
+
+  it('cut off by a lost link: the next ride climbs from the grade the trainer was left on', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    bench.trainer.script({ kind: 'disconnect' });
+    await settle();
+    await bench.controller.unpair(deviceId('kickr'));
+    await bench.controller.pair('trainer');
+    for (let turn = 0; turn < 6; turn += 1) await settle();
+    // The recording goes on, so the Stop is owed until its end; and no grade goes out.
+    expect(bench.told()).toStrictEqual([]);
+
+    await start(bench, CLIMB);
+    await rideFor(8);
+    expect(bench.told().slice(0, 5)).toStrictEqual([
+      'ask for control',
+      '-2 %',
+      '0 %',
+      '2 %',
+      '4 %',
+    ]);
+    clock.unmount();
+  });
+
+  it('and the next ride, started during the walk, climbs from the flat road after the Stop', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    await start(bench, CLIMB);
+    await rideFor(3);
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    await secondsAfter(bench, 4);
+    await rideFor(6);
+    expect(bench.told().slice(0, 6)).toStrictEqual([...THE_REST, '2 %', '4 %']);
+    clock.unmount();
   });
 });
 

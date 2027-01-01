@@ -69,7 +69,7 @@ export async function emptyTransferPort(options: { readonly withRide?: boolean }
     drafts: { forget: () => undefined },
     theme: { forget: () => undefined },
     retiredHostedKey: { forget: () => undefined },
-    instance: { forget: () => undefined },
+    instance: { held: () => false, forget: () => undefined },
     instanceAnalysis: { forget: () => undefined },
     trainerTargets: { forget: () => undefined },
     rememberedSensors: { forget: () => undefined },

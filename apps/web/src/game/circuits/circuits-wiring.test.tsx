@@ -269,6 +269,8 @@ describe('the built-in circuits in the chooser — #2293', () => {
     await open(port([], [FIXTURE]));
     expect(text()).toContain(`Ride ${FIXTURE.name}`);
     expect(text()).toContain(BUILT_IN_CIRCUITS_TEXT.noRoutes);
+    // #5024: every kind of file the Routes screen takes.
+    expect(text()).toContain('Import a GPX, TCX or FIT file on the Routes screen.');
     // They are all there is to ride, so they are open from the start.
     expect(
       mounted?.container.querySelector<HTMLDetailsElement>('details.oyl-chooser__circuits')?.open,

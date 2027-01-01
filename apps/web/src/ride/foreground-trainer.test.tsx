@@ -327,6 +327,36 @@ describe('#1764 — a release from the background eases first, as it does in the
     expect(app.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
     app.controller.dispose();
   });
+
+  it('a release still walking up from a descent when the app leaves the screen: the flat road and the Stop then', async () => {
+    const app = openApp('ios');
+    await app.controller.pair('trainer');
+    await settle();
+    await app.controller.requestTrainerControl();
+    await settle();
+    await app.controller.start();
+    const game = app.controller.simulationControl();
+    if (game === undefined) throw new Error('no gradient handle');
+    await game.setSimulationParameters({ grade: gradePercent(-9) });
+    await app.advance(2);
+    const before = app.plugin.writes.length;
+    void game.letGo();
+    await settle();
+    await app.advance(1);
+
+    app.show('hidden');
+    await app.advance(1);
+
+    // No step of the walk is sent from the background: the release's own flat road is.
+    const grades = app.plugin.writes
+      .slice(before)
+      .filter((write) => write.value.getUint8(0) === 0x11)
+      .map((write) => write.value.getInt16(3, true) / 100);
+    expect(grades).toEqual([-7, -5, 0]);
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x11, 0x11, 0x11, 0x08]);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    app.controller.dispose();
+  });
 });
 
 describe('#1764 — Android is unchanged', () => {

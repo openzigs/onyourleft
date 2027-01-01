@@ -95,7 +95,7 @@ async function openBusyScreen(): Promise<void> {
     drafts: { forget: () => forgotten.push('draft') },
     theme: { forget: () => forgotten.push('theme') },
     retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },
-    instance: { forget: () => forgotten.push('instance') },
+    instance: { held: () => false, forget: () => forgotten.push('instance') },
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },

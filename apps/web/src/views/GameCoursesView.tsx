@@ -80,7 +80,7 @@ export const GAME_COURSES_TEXT = {
   // #2362, round 2, for the owner's approval: under the built-in rounds, where
   // the sentence above is no longer true.
   noRoutesBesideLevels: 'You have no saved routes yet. A route you save is listed here too.',
-  importRoute: 'Import a GPX file on the Routes screen',
+  importRoute: 'Import a route file on the Routes screen',
   // #2362, round 3, for the owner's approval: about the saved routes only, so
   // the built-in rounds above it do not read as unplayable.
   deliveryNeedsWorld:
