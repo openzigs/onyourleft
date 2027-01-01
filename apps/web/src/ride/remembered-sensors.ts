@@ -55,6 +55,7 @@ import type { SensorCapability } from '@onyourleft/sensors';
 import { deviceId, type DeviceId } from '@onyourleft/sensors';
 
 import type { PreferenceStorage } from '../game/hud/announce-preference';
+import { holdsStored } from '../stored-value';
 
 import { PAIRING_ROLE_CAPABILITIES, type PairingRole } from './controller';
 
@@ -100,6 +101,8 @@ export interface RememberedSensors {
   remember(sensor: RememberedSensor): void;
   /** The rider forgot this one on the Devices screen. Never throws. */
   drop(id: DeviceId): void;
+  /** Whether {@link forget} has anything to remove, here or on the device (#5194). Never throws. */
+  held(): boolean;
   /** *Erase everything*: forget every sensor, here and on the device. Never throws. */
   forget(): void;
 }
@@ -187,6 +190,7 @@ export function createRememberedSensors(
     drop(id): void {
       if (entries.delete(id)) write();
     },
+    held: () => entries.size > 0 || holdsStored(storage, REMEMBERED_SENSORS_STORAGE_KEY),
     forget(): void {
       entries.clear();
       try {

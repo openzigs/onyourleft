@@ -49,6 +49,7 @@
  * same predicate as the delete returns nothing either way.
  */
 
+import { unixSeconds } from '@onyourleft/domain';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -115,6 +116,20 @@ function ownerOfRow(table: string, key: unknown, row: Record<string, unknown>): 
     return key;
   }
   return undefined;
+}
+
+/** The database itself, behind the store's back, and closed after. */
+async function withRaw<T>(name: string, use: (database: Dexie) => Promise<T>): Promise<T> {
+  const database = new Dexie(name);
+  SCHEMA_VERSIONS.forEach((stores, index) => {
+    database.version(index + 1).stores(stores);
+  });
+  await database.open();
+  try {
+    return await use(database);
+  } finally {
+    database.close();
+  }
 }
 
 /** Rows per athlete, per table, read through a connection nothing wrote on. */
@@ -208,6 +223,58 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
       remaining,
       'this table still holds rows for an athlete who asked to be erased',
     ).toStrictEqual([]);
+  });
+
+  it.each(tablesInSchema().filter((table) => table !== 'athletes'))(
+    'finds something to erase in a device that holds one row, in %s — #5194',
+    async (table) => {
+      await harness.write(async (store) => {
+        await store.deleteAthlete(ATHLETE_A);
+        await store.ensureAthlete({
+          id: ATHLETE_A,
+          displayName: 'You',
+          createdAt: unixSeconds(1_760_000_000),
+        });
+      });
+      const holds = async (): Promise<boolean> =>
+        harness.read(async (store) => store.holdsAnything(ATHLETE_A));
+      // The bare row, and two other athletes' rows in every table, are nothing of hers.
+      expect(await holds()).toBe(false);
+      await harness.discard();
+      await withRaw(harness.databaseName, async (database) => {
+        const rows = database.table(table);
+        // One of B's rows, made A's.
+        const all = (await rows.toArray()) as Record<string, unknown>[];
+        const theirs = all.find((row) => Object.values(row).includes(ATHLETE_B));
+        if (theirs === undefined) throw new Error(`no row in ${table}`);
+        await rows.put(
+          Object.fromEntries(
+            Object.entries(theirs).map(([field, value]) => [
+              field,
+              value === ATHLETE_B ? ATHLETE_A : field === 'id' ? 'only' : value,
+            ]),
+          ),
+        );
+      });
+      expect(await holds(), 'an erase empties this table and is not offered for it').toBe(true);
+    },
+  );
+
+  it('counts what the rider set on their own row as something to erase — #5194', async () => {
+    await harness.write(async (store) => {
+      await store.deleteAthlete(ATHLETE_A);
+      await store.ensureAthlete({
+        id: ATHLETE_A,
+        displayName: 'You',
+        createdAt: unixSeconds(1_760_000_000),
+      });
+      expect(await store.holdsAnything(ATHLETE_A)).toBe(false);
+      await store.setAthleteBirthYear(ATHLETE_A, 1980);
+      expect(await store.holdsAnything(ATHLETE_A)).toBe(true);
+      // Cleared, it is nothing again.
+      await store.setAthleteBirthYear(ATHLETE_A, undefined);
+      expect(await store.holdsAnything(ATHLETE_A)).toBe(false);
+    });
   });
 
   it('no other athlete loses a single row', async () => {

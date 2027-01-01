@@ -69,6 +69,7 @@
  */
 
 import type { PreferenceStorage } from '../game/hud/announce-preference';
+import { holdsStored } from '../stored-value';
 
 /** Namespaced, because the origin is shared. The `v1` is the shape's. */
 export const SYNC_CHANGED_WORKOUTS_STORAGE_KEY = 'oyl.workouts.changedBySync.v1';
@@ -227,10 +228,13 @@ export function clearChangedBySync(
  * The erase's half: forget every mark (`transfer/erase-device.ts`
  * §`eraseDevice`'s `changedWorkouts`). Never throws.
  */
-export function changedBySyncEraser(storage: Pick<Storage, 'removeItem'> | undefined): {
+export function changedBySyncEraser(storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined): {
+  /** Whether there is a mark for `forget` to remove (#5194). */
+  held(): boolean;
   forget(): void;
 } {
   return {
+    held: () => holdsStored(storage, SYNC_CHANGED_WORKOUTS_STORAGE_KEY),
     forget: () => {
       try {
         storage?.removeItem(SYNC_CHANGED_WORKOUTS_STORAGE_KEY);
