@@ -58,6 +58,7 @@
  * stored one: the newest choice wins, whichever tab made it.
  */
 
+import { holdsStored } from '../stored-value';
 import type { Theme } from './tokens';
 
 /** Namespaced, because the origin is shared. The `v1` is the value's. */
@@ -320,8 +321,13 @@ export const THEME_SELECTION_SCRIPT = `(function () {
  * default palette (#992) at once, so an erased device is not left showing the
  * palette a rider chose until the next reload.
  */
-export function themeEraser(win: ThemeWindow): { forget(): void } {
+export function themeEraser(win: ThemeWindow): {
+  /** Whether a choice is kept for `forget` to remove (#5194). */
+  held(): boolean;
+  forget(): void;
+} {
   return {
+    held: () => holdsStored(storageOf(win), THEME_STORAGE_KEY),
     forget: () => {
       forgetThemeChoice(storageOf(win));
       win.document.documentElement.removeAttribute(THEME_OVERRIDE_ATTRIBUTE);

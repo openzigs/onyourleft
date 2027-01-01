@@ -148,7 +148,7 @@ async function open(
     }
   });
   const store = await made.write((handle) => Promise.resolve(handle));
-  const forget = { forget: () => undefined };
+  const forget = { held: () => false, forget: () => undefined };
   const port: TransferPort = {
     store,
     athleteId: ATHLETE_A,

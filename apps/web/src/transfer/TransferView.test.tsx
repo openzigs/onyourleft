@@ -16,20 +16,33 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kilograms, metres, unixSeconds } from '@onyourleft/domain';
+import {
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  kilograms,
+  metres,
+  unixSeconds,
+  watts,
+} from '@onyourleft/domain';
+import { deviceId } from '@onyourleft/sensors';
 import {
   activityId,
   routeId,
   type ActivityId,
+  type ActivityStore,
   type RouteId,
   type UnitSystem,
 } from '@onyourleft/store';
 import {
   ATHLETE_A,
   createStoreHarness,
+  recordingFor,
   rideFor,
+  riderTextFor,
   seedAthletes,
   streamSetFor,
+  workoutGoalsFor,
   type StoreHarness,
 } from '@onyourleft/store/testing';
 
@@ -52,7 +65,25 @@ import type {
   TransferPort,
   TransferStore,
 } from './store-port';
+import { INSTANCE_SESSION_STORAGE_KEY } from '../instance/instance-port';
+import { INSTANCE_ACCOUNT_STORAGE_KEY } from '../instance/sign-in';
 import { rideTitle } from '../library/ride-title';
+import { signInEraser } from '../sign-in-ports';
+import {
+  RETIRED_HOSTED_MODEL_STORAGE_KEY,
+  retiredHostedKeyEraser,
+} from '../camera/retired-hosted-key';
+import { THEME_STORAGE_KEY, themeEraser } from '../design/theme-selection';
+import { createRememberedSensors, type RememberedSensors } from '../ride/remembered-sensors';
+import { createTrainerTargetMemory, type TrainerTargetMemory } from '../ride/trainer-target-memory';
+import {
+  instanceAnalysisEraser,
+  PENDING_JOBS_STORAGE_KEY,
+} from '../ride-analysis/instance-analysis';
+import { addWaypoint, emptyDraft } from '../routing/draft';
+import { browserDraftStorage } from '../routing/draft-storage';
+import { changedBySyncEraser, markChangedBySync } from '../workouts/changed-by-sync';
+import { holdsAnything } from './held';
 import { FAULTED_GPX_COORDINATES, faultedGpx, syntheticCourseGpx, syntheticGpx } from './testing';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
@@ -62,7 +93,7 @@ import {
   NO_FILE_JOB_HEADING,
   TransferView,
 } from './TransferView';
-import { ERASE_CANNOT_REACH, ERASE_REMOVES } from './erase-device';
+import { ERASE_CANNOT_REACH, ERASE_REFUSAL_TEXT, ERASE_REMOVES } from './erase-device';
 import { FILE_JOBS } from './file-jobs';
 import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
@@ -89,6 +120,8 @@ afterEach(async () => {
   mounted = undefined;
   await harness?.destroy();
   harness = undefined;
+  localStorage.clear();
+  vi.unstubAllEnvs();
 });
 
 /** A port over the real store, with the two browser side effects captured. */
@@ -118,15 +151,15 @@ async function openPort(): Promise<TransferPort> {
       saved.push(file);
       return Promise.resolve('downloads');
     },
-    drafts: { forget: () => forgotten.push('draft') },
-    theme: { forget: () => forgotten.push('theme') },
-    retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },
-    instance: { forget: () => forgotten.push('instance') },
-    instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
-    trainerTargets: { forget: () => forgotten.push('trainer-targets') },
-    rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
-    changedWorkouts: { forget: () => forgotten.push('changed-workouts') },
-    restorationHold: { forget: () => forgotten.push('restoration-hold') },
+    drafts: { held: () => false, forget: () => forgotten.push('draft') },
+    theme: { held: () => false, forget: () => forgotten.push('theme') },
+    retiredHostedKey: { held: () => false, forget: () => forgotten.push('retired-hosted-key') },
+    instance: { held: () => false, forget: () => forgotten.push('instance') },
+    instanceAnalysis: { held: () => false, forget: () => forgotten.push('instance-analysis') },
+    trainerTargets: { held: () => false, forget: () => forgotten.push('trainer-targets') },
+    rememberedSensors: { held: () => false, forget: () => forgotten.push('remembered-sensors') },
+    changedWorkouts: { held: () => false, forget: () => forgotten.push('changed-workouts') },
+    restorationHold: { held: () => false, forget: () => forgotten.push('restoration-hold') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
 }
@@ -1335,6 +1368,210 @@ describe('TransferView — what it may say about another platform', () => {
     expect(
       await (harness ?? never()).read(async (store) => store.listActivitySummaries(ATHLETE_A)),
     ).toStrictEqual([]);
+  });
+
+  it.each([['web'], ['']])(
+    'erases a sign-in when it is all the device holds, on the channel “%s” (#5097)',
+    async (channel) => {
+      // `web` is the copy that opens in a browser, whose own sign-in storage is
+      // empty: the erase reads the real one.
+      vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+      localStorage.setItem(INSTANCE_SESSION_STORAGE_KEY, '{"origin":"https://ride.example"}');
+      localStorage.setItem(INSTANCE_ACCOUNT_STORAGE_KEY, '{"origin":"https://ride.example"}');
+      localStorage.setItem('oyl.other', 'kept');
+      const port = { ...(await openPort()), instance: signInEraser() };
+      mounted = await mount(<TransferView selection="erase" port={port} />);
+      await settle();
+      const press = async (): Promise<void> => {
+        const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+        if (box === null) {
+          throw new Error('the confirmation box is not on the page');
+        }
+        await typeInto(box, 'erase everything');
+        await activateWithKeyboard(buttonNamed('Erase everything'));
+      };
+      await press();
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes('holds nothing about you'),
+        'the erase to finish',
+      );
+      expect({ ...localStorage }).toStrictEqual({ 'oyl.other': 'kept' });
+
+      // And now there is nothing, and it says so.
+      await press();
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes(ERASE_REFUSAL_TEXT['nothing-to-erase']),
+        'the refusal',
+      );
+    },
+  );
+
+  it('erases a sign-in made in another tab after the panel was opened (#5097)', async () => {
+    const port = { ...(await openPort()), instance: signInEraser() };
+    mounted = await mount(<TransferView selection="erase" port={port} />);
+    await settle();
+    localStorage.setItem(INSTANCE_SESSION_STORAGE_KEY, '{"origin":"https://ride.example"}');
+    const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+    if (box === null) {
+      throw new Error('the confirmation box is not on the page');
+    }
+    await typeInto(box, 'erase everything');
+    await activateWithKeyboard(buttonNamed('Erase everything'));
+    await runToCompletion(
+      () => (document.body.textContent ?? '').includes('holds nothing about you'),
+      'the erase to finish',
+    );
+    expect({ ...localStorage }).toStrictEqual({});
+  });
+
+  describe('a device that holds one thing only — #5194', () => {
+    /** A port over a device that holds nothing, its own storage for the rest. */
+    async function emptyPort(): Promise<TransferPort> {
+      const port = await openPort();
+      await port.store.deleteAthlete(ATHLETE_A);
+      await port.store.ensureAthlete(port.athleteRow);
+      return {
+        ...port,
+        drafts: browserDraftStorage(localStorage),
+        theme: themeEraser(window),
+        retiredHostedKey: retiredHostedKeyEraser(localStorage),
+        instance: signInEraser(),
+        instanceAnalysis: instanceAnalysisEraser(localStorage),
+        trainerTargets: createTrainerTargetMemory(localStorage),
+        rememberedSensors: createRememberedSensors(localStorage),
+        changedWorkouts: changedBySyncEraser(localStorage),
+      };
+    }
+
+    async function pressErase(port: TransferPort): Promise<void> {
+      mounted = await mount(<TransferView selection="erase" port={port} />);
+      await settle();
+      const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+      if (box === null) {
+        throw new Error('the confirmation box is not on the page');
+      }
+      await typeInto(box, 'erase everything');
+      await activateWithKeyboard(buttonNamed('Erase everything'));
+    }
+
+    async function erased(): Promise<void> {
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes('holds nothing about you'),
+        'the erase to finish',
+      );
+    }
+
+    const sensor = deviceId('a-sensor');
+    it.each<[string, (port: TransferPort) => void]>([
+      [
+        'a half-drawn route',
+        () => {
+          const drawn = addWaypoint(
+            emptyDraft(),
+            geographicPosition(degreesLatitude(10), degreesLongitude(20)),
+            'snapped',
+          );
+          browserDraftStorage(localStorage).write(drawn.draft);
+        },
+      ],
+      [
+        'a remembered sensor',
+        (port) => {
+          const sensors = port.rememberedSensors as RememberedSensors;
+          sensors.remember({ id: sensor, name: 'Strap', role: 'heart-rate' });
+        },
+      ],
+      [
+        'a trainer’s last target',
+        (port) => {
+          const targets = port.trainerTargets as TrainerTargetMemory;
+          targets.remember(sensor, watts(150), unixSeconds(1000));
+        },
+      ],
+      [
+        'an analysis the rider waits for',
+        () => {
+          localStorage.setItem(PENDING_JOBS_STORAGE_KEY, '{"ride":{"jobId":"j"}}');
+        },
+      ],
+      [
+        'a workout that a sync changed',
+        () => {
+          markChangedBySync(localStorage, 'workout-a', 1);
+        },
+      ],
+      [
+        'a light or dark choice',
+        () => {
+          localStorage.setItem(THEME_STORAGE_KEY, 'light');
+        },
+      ],
+      [
+        'a hosted key from an old version',
+        () => {
+          localStorage.setItem(RETIRED_HOSTED_MODEL_STORAGE_KEY, 'key');
+        },
+      ],
+    ])('erases %s, outside the store', async (_, put) => {
+      const port = await emptyPort();
+      put(port);
+      expect(localStorage.length).toBe(1);
+      await pressErase(port);
+      await erased();
+      expect({ ...localStorage }).toStrictEqual({});
+    });
+
+    it.each<[string, (store: TransferPort['store'] & ActivityStore) => Promise<unknown>]>([
+      ['goals', (store) => store.putRiderText(riderTextFor(ATHLETE_A, 'goal'))],
+      ['workout goals', (store) => store.putWorkoutGoals(workoutGoalsFor(ATHLETE_A))],
+      ['a recording not yet saved', (store) => store.putRecordingSession(recordingFor(ATHLETE_A))],
+      ['the rider’s own mass', (store) => store.setAthleteMass(ATHLETE_A, kilograms(70))],
+    ])('erases %s, in the store', async (_, put) => {
+      const port = await emptyPort();
+      const store = port.store as TransferPort['store'] & ActivityStore;
+      await put(store);
+      expect(await store.holdsAnything(ATHLETE_A)).toBe(true);
+      await pressErase(port);
+      await erased();
+      expect(await store.holdsAnything(ATHLETE_A)).toBe(false);
+    });
+
+    it('asks each thing that the port can forget', async () => {
+      const port = await emptyPort();
+      const names = Object.entries({
+        ...port,
+        heldSnapshots: { forget: (): void => undefined, snapshotsWaiting: () => 0 },
+      }).flatMap(([name, each]) => (typeof each === 'object' && 'forget' in each ? [name] : []));
+      expect(names.length).toBeGreaterThan(9);
+      for (const name of names) {
+        const only = { forget: (): void => undefined, held: () => true, snapshotsWaiting: () => 1 };
+        expect(await holdsAnything({ ...port, [name]: only }), name).toBe(true);
+      }
+    });
+
+    it('says that there is nothing, where there is nothing', async () => {
+      const port = await emptyPort();
+      // What a forgotten sensor leaves in storage is an empty list.
+      const sensors = port.rememberedSensors as RememberedSensors;
+      sensors.remember({ id: sensor, name: 'Strap', role: 'heart-rate' });
+      sensors.drop(sensor);
+      expect(localStorage.length).toBe(1);
+      await pressErase(port);
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes(ERASE_REFUSAL_TEXT['nothing-to-erase']),
+        'the refusal',
+      );
+    });
+
+    it('does not say so when it cannot tell', async () => {
+      const port = await emptyPort();
+      vi.spyOn(port.store, 'holdsAnything').mockRejectedValue(new Error('gone'));
+      await pressErase(port);
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes(ERASE_REFUSAL_TEXT.failed),
+        'the refusal',
+      );
+    });
   });
 
   it('tells the shell what the unit preference has become, so the screen follows the disk', async () => {

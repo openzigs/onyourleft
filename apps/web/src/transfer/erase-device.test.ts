@@ -646,7 +646,10 @@ describe('erasing, against the real store', () => {
     ]);
     await harness.write(async (store) =>
       eraseDevice(store, ATHLETE_A, {
-        instance: instanceEraser({ removeItem: (key) => void kept.delete(key) }),
+        instance: instanceEraser({
+          getItem: (key) => kept.get(key) ?? null,
+          removeItem: (key) => void kept.delete(key),
+        }),
       }),
     );
     expect([...kept.keys()]).toStrictEqual(['oyl.units.other']);
@@ -661,7 +664,10 @@ describe('erasing, against the real store', () => {
     ]);
     await harness.write(async (store) =>
       eraseDevice(store, ATHLETE_A, {
-        instanceAnalysis: instanceAnalysisEraser({ removeItem: (key) => void kept.delete(key) }),
+        instanceAnalysis: instanceAnalysisEraser({
+          getItem: (key) => kept.get(key) ?? null,
+          removeItem: (key) => void kept.delete(key),
+        }),
       }),
     );
     expect([...kept.keys()]).toStrictEqual(['oyl.units.other']);

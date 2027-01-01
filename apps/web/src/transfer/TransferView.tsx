@@ -73,7 +73,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { heldInCopy, stillHolds } from './held';
+import { heldInCopy, holdsAnything, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -558,7 +558,6 @@ function FileJobBody({
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
           {...(onBicyclePaintReset === undefined ? {} : { onBicyclePaintReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
-          storeRevision={storeRevision}
           onStoreChanged={onStoreChanged}
         />
       );
@@ -1697,7 +1696,6 @@ function ErasePanel({
   onArchive,
   importing,
   focusable,
-  storeRevision,
   onStoreChanged,
   onUnitsReset,
   onMassReset,
@@ -1713,7 +1711,6 @@ function ErasePanel({
   readonly importing: boolean;
   /** The job's heading's focus target while the job is chosen. @see FileJobBody */
   readonly focusable: HeadingFocus;
-  readonly storeRevision: number;
   readonly onStoreChanged: () => void;
   readonly onUnitsReset?: ((units: UnitSystem | undefined) => void) | undefined;
   readonly onMassReset?: ((mass: Kilograms | undefined) => void) | undefined;
@@ -1724,7 +1721,6 @@ function ErasePanel({
   readonly onRiderBodyReset?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }): JSX.Element {
   const [typed, setTyped] = useState('');
-  const [holds, setHolds] = useState(false);
   const [done, setDone] = useState<string | undefined>(undefined);
   const [refused, setRefused] = useState<EraseRefusal | undefined>(undefined);
   /** The rider says that they have a copy, or want none. */
@@ -1740,36 +1736,15 @@ function ErasePanel({
           ? 'settled'
           : 'unknown';
 
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      // ⚠️ Not rides alone. A device with routes, workouts, privacy zones and
-      // a signing key but no rides yet would otherwise be refused with "there
-      // is nothing on this device to erase" — which is false, and false in the
-      // direction that leaves a home address on the disk.
-      const [rides, routes, workouts, zones, key] = await Promise.all([
-        port.store.listActivitySummaries(port.athleteId, { limit: 1 }),
-        port.store.listRoutes(port.athleteId, 1),
-        port.store.listWorkouts(port.athleteId, 1),
-        port.store.listPrivacyZones(port.athleteId),
-        port.store.getDeviceKey(port.athleteId),
-      ]);
-      if (live) {
-        setHolds(
-          rides.length > 0 ||
-            routes.length > 0 ||
-            workouts.length > 0 ||
-            zones.length > 0 ||
-            key !== undefined,
-        );
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [port, storeRevision]);
-
   async function run(): Promise<void> {
+    let holds: boolean;
+    try {
+      // Asked at the press, so what another tab wrote since is found too (#5097).
+      holds = await holdsAnything(port);
+    } catch {
+      setRefused('failed');
+      return;
+    }
     const decision = eraseDecision(typed, holds, copy);
     if (!decision.ready) {
       setRefused(decision.refusal);
@@ -1810,7 +1785,6 @@ function ErasePanel({
       setDone(eraseSentence(outcome));
       setTyped('');
       setSettled(false);
-      setHolds(false);
       // ⚠️ After the erase succeeded, never before, and never on the failure
       // path below: the units on screen must follow the row that is actually
       // on disk. `port.athleteRow` is the row `eraseDevice` just put back, so
