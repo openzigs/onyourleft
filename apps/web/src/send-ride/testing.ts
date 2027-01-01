@@ -30,10 +30,14 @@ export interface SeededRide {
   readonly home: PrivacyZoneRecord;
 }
 
-/** A ride of 400 s from the door of a 60 m zone, and the zone, in the store. */
+/**
+ * A ride of 400 s from the door of a 60 m zone, and the zone, in the store.
+ * `zone: false` leaves the zone out of the store, as for a rider who has none.
+ */
 export async function seedRideFromHome(
   harness: StoreHarness,
   overrides: Partial<NewActivity> = {},
+  { zone = true }: { readonly zone?: boolean } = {},
 ): Promise<SeededRide> {
   await seedAthletes(harness);
   const ride = rideFor(ATHLETE_A, {
@@ -58,7 +62,7 @@ export async function seedRideFromHome(
   await harness.write(async (store) => {
     await store.putActivity(ride);
     await store.putStreamSet(streams);
-    await store.putPrivacyZone(home);
+    if (zone) await store.putPrivacyZone(home);
   });
   return { ride, streams, home };
 }
