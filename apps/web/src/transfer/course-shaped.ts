@@ -87,7 +87,7 @@
 import { distanceBetween, type GeographicPosition, type UnixSeconds } from '@onyourleft/domain';
 import type { TrackPoint } from '@onyourleft/fit';
 
-import { POSITION_GAP_SECONDS } from './track-distance';
+import { POSITION_GAP_SECONDS } from '../detail/position-gap';
 
 /** One reason a file looked like a course. Never a conclusion on its own. */
 export type CourseSignal = 'no-times' | 'no-sensors' | 'steady-pace';

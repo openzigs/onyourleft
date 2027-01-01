@@ -50,7 +50,7 @@ import {
 } from '@onyourleft/domain';
 import type { PrivacyZoneRecord, Samples } from '@onyourleft/store';
 
-import { POSITION_GAP_SECONDS } from '../transfer/track-distance';
+import { POSITION_GAP_SECONDS } from './position-gap';
 
 /**
  * How far the trim radius is jittered, as a fraction of the zone's radius.
