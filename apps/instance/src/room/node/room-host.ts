@@ -364,8 +364,6 @@ interface HostedRoom {
   nextConnection: number;
   /** Admissions fetched for a hello, spent by the room's own admission. */
   readonly admitted: Map<string, Admission | undefined>;
-  /** Whose admission the core spent last: who a welcome it says in the same call is to (#5131). */
-  lastAdmitted: string | undefined;
   /** The socket each athlete was last seated by (#5131): which seat a {@link RoomHost.giveUp} means. */
   readonly seatedBy: Map<string, string>;
   timer: TimerHandle | undefined;
@@ -804,7 +802,6 @@ export class RoomHost {
         (ticket) => {
           const admission = admitted.get(ticket);
           admitted.delete(ticket);
-          hosted.lastAdmitted = admission?.athleteId;
           return admission;
         },
         // #3749: the answer fetched beside the ticket, for this hello only.
@@ -813,7 +810,6 @@ export class RoomHost {
       connections: new Map(),
       nextConnection: 1,
       admitted,
-      lastAdmitted: undefined,
       seatedBy: new Map(),
       timer: undefined,
       nextTickAtMs: undefined,
@@ -988,10 +984,12 @@ export class RoomHost {
           connection.seated = true;
           if (connection.deadline !== undefined) clearTimeout(connection.deadline);
           connection.deadline = undefined;
-          // A welcome answers a hello, whose admission the core has just spent.
-          const athleteId = hosted.lastAdmitted as string;
-          hosted.seatedBy.set(athleteId, connection.socketId);
-          this.#seatedSockets.push([connection.socketId, hosted.roomId, athleteId]);
+          const { riderId } = o.message;
+          const seat = hosted.room.view().seats.find((each) => each.riderId === riderId);
+          if (seat !== undefined) {
+            hosted.seatedBy.set(seat.athleteId, connection.socketId);
+            this.#seatedSockets.push([connection.socketId, hosted.roomId, seat.athleteId]);
+          }
         }
         connection.sent += 1;
         connection.socket.send(encodeMessage(o.message));

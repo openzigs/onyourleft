@@ -405,6 +405,8 @@ describe('an event’s room on the running instance', () => {
     await openRide('one');
     const ann = await signIn(url);
     await aRoundAt(17 * 60_000, ann.athleteId);
+    // Whole rounds with the clock put back, by which the ride has not started.
+    await aRoundAt(0, ann.athleteId);
     // The one room there may be is now somebody else's.
     await take(url, ann, 'one');
     await aRoundAt(40 * 60_000, ann.athleteId);

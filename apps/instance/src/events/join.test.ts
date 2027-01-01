@@ -316,8 +316,13 @@ describe('an instance with no place for its room (#5131, D-1.8)', () => {
     const w = await start(20, { eventRoomsFull: () => full });
     const { token } = await riderIn(w);
     const startsAt = WORLD_STARTS + 1_200;
-    const never = (at: number, startedBy: number) =>
-      w.freshRead((store) => store.listEventsNeverOpened(at, startedBy));
+    const never = async (at: number, startedBy: number) =>
+      (await w.freshRead((store) => store.listEventsNeverOpened(at, startedBy))).map(
+        ({ eventId, endsAt }) => {
+          expect(endsAt).toBe(startsAt + 3_600);
+          return eventId;
+        },
+      );
     expect(await never(startsAt, startsAt - 1)).toEqual([]);
     expect(await never(startsAt + 3_600, startsAt)).toEqual([]);
     expect(await never(startsAt, startsAt)).toEqual([ID, OTHER]);
@@ -389,8 +394,8 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
       );
     };
     /** And from the event's next room, which Bob opens. */
-    const removedAgain = async (at: number) => {
-      await w.rooms.roomLetGo(first, 'closed');
+    const removedAgain = async (at: number, from = first) => {
+      await w.rooms.roomLetGo(from, 'closed');
       const next = roomOf(await w.call('POST', JOIN, { token: bob.token }));
       const again = await remove(next, at);
       if (again.outcome !== 'applied') throw new Error('not removed again');
@@ -492,6 +497,15 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
     await appeal(logId, WORLD_STARTS + 11);
     expect(await removals()).toEqual([]);
     expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+  });
+
+  it('is kept out by the newest of several older removals', async () => {
+    const { w, ann, appeal, removedAgain } = await removed();
+    const second = await removedAgain(WORLD_STARTS + 7);
+    const third = await removedAgain(WORLD_STARTS + 9, second.next);
+    await appeal(third.logId, WORLD_STARTS + 10);
+    const [left] = await w.freshRead((store) => store.listEventRemovals(ann.athleteId));
+    expect(left?.removedAt).toBe(WORLD_STARTS + 7);
   });
 
   it('has nothing written again by an appeal decided once the event has ended', async () => {
