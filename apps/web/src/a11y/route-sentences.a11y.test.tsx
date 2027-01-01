@@ -884,6 +884,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.':
       'That is why it deserves the same care as the rides themselves.',
     'FIT — carries everything stored': 'FIT — keeps the most',
+    // #5205: a route is made from the other two types as well.
+    'A course you plan to ride is a route, and the Trainer game rides routes — every GPX you choose here can be made into one below, without finding the file again.':
+      'A course you plan to ride is a route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here that has a GPS track can be made into one below, without finding the file again.',
   };
 
   for (const data of ['empty', 'populated'] as const) {
