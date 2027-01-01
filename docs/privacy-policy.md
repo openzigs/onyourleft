@@ -470,6 +470,10 @@ already knows, your name there, and a room you make, join and ride in.
 | In a room: power, cadence, the weight you declare, and your display name | **only if you make or join a private room** ([#784](https://github.com/openzigs/onyourleft/issues/784), [#785](https://github.com/openzigs/onyourleft/issues/785)) — a group ride or a race on one rider's route, joined by a code they share. While you ride in one, your power and cadence go to the instance running it twice a second — never your position: the room works out where you are from your power — and the weight you declare goes once as you join, for the room to simulate you, and is not shown to anybody. The code you type to join goes once, in the request and never in an address, and the instance keeps only a fingerprint of a room's code, never the code. The other riders in the room see where you are on the room's road; in a race, they also see your name and, every second while it runs, your power-to-weight (watts per kilogram, W/kg) and how many seconds ahead of or behind each of them you are. Your weight and your watts are never sent or shown to them, but your speed and your power-to-weight are both in what they receive, so someone who knows the physics can work out your weight to within a few kilograms, and from it your watts. This app tells you so before you make a race or ride in one. The instance keeps, with your account, which rooms you made or joined | while you ride in a room; the code, when you press *Join the room* | your power, cadence and weight are not kept after the ride; to have the list of rooms you made or joined erased, erase your account there: press *Delete my account on this instance* on the Instance screen, or ask the instance's operator to erase it, as described under **Deleting what an instance holds** below |
 | The route of a room you make | **only if you make a room** ([#784](https://github.com/openzigs/onyourleft/issues/784)): the route you choose — its roads and heights, not its name and no times — goes to the instance, which shows it to the riders you share the room's code with. If you list it as a **public room** ([#788](https://github.com/openzigs/onyourleft/issues/788)), where your instance offers them, the instance also lists it to every adult rider there who may join public rooms — its kind, the start you chose, its length and its climb, never its route and never your name — and shows the route to whoever joins it. A route that starts, ends or passes inside one of your privacy zones is refused before anything is sent. The route is deleted from the instance when the room is over, and a room is over when a race in it has finished; when a group ride in it has had nobody in it for a minute; when a race in it was interrupted because the instance restarted; when nobody is riding in it a day after it was made, whether or not anybody ever joined it; or when you erase your account on that instance. Anybody still riding in the room when it ends rides on, but nobody else can join it | when you press *Make a room* | deleted by the instance when the room is over — within about a day of being made, unless somebody is riding in it then, and at once if you erase your account there; to have it deleted sooner, ask the instance's operator |
 | Race results | **only if you ride a private race** ([#785](https://github.com/openzigs/onyourleft/issues/785)): when you cross the line, the instance keeps your result — your place, your time, your power-to-weight over the race (watts per kilogram, W/kg) and any plausibility flag the room raised, which says only the length of time over which your power-to-weight went past the room's ceiling — visible to that race's participants only, until your account on the instance is erased. Nobody can see a race's result until every rider is across the line or out of the race, and a race interrupted because the instance restarted publishes no result. Every rider in the race sees every rider's result, flags included; beside another rider it shows power-to-weight and never watts, and this device alone shows your own watts beside your own result. A ride in a room is always recorded on this device, from when the room lets you in, and this device keeps with that ride your place in the race and how many finished, as the room told it — or, if you ended your ride after crossing the line and before the room gave places, that you finished and, where the room's standings had you across, your place among the riders already across and how many they were; or that you left the race before it was over — and nothing of any other rider. That copy is in the account export and is not sent to your instance when you sync. Nobody sees your weight | when you cross the line | press *Delete my account on this instance* on the Instance screen, or ask the instance's operator to erase your account, as described under **Deleting what an instance holds** below. The other riders' results for that race stay, and show you as "a rider", with no name and nothing of yours. The copy kept with your ride on this device goes with the ride when you delete it, and *Erase everything* removes it |
+| A report you make about another rider | **only if you press *Report*** on a rider in a room you ride in ([#789](https://github.com/openzigs/onyourleft/issues/789)): whom you report, the reason you choose from a short list, the room and how many seconds into the ride it was. Your instance keeps it with your account and the time. Its owner and its moderators can read it, your account id included. The rider is not told who reported them, unless a moderator names you in the reasons they give, because the rider could not understand the decision without it | when you choose the reason | the app has no button that takes one report back. Your account export on the instance lists the reports you made. They are kept with no end date today, and erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below. If a moderator named you in the reasons they gave, your name stays with those reasons. |
+| A report about you | another rider's report, as the row above says. In a group ride or a race, the room also reports you by itself when your power goes past what it accepts as possible for a person: its limit in watts per kilogram, and for how many seconds you were over it. Your instance keeps each report with your account id, and its owner and its moderators can read it | when somebody reports you, or a room's check on power marks you | you cannot delete one, and it is kept with no end date today. **It stays when you delete your account there**, but the limit and the seconds are erased from it: your account id stays in it, and then leads to no account. Another rider's report goes when that rider's own account is erased. Ask the instance's operator what they hold about you |
+| An appeal against a moderator's decision | **only if you send one** from the Instance screen ([#911](https://github.com/openzigs/onyourleft/issues/911)): your words, the time and the decision it is about. Your instance keeps it with your account id and the answer. Its owner and its moderators can read it, and you can read the answer on the Instance screen | when you send the appeal | you cannot delete or change one. The appeal, its answer and the decision are kept with no end date today. **They stay when you delete your account there**: your account id stays in them, and then leads to no account. Ask the instance's operator what they hold about you |
+| Your username | **only on a server that asks for one**, as the project's hosted instance does when you sign up ([#3509](https://github.com/openzigs/onyourleft/issues/3509)): the name you choose, for signing in and recovering your account. Your instance keeps it with your account and when it was set. The owner of the server can see it on its admin pages. No other rider is shown it or whose it is, but a person who signs up or changes theirs and tries the same name is told that it is taken | when you sign up, and when you type it to recover your account | it is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below. Somebody else can then choose it |
 | Your voice, in a room's voice chat | **never sent by this app.** Where an instance offers voice chat, it happens on **Discord**, a separate service you choose to use: Discord receives your voice, and other riders in the voice channel see your Discord username and picture. Linking your Discord account to your account on the instance is **not in this version**, so the instance keeps no Discord id of yours | only if you join the voice chat | leave the voice channel; what Discord keeps is Discord's, under its own privacy policy |
 
 **Public rooms are for adults.** Where an instance offers public rooms — rooms anybody on that
@@ -537,17 +541,20 @@ rooms you made or joined, ending every room you made and deleting its route; and
 which the other riders in those races then see as "a rider". It keeps its moderation log, the record
 of what its moderators did and to whom, and, on an instance that offers free write-ups, the
 fingerprint of an email address described under **How long it keeps things** below, if your account
-used any of a new account's free write-ups. It also keeps its operator log. If the owner opened a
-page about you, asked to see your email address, suspended your account or lifted that, ended its
-sessions or revoked one of its devices on the admin pages, the entry holds your account id, and
-never your name, your address or anything the owner typed. An entry for a try that was refused can
-hold your account id too. For ended sessions and a revoked device, it also holds a reason from a
-short list, such as that a device was lost. These entries have no end date today. The app asks with
-a statement signed just then by this device's key, as well as its sign-in, so a sign-in taken from
-this device is not enough to erase your account. Erasing cannot reach a copy anybody already saved,
-or another instance. **Nothing on this device is deleted**: every ride stays here, and this device
-forgets the instance's address and its sign-in, as *Disconnect* does. If your account there was
-suspended, the same button is under **Decisions about your account**, on the same screen.
+used any of a new account's free write-ups. It also keeps the reports about you, the decisions about
+you with the reasons you were given, and your appeals with their answers. They have no end date
+today. Your account id stays in them, and then leads to no account. The reports you made yourself
+are deleted. It also keeps its operator log. If the owner opened a page about you, asked to see your
+email address, suspended your account or lifted that, ended its sessions or revoked one of its
+devices on the admin pages, the entry holds your account id, and never your name, your address or
+anything the owner typed. An entry for a try that was refused can hold your account id too. For
+ended sessions and a revoked device, it also holds a reason from a short list, such as that a device
+was lost. These entries have no end date today. The app asks with a statement signed just then by
+this device's key, as well as its sign-in, so a sign-in taken from this device is not enough to
+erase your account. Erasing cannot reach a copy anybody already saved, or another instance.
+**Nothing on this device is deleted**: every ride stays here, and this device forgets the instance's
+address and its sign-in, as *Disconnect* does. If your account there was suspended, the same button
+is under **Decisions about your account**, on the same screen.
 
 **What only the operator can do.** On the Instance screen you can also revoke another of your
 devices, change your name there with *Change my name*, remove a hosted model key you stored there and
@@ -583,17 +590,28 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   is the change. Only the operator command's migrations, backups and restores still stand if their
   entry cannot be written, and the command says so where it ran. A moderation decision, such as a
   suspension, is written to the server's moderation log. One made from the admin pages is written to
-  both logs. **When the owner looks riders up on the server's admin pages, that is logged**: when,
-  which list or which rider's page, how many names it showed, whether a list was searched or
-  narrowed, and each time an email address was shown, but never the words that were looked for. An
-  entry about a list does not say who was on it. One about a rider's page or email address holds
-  that rider's account id, and it stays when the account is erased. So does an entry for a time the
-  address was asked for and not shown. A rider's page also names the accounts that reported the
-  rider or decided about them. Its entry counts them, and does not say whose they are. The page that
-  shows both logs names accounts too. Opening it is logged once for each sign-in, without how many
-  names it showed. When many riders have been shown in one day, the log notes that number too, and
-  names no account. Other reading is not logged, and the owner, who signs in to the server itself, can also read its
-  database and backup files directly, which leaves no entry anywhere.
+  both logs. The admin pages can show the owner your account: your name, username and account id,
+  whether it is waiting, active, suspended or refused, when it was made and how, whether you
+  confirmed that you are 18 or over, your devices, each consent you gave and when, with the version
+  of the wording you gave your health data consent to, and how much your account stores. They show
+  your email address when the owner asks for it. They also show reports about you, your appeals and
+  what was decided, in the words they were written in, and while you are in an open room, which one.
+  They never show a recorded ride, a place or a figure of your riding or your health, except where
+  somebody wrote about one in a report, an appeal or a decision. A rider's page also shows which
+  room a report or decision came from, and says when a room reported them because a riding figure
+  looked implausible, without the figure. From there the owner can also suspend your account or lift
+  that, end its sign-ins, or revoke one of its devices. Each is logged. **When the owner looks
+  riders up on the server's admin pages, that is logged**: when, which list or which rider's page,
+  how many names it showed, whether a list was searched or narrowed, and each time an email address
+  was shown, but never the words that were looked for. An entry about a list does not say who was on
+  it. One about a rider's page or email address holds that rider's account id, and it stays when the
+  account is erased. So does an entry for a time the address was asked for and not shown. A rider's
+  page also names the accounts that reported the rider or decided about them. Its entry counts them,
+  and does not say whose they are. The page that shows both logs names accounts too. Opening it is
+  logged once for each sign-in, without how many names it showed. When many riders have been shown
+  in one day, the log notes that number too, and names no account. Other reading is not logged, and
+  the owner, who signs in to the server itself, can also read its database and backup files
+  directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.
@@ -646,7 +664,7 @@ the fact and the date, in [processing agreements](hosted/processing-agreements.m
 
 | Company | What it does | What it receives |
 | --- | --- | --- |
-| **OVHcloud**, in the United States | the server the hosted instance runs on, and a daily backup of that server it keeps itself | everything the hosted instance holds, on its disks |
+| **OVHcloud**, in the United States | the server the hosted instance runs on, and an automatic backup of that server it keeps itself | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of the hosted instance's backups | an encrypted copy of everything the hosted instance holds, encrypted before it leaves the server, which Backblaze cannot read |
 | **Resend** | sends the hosted instance's mail | your email address and each mail's plain-text body: a one-time sign-in, recovery or confirmation code (and a link on the hosted instance's own address that carries the same code), a code for your account page, or a notice that something about your account changed — it was recovered, a device key was added, your recovery codes were replaced, a recovery address was removed or your username was set or changed (the name itself is not in the mail) — with when. A notice of a breach would come this way too. It keeps sent mail, body included, for 30 days |
 | **The AI model service** the hosted instance names when you agree to it | write-ups, and the AI pacer and the AI bots during a ride; never a picture or a re-plan, which this app asks only of a model on an instance's own machine | only what a write-up you asked for sends, or a ride with the AI pacer or AI bots you switched on and agreed to, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, or, for the AI pacer, the ride as it stands at its start and then about once every 30 to 60 seconds — your power per kilogram, cadence and heart rate — or, for the AI bots, the race as it stands about once a second — your place in it — masked. Called with zero data retention. The service is named here before the first rider's data is sent to it |
@@ -672,7 +690,7 @@ the server's database could check an address they already know against it, and l
 it used any free write-ups there, and how many.
 
 An erased account is gone from the hosted instance at once, and from every backup the project keeps
-within 30 days; the server's host keeps its own daily backup of the server for the time its plan
+within 30 days; the server's host keeps its own automatic backup of the server for the time its plan
 keeps it. Everything else is as the instance table above says.
 
 **Your rights there.** You can see and take a copy of what it holds (the account export), correct

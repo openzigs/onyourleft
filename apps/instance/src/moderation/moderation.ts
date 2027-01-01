@@ -89,6 +89,7 @@ import type {
   Appeal,
   NoticeStep,
 } from '../store/sql-store.ts';
+import { FLAG_REASON_WITHOUT_FIGURES } from '../store/sql-store.ts';
 import { exportRecord, stepsOf, type ModerationRecord } from './record.ts';
 import { noticeDetailsDueAt, undecidedNoticeDetailsDueAt } from './notice-retention.ts';
 import { parseModerationItem } from '@onyourleft/domain';
@@ -209,9 +210,12 @@ export interface SeatInRoom {
   readonly tick: number;
 }
 
-/** The reason a flag a room filed is stored as (#789): the ceiling, never a power trace. */
+/**
+ * The reason a flag a room filed is stored as (#789): the ceiling, never a
+ * power trace. Erasing the rider's account leaves the words before the comma (#5309).
+ */
 export function flagReason(flag: RoomFlag): string {
-  return `In a room: a plausibility flag, over ${String(flag.ceilingWattsPerKilogram)} W/kg for ${String(flag.durationSeconds)} s`;
+  return `${FLAG_REASON_WITHOUT_FIGURES}, over ${String(flag.ceilingWattsPerKilogram)} W/kg for ${String(flag.durationSeconds)} s`;
 }
 
 /** One page of a moderators' list (#961), in `pagination.ts`'s wire form. */

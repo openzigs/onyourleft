@@ -394,13 +394,18 @@ export function removeFromRoomConfirmation(athleteId: string): Confirmation {
   };
 }
 
+/** #5309: a room's own report about a rider who has erased their account since. */
+export const ROOM_REPORT_ERASED_TEXT =
+  'The room filed this itself: the rider went over one of its power ceilings. The figures were erased with the rider’s account.';
+
 /** #789: where a report from a room came from, said beside it. */
 export function roomReportText(report: OpenReport): string | undefined {
   if (report.room === undefined) return undefined;
   const at = `In room ${report.room.roomId}, ${String(report.room.tick)} seconds into the ride.`;
-  return report.flag === undefined
-    ? at
-    : `${at} The room filed this itself: the rider went over its ${String(report.flag.ceilingWattsPerKilogram)} W/kg ceiling for ${String(report.flag.durationSeconds)} seconds.`;
+  if (report.flag === undefined) {
+    return report.reporterAthleteId === null ? `${at} ${ROOM_REPORT_ERASED_TEXT}` : at;
+  }
+  return `${at} The room filed this itself: the rider went over its ${String(report.flag.ceilingWattsPerKilogram)} W/kg ceiling for ${String(report.flag.durationSeconds)} seconds.`;
 }
 
 /** #962: what hiding `athleteId`'s display name is confirmed with. */

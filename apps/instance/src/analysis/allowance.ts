@@ -25,10 +25,22 @@
  * run reported, at the configured price, and the rest is released; a job that
  * sent nothing (cancelled while queued, or refused by its source's own gate)
  * releases all of it and gives the quota back. A job whose spend cannot be
- * known — a re-plan, which reports no tokens, one a restart interrupted, or
- * one the rider cancelled after its engine started, whose last turn may have
- * been billed unreported — keeps its whole worst case. The ceiling is then a bound, not a count kept
- * afterwards. The provider's prepaid balance stays a second, hard cap.
+ * known — one with a call that was sent and gave no figure (#5167: a timeout,
+ * a dropped connection), a re-plan, one a restart interrupted, or one the
+ * rider cancelled after its engine started — keeps its whole worst case, or
+ * the most its calls can have been billed where that is more
+ * (`model-turn.ts` §`createRunBill`). The month counts those sums apart too
+ * (`hosted_ai_month.estimated`), so the operator can see how much of the spend
+ * is one. A call the service did no work for (`model.ts` §`didNoWork`: 401,
+ * 402, 403, 429, or never connected) costs nothing, and the rider's count is
+ * kept, so refusals made on purpose are bounded by it.
+ *
+ * The ceiling is then a bound, not a count kept afterwards, **for every job
+ * whose calls gave their figures**. Where a service leaves them out, a run
+ * stops once what it may have been billed reaches its wall (`model-turn.ts`
+ * §`reachedReservation`), so each job open at the ceiling can be recorded
+ * above its reservation by one call at most. The provider's prepaid balance
+ * stays a second, hard cap.
  *
  * ## Who may use what
  *
@@ -51,10 +63,10 @@
 
 import type { ErrorCode } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
-import type { HostedAiAdmission, HostedAiCounter, SqlStore } from '../store/sql-store.ts';
+import type { HostedAiCounter, SqlStore } from '../store/sql-store.ts';
 import { AGENT_TOKEN_BUDGET } from './agent.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
-import { MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
+import { MAXIMUM_REASONING_TOKENS, type TokenCount } from './model-turn.ts';
 import { PACER_MOST_TOKENS } from './pacer-prompt.ts';
 import { REPLAN_TOKEN_BUDGET } from './replan-agent.ts';
 import { TACTICS_MOST_TOKENS } from './tactics-prompt.ts';
@@ -70,7 +82,12 @@ export type JobSpend =
   | 'nothing-sent'
   /** Unknown: keep the whole worst case. */
   | 'unknown'
-  | { readonly tokensIn: number; readonly tokensOut: number };
+  | {
+      readonly tokensIn: number;
+      readonly tokensOut: number;
+      /** #5167: the most it can have been, not what was reported. Settled at no less than the worst case. */
+      readonly estimated?: true;
+    };
 
 /** The job engine's port (`jobs.ts` §`AnalysisJobsOptions.allowance`). */
 export interface JobAllowance {
@@ -116,6 +133,8 @@ export interface SpendNumbers {
   readonly ceiling: number;
   readonly hostingBill: number;
   readonly spent: number;
+  /** How much of {@link spent} is an estimate (#5167). */
+  readonly estimated: number;
   readonly reserved: number;
   /** Whether the month has no room for one more write-up's worst case: the ceiling refuses now. */
   readonly ceilingReached: boolean;
@@ -144,7 +163,12 @@ export interface HostedAllowanceOptions {
   readonly settings: AllowanceSettings | undefined;
   readonly store: Pick<
     SqlStore,
-    'reserveHostedAi' | 'settleHostedAi' | 'settleOpenHostedAi' | 'hostedAiMonth' | 'hostedAiUsage'
+    | 'reserveHostedAi'
+    | 'settleHostedAi'
+    | 'settleOpenHostedAi'
+    | 'hostedAiMonth'
+    | 'hostedAiMonthEstimated'
+    | 'hostedAiUsage'
   >;
   /**
    * Whether `athleteId`'s hosted job would run on the project's key — the
@@ -155,7 +179,7 @@ export interface HostedAllowanceOptions {
   /** ADR 0106 D-4's paid entitlement. Absent: nobody holds it (#3517 builds it). */
   readonly entitled?: (athleteId: string) => Promise<boolean>;
   /** The shared key's credit (#4002, `shared-credit.ts`), in Share mode only: a kind it pauses is refused, and nothing reserved. */
-  readonly credit?: Pick<SharedCredit, 'admit' | 'ended'>;
+  readonly credit?: Pick<SharedCredit, 'paused' | 'admit' | 'ended'>;
   /** Where a failed release is said (#3991); absent, nowhere. */
   readonly log?: LogSink;
   /** Unix milliseconds. */
@@ -217,6 +241,11 @@ export function worstCaseOf(
   return costOf(TOKEN_WALL[kind], Math.max(price.input, price.output));
 }
 
+const cost = (
+  tokens: TokenCount,
+  price: { readonly input: number; readonly output: number },
+): number => costOf(tokens.tokensIn, price.input) + costOf(tokens.tokensOut, price.output);
+
 const dollars = (micros: number): number => micros / 1_000_000;
 
 export function createHostedAllowance(options: HostedAllowanceOptions): HostedAllowance {
@@ -261,25 +290,32 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
       if (settings.price === undefined) return 'hosted_unavailable';
       const { counter, limit } = await counterFor(athleteId, kind, settings);
       // #4002: paused for no credit. Nothing is counted or sent.
-      if (options.credit?.admit(kind, jobId) === false) return 'hosted_unavailable';
+      if (options.credit?.paused(kind) === true) return 'hosted_unavailable';
       const at = now();
-      let admitted: HostedAiAdmission | undefined;
-      try {
-        admitted = await store.reserveHostedAi({
-          jobId,
-          athleteId,
-          month: monthOf(at),
-          counter,
-          limit,
-          amount: worstCaseOf(kind, settings.price),
-          budget,
-          at,
-        });
-      } finally {
-        if (admitted !== 'reserved') options.credit?.ended(jobId);
-      }
+      const admitted = await store.reserveHostedAi({
+        jobId,
+        athleteId,
+        month: monthOf(at),
+        counter,
+        limit,
+        amount: worstCaseOf(kind, settings.price),
+        budget,
+        at,
+      });
       switch (admitted) {
         case 'reserved':
+          // #5167: the trial after a pause only now, so that a refused
+          // reservation never holds the kind. One that another call beat to
+          // it, or that the pause began under, gives its reservation back.
+          if (options.credit?.admit(kind, jobId) === false) {
+            try {
+              await store.settleHostedAi(athleteId, jobId, 'released');
+            } catch {
+              // Left open, it keeps its worst case until the next start.
+              logEvent(log, 'hosted-ai-release-failed');
+            }
+            return 'hosted_unavailable';
+          }
           return undefined;
         case 'quota':
           return 'hosted_quota_used';
@@ -313,10 +349,9 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
             ? 'released'
             : spend === 'unknown' || price === undefined
               ? 'worst-case'
-              : {
-                  spent:
-                    costOf(spend.tokensIn, price.input) + costOf(spend.tokensOut, price.output),
-                },
+              : spend.estimated === true
+                ? { estimated: cost(spend, price) }
+                : { spent: cost(spend, price) },
         );
       } catch {
         // Left open, it keeps its worst case and settles so at the next start.
@@ -351,11 +386,13 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
 
     async numbers() {
       if (settings === undefined) return undefined;
-      const spend = await store.hostedAiMonth(monthOf(now()));
+      const month = monthOf(now());
+      const spend = await store.hostedAiMonth(month);
       return {
         ceiling: dollars(settings.ceiling),
         hostingBill: dollars(settings.hostingBill),
         spent: dollars(spend.spent),
+        estimated: dollars(await store.hostedAiMonthEstimated(month)),
         reserved: dollars(spend.reserved),
         ceilingReached: full(spend),
       };

@@ -17,9 +17,9 @@ this table repeats only enough to say why it needs an agreement.
 
 | Provider | Role | Receives riders' data | Agreement accepted |
 | --- | --- | --- | --- |
-| OVHcloud (US) | the server, and its provider-side daily backup | yes: everything the hosted instance holds | not yet recorded |
-| Backblaze (B2) | off-server backups | yes, encrypted before it leaves the server | not yet recorded |
-| Resend | mail | yes: a rider's email address, and the codes, links and account notices mailed to it, kept 30 days | not yet recorded |
+| OVHcloud (US) | the server, and its provider-side automatic backup | yes: everything the hosted instance holds | 2026-12-29 |
+| Backblaze (B2) | off-server backups | yes, encrypted before it leaves the server | 2026-12-29 |
+| Resend | mail | yes: a rider's email address, and the codes, links and account notices mailed to it, kept 30 days | 2026-03-08 |
 | The AI model service | write-ups, and the AI pacer and AI bots during a ride ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), on the project's key, and nothing else | yes, what a write-up, or a ride with the AI pacer or AI bots, a rider asked for and agreed to sends — for the pacer and bots their power per kilogram, cadence and heart rate, and their place in a race — masked, with zero data retention | not yet recorded: the service is the hosted instance's operator setting, chosen under ADR 0105 (amendment of 2026-12-08), and named on the privacy pages at go-live |
 | Paddle | merchant of record for the paid plan | yes, once checkout opens: a payer's email, payment details and country, never ride data | not needed until the owner's recorded risk acceptance opens checkout (ADR 0106, amendment of 2026-12-04) |
 | Grafana Cloud, healthchecks.io, Better Stack | monitoring from off the server | **no**: the server's own metrics, pings and uptime checks only | not needed while they receive no rider data |

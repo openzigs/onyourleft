@@ -88,10 +88,10 @@ export const ANALYSIS_ROUTES: readonly Route[] = [
       if (got === undefined) return errorResponse('unavailable');
       const outcome = await got.analysis.start(got.caller, context.json);
       if (outcome.ok) return json(outcome.value, 202);
-      return errorResponse(
-        outcome.code,
-        outcome.fields === undefined ? {} : { fields: outcome.fields },
-      );
+      return errorResponse(outcome.code, {
+        ...(outcome.fields === undefined ? {} : { fields: outcome.fields }),
+        ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      });
     },
   },
   {
@@ -141,10 +141,10 @@ export const ANALYSIS_ROUTES: readonly Route[] = [
       if (got === undefined) return errorResponse('unavailable');
       const outcome = await got.analysis.startReplan(got.caller, context.json);
       if (outcome.ok) return json(outcome.value, 202);
-      return errorResponse(
-        outcome.code,
-        outcome.fields === undefined ? {} : { fields: outcome.fields },
-      );
+      return errorResponse(outcome.code, {
+        ...(outcome.fields === undefined ? {} : { fields: outcome.fields }),
+        ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      });
     },
   },
   {
@@ -189,10 +189,10 @@ export const ANALYSIS_ROUTES: readonly Route[] = [
       if (got === undefined) return errorResponse('unavailable');
       const outcome = await got.analysis.warmReplan(got.caller, context.json);
       if (outcome.ok) return json(outcome.value, 202);
-      return errorResponse(
-        outcome.code,
-        outcome.fields === undefined ? {} : { fields: outcome.fields },
-      );
+      return errorResponse(outcome.code, {
+        ...(outcome.fields === undefined ? {} : { fields: outcome.fields }),
+        ...(outcome.message === undefined ? {} : { message: outcome.message }),
+      });
     },
   },
   {

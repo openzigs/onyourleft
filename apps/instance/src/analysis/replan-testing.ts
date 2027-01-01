@@ -5,6 +5,7 @@
  * body around it, and an engine a test drives run by run. Never shipped.
  */
 
+import type { TokenCount } from './model-turn.ts';
 import type { AgentEvent } from './agent.ts';
 import type { ReplanEnding, ReplanEngine, ReplanEngineJob } from './jobs.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
@@ -87,6 +88,8 @@ export interface ScriptedReplanRun {
   readonly job: ReplanEngineJob;
   readonly signal: AbortSignal;
   emit(event: Extract<AgentEvent, { readonly type: 'progress' }>): void;
+  /** Tell the job engine the most the run can have been billed (#5167). */
+  report(most: TokenCount): void;
   finish(ending: ReplanEnding): void;
 }
 
@@ -105,9 +108,15 @@ export function scriptedReplanEngine(): ScriptedReplanEngine {
   return {
     runs,
     engine: {
-      run: (job, signal, emit) =>
+      run: (job, signal, emit, report) =>
         new Promise<ReplanEnding>((resolve) => {
-          const run: ScriptedReplanRun = { job, signal, emit, finish: resolve };
+          const run: ScriptedReplanRun = {
+            job,
+            signal,
+            emit,
+            report: (most) => report?.(most),
+            finish: resolve,
+          };
           runs.push(run);
           waiting.shift()?.(run);
         }),

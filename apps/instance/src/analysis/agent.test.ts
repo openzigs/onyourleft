@@ -981,6 +981,98 @@ describe('what a run came to, reported once for the job’s log (#2840)', () => 
   });
 });
 
+describe('the most a run can have been billed, when a turn gave no figure (#5167)', () => {
+  /** What the run was asked to settle as its most, or `undefined` for a run every turn of which said. */
+  async function most(...script: Parameters<typeof scriptedModel>) {
+    const reports: AgentUsage[] = [];
+    const model = scriptedModel(...script);
+    await run(model, { report: (usage) => reports.push(usage) }).catch(() => undefined);
+    expect(reports).toHaveLength(1);
+    return { most: reports[0]?.most, model };
+  }
+  /** Every byte a request holds: no token is less than one. */
+  const bytesOf = (request: ModelTurnRequest | undefined): number =>
+    new TextEncoder().encode(
+      (request?.system ?? '') +
+        (request?.messages ?? []).map((m) => (m.role === 'user' ? m.text : '')).join(''),
+    ).length;
+
+  it.each(['timed-out', 'unreachable', 'server-error', 'refused', 'malformed', 'aborted'] as const)(
+    'counts a turn that ended %s at every byte it was sent and all it may answer',
+    async (failure) => {
+      const { most: billed, model } = await most({ ok: false, failure });
+      const [request] = model.requests;
+      expect(billed?.tokensIn).toBeGreaterThanOrEqual(bytesOf(request));
+      expect(billed?.tokensOut).toBe(request?.maxOutputTokens);
+    },
+  );
+
+  it.each([
+    ['no usage', {}],
+    ['a missing count, which the SDK reads as nought', { inputTokens: 0, outputTokens: 40 }],
+    ['only what it read', { inputTokens: 900 }],
+  ])('counts an answer that gave %s the same way', async (_, usage) => {
+    const { most: billed, model } = await most({ ...text(PASSING_WRITE_UP), usage });
+    expect(billed?.tokensIn).toBeGreaterThanOrEqual(bytesOf(model.requests[0]));
+    expect(billed?.tokensOut).toBe(model.requests[0]?.maxOutputTokens);
+  });
+
+  it('counts a turn the connection threw under', async () => {
+    const { most: billed } = await most(() => {
+      throw new Error('broken');
+    });
+    expect(billed?.tokensOut).toBeGreaterThan(0);
+  });
+
+  it('adds a turn that gave none to the figures of the ones that did', async () => {
+    const first = calls(['goals', {}]);
+    const alone = await most(first, { ok: false, failure: 'timed-out' });
+    const [, second] = alone.model.requests;
+    // The first turn's own 1 000 and 30, and the whole of the second's bound.
+    expect(alone.most?.tokensOut).toBe(30 + (second?.maxOutputTokens ?? 0));
+    expect(alone.most?.tokensIn).toBeGreaterThanOrEqual(1_000 + bytesOf(second));
+  });
+
+  it.each([
+    ['a request that never left', { ok: false, failure: 'unreachable', sent: false }],
+    ['one refused for no credit', { ok: false, failure: 'no-credit' }],
+    ['one the service did no work for', { ok: false, failure: 'refused', unbilled: true }],
+  ] as const)('says nothing of %s, which was not billed', async (_, ending) => {
+    expect((await most(ending)).most).toBeUndefined();
+    // Nor after a turn that was: that one gave its own figures.
+    expect((await most(calls(['goals', {}]), ending)).most).toBeUndefined();
+  });
+});
+
+describe('a run its reservation pays for, on a service that gives no figures (#5167)', () => {
+  const lookups = { ...calls(['goals', {}]), usage: {} };
+  async function usageOf(metered: boolean) {
+    const reports: AgentUsage[] = [];
+    const scripted = scriptedModel(lookups, lookups, lookups, lookups, lookups, lookups);
+    const model = metered ? { ...scripted, metered: true as const } : scripted;
+    const { outcome } = await run(model, { report: (usage) => reports.push(usage) });
+    const sent = scripted.requests.map(
+      (request) =>
+        new TextEncoder().encode(JSON.stringify([request.system, request.messages, request.tools]))
+          .length + request.maxOutputTokens,
+    );
+    return { outcome, most: reports[0]?.most, sent };
+  }
+  const sum = (figures: readonly number[]): number => figures.reduce((a, b) => a + b, 0);
+
+  it('stops once what it may have been billed reaches the reservation: over it by one call at most', async () => {
+    const { outcome, most, sent } = await usageOf(true);
+    expect(outcome).toEqual({ kind: 'failed', why: 'out-of-tokens' });
+    expect((most?.tokensIn ?? 0) + (most?.tokensOut ?? 0)).toBe(sum(sent));
+    expect(sum(sent)).toBeGreaterThanOrEqual(AGENT_TOKEN_BUDGET);
+    expect(sum(sent.slice(0, -1))).toBeLessThan(AGENT_TOKEN_BUDGET);
+  });
+
+  it('is not stopped on a key nothing is reserved for', async () => {
+    expect((await usageOf(false)).sent.length).toBeGreaterThan((await usageOf(true)).sent.length);
+  });
+});
+
 describe('the template’s temperature reaches the wire (#2840)', () => {
   it('asks version 2’s low temperature and no reasoning on every turn, and version 1 asks neither', async () => {
     const server = await startFakeModelServer([

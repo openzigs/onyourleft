@@ -194,6 +194,30 @@ describe('starting a re-plan and reading its proposal', () => {
     ).toMatchObject({ status: 'failed', failure: 'not-a-proposal' });
   });
 
+  it('cancelled by the rider, is settled as an estimate even when nothing of it was billed (#5167)', async () => {
+    const settled: unknown[] = [];
+    const allowance: NonNullable<AnalysisJobsOptions['allowance']> = {
+      admit: () => Promise.resolve(undefined),
+      settle: (_athlete, _job, spend) => {
+        settled.push(spend);
+        return Promise.resolve();
+      },
+      recover: () => Promise.resolve(0),
+    };
+    const { world: w, replans, riders } = await replanWorld(1, { analysis: { allowance } });
+    const token = riders[0]!.token;
+    const nought = { tokensIn: 0, tokensOut: 0 };
+    for (const cancel of [false, true]) {
+      const jobId = await started(w, token);
+      const run = await replans.next();
+      run.report(nought);
+      if (cancel) await w.call('POST', `/v1/analysis/jobs/${jobId}/cancel`, { token });
+      run.finish({ kind: 'failed', why: 'engine-error' });
+      await w.analysis?.idle();
+    }
+    expect(settled).toEqual([nought, { ...nought, estimated: true }]);
+  });
+
   it('is cancelled through the job’s cancel route, and its engine’s signal is aborted', async () => {
     const { world: w, replans, riders } = await replanWorld(1);
     const [anna] = riders;

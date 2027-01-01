@@ -130,6 +130,9 @@ const codeOf = (answer: { body: unknown }): string | undefined =>
 const monthSpend = (w: IdentityInstance, month: string) =>
   w.freshRead((store) => store.hostedAiMonth(month));
 
+const monthEstimated = (w: IdentityInstance, month: string) =>
+  w.freshRead((store) => store.hostedAiMonthEstimated(month));
+
 const usage = (w: IdentityInstance, athleteId: string, month: string) =>
   w.freshRead((store) => store.hostedAiUsage(athleteId, month));
 
@@ -242,6 +245,66 @@ describe('the month’s ceiling (#3513, ADR 0105 D-6.4)', () => {
     (await engine.next()).finish({ kind: 'failed', why: 'model-unreachable' });
     await w.analysis?.idle();
     expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: WORST });
+  });
+
+  it.each([
+    ['under the worst case', { tokensIn: 9_000, tokensOut: 1_024 }, WORST],
+    ['over it', { tokensIn: 150_000, tokensOut: 5_000 }, 170_000],
+  ])(
+    'settles a run with a call that gave no figure to the most it can have been, %s, and never under the worst case (#5167)',
+    async (_, most, spent) => {
+      const { world: w, engine, riders, month } = await meteredWorld(1);
+      expect((await start(w, riders[0]!.token)).status).toBe(202);
+      const run = await engine.next();
+      run.report({
+        turns: 1,
+        toolCalls: 0,
+        toolsUsed: 0,
+        tokensIn: 0,
+        tokensOut: 0,
+        milliseconds: 9,
+        most,
+      });
+      run.finish({ kind: 'failed', why: 'out-of-time' });
+      await w.analysis?.idle();
+      expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent });
+      expect(await monthEstimated(w, month)).toBe(spent);
+      expect(await usage(w, riders[0]!.athleteId, month)).toMatchObject({ freeWriteUps: 1 });
+    },
+  );
+
+  it('counts no part of a run that gave every figure as an estimate (#5167)', async () => {
+    const { world: w, engine, riders, month } = await meteredWorld(1);
+    expect((await start(w, riders[0]!.token)).status).toBe(202);
+    const run = await engine.next();
+    run.report({
+      turns: 1,
+      toolCalls: 0,
+      toolsUsed: 0,
+      tokensIn: 3_000,
+      tokensOut: 500,
+      milliseconds: 9,
+    });
+    run.finish({ kind: 'failed', why: 'model-malformed' });
+    await w.analysis?.idle();
+    expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: 5_000 });
+    expect(await monthEstimated(w, month)).toBe(0);
+  });
+
+  it('does not tell a rider in a pause for want of credit that the operator turned the service off (#5167)', async () => {
+    const {
+      world: w,
+      riders,
+      month,
+    } = await meteredWorld(1, SETTINGS, {
+      credit: { paused: () => true, admit: () => false, ended: () => undefined },
+    });
+    const answer = await start(w, riders[0]!.token);
+    expect(codeOf(answer)).toBe('hosted_unavailable');
+    const { message } = (answer.body as { error: { message: string } }).error;
+    expect(message).toMatch(/not available to you/);
+    expect(message).not.toMatch(/turned|operator/);
+    expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: 0 });
   });
 
   it('refuses every metered job while no price is set, and reserves nothing', async () => {
@@ -415,6 +478,26 @@ describe('re-plans on the project’s key (#3513, the review of #3506)', () => {
   });
 });
 
+describe('a re-plan’s settlement (#5167)', () => {
+  it.each([
+    ['under the worst case', { tokensIn: 2_000, tokensOut: 256 }, worstCaseOf('re-plan', PRICE)],
+    ['over it', { tokensIn: 60_000, tokensOut: 2_000 }, 68_000],
+  ])('is the most it can have been, %s, and an estimate', async (_, most, spent) => {
+    const { world: w, riders, month } = await meteredWorld(1, { ...SETTINGS, replansPerMonth: 1 });
+    const answer = await w.call('POST', '/v1/analysis/replans', {
+      token: riders[0]!.token,
+      body: { ...replanBody(), source: 'instance-hosted' },
+    });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+    const run = await replansInUse!.next();
+    run.report(most);
+    run.finish({ kind: 'failed', why: 'out-of-time' });
+    await w.analysis?.idle();
+    expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent });
+    expect(await monthEstimated(w, month)).toBe(spent);
+  });
+});
+
 describe('a restart (#3513: limits and counters survive one)', () => {
   it('admits no new job until recover has settled what a stopped instance left open (the Fable review of #3976)', async () => {
     const engine = scriptedEngine();
@@ -568,6 +651,7 @@ describe('a call of the AI pacer or AI bots on the project’s key (#4004)', () 
       settleHostedAi: () => Promise.resolve(true),
       settleOpenHostedAi: () => Promise.resolve(0),
       hostedAiMonth: () => Promise.resolve({ reserved: 0, spent: 0 }),
+      hostedAiMonthEstimated: () => Promise.resolve(0),
       hostedAiUsage: (athleteId) =>
         Promise.resolve({ athleteId, freeWriteUps: 0, writeUps: 0, rePlans: 0, rideMinutes: 1 }),
     };
@@ -654,6 +738,7 @@ describe('a release that fails, on a job that ran on the rider’s own key (#399
               : store.settleHostedAi(athleteId, jobId, settlement),
           settleOpenHostedAi: () => store.settleOpenHostedAi(),
           hostedAiMonth: (month) => store.hostedAiMonth(month),
+          hostedAiMonthEstimated: (month) => store.hostedAiMonthEstimated(month),
           hostedAiUsage: (athleteId, month) => store.hostedAiUsage(athleteId, month),
         },
         onProjectKey: () => Promise.resolve(true),
