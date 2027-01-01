@@ -3,7 +3,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2026-12-31.**
+**Last updated: 2027-01-01.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
@@ -82,9 +82,11 @@ so where it ran. A moderation decision, such as a suspension, is written to the 
 log and not to the operator log, except a registration decision made from the admin pages, which is
 written to both logs. Of the data on this page, the server's admin pages show the owner each consent
 you gave and when, with the version of the wording you gave your health data consent to, how much
-your account stores, as one number, and, while you are in an open room, which one. They show nothing
-else of it, except where somebody wrote about it in a report, an appeal or a decision. **When the
-owner looks riders up on the server's admin pages, that is logged**: when, which list or which
+your account stores, as one number, and, while you are in an open room, which one. A rider's page
+also shows which room a report or decision came from, and says when a room reported them because a
+riding figure looked implausible, without the figure. The pages show nothing else of it, except the
+time of each of those and where somebody wrote about it in a report, an appeal or a decision. **When
+the owner looks riders up on the server's admin pages, that is logged**: when, which list or which
 rider's page, how many names it showed, whether a list was searched or narrowed, and each time an
 email address was shown, but never the words that were looked for. An entry about a list does not
 say who was on it. One about a rider's page or email address holds that rider's account id, and it
@@ -191,16 +193,15 @@ about you:
 - **To have it deleted.** Delete your account on the Instance screen, and the hosted instance
   deletes your consumer health data at once. What moderation leaves stays, as the privacy policy
   says: reports about you, decisions about you and your appeals. One of them can hold a health
-  figure if somebody wrote it there, and when a race's check on power marked you, its report holds
-  the limit you went over and for how many seconds. The only copies our processors still hold are in
-  whole-server backups, and any AI request the AI model service kept because its safety checks
-  flagged it or the law requires it. The backups cannot be edited one account at a time, so they age
-  out: an erased account is gone from every backup we keep within 30 days, and the server host's own
-  automatic backup within the time its plan keeps it, and never more than six months after your
-  request. How long the AI model service keeps a request like that is its decision, or the law's,
-  and can be longer. We also tell each processor we shared it with (OVHcloud, Backblaze and the AI
-  model service) that a deletion was asked for, in a notice that names no rider, and record that we
-  did and when.
+  figure if somebody wrote it there. The only copies our processors still hold are in whole-server
+  backups, and any AI request the AI model service kept because its safety checks flagged it or the
+  law requires it. The backups cannot be edited one account at a time, so they age out: an erased
+  account is gone from every backup we keep within 30 days, and the server host's own automatic
+  backup within the time its plan keeps it, and never more than six months after your request. How
+  long the AI model service keeps a request like that is its decision, or the law's, and can be
+  longer. We also tell each processor we shared it with (OVHcloud, Backblaze and the AI model
+  service) that a deletion was asked for, in a notice that names no rider, and record that we did
+  and when.
 - **Not to be treated worse for using them.** Using any of these rights changes nothing else about
   how we treat you.
 

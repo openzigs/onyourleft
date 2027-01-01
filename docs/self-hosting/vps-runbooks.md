@@ -487,8 +487,10 @@ pull request or your private notes; never the raw output.
       breach runbook published.
 - [ ] Every row of [the processing record](../hosted/processing-agreements.md) that receives rider data
       has its agreement **dated**: OVHcloud, Backblaze, Resend, and the AI model service.
-- [ ] The AI model service is **named** in the privacy policy's hosted section, and its **zero data
-      retention** setting was read back in that provider's console, before Share mode is turned on.
+- [ ] The AI model service is **named** in the privacy policy's hosted section, and its account is
+      set to **zero data retention only**: endpoints that keep prompts for safety ("Safety
+      Retention") are not allowed for any model, and prompt logging and the use of inputs are off.
+      All of it was read back in that provider's console, before Share mode is turned on.
 - [ ] `/legal` on the hosted instance shows a contact address, and `/terms` serves the hosted terms
       ([`docs/hosted/terms-of-service.md`](../hosted/terms-of-service.md)) with their version: every
       rights request, appeal and question in the hosted pages is sent to `/legal`.

@@ -1061,7 +1061,9 @@ fi
 
 # Section 4 gates the first invite on what the hosted pages promise (#3515,
 # the Fable 5.2 review's finding 6): the processing agreements dated, the
-# model service named with zero retention read back, and /legal and /terms
+# model service named with zero retention ONLY read back (an account that still
+# allows "Safety Retention" may keep any request, flagged or not, which the
+# pages say it does not: the review of #5304), and /legal and /terms
 # served; and, from the re-review's finding A and the delivery review's 5,
 # that the 30-day backup bound waits on #3980 and no local picture model is
 # configured; and, from the Fable check of the third push (finding 3), that
@@ -1070,7 +1072,9 @@ fi
 # does not turn it red.
 go_no_go="$(awk '/^## 4\. Go\/no-go before the first invite/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
 # shellcheck disable=SC2016 # the backticks are the document's own, not a command
-for line in 'has its agreement **dated**' '**zero data retention** setting was read back' \
+for line in 'has its agreement **dated**' 'its account is set to **zero data retention only**' \
+  'endpoints that keep prompts for safety ("Safety Retention") are not allowed for any model, and prompt logging and the use of inputs are off' \
+  "All of it was read back in that provider's console, before Share mode is turned on" \
   '`/legal` on the hosted instance shows a contact address' 'Every promise the hosted pages make is true of the build on the box' \
   'no local picture model configured on the box' \
   "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box" \
