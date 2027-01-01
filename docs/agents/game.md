@@ -2562,6 +2562,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         held between the two passes with them. A turn is found
                         out to 10.5 m between the passes (#4605), which is as
                         far as the far pass is moved
+                        ⚠️ **In a frame that holds two passes `clearReach` asks
+                        where a row runs ACROSS a drawn road too** (#4703,
+                        §`roadCrossings`), and not only whether a column
+                        stands on one: the columns are up to 120 m apart, so a
+                        road between two of them was met by neither
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

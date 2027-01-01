@@ -793,6 +793,7 @@ export function terrainCorridor(
     stepsOffTheRoad(corridor),
     corridor.unmoved !== undefined,
     endsOnRoad,
+    corridor.retraced.includes(1),
   );
   // #2101: where another leg of this road takes over each side, from the
   // reach every side ends up with — the other leg's ground has to be there.
@@ -6174,6 +6175,12 @@ export function clearReach(
    * the end of the road is not stopped by it. @see joinFarEnd
    */
   endsSquare = false,
+  /**
+   * #4703: the frame holds two passes of one road, so a cross-section may run
+   * across another drawn stretch with a column clear of it on both sides.
+   * @see roadCrossings
+   */
+  twoPasses = false,
 ): Float64Array {
   // ⚠️ **A grid of the segments, so a point is only ever measured against the
   // few whose boxes — grown by the clearance — reach its cell.** Nearly every
@@ -6318,6 +6325,7 @@ export function clearReach(
     }
     return true;
   };
+  const across = twoPasses ? roadCrossings(centre, normals, retraced, roadless) : undefined;
   for (let row = 0; row < centre.length; row += 1) {
     if (retraced[row] !== KEPT) continue;
     const point = centre[row] as CorridorPoint;
@@ -6326,12 +6334,14 @@ export function clearReach(
     for (let side = 0; side < 2; side += 1) {
       const sign = side === 0 ? 1 : -1;
       const limit = reach[row * 2 + side] as number;
+      const road = across?.[row * 2 + side] ?? Number.POSITIVE_INFINITY;
       const at = (lateral: number): boolean =>
         clearOf(point.x + normalX * lateral * sign, point.z + normalZ * lateral * sign);
       let previous = TERRAIN_COLUMN_OFFSETS[1] as number;
       for (let column = 2; column < COLUMNS; column += 1) {
-        const offset = Math.min(TERRAIN_COLUMN_OFFSETS[column] as number, limit);
-        if (at(offset)) {
+        const offset = Math.min(TERRAIN_COLUMN_OFFSETS[column] as number, limit, road);
+        // On the road it crosses, a column is never clear.
+        if (offset < road && at(offset)) {
           previous = offset;
           if (offset >= limit) break;
           continue;
@@ -6349,6 +6359,63 @@ export function clearReach(
     }
   }
   return reach;
+}
+
+/** {@link roadCrossings}' answer. Lent, #469. NON-REENTRANT, as {@link clearCells}. */
+let lentRoadCrossings = new Float64Array(0);
+
+/**
+ * How far out along each row's normal, each side, it first runs across
+ * another drawn stretch of this corridor's road, two numbers a row, `Infinity`
+ * where it runs across none — #4703. Nearer than the clearance is the row's
+ * own road.
+ *
+ * ⚠️ **Why the columns alone do not find it.** {@link clearReach} asks the
+ * COLUMNS whether they stand on a road, and they are up to 100 m apart out
+ * in the fields: a road between two of them, 8 m with both its verges, was
+ * met by neither, and the quad from one to the other lay over it and its
+ * ground. Where the next row's column did meet it that side stopped short, so
+ * one quad ran from the far field to the verge and stood on its edge: a tall
+ * striped wall across the fields, which came and went as the rows slid by.
+ *
+ * Every row against every stretch, 135 by 134 at most, and only in a frame
+ * that holds two passes of one road: the last few hundred metres before a
+ * turnaround and the first sixty after it.
+ */
+function roadCrossings(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  retraced: Uint8Array,
+  roadless: Uint8Array | undefined,
+): Float64Array {
+  const rows = centre.length;
+  if (lentRoadCrossings.length < rows * 2) lentRoadCrossings = new Float64Array(rows * 2);
+  const out = lentRoadCrossings;
+  out.fill(Number.POSITIVE_INFINITY, 0, rows * 2);
+  for (let segment = 0; segment + 1 < rows; segment += 1) {
+    if (retraced[segment] !== KEPT || retraced[segment + 1] !== KEPT) continue;
+    if (roadless?.[segment] === 1) continue;
+    const from = centre[segment] as CorridorPoint;
+    const to = centre[segment + 1] as CorridorPoint;
+    for (let row = 0; row < rows; row += 1) {
+      if (retraced[row] !== KEPT) continue;
+      const point = centre[row] as CorridorPoint;
+      const normalX = normals[row * 2] as number;
+      const normalZ = normals[row * 2 + 1] as number;
+      // Which side of the row's own line each end of the stretch lies on.
+      const before = (from.x - point.x) * normalZ - (from.z - point.z) * normalX;
+      const after = (to.x - point.x) * normalZ - (to.z - point.z) * normalX;
+      if (before * after > 0 || before === after) continue;
+      const share = before / (before - after);
+      const x = from.x + (to.x - from.x) * share - point.x;
+      const z = from.z + (to.z - from.z) * share - point.z;
+      const lateral = x * normalX + z * normalZ;
+      const at = row * 2 + (lateral > 0 ? 0 : 1);
+      const distance = Math.abs(lateral);
+      if (distance > ROAD_CLEARANCE_METRES && distance < (out[at] as number)) out[at] = distance;
+    }
+  }
+  return out;
 }
 
 /**

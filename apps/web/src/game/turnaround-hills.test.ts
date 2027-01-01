@@ -74,16 +74,25 @@ function furthestJump(
   profile: RouteProfile,
   from: number,
   to: number,
-): { readonly jump: number; readonly at: number; readonly asked: number } {
+): {
+  readonly jump: number;
+  readonly at: number;
+  readonly asked: number;
+  /** How many places had ground in one of two frames next to each other and none in the other. */
+  readonly flickered: number;
+} {
   const turn = profile.totalDistance / 2;
   let before = heightsAhead(frameAt(profile, turn + from));
   let jump = 0;
   let at = from;
   let asked = 0;
+  let flickered = 0;
   for (let along = from + STEP_METRES; along <= to; along += STEP_METRES) {
     const now = heightsAhead(frameAt(profile, turn + along));
     for (const [place, height] of now) {
-      const moved = Math.abs(height - (before.get(place) ?? Number.NaN));
+      const was = before.get(place);
+      if (was !== undefined && Number.isNaN(was) !== Number.isNaN(height)) flickered += 1;
+      const moved = Math.abs(height - (was ?? Number.NaN));
       if (Number.isNaN(moved)) continue;
       asked += 1;
       if (moved > jump) {
@@ -93,7 +102,7 @@ function furthestJump(
     }
     before = now;
   }
-  return { jump, at, asked };
+  return { jump, at, asked, flickered };
 }
 
 describe('the hills beside the road stand still on the way to a turnaround — #4594', () => {
@@ -136,6 +145,21 @@ describe('the hills beside the road stand still on the way to a turnaround — #
     const { jump, at, asked } = furthestJump(outAndBackRoute({ offset: 8 }), 0, 20);
     expect(asked).toBeGreaterThan(5_000);
     expect(jump, `at ${String(at)} m`).toBeLessThan(0.6);
+  });
+});
+
+describe('ground beside a turnaround does not come and go — #4703', () => {
+  // Each figure is the count before: places that had ground in one frame and
+  // none in the next, or the other way about, riding 200 m before the turn
+  // to 60 m past it.
+  it.each([
+    ['165° to the left, was 228', reversalRoute(165, 'left'), 45],
+    ['168° to the right, was 395', reversalRoute(168, 'right'), 80],
+    ['172° to the right, was 150', reversalRoute(172, 'right'), 10],
+  ] as const)('a turn of %s', (_name, profile, most) => {
+    const { asked, flickered } = furthestJump(profile, -200, 60);
+    expect(asked).toBeGreaterThan(50_000);
+    expect(flickered).toBeLessThan(most);
   });
 });
 

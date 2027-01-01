@@ -277,9 +277,9 @@ describe('the passes’ order — #2205', () => {
     // #4594: and, after them, the stretches that are no road in a frame whose
     // far pass was moved (§`stepsOffTheRoad`).
     // #4703: and, after those, what a frame that holds two passes asks for
-    // (§`vergeShare`, §`joinFarEnd`).
+    // (§`vergeShare`, §`joinFarEnd`, §`roadCrossings`).
     expect(call.replace(/\s+/g, ' ')).toMatch(
-      /\), retraced, stepsOffTheRoad\(corridor\), corridor\.unmoved !== undefined, endsOnRoad, \);$/,
+      /\), retraced, stepsOffTheRoad\(corridor\), corridor\.unmoved !== undefined, endsOnRoad, corridor\.retraced\.includes\(1\), \);$/,
     );
     // And only a frame that holds two passes of one road asks for a square
     // end: every other frame's ground is built as it was.
@@ -442,6 +442,33 @@ describe('clearReach stops no side short of a taken pass — #2205, #1996', () =
         Number.POSITIVE_INFINITY,
       );
     }
+  });
+
+  it('stops a side short of a road that runs between two of its columns — #4703', () => {
+    // Half-way between the last two columns before 100 m or more apart, so
+    // neither of them stands within the clearance of the road.
+    const gap = TERRAIN_COLUMN_OFFSETS.findIndex(
+      (offset, column) => offset - (TERRAIN_COLUMN_OFFSETS[column - 1] ?? offset) >= 40,
+    );
+    const inner = TERRAIN_COLUMN_OFFSETS[gap - 1] as number;
+    const over = (inner + (TERRAIN_COLUMN_OFFSETS[gap] as number)) / 2;
+    const centre = twoPasses().map((point) => (point.x === 0 ? point : { ...point, x: -over }));
+    const ask = (two: boolean): number =>
+      clearReach(
+        centre,
+        ribbonNormals(centre),
+        unbounded(centre.length),
+        new Uint8Array(centre.length),
+        undefined,
+        false,
+        false,
+        two,
+      )[20 * 2] as number;
+    // To the verge of the road it meets, and not to the column before it.
+    expect(ask(true)).toBeLessThanOrEqual(over - ROAD_CLEARANCE_METRES);
+    expect(ask(true)).toBeGreaterThan(over - ROAD_CLEARANCE_METRES - 1);
+    // A frame with one pass is not asked, and is built as it was.
+    expect(ask(false)).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('the control: the same second pass, kept, does stop the side that faces it', () => {
