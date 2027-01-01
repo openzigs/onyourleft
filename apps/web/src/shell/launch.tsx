@@ -26,6 +26,7 @@ import { useEffect, type ReactNode } from 'react';
 import type { RootOptions } from 'react-dom/client';
 
 import type { LaunchPort } from './launch-port';
+import { reportRecovered } from './running-fade';
 
 /** The two moments the splash can be released at. */
 export interface LaunchRelease {
@@ -87,7 +88,9 @@ export function FirstRender({ onRendered }: { readonly onRendered: () => void })
 
 /**
  * The root's options: an error no boundary caught releases the splash, then is
- * reported as React's default does (`reportError`).
+ * reported as React's default does (`reportError`). What React recovered from
+ * is reported too, but for a route fade that ended early with nothing wrong
+ * (`running-fade.ts`).
  */
 export function launchRootOptions(launch: LaunchRelease): RootOptions {
   return {
@@ -95,5 +98,6 @@ export function launchRootOptions(launch: LaunchRelease): RootOptions {
       launch.failed();
       globalThis.reportError(error);
     },
+    onRecoverableError: reportRecovered,
   };
 }
