@@ -150,6 +150,7 @@ export function maskedConnection(
 ): ModelConnection {
   return {
     ...(inner.reasoningTokens === undefined ? {} : { reasoningTokens: inner.reasoningTokens }),
+    ...(inner.metered === undefined ? {} : { metered: inner.metered }),
     turn: async (request) => {
       const masked: ModelTurnRequest = {
         ...request,
@@ -161,9 +162,9 @@ export function maskedConnection(
         try {
           kept = await record(sentRequestOf(masked, guard));
         } catch {
-          return { ok: false, failure: 'unreachable' };
+          return { ok: false, failure: 'unreachable', sent: false };
         }
-        if (!kept) return { ok: false, failure: 'aborted' };
+        if (!kept) return { ok: false, failure: 'aborted', sent: false };
       }
       return inner.turn(masked);
     },
@@ -208,6 +209,7 @@ export function hostedBehindMasking(
       model: key.model,
       apiKey: key.key,
       ...(key.reasoningTokens === undefined ? {} : { reasoningTokens: key.reasoningTokens }),
+      ...(key.metered === undefined ? {} : { metered: key.metered }),
       ...(fetch === undefined ? {} : { fetch }),
       ...(key.shared === undefined ? {} : { shared: sharedCall(key.shared.jobId, shared) }),
     }),

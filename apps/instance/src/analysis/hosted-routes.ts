@@ -18,7 +18,7 @@
  * `unavailable` before the key is read. So no key ever arrives in plaintext.
  */
 
-import { errorResponse } from '../errors.ts';
+import { HOSTED_TURNED_OFF, errorResponse } from '../errors.ts';
 import { json, type Route, type RouteContext, type Schema } from '../route-kit.ts';
 import type { HostedOutcome } from './hosted-settings.ts';
 
@@ -244,7 +244,9 @@ export const HOSTED_ROUTES: readonly Route[] = [
       const got = ready(context);
       if (got === undefined) return errorResponse('unavailable');
       const tested = await got.hostedSettings.testQuestion(got.caller, context.request.signal);
-      if (tested === 'not-offered') return errorResponse('hosted_unavailable');
+      if (tested === 'not-offered') {
+        return errorResponse('hosted_unavailable', { message: HOSTED_TURNED_OFF });
+      }
       return tested === undefined ? errorResponse('rate_limited') : json(tested);
     },
   },

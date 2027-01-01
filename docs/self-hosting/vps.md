@@ -824,9 +824,12 @@ In `.env` you set three figures:
 
 A job is admitted only if its worst case fits: its token wall (40,000 for a write-up) with every
 token at the higher of the two prices. It is reserved against the month and the rider's quota in one
-transaction, and settled to what the job reported when it ends. The provider's prepaid balance stays
-the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
-with no rider in them.
+transaction, and settled to what the job reported when it ends, or to an estimate where a call was
+sent and gave no figure (#5167; "What is estimated" in
+[`operating-an-instance.md`](../operating-an-instance.md)). **Set a monthly spending limit at the
+model service too**, beside this ceiling. The provider's prepaid balance stays the hard cap. The
+instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2), with no rider in
+them.
 
 **Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)) is **for the project's
 hosted instance only** (ADR 0105 D-6.7). **If you are self-hosting, leave `OYL_INSTANCE_HOSTED`

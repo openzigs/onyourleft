@@ -24,7 +24,7 @@ import {
   type StoreHarness,
 } from './testing/index.ts';
 import { openDatabase } from './node-sqlite.ts';
-import type { HostedAiReservation, SqlStore } from './sql-store.ts';
+import type { HostedAiReservation, HostedAiSettlement, SqlStore } from './sql-store.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -125,6 +125,35 @@ describe('hosted AI reservations (#3513)', () => {
       });
     }
   }
+
+  it('keeps apart how much of the month is an estimate, and settles one at no less than the reservation (#5167)', async () => {
+    harness = await registered();
+    const h = harness;
+    const settle = async (jobId: string, how: HostedAiSettlement) => {
+      await h.write((store) =>
+        store.reserveHostedAi(reservation(jobId, { counter: 'write-ups', limit: 30 })),
+      );
+      expect(await h.write((store) => store.settleHostedAi(ATHLETE_A, jobId, how))).toBe(true);
+      return [
+        (await h.read((store) => store.hostedAiMonth(MONTH))).spent,
+        await h.read((store) => store.hostedAiMonthEstimated(MONTH)),
+      ];
+    };
+    expect(await h.read((store) => store.hostedAiMonthEstimated(MONTH))).toBe(0);
+    expect(await settle('said', { spent: 120 })).toEqual([120, 0]);
+    expect(await settle('back', 'released')).toEqual([120, 0]);
+    expect(await settle('unknown', 'worst-case')).toEqual([1_120, 1_000]);
+    expect(await settle('under', { estimated: 40 })).toEqual([2_120, 2_000]);
+    expect(await settle('over', { estimated: 1_500 })).toEqual([3_620, 3_500]);
+    // Another month's is its own.
+    expect(await h.read((store) => store.hostedAiMonthEstimated('2027-01'))).toBe(0);
+    // One a stopped instance left open is an estimate too.
+    await h.write((store) =>
+      store.reserveHostedAi(reservation('open', { counter: 'write-ups', limit: 30 })),
+    );
+    await h.write((store) => store.settleOpenHostedAi());
+    expect(await h.read((store) => store.hostedAiMonthEstimated(MONTH))).toBe(4_500);
+  });
 
   it('refuses past the rider’s limit and past the budget, writing nothing', async () => {
     harness = await registered();

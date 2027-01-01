@@ -92,6 +92,7 @@ import * as operatorLogAccount from './0073-operator-log-account.ts';
 import * as athleteJoinedBy from './0074-athlete-joined-by.ts';
 import * as adminReadAccount from './0075-admin-read-account.ts';
 import * as accountChangeOperator from './0076-account-change-operator.ts';
+import * as hostedAiEstimated from './0077-hosted-ai-estimated.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -176,4 +177,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0074-athlete-joined-by': athleteJoinedBy,
   '0075-admin-read-account': adminReadAccount,
   '0076-account-change-operator': accountChangeOperator,
+  '0077-hosted-ai-estimated': hostedAiEstimated,
 };
