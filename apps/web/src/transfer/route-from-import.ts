@@ -5,7 +5,7 @@
  *
  * ## Why this exists at all
  *
- * A `.gpx` means two things in this product and there are two importers on two
+ * A `.gpx`, `.tcx` or `.fit` file means two things in this product and there are two importers on two
  * different screens. "Files" is the natural place to look for "import a file"
  * and it is the wrong one for a downloaded course: the Files importer makes an
  * *activity* — a ride you already did — and the Trainer game rides a *route*.
@@ -14,9 +14,9 @@
  * This is the one action that closes that, and #232 requires it to work in
  * **either** direction: a file wrongly flagged as a course is still imported as
  * a ride and the rider ignores a sentence, and a file wrongly *not* flagged is
- * still one click from a route, because `TransferView` offers this on every GPX
- * it read rather than only on the flagged ones. `course-shaped.ts` decides the
- * sentence; it does not decide the offer.
+ * still one click from a route, because `TransferView` offers this on every
+ * activity file it read rather than only on the flagged ones.
+ * `course-shaped.ts` decides the sentence; it does not decide the offer.
  *
  * ## The file is re-read, not retained
  *
@@ -54,7 +54,7 @@ export interface CourseOffer {
 /**
  * Which of the files just run can be offered as routes, and what to say.
  *
- * ⚠️ **Every GPX that decoded is offered, flagged or not.** The verdict decides
+ * ⚠️ **Every GPX, TCX or FIT file that decoded is offered, flagged or not.** The verdict decides
  * the *sentence* and never the *offer* — #232 requires a wrong guess in either
  * direction to be recoverable in one action, and an offer gated on the verdict
  * would make a false negative unrecoverable.
@@ -76,7 +76,7 @@ export function courseOffers(
     if (outcome === undefined || outcome.fileName !== source.fileName) {
       continue;
     }
-    // `undefined` is "there was no decoded GPX behind this row" — a FIT file, a
+    // `undefined` is "there was no decoded activity behind this row" — a
     // spreadsheet, a document that would not parse. Nothing to offer.
     if (outcome.course === undefined) {
       continue;
