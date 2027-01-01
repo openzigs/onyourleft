@@ -8833,6 +8833,14 @@ select.oyl-input {
   flex: 1 0 100%;
 }
 
+/* #5287: what a rider with no privacy zone reads before the press. Last in the
+   row, whatever follows the button in it, so that no button moves as it comes. */
+.oyl-send-ride__whole {
+  flex: 1 0 100%;
+  margin: 0;
+  order: 1;
+}
+
 /*
  * The workout goals (#1237, `workout-goals/`). Eight boxes, each its label,
  * its box and its description, side by side where the card is wide enough and

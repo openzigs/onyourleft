@@ -59,6 +59,14 @@ export const ZONES_LEFT_OUT_TEXT = 'The parts inside your privacy zones are not 
 export const UNPLACED_LEFT_OUT_TEXT =
   'The part of this ride before the first recorded position, or after the last, is not in it.';
 
+/**
+ * Said for a rider with no privacy zone, before the press and of the file it
+ * made (#5287). ⚠️ Not of a ride with no position; an open-world ride has them,
+ * on the streets the rider chose, and its file is said to.
+ */
+export const WHOLE_RIDE_TEXT =
+  'The whole ride is in this file, including where it starts and ends.';
+
 /** How a press ended. */
 export interface SendRideOutcome {
   readonly said: SaveSaid;
@@ -117,6 +125,7 @@ function aboutTheFile(made: SharedExport): string {
     // and a system adds “(1)” to one that is taken; neither says so to this app.
     `Its name is “${made.file.fileName}”, unless it was changed as it was saved.`,
     'On Strava’s page, choose that file.',
+    ...(made.wholeTrack ? [WHOLE_RIDE_TEXT] : []),
     ...(made.trimmed ? [ZONES_LEFT_OUT_TEXT] : []),
     ...(made.unplacedLeftOut ? [UNPLACED_LEFT_OUT_TEXT] : []),
     // #162: a file that could not hold everything says so.
