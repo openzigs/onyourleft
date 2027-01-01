@@ -24,14 +24,38 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
+import {
+  altitudeMetres,
+  degreesLatitude,
+  degreesLongitude,
+  elevationAt,
+  geographicPosition,
+  metres,
+  routeProfile,
+  type RoutePoint,
+  type RouteProfile,
+} from '@onyourleft/domain';
 
 import { expectSceneFrameAgrees, riddenFrame, type RiddenFrame } from './chase-camera-testing';
 import { TERRAIN_COLUMN_OFFSETS } from './landform';
-import { REVERSAL_AT_METRES, outAndBackRoute, reversalRoute } from './route-fixtures-testing';
+import {
+  FIXTURE_LATITUDE,
+  REVERSAL_AT_METRES,
+  outAndBackRoute,
+  reversalRoute,
+} from './route-fixtures-testing';
 import { sceneFrame, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
-import { ROAD_COLUMNS, ROAD_WIDTH_METRES, corridorOrigin, type CorridorPoint } from './terrain';
+import {
+  ROAD_COLUMNS,
+  ROAD_WIDTH_METRES,
+  corridorOrigin,
+  drawnRoadPosition,
+  roadCorridor,
+  type CorridorPoint,
+} from './terrain';
+
+const METRES_PER_DEGREE_LATITUDE = 111_320;
 
 /** One piece of the drawn road's centreline, in plan. */
 interface Piece {
@@ -298,6 +322,26 @@ function lineMoved(
   return { most, asked };
 }
 
+/** 600 m north, back at one point for 30 m, and north again 9 m to the east. */
+function narrowThenWide(): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const points: RoutePoint[] = [];
+  const push = (east: number, north: number): void => {
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(FIXTURE_LATITUDE + north / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(-0.12 + east / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(30),
+    });
+  };
+  for (let north = 0; north <= 600; north += 5) push(0, north);
+  for (let back = 5; back <= 30; back += 5) push(0.02 * back, 600 - back);
+  for (let on = 0; on <= 600; on += 5) push(9.6, 570 + on);
+  return routeProfile(points, { loop: false });
+}
+
 describe('the far pass of a way back to one side stands still — #4605', () => {
   // `main` moved them 1.6, 1.2, 1.8, 1.2 and 1.6 m. The frame changes which
   // pass it draws 25 m before the turn, so that frame is between the two rides.
@@ -313,6 +357,25 @@ describe('the far pass of a way back to one side stands still — #4605', () => 
       expect(after.most).toBeLessThan(0.6);
     },
   );
+
+  it('places its points from the near turn, where a wide one is 35 m past it', () => {
+    // The two are one turn to the corridor (`terrain.ts` §`SAME_TURN_METRES`),
+    // and the near one is it: a point is on its tip, the furthest the road
+    // goes north there, in every frame.
+    const profile = narrowThenWide();
+    const origin = corridorOrigin(profile);
+    let tip = 0;
+    let furthest = Number.NEGATIVE_INFINITY;
+    for (let along = 590; along <= 610; along += 0.005) {
+      const north = drawnRoadPosition(profile, origin, along).z;
+      if (north > furthest) [furthest, tip] = [north, along];
+    }
+    for (let rider = 480; rider <= 650; rider += 1.3) {
+      const { centre } = roadCorridor(profile, origin, rider);
+      const off = Math.min(...centre.map(({ along }) => Math.abs(along - tip)));
+      expect(off, `rider at ${String(rider)} m`).toBeLessThan(0.05);
+    }
+  });
 
   it.each([
     ['a way back 10 m over', outAndBackRoute({ offset: 10 })],
