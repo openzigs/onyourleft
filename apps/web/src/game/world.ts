@@ -681,12 +681,27 @@ function inShares(colour: number, shares: readonly [number, number, number]): nu
  * leaves come down and turns green as they come back. Both are shares of what
  * the ground is, so it turns alike at noon and at dusk. With neither it is
  * `bare`, exactly.
+ *
+ * ⚠️ **And only as much as `bare` is grass** (#5026): stone has no season.
+ * Turned with it, the grey ground of a high route and the hills behind it
+ * were pink from autumn to spring.
  */
 export function grassInSeason(bare: number, autumn: number, winter: number): number {
+  const green = grassShare(bare);
   let grass = bare;
-  if (autumn > 0) grass = mix(grass, inShares(bare, AUTUMN_GRASS), clamp01(autumn));
-  if (winter > 0) grass = mix(grass, inShares(bare, WINTER_GRASS), clamp01(winter));
+  if (autumn > 0) grass = mix(grass, inShares(bare, AUTUMN_GRASS), clamp01(autumn) * green);
+  if (winter > 0) grass = mix(grass, inShares(bare, WINTER_GRASS), clamp01(winter) * green);
   return grass;
+}
+
+/** How far green leads in {@link VEGETATION_POLAR}, the least green of the grasses, over its green. */
+const LEAST_GREEN_LEAD = (0x63 - 0x5a) / 0x63;
+
+/** How much of a ground's `colour` is grass, 0 to 1: all of it at any grass's own colour, none where green does not lead. */
+function grassShare(colour: number): number {
+  const green = (colour >> 8) & 0xff;
+  const lead = green - Math.max((colour >> 16) & 0xff, colour & 0xff);
+  return green > 0 ? clamp01(lead / green / LEAST_GREEN_LEAD) : 0;
 }
 
 /**

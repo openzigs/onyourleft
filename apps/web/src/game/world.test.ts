@@ -768,6 +768,20 @@ describe('the ground under the route’s own winter — #1623', () => {
     expect(now.bare).toBe(grassInSeason(cold.snow.bareColour, 0.4, 0.8));
   });
 
+  it('turns no stone with the season: a high route’s ground is as grey in winter as in July — #5026', () => {
+    const high = worldStyle(routeAt({ latitude: 40, altitude: 3200 })).snow.bareColour;
+    expect(grassInSeason(high, 1, 0)).toBe(high);
+    expect(grassInSeason(high, 0, 1)).toBe(high);
+    // Half way up to stone it is still grass enough to turn, and less than in the valley.
+    const shift = (altitude: number): number => {
+      const july = worldStyle(routeAt({ latitude: 40, altitude })).snow.bareColour;
+      return (grassInSeason(july, 0, 1) >> 16) / (july >> 16);
+    };
+    expect(shift(0)).toBeGreaterThan(1.07);
+    expect(shift(1000)).toBeGreaterThan(1.02);
+    expect(shift(1000)).toBeLessThan(1.065);
+  });
+
   it('dulls the grass under bare trees and yellows it a little, and never browns it — #4886', () => {
     for (const latitude of [30, 41, 51.5, 60]) {
       const july = worldStyle(routeAt({ latitude, altitude: 0 })).groundColour;
