@@ -1155,6 +1155,110 @@ describe('each of the four (#5119, ADR 0069 D-4)', () => {
   });
 });
 
+describe('a decision that another one overtook (#5119)', () => {
+  const STALE =
+    'Nothing was changed. The account or the report has changed since you opened that page, or the account is a moderator’s. What you typed was not kept. Type it again.';
+
+  it('of two suspensions sent at once, and of two lifts, makes one', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    // Two sign-ins: one holds one unanswered change at most.
+    const sessions = [await signedIn(made), await signedIn(made)];
+    for (const [action, fields, word] of [
+      ['rider_suspend', SUSPENSION, 'rider_suspended'],
+      ['rider_unsuspend', { reason: 'It is over' }, 'rider_unsuspended'],
+    ] as const) {
+      const before = [moderated(made).length, logged(made).length] as const;
+      const form = { athleteId: ada.athleteId, ...fields };
+      const forms: { readonly token: string; readonly form: Fields }[] = [];
+      for (const by of sessions) {
+        forms.push({ token: by.token, form: await steppedUpForm(local(made), by, action, form) });
+      }
+      const both = await Promise.all(
+        forms.map(async (each) =>
+          got(
+            await local(made).send(
+              'POST',
+              `/admin/riders/${ada.athleteId}/${String(PATH[action])}`,
+              {
+                cookie: each.token,
+                form: each.form,
+              },
+            ),
+          ),
+        ),
+      );
+      expect(both.map(({ status }) => status).sort(), action).toEqual([200, 409]);
+      expect(outcome(both.find(({ status }) => status === 409)?.body ?? ''), action).toBe(STALE);
+      // One decision, one statement; the try that lost is in the operator's log alone.
+      expect(moderated(made).length, action).toBe(before[0] + 1);
+      expect(logged(made).slice(before[1]).sort(), action).toEqual([
+        [word, 'done', null, ada.athleteId],
+        [word, 'refused', null, ada.athleteId],
+      ]);
+      expect(rows(made, 'select count(*) from statement'), action).toEqual([[1]]);
+    }
+  });
+
+  it('suspends nobody for a report that was closed, or that is about somebody else, by the time it is sent', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const bea = await made.rider('Bea');
+    const session = await signedIn(made);
+    const closed = await reported(made, ada, bea);
+    expect((await open(made, session, `${ada.athleteId}/suspend?report=${closed}`)).status).toBe(
+      200,
+    );
+    inFile(
+      made,
+      `update report set closed_at = 1, outcome = 'dismiss_report' where id = ${closed}`,
+    );
+    const other = await reported(made, bea, ada);
+    for (const reportId of [closed, other, '999']) {
+      const answer = await change(made, session, ada.athleteId, 'rider_suspend', {
+        ...SUSPENSION,
+        reportId,
+      });
+      expect([answer.status, outcome(answer.body)], reportId).toEqual([409, STALE]);
+      expect(logged(made).at(-1), reportId).toEqual([
+        'rider_suspended',
+        'refused',
+        null,
+        ada.athleteId,
+      ]);
+    }
+    expect(moderated(made)).toEqual([]);
+    expect(rows(made, 'select suspended_at from athlete where suspended_at is not null')).toEqual(
+      [],
+    );
+    expect(rows(made, `select closed_at from report where id = ${other}`)).toEqual([[null]]);
+    expect((await made.as(ada, 'GET', '/v1/auth/session')).status).toBe(200);
+  });
+
+  it('tells the owner’s phone of none of the four, made or refused', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const lost = await withDevice(made, ada);
+    const session = await signedIn(made);
+    const before = await made.freshRead((store) => store.alertActivity(undefined));
+    for (const [action, fields] of [
+      ['rider_end_sessions', { why: 'other' }],
+      ['rider_revoke_device', { why: 'device_lost', deviceKey: lost.publicKey }],
+      ['rider_suspend', SUSPENSION],
+      ['rider_unsuspend', { reason: 'It is over' }],
+    ] as const) {
+      expect((await change(made, session, ada.athleteId, action, fields)).status, action).toBe(200);
+    }
+    expect(
+      (await change(made, session, ada.athleteId, 'rider_unsuspend', { reason: 'Again' })).status,
+    ).toBe(409);
+    expect(logged(made)).toHaveLength(5);
+    const { marks, ...since } = await made.freshRead((store) => store.alertActivity(before.marks));
+    expect(marks.operatorLogId).toBeGreaterThan(before.marks.operatorLogId);
+    expect(Object.entries(since).filter(([, count]) => count !== 0)).toEqual([]);
+  });
+});
+
 it('a text as long as its field takes is right, by characters and not by their bytes', () => {
   const fields = {
     ...SUSPENSION,
