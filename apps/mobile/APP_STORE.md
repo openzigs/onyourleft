@@ -73,6 +73,32 @@ SOURCE CODE
 On Your Left is free software. The source code, and the licence this copy is offered under, are at https://github.com/openzigs/onyourleft
 ```
 
+### What's New
+
+For 0.11.0. Each version has its own text, so replace it for the next one.
+
+```text
+EXPORTS THAT SAVE A FILE
+Exports now save a real file in the folder you choose, and the app says "Saved" only when the file is there. Export everything makes one .zip file. Earlier versions could say an export was saved when it was not, so if you exported before, check that you can find the file.
+
+EASIER PAUSES ON HILLS
+Press Pause on a climb in the trainer game and the trainer eases to a flat road. Press Resume and the hill comes back gradually.
+
+YOUR RIDER AND YOUR BIKE
+Ride a new road bike in the realistic world, in green and white, carbon black or white. Settings now shows your rider, kit and bike as you choose them.
+
+PEOPLE BESIDE THE ROAD
+The people you pass in the realistic world look and move more naturally. Some turn to watch you, and some wave, clap or cheer.
+
+A PACER OR A GROUP
+Choose to ride against a pacer or with a group before you press Ride. The app remembers your pacer for next time, and says why when a ride offers neither.
+
+A RIDE'S FILE FOR ANOTHER SITE
+A new button on each ride saves its file and opens another cycling site's upload page. You choose the file there. The app sends nothing itself.
+
+Files that end in .fit.gz, .gpx.gz or .tcx.gz now open on the Files screen, with no need to unpack them first.
+```
+
 ### Keywords
 
 ```text

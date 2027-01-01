@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-31.** This is the policy for the On Your Left Android app
+**Last updated: 2027-01-01.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from, including the copy this project offers as a web page. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -161,6 +161,7 @@ your own action:
 | Health and fitness data — heart rate, power, cadence | a Bluetooth heart-rate strap, power meter or smart trainer |
 | Routes, segments, efforts and workouts | drawn in the app, or imported from a file you choose |
 | A threshold power and a unit preference | typed by you in Settings |
+| Your rider's kit colour and your bicycle's paint | chosen by you in Settings, kept with your rides on this device, and in the account export |
 | Your list of words to mask before anything is sent to a hosted model — a street, a town, a name | typed by you in Settings; kept with your rides on this device, not put in the account export, and *Erase everything* removes it |
 | The map blocks your open-world rides read whole, with the names of their streets and when you last rode through each, up to 256 for each rider | read from the map host as you ride an open-world ride (see *An open-world ride* under **What leaves the device**); kept on this device, not put in the account export, not synced, not sent to an instance, and *Erase everything* removes them |
 | Whether the app is shown light or dark, if you chose one | chosen by you in Settings, and kept in this device's browser storage; *Erase everything* removes it |
@@ -183,7 +184,8 @@ its data to your Google account and not to copy it to a new phone when you set o
 ([#1451](https://github.com/openzigs/onyourleft/issues/1451)). A phone maker's own transfer tool
 works outside the app, and the app cannot control what it copies. To move your rides to a new device,
 use **Files → Take everything with you** on this one, and import the ride files it gives you with
-**Files → Import** on the new one.
+**Files → Import** on the new one. In the Android and iOS apps this is one .zip file. Open it first,
+then import the ride files inside it.
 
 **Nothing here is linked to an identity unless you connect to an instance.** The app never asks for
 a phone number or a date of birth, and it has no field to put one in. It asks for an email address
@@ -238,7 +240,10 @@ own computer, which travels unencrypted when your computer's address starts with
 - **The app's own files, if you use it as a web page.** Your browser asks our host for them. See
   **The app as a web page** below. The Android and iOS apps hold theirs already and ask for none.
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
-  put it and it is then out of the app's hands.
+  put it and it is then out of the app's hands. One button on a ride saves its file and then opens
+  another site's upload page in your browser. If you have set privacy zones, the file is trimmed by
+  them; if you have none, it holds the whole ride. The app sends that site nothing. The site sees
+  what any site you visit sees, and what you give it.
 - **A route you choose to share.** A copy, trimmed by your privacy zones.
 - **Signing in to an instance you chose to connect to.** This device's public key, the name other
   riders will see if you type one, and — as with any server — your internet address and your device
@@ -389,7 +394,8 @@ little.
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
 browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
-with you**.
+with you**. In the Android and iOS apps this is one .zip file. Open it first, then import the ride
+files inside it.
 
 **This copy cannot connect to an instance**, and sends nothing to one. What this policy says about an
 instance does not apply to it.
@@ -1115,7 +1121,8 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   above.
 - **Backups.** The iOS app does not ask iOS to leave what it keeps out of your device's backups, so
   an iCloud or computer backup of your iPhone or iPad may include it. To move your rides to a new
-  device, use **Files → Take everything with you**, as above.
+  device, use **Files → Take everything with you**, as above. In the Android and iOS apps this is one
+  .zip file. Open it first, then import the ride files inside it.
 - **The App Store's privacy label.** Apple's label lists what an app collects in Apple's sense:
   data that leaves the device and is kept for longer than it takes to answer the request. It lists,
   as **Data Linked to You** and for **App Functionality**: Coarse Location, Precise Location,
@@ -1162,7 +1169,8 @@ deletes every ride, route, segment, effort, workout and setting, every picture y
 snapshots included — and the signing key with them, and makes this device forget any instance it
 was connected to, after you type a confirmation phrase. Deleting a ride deletes its snapshots with
 it. The account export (**Files → Export everything**) includes every picture you kept,
-snapshots included.
+snapshots included. In the Android and iOS apps this is one .zip file. Open it first, then import the
+ride files inside it.
 
 **Deleting one ride.** *Delete* on a ride, and *Discard this ride* on a ride the app was still
 holding after it closed, move the ride to **Recently deleted**, at the foot of the Activities screen.

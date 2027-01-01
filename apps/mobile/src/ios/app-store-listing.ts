@@ -34,7 +34,8 @@ type Measure = 'characters' | 'bytes';
 /**
  * Every field `APP_STORE.md` must carry, with Apple's limit where it states
  * one. The name and subtitle are 30 characters (App information reference,
- * guideline 2.3.7), promotional text 170, the description 4000; Keywords and
+ * guideline 2.3.7), promotional text 170, the description 4000 and What's New
+ * 4000 (read 2026-12-31: required for every version after the first); Keywords and
  * the review notes are 4000 and 100 **bytes** (Platform version information).
  */
 export const APP_STORE_FIELDS = {
@@ -42,6 +43,7 @@ export const APP_STORE_FIELDS = {
   Subtitle: { limit: 30, measure: 'characters' },
   'Promotional Text': { limit: 170, measure: 'characters' },
   Description: { limit: 4000, measure: 'characters' },
+  "What's New": { limit: 4000, measure: 'characters' },
   Keywords: { limit: 100, measure: 'bytes' },
   'Support URL': undefined,
   'Marketing URL': undefined,
