@@ -455,7 +455,8 @@ export interface RoadCorridor {
   readonly normals?: Float64Array;
   /**
    * Given where the points near a turnaround were put at whole steps from its
-   * tip (#3254, @see steadiedAtTurns): the frame is at one, whether or not it
+   * tip (#3254, @see steadiedAtTurns) and its two legs run along each other
+   * (@see legsRunAlong): the frame is at one, whether or not it
    * leaves a pass out ({@link retraced}). `landform.ts` §`seamReach` takes no
    * seam past the corridor's start once the rider has turned round in such a
    * frame, and §`runOnBehind` runs the ground there on — #4605.
@@ -1010,8 +1011,15 @@ interface LaidPoints {
   readonly drawn: readonly CorridorPoint[];
   readonly normals: Float64Array;
   readonly retraced: Uint8Array;
-  /** Whether a turning point moved any of them along the road (#3254). */
+  /** @see RoadCorridor.steadied */
   readonly steadied: boolean;
+}
+
+/** The rows of the turning points {@link retracedRows} found (#3254), in the order found. */
+interface TurnRows {
+  readonly near: number[];
+  /** Those found only from points further than half a road and a bit from the other pass — #4605. */
+  readonly wide: number[];
 }
 
 /** The points of `layout`, as a corridor round a rider at `atDistance` draws them. */
@@ -1039,7 +1047,7 @@ function laidPoints(
     z: new Float64Array(centre.length),
   };
   const reference = atDistance + RETRACE_LOOK_AHEAD_METRES;
-  const turning: number[] = [];
+  const turning: TurnRows = { near: [], wide: [] };
   // The control's heights are the route's own, so its legs are not level.
   const route = smoothing > 0 ? profile : undefined;
   let retraced = retracedRows(centre, normals, reference, partners, turning, route);
@@ -1059,14 +1067,14 @@ function laidPoints(
         )
       : undefined;
   if (steadied !== undefined) {
-    centre = steadied;
+    centre = steadied.centre;
     normals = ribbonNormals(centre, gridStep / pieces);
     retraced = retracedRows(centre, normals, reference, partners, undefined, route);
   }
   // #3061: the points the road and the ground are drawn on. #4594: laid
   // across the route's own normals, not the moved points'. @see corridorNormals
   const drawn = towardTheRidersPass(centre, retraced, partners, atDistance, route);
-  return { centre, drawn, normals, retraced, steadied: steadied !== undefined };
+  return { centre, drawn, normals, retraced, steadied: steadied?.runsAlong === true };
 }
 
 /** {@link LaidPoints} as {@link RoadCorridor.ridden} carries them. */
@@ -1619,7 +1627,7 @@ export function retracedRows(
   normals: Float64Array,
   reference: number,
   partners?: TurnPartners,
-  turning?: number[],
+  turning?: TurnRows,
   profile?: RouteProfile,
 ): Uint8Array {
   const rows = centre.length;
@@ -1885,9 +1893,8 @@ export function retracedRows(
       }
     }
   }
-  // The wide ones last: one within {@link SAME_TURN_METRES} of a turn found
-  // above is that turn, and is not taken again (@see steadiedAtTurns).
-  turning?.push(...turns, ...tips, ...wideTips);
+  turning?.near.push(...turns, ...tips);
+  turning?.wide.push(...wideTips);
   return retraced;
 }
 
@@ -1988,8 +1995,8 @@ const TURN_TIP_SEARCH_METRES = BEND_SMOOTHING_METRES + CORRIDOR_STEP_METRES;
  * turn ({@link turnTip}) moved to the nearest whole `step` from it: the tip
  * nearest each point, of the turning points
  * (`turning`, as {@link retracedRows} found them) whose road really turns
- * back ({@link turnsBack}) — #3254. Undefined where there is no such turn, or
- * no point moves.
+ * back ({@link turnsBack}) — #3254 — and whether the legs of one run along each
+ * other ({@link legsRunAlong}). Undefined where there is no such turn.
  *
  * ⚠️ **What made the turnaround flash.** A corridor's points are a fixed
  * distance apart from wherever the rider is, so they slide along the road with
@@ -2030,18 +2037,27 @@ function steadiedAtTurns(
   profile: RouteProfile,
   origin: CorridorOrigin,
   centre: readonly CorridorPoint[],
-  turning: readonly number[],
+  turning: TurnRows,
   step: number,
   smoothing: number,
   denseRows: number,
   gridStep: number,
-): CorridorPoint[] | undefined {
+): { readonly centre: CorridorPoint[]; readonly runsAlong: boolean } | undefined {
   const tips: number[] = [];
-  for (const row of turning) {
-    const along = (centre[row] as CorridorPoint).along;
-    if (tips.some((tip) => Math.abs(tip - along) <= SAME_TURN_METRES)) continue;
-    const tip = turnTip(profile, origin, along, smoothing);
-    if (turnsBack(profile, origin, tip, smoothing)) tips.push(tip);
+  let runsAlong = false;
+  // The near ones first: a wide one within SAME_TURN_METRES of a turn that
+  // the corridor's two passes meet at is not taken for it.
+  for (const rows of [turning.near, turning.wide]) {
+    for (const row of rows) {
+      const along = (centre[row] as CorridorPoint).along;
+      if (tips.some((tip) => Math.abs(tip - along) <= SAME_TURN_METRES)) continue;
+      const tip = turnTip(profile, origin, along, smoothing);
+      if (!turnsBack(profile, origin, tip, smoothing)) continue;
+      const isAlong = legsRunAlong(profile, origin, tip, smoothing);
+      if (rows === turning.wide && !isAlong) continue;
+      runsAlong ||= isAlong;
+      tips.push(tip);
+    }
   }
   if (tips.length === 0) return undefined;
   let steadied: CorridorPoint[] | undefined;
@@ -2057,7 +2073,7 @@ function steadiedAtTurns(
     steadied ??= centre.slice();
     steadied[row] = pointAt(profile, origin, at, smoothing);
   }
-  return steadied;
+  return { centre: steadied ?? [...centre], runsAlong };
 }
 
 /**
@@ -2120,6 +2136,49 @@ function turnsBack(
   const reach = TURN_TIP_SEARCH_METRES;
   return chordAcross(profile, origin, tip, reach, smoothing) < reach;
 }
+
+/**
+ * Whether the road's two legs at `tip` run along each other the opposite way,
+ * as {@link retracedRows} asks of each point, but asked of the road and not of
+ * the corridor's points — #4605.
+ *
+ * ⚠️ **What it is for.** Two straight legs at a 150° turn are 30° apart, which
+ * is {@link RETRACE_HEADING_COSINE} itself: rounding decided for each point of
+ * each frame whether the other leg was found, so {@link RoadCorridor.steadied}
+ * went on and off 201 times in 370 m, and hills beside the turn with it. Asked
+ * at the tip the answer is every frame's. And it is asked a twentieth of
+ * a degree inside that limit, past any rounding, so that a turn of two straight
+ * legs taken here is one every frame finds.
+ *
+ * The legs are read from 24 m to 36 m from the tip. Nearer, the drawn road is
+ * still coming out of the turn: {@link BEND_SMOOTHING_METRES}, and up to one
+ * grid step of the route that cuts the corner.
+ */
+function legsRunAlong(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  tip: number,
+  smoothing: number,
+): boolean {
+  const reach = TURN_TIP_SEARCH_METRES;
+  const legFrom = (at: number): { readonly x: number; readonly z: number } => {
+    const from = drawnGroundPosition(profile, origin, distanceOnRoute(profile, at), smoothing);
+    const to = drawnGroundPosition(
+      profile,
+      origin,
+      distanceOnRoute(profile, at + reach),
+      smoothing,
+    );
+    return { x: to.x - from.x, z: to.z - from.z };
+  };
+  const before = legFrom(tip - 3 * reach);
+  const after = legFrom(tip + 2 * reach);
+  const long = Math.hypot(before.x, before.z) * Math.hypot(after.x, after.z);
+  return -(before.x * after.x + before.z * after.z) > LEGS_RUN_ALONG_COSINE * long;
+}
+
+/** {@link legsRunAlong}'s limit: the legs within **29.95°** of running back along each other. */
+const LEGS_RUN_ALONG_COSINE = Math.cos((29.95 * Math.PI) / 180);
 
 /**
  * One search for {@link turnTip}: the odometer within
