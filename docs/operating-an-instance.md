@@ -1695,11 +1695,18 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. It removes the database there with every file SQLite
-reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes every file SQLite reads as part of the
+database there (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one, and then
+puts the checked copy over the database in one rename. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
+
+**If a restore stops part way**, do the same restore again before you start the instance: it begins by
+clearing what the first one left. At every moment there is a whole database in place, the one that was there
+or the snapshot's ([#5164](https://github.com/openzigs/onyourleft/issues/5164)). The database goes first and
+the riders' files after it, so a restore that stopped between the two has the snapshot's database and not all
+its files. The files it replaces are moved to `blobs.replaced`, beside the new ones, and removed at the end.
 
 It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
 `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the

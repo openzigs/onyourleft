@@ -246,9 +246,10 @@ trust the instance's pushes, their silence, or its logs**: whoever holds the ins
 send to it, or send nothing.
 
 **On the same box**, in this order. The instance stays stopped until step 9, and riders stay out until
-step 12. Work over the tailnet, in the deploy folder of the clone. The second command makes
-sure that `.env` names the running image, which every `docker compose` command below needs. `deploy.sh`
-keeps it so, but an older one did not (skip it on a box with no `.deployed`):
+step 12. Work over the tailnet, in the deploy folder of the clone. Each time you log in again, start
+with the `cd` again. The second command makes sure that `.env` names the running image, which every
+`docker compose` command below needs. `deploy.sh` keeps it so, but an older one did not (skip it on
+a box with no `.deployed`):
 
 ```bash
 cd apps/instance/deploy/vps
@@ -328,12 +329,25 @@ sudo sed -i "s|^OYL_INSTANCE_IMAGE=.*|OYL_INSTANCE_IMAGE=$(sed -n 's/^image=//p'
      src/operator/cli.ts restore "/backups/<snapshot>"
    ```
 
+   **If the restore stops part way**, do this step again from its first command.
+
+   **If the snapshot is no longer in the backup folder**, restore from the copy step 5 made. The container is
+   given that one folder, to read only:
+
+   ```bash
+   sudo docker compose run --rm --no-deps -v "/root/incident/<snapshot>:/held:ro" --entrypoint node backup \
+     src/operator/cli.ts restore /held
+   ```
+
 7. **Empty `secrets/`**, all of it, and write into no file that was there: the container could write in
    this folder too. This also removes the old `instance-secret-key` and `metrics-token`, which the instance
-   makes again at its next start:
+   makes again at its next start. The folder's own owner and mode are set again too, as step 6 does for the
+   data volume:
 
    ```bash
    sudo find secrets -xdev -mindepth 1 -delete
+   sudo chown 1000:1000 secrets
+   sudo chmod 700 secrets
    ```
 
 8. **Write the new secrets.** With email recovery on, a new sending-only credential from the mail provider

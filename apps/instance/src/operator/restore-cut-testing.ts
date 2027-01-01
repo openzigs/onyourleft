@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **A restore that is cut short** (#5164): loaded into the operator's own
+ * process with `node --import`, before the CLI, it numbers every change the
+ * command makes to files through `node:fs/promises` and, at the one it is
+ * told, kills the process or makes that change fail.
+ *
+ * A kill is a real one (`SIGKILL`): no `catch` and no `finally` of the command
+ * runs, as when a box loses its power or a container is stopped. A copy is
+ * killed with half of its file written.
+ *
+ * - `OYL_TEST_STEPS`: a file each step's name is added to, one a line.
+ * - `OYL_TEST_KILL_AT`: the number of the step to be killed at, from 1.
+ * - `OYL_TEST_FAIL_AT`: the number of the step that fails with `EACCES`.
+ * - `OYL_TEST_FAIL_FROM`: the number of the step from which all of them do,
+ *   for a rename, which the command tries again.
+ */
+
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import promises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename } from 'node:path';
+
+const killAt = Number(process.env.OYL_TEST_KILL_AT ?? 0);
+const failAt = Number(process.env.OYL_TEST_FAIL_AT ?? 0);
+const failFrom = Number(process.env.OYL_TEST_FAIL_FROM ?? Infinity);
+const steps = process.env.OYL_TEST_STEPS;
+let count = 0;
+
+/** Count a step, and end or fail here if it is the one. `half` is what a kill leaves done. */
+function step(name: string, half: () => void = () => undefined): void {
+  count += 1;
+  if (steps !== undefined) appendFileSync(steps, `${name}\n`);
+  if (count === killAt) {
+    half();
+    process.kill(process.pid, 'SIGKILL');
+  }
+  if (count === failAt || count >= failFrom) {
+    throw Object.assign(new Error('EACCES: refused by the test'), { code: 'EACCES' });
+  }
+}
+
+const { cp, open, rename, rm } = promises;
+
+promises.rm = async (path, options) => {
+  step(`rm ${basename(String(path))}`);
+  await rm(path, options);
+};
+promises.rename = async (from, to) => {
+  step(`rename ${basename(String(from))} to ${basename(String(to))}`);
+  await rename(from, to);
+};
+promises.cp = async (from, to, options) => {
+  step(`cp to ${basename(String(to))}`, () => {
+    if (!statSync(from).isFile()) return;
+    const whole = readFileSync(from);
+    writeFileSync(String(to), whole.subarray(0, Math.floor(whole.length / 2)));
+  });
+  await cp(from, to, options);
+};
+promises.open = async (path, flags, mode) => {
+  const file = await open(path, flags, mode);
+  const sync = file.sync.bind(file);
+  file.sync = async () => {
+    step(`sync ${basename(String(path))}`);
+    await sync();
+  };
+  return file;
+};
+syncBuiltinESMExports();

@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   cp,
+  lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -14,7 +16,7 @@ import {
   statfs,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
@@ -54,6 +56,7 @@ import { createRooms } from '../rooms/rooms.ts';
 import { readServerConfig } from '../server-config.ts';
 import { forgetRunState, integrityOk, rowCounts, vacuumInto } from '../store/backup.ts';
 import { takeLease, type Lease, type LeaseOptions } from './backup-lease.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { migrateForDeploy, openServingStore } from '../store/serving.ts';
 import {
   operatorDetailFits,
@@ -1112,6 +1115,116 @@ async function removeDatabase(path: string): Promise<void> {
     await rm(`${path}${suffix}`, { recursive: true, force: true });
 }
 
+/** What went wrong with a file, for a sentence: the system's own code, else the error's name. */
+function fileProblem(error: unknown): string {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : errorName(error);
+}
+
+/**
+ * Put what is still only in the files beside the database at `path` into the
+ * database itself (#5164), so that removing them takes nothing from it: an
+ * instance that was killed leaves its last changes in the write-ahead log.
+ * SQLite does it as it opens and closes the file.
+ *
+ * One that cannot be opened is left as it is. That is what a restore is often
+ * for, and it is about to be replaced.
+ */
+function settleDatabase(path: string): void {
+  try {
+    const database = openDatabase(path);
+    try {
+      database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      database.close();
+    }
+  } catch {
+    // Left as it is.
+  }
+}
+
+/**
+ * The checked copy at `staged` in place of the database at `path` (#5164):
+ * what is beside the old one goes first, and the copy then takes the name in
+ * ONE rename. Until that rename the old database is there, whole; from it on,
+ * the new one is. Neither is ever read with the other's files, which SQLite
+ * would play back into it.
+ *
+ * The rollback journal goes before the old one is opened: every opener here
+ * sets the write-ahead log (`node-sqlite.ts`), so a journal is not the
+ * database's own, and opening it would play that journal in (#5124). The
+ * write-ahead log goes last, since it alone can hold changes of a database
+ * {@link settleDatabase} could not open.
+ *
+ * A link at the name is replaced itself and never followed. A folder there is
+ * removed first: no rename puts a file over one.
+ */
+async function replaceDatabase(staged: string, path: string): Promise<void> {
+  const there = await lstat(path).catch(() => undefined);
+  const kept =
+    there === undefined || there.isDirectory()
+      ? ''
+      : ' The database that was in place is still there, and so are its files.';
+  const remove = async (name: string) => {
+    try {
+      await rm(name, { recursive: true, force: true });
+    } catch (error) {
+      throw new CommandError(
+        `The restore stopped: ${basename(name)} could not be removed (${fileProblem(error)}).${kept} Remove ${basename(name)} by hand, then do the restore again.`,
+      );
+    }
+  };
+  await remove(`${path}-journal`);
+  if (there?.isFile() === true) settleDatabase(path);
+  await remove(`${path}-shm`);
+  await remove(`${path}-wal`);
+  if (there?.isDirectory() === true) await remove(path);
+  try {
+    // On the disk before it takes the name: a rename can outlast a power cut
+    // that the copy's own content does not.
+    const copy = await open(staged, 'r+');
+    try {
+      await copy.sync();
+    } finally {
+      await copy.close();
+    }
+    await renameRetrying(staged, path);
+  } catch (error) {
+    throw new CommandError(
+      `The restore stopped: the checked copy could not take the database’s place (${fileProblem(error)}).${kept} Do the restore again.`,
+    );
+  }
+}
+
+/**
+ * The checked files at `staged` in place of the folder at `path`: REPLACED,
+ * not merged, so a blob the snapshot does not hold is not left behind. The old
+ * folder is moved aside and removed only once the new one is in place (#5164).
+ */
+async function replaceBlobs(staged: string, path: string): Promise<void> {
+  const aside = `${path}.replaced`;
+  try {
+    // One an interrupted restore left. The snapshot this run reads has no need of it.
+    await rm(aside, { recursive: true, force: true });
+    if ((await lstat(path).catch(() => undefined)) !== undefined) {
+      await renameRetrying(path, aside);
+    }
+    await renameRetrying(staged, path);
+  } catch (error) {
+    throw new CommandError(
+      `The restore stopped part way (${fileProblem(error)}): the database is the snapshot’s now, but its files are not all in place. Do the same restore again before you start the instance.`,
+    );
+  }
+  try {
+    await rm(aside, { recursive: true, force: true });
+  } catch (error) {
+    // Everything restored is in place: the command goes on, and says what is left.
+    process.stderr.write(
+      `operator: the restore is in place, but the files it replaced could not all be removed (${fileProblem(error)}). Remove ${basename(aside)} by hand: it holds riders’ files from before.\n`,
+    );
+  }
+}
+
 async function placeRestore(
   paths: DataPaths,
   snapshot: string,
@@ -1164,12 +1277,17 @@ async function placeRestore(
       `The restore does not match its snapshot: integrity ${String(integrity)}, rows ${String(rowsMatch)}, blobs ${String(blobsMatch)}. Nothing in place was changed.`,
     );
   }
-  // Into place: the database by a rename, and the blob directory REPLACED —
-  // not merged, so a blob the snapshot does not hold is not left behind.
-  await removeDatabase(paths.database);
-  await rename(stagedDatabase, paths.database);
-  await rm(paths.blobs, { recursive: true, force: true });
-  await rename(stagedBlobs, paths.blobs);
+  // Into place, the database first. Stopped at any point, this leaves a whole
+  // database at its name, and the same restore done again finishes it (#5164).
+  try {
+    await replaceDatabase(stagedDatabase, paths.database);
+  } catch (error) {
+    // Nothing was replaced: the copies go, so that they do not fill the disk.
+    await removeDatabase(stagedDatabase).catch(() => undefined);
+    await rm(stagedBlobs, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  await replaceBlobs(stagedBlobs, paths.blobs);
   return {
     command: 'restore',
     takenAt: manifest.takenAt,
