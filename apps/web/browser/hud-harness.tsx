@@ -650,7 +650,7 @@ function Harness(): JSX.Element {
             riderMass={RIDER_MASS}
             thresholdPower={THRESHOLD}
             powerZoneTime={ZONE_TIME}
-            chases={[]}
+            chases={[BOT_GAP]}
             paused={false}
             onPause={() => undefined}
             onEnd={() => undefined}
@@ -734,8 +734,8 @@ const DRAFT_STAGES = [
 ] as const;
 
 /**
- * #1812's Delivery stages: a solo ride with nobody chased, so the pacer's
- * dashed field is on it, with no round (`none`, what the others are compared
+ * #1812's Delivery stages: a solo ride against a pacer, so the pacer's
+ * gap is on it, with no round (`none`, what the others are compared
  * with), with the largest round at its start (`12 left`, day 7), and with it
  * nearly over (`10 delivered, 2 missed`, a score of 10): the widest value and
  * the widest phrase each field can show. Nearly over, the next house is inside

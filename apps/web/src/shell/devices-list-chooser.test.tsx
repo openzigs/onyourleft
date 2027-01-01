@@ -6,8 +6,11 @@
  *
  * `listChooser` is an optional prop, which `check:wiring` cannot see supplied
  * (`docs/agents/wiring-gate.md`, #252/#3013). Dropping the spread in `AppShell`
- * leaves every Devices test green, because they mount `DevicesView` directly,
- * and the rider on iOS 18 and later loses the *Can't find* button.
+ * leaves every Devices test green, because they mount `DevicesView` directly.
+ *
+ * ⚠️ No rider meets that button today: ADR 0120 switched Apple's sheet off, and
+ * without it `listChooser` is never given. It is kept, with these tests, for a
+ * sheet that is switched on again, when a rider on iOS 18 or later would need it.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';

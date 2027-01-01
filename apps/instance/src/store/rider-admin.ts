@@ -24,8 +24,9 @@
  * the same transaction. So look-ups sent together are counted one after the
  * other, and none after that one shows anybody. The most one answer can show
  * is therefore {@link RIDERS_AN_ANSWER} - 1 and one page more: 249 on Riders,
- * whose page is at most {@link RIDERS_SHOWN}. Accounts and Rooms are one page
- * each, however many are waiting or riding.
+ * whose page is at most {@link RIDERS_SHOWN}, and 209 on Accounts, whose page
+ * holds ten who wait (`admin/pages.ts` §`WAITING_SHOWN`). Rooms is one page,
+ * however many are riding.
  *
  * ## The day's count
  *

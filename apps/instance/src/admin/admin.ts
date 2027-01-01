@@ -173,6 +173,9 @@ import { adminResponse, inlineStylePolicy } from './headers.ts';
 import { adminAddress, adminHostLabel, adminHostName } from './host.ts';
 import {
   accountsBody,
+  accountsPath,
+  waitingPages,
+  WAITING_SHOWN,
   analysisBody,
   backupsBody,
   keysBody,
@@ -612,6 +615,20 @@ const csrfOf = (token: string): Promise<string> => sha256Hex(`oyl-admin-csrf:${t
 /** The form fields of a `POST`, or none. */
 function formOf(body: Uint8Array | null): URLSearchParams {
   return new URLSearchParams(body === null ? '' : new TextDecoder().decode(body));
+}
+
+/** Which page of Accounts an address asks for: the first, for anything that is no page's number. */
+function pageAsked(query: URLSearchParams): number {
+  const asked = single(query, 'page') ?? '';
+  return /^[1-9][0-9]{0,8}$/.test(asked) ? Number(asked) : 1;
+}
+
+/** What the page that asks for the passkey leads back to, beside the route's own path. */
+interface CameFrom {
+  /** The account one rider's page is about. */
+  readonly account?: string | undefined;
+  /** Which page of Accounts. */
+  readonly page?: number;
 }
 
 /** A field sent once, or `undefined`. */
@@ -1143,11 +1160,14 @@ export function createAdmin(options: AdminOptions): Admin {
    * Accounts (#2646, ADR 0069 D-9): `GET /v1/operate/status`'s counts and
    * mode, and `GET /v1/moderation/registrations`' queue, both read as the
    * owner through the seam on every load — never kept from one to the next.
+   * It draws, logs and counts the riders of page `asked` of the queue alone,
+   * and past the last page, which a decision can empty, those of the last.
    */
   async function accountsPage(
     view: PageCall,
     shell: ShellView,
     strength: AdminSessionRecord['strength'],
+    asked: number,
     noticeFor: (registrations: readonly RegistrationAnswer[] | undefined) => AccountsNotice | null,
     listed: Listed,
   ): Promise<string> {
@@ -1160,10 +1180,14 @@ export function createAdmin(options: AdminOptions): Admin {
         ? (statusAnswer as OperateStatusAnswer)
         : undefined;
     const found = registrationsOf(queueAnswer);
-    const listing = await listed('accounts_listed', found?.length ?? 0);
+    const total = found?.length ?? 0;
+    const page = Math.min(asked, waitingPages(total));
+    const shown = found?.slice((page - 1) * WAITING_SHOWN, page * WAITING_SHOWN);
+    const listing = await listed('accounts_listed', shown?.length ?? 0);
     const drawn = {
       status,
-      registrations: listing === 'logged' ? found : undefined,
+      registrations: listing === 'logged' ? shown : undefined,
+      waiting: { total, page },
       asks: listing === 'ask',
       strength,
       csrf: shell.csrf,
@@ -1573,14 +1597,14 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       row: AdminRoute,
       posted: boolean,
-      account?: string,
+      from: CameFrom,
     ): Promise<Response | undefined> {
       if (!confirmed(session)) {
         refuse('read_locked');
         return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
       if (row.ownAnswer !== true && !fresh(session)) {
-        return askForPasskey(session, row, posted, account);
+        return askForPasskey(session, row, posted, from);
       }
       return reads.allow(session.record.tokenSha256)
         ? undefined
@@ -1590,18 +1614,19 @@ export function createAdmin(options: AdminOptions): Admin {
     /**
      * The page that asks for the passkey, in place of the one `row` names,
      * which is where it leads back to: for one rider's page, with the id of
-     * `account`, kept only when it has the shape of one.
+     * its account, kept only when it has the shape of one, and for Accounts
+     * to the page of it that was asked for.
      */
     async function askForPasskey(
       session: Session,
       row: AdminRoute,
       posted: boolean,
-      account?: string,
+      { account, page }: CameFrom,
     ): Promise<Response> {
       refuse('read_locked');
       await store.noteAdminReadPage(
         session.record.tokenSha256,
-        row.page ?? row.path,
+        page === undefined ? (row.page ?? row.path) : accountsPath(page),
         account !== undefined && ATHLETE_ID.test(account) ? account : null,
       );
       return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, posted), 403, true);
@@ -1609,10 +1634,9 @@ export function createAdmin(options: AdminOptions): Admin {
 
     /** {@link askForPasskey}, for a page that learnt it only where it was to be logged. */
     const orAsk =
-      (session: Session, row: AdminRoute, posted: boolean, account?: string) =>
-      (error: unknown) => {
+      (session: Session, row: AdminRoute, posted: boolean, from: CameFrom) => (error: unknown) => {
         if (error instanceof PasskeyNeededError) {
-          return askForPasskey(session, row, posted, account);
+          return askForPasskey(session, row, posted, from);
         }
         throw error;
       };
@@ -1996,7 +2020,14 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       if (path === '/admin/accounts') {
         return adminResponse(
-          await accountsPage(view, shell, session.record.strength, () => null, listing(view)),
+          await accountsPage(
+            view,
+            shell,
+            session.record.strength,
+            pageAsked(url.searchParams),
+            () => null,
+            listing(view),
+          ),
           200,
           HTML,
         );
@@ -2639,13 +2670,17 @@ export function createAdmin(options: AdminOptions): Admin {
         at,
       });
       if (recorded === 'refused') return refusal(400);
+      const [noted = '', query] = (recorded.page ?? '').split('?');
       const back = ADMIN_ROUTES.find(
         (row) =>
-          row.path === recorded.page &&
+          row.path === noted &&
           row.kind === 'page' &&
           row.names === 'riders' &&
           isServed(row, here),
       );
+      if (back?.path === '/admin/accounts') {
+        return seeOther(accountsPath(pageAsked(new URLSearchParams(query))));
+      }
       if (back?.path !== RIDER_PAGE) return seeOther(back?.path ?? ADMIN_LANDING);
       // The one page whose address holds an id: its own route's path, with the id checked again.
       const { account } = recorded;
@@ -2865,7 +2900,8 @@ export function createAdmin(options: AdminOptions): Admin {
      * operator log entry under this listener's source in one transaction.
      * The answer is the page drawn again from the routes' reads AFTER the
      * call: the decision is said to be made only when the rider has left the
-     * queue read back.
+     * queue read back. It is `page` of the queue again, the one the decision
+     * was made on, where whoever waited behind the rider has moved up.
      */
     async function registrationChange(
       session: Session,
@@ -2874,13 +2910,14 @@ export function createAdmin(options: AdminOptions): Admin {
       client: ClientInfo,
       seam: AdminSeam,
       decision: RegistrationDecision,
+      page: number,
     ): Promise<Response> {
       const gated = await gatedChange(
         session,
         form,
         owner,
         `registration_${decision}`,
-        { path: '/admin/accounts', what: 'Accounts' },
+        { path: accountsPath(page), what: 'Accounts' },
         (fields) => ATHLETE_ID.test(fields.athleteId ?? ''),
       );
       if (gated instanceof Response) return gated;
@@ -2897,10 +2934,11 @@ export function createAdmin(options: AdminOptions): Admin {
       const done = answer.status === 200;
       const shell = await shellOf('/admin/accounts', session);
       const view = { caller, client, seam };
-      const page = await accountsPage(
+      const drawn = await accountsPage(
         view,
         shell,
         session.record.strength,
+        page,
         (after): AccountsNotice => ({
           decision,
           ok:
@@ -2909,9 +2947,9 @@ export function createAdmin(options: AdminOptions): Admin {
             !after.some((registration) => registration.athleteId === athleteId),
           problem: done ? null : answer.status === 400 ? 'reason' : 'not-waiting',
         }),
-        listingAfterChange(view, session, '/admin/accounts'),
+        listingAfterChange(view, session, accountsPath(page)),
       );
-      return adminResponse(page, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
+      return adminResponse(drawn, done ? 200 : answer.status === 400 ? 400 : 409, HTML);
     }
 
     /**
@@ -3263,8 +3301,10 @@ export function createAdmin(options: AdminOptions): Admin {
       } else if (!openedHere(request, row)) {
         return notOpenedHere();
       }
+      const from: CameFrom =
+        route === '/admin/accounts' ? { page: pageAsked(url.searchParams) } : { account: riderId };
       if (row.names === 'riders') {
-        const refusal = await mayNotReadRiders(session, row, request.method === 'POST', riderId);
+        const refusal = await mayNotReadRiders(session, row, request.method === 'POST', from);
         if (refusal !== undefined) return refusal;
       }
       if (row.byItself !== true) await used(session);
@@ -3284,7 +3324,7 @@ export function createAdmin(options: AdminOptions): Admin {
                 riderId,
                 riderAsked(url.searchParams),
               );
-        return opened.catch(orAsk(session, row, false, riderId));
+        return opened.catch(orAsk(session, row, false, from));
       }
       const analysisAction = ANALYSIS_ACTIONS.get(route);
       if (analysisAction !== undefined) {
@@ -3292,7 +3332,8 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       const decision = REGISTRATION_ACTIONS.get(route);
       if (decision !== undefined) {
-        return registrationChange(session, form, owner, client, seam, decision);
+        const page = pageAsked(url.searchParams);
+        return registrationChange(session, form, owner, client, seam, decision, page);
       }
       switch (route) {
         case '/admin/riders/search':
@@ -3301,7 +3342,7 @@ export function createAdmin(options: AdminOptions): Admin {
             { caller: callerOf(owner, session), client, seam },
             session,
             searchAsked(form),
-          ).catch(orAsk(session, row, true));
+          ).catch(orAsk(session, row, true, from));
         case '/admin/riders/{id}/email':
           return riderEmailShown(
             { caller: callerOf(owner, session), client, seam },
@@ -3309,7 +3350,7 @@ export function createAdmin(options: AdminOptions): Admin {
             form,
             owner,
             riderId as string,
-          ).catch(orAsk(session, row, true, riderId));
+          ).catch(orAsk(session, row, true, from));
         case '/admin/backups':
           return backupChange(session, form, owner, client, seam);
         case '/admin/rooms/end':

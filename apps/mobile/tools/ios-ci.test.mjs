@@ -1374,6 +1374,22 @@ describe('the signed product, read back by the iOS release workflow — #1778', 
     }
   });
 
+  // The workflow can be started from any branch, so no pull request need have read this app.
+  it('goes red on any AccessorySetupKit key, as the built app does (#5033, ADR 0120)', () => {
+    for (const key of [
+      'NSAccessorySetupKitSupports',
+      'NSAccessorySetupBluetoothServices',
+      'NSAccessorySetupBluetoothNames',
+      'NSAccessorySetupBluetoothCompanyIdentifiers',
+    ]) {
+      const signed = release();
+      signed.info = { ...signed.info, [key]: [] };
+      expect(signedAppProblems(signed), key).toEqual([
+        `${key} is declared, which takes pairing away from the app's own list (ADR 0120)`,
+      ]);
+    }
+  });
+
   it('goes red on a debuggable, development-signed, ad hoc or unsigned app', () => {
     const debuggable = release();
     debuggable.entitlements = { ...debuggable.entitlements, 'get-task-allow': true };

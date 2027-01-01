@@ -50,7 +50,6 @@ import {
   CLOCK_KEY,
   GRADIENT_KEY,
   ELAPSED_TIME_KEY,
-  EMPTY_GAP_KEY,
   MOVING_TIME_KEY,
   givesWayToTheRoom,
   PACER_POWER_KEY,
@@ -175,13 +174,6 @@ export interface HudCoreProps extends SharedProps {
   readonly moreActions?: ReactNode | ((focus: boolean) => ReactNode);
   /** After the actions panel in the document: a race's standings (#1347). */
   readonly afterActions?: ReactNode;
-  /**
-   * Leaves out the dashed *Pacer* field a ride with nobody to chase shows.
-   * The demo's (owner ruling of 2026-10-25, #1650): the demo has no pacer, so
-   * *Pacer —* would name a field it can never fill. A rider's ride keeps it,
-   * because there a pacer is one choice away. A chased rider's gap still shows.
-   */
-  readonly withoutPacer?: boolean;
   /**
    * Leaves out the second control, *End ride* (*Stop* on the demo), and keeps
    * *Pause*. The demo's `?controls=0` (#1654, owner ruling of 2026-10-30): an
@@ -359,7 +351,6 @@ export function HudCore(props: HudCoreProps): JSX.Element {
   const readings = all.filter(
     (reading) =>
       !(game && !isDeliveryReading(reading) && !DELIVERY_STRIP_KEYS.has(reading.key)) &&
-      !(props.withoutPacer === true && reading.key === EMPTY_GAP_KEY) &&
       !(props.withoutElapsed === true && reading.key === ELAPSED_TIME_KEY) &&
       !(props.withoutTotals === true && isRideTotalReading(reading)) &&
       !(
@@ -519,7 +510,7 @@ export function HudCore(props: HudCoreProps): JSX.Element {
         'oyl-hud',
         ...(layout.textSize === 'normal' ? [] : [`oyl-hud--text-${layout.textSize}`]),
         ...(focus ? ['oyl-hud--focus'] : []),
-        // A test hook (#2514): no stylesheet rule reads it.
+        // #2514; `theme.css` §"A DELIVERY ROUND'S STRIP ON A PHONE" (#5027).
         ...(game ? ['oyl-hud--delivery-game'] : []),
       ].join(' ')}
       aria-label="Ride metrics"

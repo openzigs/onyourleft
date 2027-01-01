@@ -21,10 +21,20 @@ import type { AthleteHoldings, WriteCondition } from '@onyourleft/store';
 import { pictureMark, rideMark, rowMark } from './export-everything';
 import type { AccountStore, DraftStore, TransferPort } from './store-port';
 
-/** The members of the port that an erase forgets and {@link holdsAnything} asks. */
-type Beside = {
-  [K in keyof TransferPort]-?: Exclude<TransferPort[K], undefined> extends DraftStore ? K : never;
-}[keyof TransferPort];
+/**
+ * The members of the port that an erase forgets and {@link holdsAnything} asks.
+ * ⚠️ Picked by `forget()` and not by `held()`, so that one which cannot say
+ * whether it holds anything is a type error below, and not left out unseen.
+ */
+type Beside = Exclude<
+  {
+    [K in keyof TransferPort]-?: Exclude<TransferPort[K], undefined> extends { forget(): void }
+      ? K
+      : never;
+  }[keyof TransferPort],
+  // Asked by its own name: it counts what is waiting.
+  'heldSnapshots'
+>;
 
 /**
  * Whether there is anything on this device for *Erase everything* to remove —
@@ -56,10 +66,20 @@ export async function holdsAnything(
 }
 
 /** The recordings not yet saved as rides, which no export carries. */
-function unsaved({ sessions, unreadable }: AthleteHoldings['recordings']): readonly string[] {
-  return [...sessions.filter((recording) => recording.savedAs === undefined), ...unreadable].map(
+function unsaved(recordings: AthleteHoldings['recordings']): readonly string[] {
+  return [...recordingsToSave(recordings), ...recordings.unreadable].map(
     (recording) => `recording ${String(recording.id)}`,
   );
+}
+
+/**
+ * Those of them that the Ride screen can save, so the rider can put it right —
+ * #5189. One that cannot be read can only be discarded there.
+ */
+export function recordingsToSave({
+  sessions,
+}: AthleteHoldings['recordings']): AthleteHoldings['recordings']['sessions'] {
+  return sessions.filter((recording) => recording.savedAs === undefined);
 }
 
 /**
@@ -85,18 +105,23 @@ export async function marksOf(held: AthleteHoldings): Promise<readonly string[]>
  * erase forgets the snapshots before it waits for anything.
  */
 export async function heldInCopy(
-  {
-    store,
-    athleteId,
-    heldSnapshots,
-  }: {
+  port: {
     readonly store: Pick<AccountStore, 'readHoldings'>;
   } & Pick<TransferPort, 'athleteId' | 'heldSnapshots'>,
   carried: ReadonlySet<string>,
 ): Promise<AthleteHoldings | undefined> {
-  const held = await store.readHoldings(athleteId);
+  const held = await port.store.readHoldings(port.athleteId);
+  return (await isInCopy(held, port, carried)) ? held : undefined;
+}
+
+/** {@link heldInCopy} of what has been read already. */
+export async function isInCopy(
+  held: AthleteHoldings,
+  { heldSnapshots }: Pick<TransferPort, 'heldSnapshots'>,
+  carried: ReadonlySet<string>,
+): Promise<boolean> {
   const whole = (await marksOf(held)).every((mark) => carried.has(mark));
-  return whole && (heldSnapshots?.snapshotsWaiting() ?? 0) === 0 ? held : undefined;
+  return whole && (heldSnapshots?.snapshotsWaiting() ?? 0) === 0;
 }
 
 /**

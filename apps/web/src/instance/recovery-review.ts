@@ -192,12 +192,27 @@ export interface ReviewStorage {
 }
 
 /**
+ * What every review's key begins with. What follows names an instance and a
+ * device, so no list of keys can hold them all ({@link reviewKeysIn}).
+ */
+const REVIEW_STORAGE_PREFIX = 'oyl.instance.review.v1.';
+
+/** Every review's key on this device, whichever instance and key it names (#5219). */
+export function reviewKeysIn(
+  storage: Pick<Storage, 'key' | 'length'> | undefined,
+): readonly string[] {
+  return Array.from({ length: storage?.length ?? 0 }, (_, index) => storage?.key(index)).filter(
+    (key): key is string => key?.startsWith(REVIEW_STORAGE_PREFIX) === true,
+  );
+}
+
+/**
  * The storage key: the instance AND this device's key, so one device's review
  * never stands for another's — not even when two devices share a browser
  * profile.
  */
 export function reviewStorageKey(origin: string, deviceKey: string): string {
-  return `oyl.instance.review.v1.${origin}.${deviceKey}`;
+  return `${REVIEW_STORAGE_PREFIX}${origin}.${deviceKey}`;
 }
 
 /** Record that THIS device's key has done the review. */
