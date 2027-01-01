@@ -1130,6 +1130,7 @@ done
 GUIDE="${ROOT}/docs/self-hosting/vps.md"
 # in_clone <file>: each git command in the guide that reads or changes the
 # clone, one a line, with a sentence's line breaks read as spaces.
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
 in_clone() {
   {
     awk '/^ *```/ { on = !on; next } on' "$1"
