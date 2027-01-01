@@ -273,7 +273,11 @@ test.describe('#1552 attribution on a mapped ride', () => {
    * #5027: in a lap race upright the credit was across the middle of the road
    * just where the helmets ahead are. Held against helmets projected through
    * the game's own camera (`projectToFrame`): riders 15 to 60 m ahead, up to
-   * 1.5 m to the left of the rider, the road between level and climbing 4 %.
+   * 1.5 m to either side of the rider, the road between level and climbing 4 %.
+   *
+   * At 360×752 alone did the old one-line credit cover one of those helmets, so
+   * its own edge is held too, at every upright phone: it ended 202 px across,
+   * about the middle of each, and now ends 117 to 129 px across.
    */
   for (const viewport of OVERLAY_VIEWPORTS.filter(isColumn)) {
     test(`#5027 in a lap race the credit is clear of the helmets ahead — ${viewport.name}`, async ({
@@ -284,6 +288,7 @@ test.describe('#1552 attribution on a mapped ride', () => {
       for (const [how, seen] of await bothWays(page)) {
         clearOfEverything(seen, viewport, how);
         const line = named(seen.items, 'the map credit');
+        expect(line.box.right, `${how}: ${describeItem(line)}`).toBeLessThan(viewport.width * 0.4);
         const covered = helmetsAhead(viewport).filter((each) => overlap(each.box, line.box));
         expect(
           covered.map((each) => each.name),

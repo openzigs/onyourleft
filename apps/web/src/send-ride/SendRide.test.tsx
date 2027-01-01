@@ -9,7 +9,13 @@
 
 import { decodeFitActivity } from '@onyourleft/fit';
 import { activityId, type ActivityId } from '@onyourleft/store';
-import { createStoreHarness, resetFixtureIds, type StoreHarness } from '@onyourleft/store/testing';
+import {
+  ATHLETE_B,
+  createStoreHarness,
+  resetFixtureIds,
+  streamSetFor,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
 import {
   degreesLatitude,
   degreesLongitude,
@@ -21,7 +27,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { TRIM_JITTER_FRACTION } from '../detail/privacy';
 import { scriptedAppFiles } from '../testing/app-files';
-import { activateWithKeyboard, mount, queryAll, settledWhen, type Mounted } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  settledWhen,
+  type Mounted,
+} from '../testing/mount';
+import { RIDE_UNREADABLE_TEXT } from '../transfer/export-activity';
 import { FILE_SAVED_TEXT, NOT_SAVED } from '../transfer/save-file';
 
 import {
@@ -30,6 +44,7 @@ import {
   SEND_RIDE_LABEL,
   UNPLACED_LEFT_OUT_TEXT,
   UPLOAD_PAGE_URL,
+  WHOLE_RIDE_TEXT,
   ZONES_LEFT_OUT_TEXT,
 } from './send-ride';
 import { SendRide } from './SendRide';
@@ -71,6 +86,144 @@ async function press(port: RecordingSendRidePort, id: ActivityId): Promise<void>
   await activateWithKeyboard(button());
   await settledWhen(() => said() !== '', 'the outcome being said');
 }
+
+/** The line a rider can read before the press, which must be the button's own description. */
+function warning(): string | undefined {
+  const described = button().getAttribute('aria-describedby');
+  const line = described === null ? null : document.getElementById(described);
+  // Nothing says it but the line the button is described by, and the message.
+  const elsewhere = queryAll<HTMLElement>(document.body, 'p').filter(
+    (each) => each !== line && each.textContent === WHOLE_RIDE_TEXT,
+  );
+  expect(elsewhere).toStrictEqual([]);
+  return line?.textContent;
+}
+
+/** Every read the line waits for has answered, whatever it answered. */
+async function mountAndRead(port: RecordingSendRidePort, id: ActivityId): Promise<void> {
+  let asked = 0;
+  let answered = 0;
+  const counted =
+    <A extends readonly unknown[], R>(read: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      asked += 1;
+      try {
+        return await read(...args);
+      } finally {
+        answered += 1;
+      }
+    };
+  const { store } = port;
+  mounted = await mount(
+    <SendRide
+      port={{
+        ...port,
+        store: {
+          ...store,
+          getActivity: counted((owner, ride) => store.getActivity(owner, ride)),
+          listPrivacyZones: counted((owner) => store.listPrivacyZones(owner)),
+        },
+      }}
+      id={id}
+    />,
+  );
+  await settledWhen(() => asked > 0 && asked === answered, 'the reads answering');
+  await settle();
+}
+
+describe('the whole ride in the file, for a rider with no privacy zone — #5287', () => {
+  it('is said before the press, and then of the file, which does hold where the ride starts and ends', async () => {
+    const { ride, streams } = await seedRideFromHome(harness, {}, { zone: false });
+    const port = recordingSendRidePort(harness);
+    await mountAndRead(port, ride.id);
+    expect(warning()).toBe(WHOLE_RIDE_TEXT);
+    expect(port.did).toStrictEqual([]);
+
+    await activateWithKeyboard(button());
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(said()).toContain(WHOLE_RIDE_TEXT);
+    // Said once: the message has taken the line's place.
+    expect(warning()).toBeUndefined();
+
+    const { activity } = decodeFitActivity(port.files[0]?.bytes ?? new Uint8Array());
+    const last = streams.sampleCount - 1;
+    for (const [record, index] of [
+      [activity.records[0], 0],
+      [activity.records.at(-1), last],
+    ] as const) {
+      expect(record?.position?.latitude).toBeCloseTo(
+        streams.channels.latitude?.[index] ?? Number.NaN,
+        5,
+      );
+    }
+  });
+
+  it('stays said after a press that saved nothing', async () => {
+    const { ride } = await seedRideFromHome(harness, {}, { zone: false });
+    const port = recordingSendRidePort(harness, () => Promise.resolve('cancelled'));
+    await mountAndRead(port, ride.id);
+    await activateWithKeyboard(button());
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(warning()).toBe(WHOLE_RIDE_TEXT);
+    expect(said()).not.toContain(WHOLE_RIDE_TEXT);
+  });
+
+  it('is not said of a ride with no position, whose file holds none', async () => {
+    const { ride } = await seedRideFromHome(harness, { hasPosition: false }, { zone: false });
+    await harness.write(async (store) =>
+      store.putStreamSet(
+        streamSetFor(ride, { sampleCount: 400, channels: ['power', 'speed', 'altitude'] }),
+      ),
+    );
+    const port = recordingSendRidePort(harness);
+    await mountAndRead(port, ride.id);
+    expect(warning()).toBeUndefined();
+    await activateWithKeyboard(button());
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(said()).toContain(FILE_SAVED_TEXT);
+    expect(said()).not.toContain(WHOLE_RIDE_TEXT);
+    const { activity } = decodeFitActivity(port.files[0]?.bytes ?? new Uint8Array());
+    expect(activity.records.length).toBeGreaterThan(200);
+    expect(activity.records.filter((each) => each.position !== undefined)).toStrictEqual([]);
+  });
+
+  it('is not said to a rider whose zone took something out, before or after', async () => {
+    const { ride } = await seedRideFromHome(harness);
+    await mountAndRead(recordingSendRidePort(harness), ride.id);
+    expect(warning()).toBeUndefined();
+    await activateWithKeyboard(button());
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(said()).toContain(ZONES_LEFT_OUT_TEXT);
+    expect(said()).not.toContain(WHOLE_RIDE_TEXT);
+  });
+
+  it('is said when the only zone on the device is another rider’s', async () => {
+    const { ride, home } = await seedRideFromHome(harness, {}, { zone: false });
+    await harness.write(async (store) => store.putPrivacyZone({ ...home, athleteId: ATHLETE_B }));
+    await mountAndRead(recordingSendRidePort(harness), ride.id);
+    expect(warning()).toBe(WHOLE_RIDE_TEXT);
+  });
+
+  it('claims nothing of zones that cannot be read, and then saves no file', async () => {
+    const { ride } = await seedRideFromHome(harness, {}, { zone: false });
+    const port = recordingSendRidePort(harness);
+    const unreadable: RecordingSendRidePort = {
+      ...port,
+      store: {
+        ...port.store,
+        listPrivacyZones: () => Promise.reject(new Error('latitude 51.5 is broken')),
+      },
+    };
+    await mountAndRead(unreadable, ride.id);
+    expect(warning()).toBeUndefined();
+    await activateWithKeyboard(button());
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(port.did).toStrictEqual([]);
+    expect(said()).toContain(RIDE_UNREADABLE_TEXT);
+    expect(said()).not.toContain(WHOLE_RIDE_TEXT);
+    expect(said()).not.toContain('51.5');
+  });
+});
 
 describe('a press that saves the file', () => {
   it('saves the ride with nothing of a privacy zone in it, then opens the upload page', async () => {

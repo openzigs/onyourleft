@@ -22,7 +22,7 @@ import { expect, test, type Download, type Page } from '@playwright/test';
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
 import { MAP_NOTICE_LABEL, MAP_NOTICE_TEXT } from '../src/map/MapHostNotice';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
-import { SEND_RIDE_LABEL, UPLOAD_PAGE_URL } from '../src/send-ride/send-ride';
+import { SEND_RIDE_LABEL, UPLOAD_PAGE_URL, WHOLE_RIDE_TEXT } from '../src/send-ride/send-ride';
 import { hrefFor, routeById } from '../src/shell/routes';
 import { carryOver } from '../tools/web-app/carry-over';
 import { filesUnder, namedByContents } from '../tools/web-app/web-app-build';
@@ -449,11 +449,27 @@ test.describe('Send to Strava in the browser copy — #5103', () => {
     await page.locator('main [data-oyl-pane="list"] a[data-oyl-select]').first().click();
     const send = page.getByRole('button', { name: SEND_RIDE_LABEL });
     await expect(send).toBeVisible();
+    // #5287: this rider has no privacy zone, and reads what the file will hold
+    // before the press. The line is under every button of the row, *Delete* after
+    // *Send to Strava* too, so none of them moved as it came.
+    const warning = page.locator('.oyl-ride-actions .oyl-send-ride__whole');
+    await expect(warning).toHaveText(WHOLE_RIDE_TEXT);
+    const buttons = page.locator('.oyl-ride-actions').locator('button, a');
+    // Both in one step: the ride's pane is still sliding open.
+    const { tops, line } = await buttons.evaluateAll((all) => ({
+      tops: all.map((each) => Math.round(each.getBoundingClientRect().top)),
+      line: document.querySelector('.oyl-send-ride__whole')?.getBoundingClientRect().top,
+    }));
+    expect(tops).toHaveLength(3);
+    expect(new Set(tops).size).toBe(1);
+    expect(line).toBeGreaterThan(tops[0] ?? Number.NaN);
     expect(tabs).toEqual([]);
     expect(downloads).toEqual([]);
 
     await send.click();
     await expect(page.locator('.oyl-send-ride__said')).toBeVisible();
+    await expect(page.locator('.oyl-send-ride__said')).toContainText(WHOLE_RIDE_TEXT);
+    await expect(warning).toHaveCount(0);
     await expect.poll(() => tabs.length).toBe(1);
     const [tab] = tabs;
     if (tab === undefined) throw new Error('no tab was opened');
