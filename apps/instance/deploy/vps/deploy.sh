@@ -1219,14 +1219,17 @@ verify_previous() {
 
 # restore_said <output>: why a restore failed and what is in place, in the
 # command's own sentence (#5203), or that it gave none. Only a line that
-# begins as its messages do, and never one with a path or a control character
-# in it: the rest of the output is Compose's, or names what this may not.
+# begins as its messages do, and never one with a path in it, or a byte that is
+# not printable ASCII once its apostrophes are plain: the rest of the output is
+# Compose's, or names what this may not.
 restore_said() {
-  local line said=''
+  # Bytes, whatever the caller's locale makes of them.
+  local LC_ALL=C line said='' curly=$'\xe2\x80\x99' plain="'"
   while IFS= read -r line; do
     line="${line%$'\r'}"
+    line="${line//${curly}/${plain}}"
     case "${line}" in
-      */* | *[[:cntrl:]]*) ;;
+      */* | *[!\ -~]*) ;;
       'The restore '* | 'Another restore '* | 'The snapshot'* | 'That is not a snapshot'*) said="${line}" ;;
     esac
   done <<< "$1"

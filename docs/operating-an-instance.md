@@ -1744,10 +1744,17 @@ the one the line names by hand, in the folder of `compose.yaml` (with `sudo` on 
 ```bash
 docker compose run --rm --no-deps --entrypoint node backup \
   src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force
+docker compose run --rm --no-deps -T instance node \
+  src/operator/cli.ts instance-key rotate
 ```
 
-Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again; at
-home, run `bash deploy.sh --image <the image .deployed names>`.
+The second command rotates the instance's key, as `deploy.sh` does after its own restore. Then start
+the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again. At home, run
+`bash deploy.sh --image <image>` with the image that the line "rolling back to" named.
+
+When the reason says that nothing in place was changed, or that the database is still there with everything it
+held, the data from after the snapshot is still whole, and restoring gives it up. That is not so when
+it also says that an earlier restore stopped part way.
 
 Once its files are in place, a restore **rotates the instance's encryption key** ("The instance's
 keys", above), which needs `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s

@@ -278,7 +278,11 @@ fi
 OYL_INSTANCE_IMAGE="${image}" compose up -d ${REMOTE} backup
 # The tag a hand-run `docker compose …` uses when OYL_INSTANCE_IMAGE is not set.
 docker tag "${image}" onyourleft-instance:local
-printf 'image=%s\nprevious=%s\nsnapshot=%s\n' "${image}" "${previous}" "${snapshot}" > "${STATE}"
+# The recorded image started again with nothing running, as after a restore by
+# hand, is no new deploy (#5203): .deployed keeps the way back it has.
+if [ "${image}" != "${previous}" ] || [ -n "${snapshot}" ]; then
+  printf 'image=%s\nprevious=%s\nsnapshot=%s\n' "${image}" "${previous}" "${snapshot}" > "${STATE}"
+fi
 say "${image} is ready, in $(($(date +%s) - started_at)) s."
 
 # The round trip (#2805): the origin read back from the running instance is

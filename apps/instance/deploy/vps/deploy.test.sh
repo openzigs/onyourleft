@@ -1308,12 +1308,14 @@ fi
 
 # #5203: a restore that fails says why and what to do, in every case true of
 # what is in place, and the instance is not started.
-WHY='The restore stopped part way (EBUSY): its files are not all in place.'
+WHY="The restore stopped part way (EBUSY): the database is the snapshot's now."
 new_box
 run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 : > "${FAKE_LOG}"
-FAKE_RESTORE=fail FAKE_RESTORE_SAYS="operator: a line of its own\n${WHY}\r" FAKE_RUNNING=1 run_deploy --rollback
+# As the command writes it, with a typographic apostrophe.
+curly=$'\xe2\x80\x99'
+FAKE_RESTORE=fail FAKE_RESTORE_SAYS="operator: a line of its own\n${WHY//\'/${curly}}\r" FAKE_RUNNING=1 run_deploy --rollback
 if [ "${code}" -ne 0 ] && clean_output && ! log_has ' up ' && [ "$(box_state snapshot)" = snapshot-test ] &&
   grep -qF "FAIL rollback -- the pre-deploy snapshot did not restore. ${WHY} Do not start the instance before a restore has finished: put that right, then run deploy.sh --rollback again" <<< "${out}"; then
   ok '--rollback whose restore fails gives its reason, starts nothing and can be run again'
@@ -1330,14 +1332,18 @@ fi
 new_box
 run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-FAKE_RESTORE=fail FAKE_RESTORE_SAYS='The restore stopped at /data/blobs/objects/ab.\nThe restore \033[2J cleared it.' \
-  FAKE_RUNNING=1 run_deploy --rollback
-if [ "${code}" -ne 0 ] && clean_output && ! grep -qF '/data/blobs' <<< "${out}" && ! grep -qF 'cleared it' <<< "${out}" &&
-  ! grep -qF 'Container' <<< "${out}" && grep -qF 'did not restore. The restore gave no reason. Do not start' <<< "${out}"; then
-  ok '--rollback shows no path, no control character and no line of Compose from a failed restore'
-else
-  bad '--rollback shows no path, no control character and no line of Compose from a failed restore'
-fi
+# A path, an escape, an eight-bit control, a letter outside ASCII, a stray byte.
+for says in 'stopped at /data/blobs/objects/ab.' '\033[2J cleared it.' '\302\2332J cleared it.' 'named caf\303\251.' 'sent \377.'; do
+  for locale in C en_US.UTF-8; do
+    LC_ALL="${locale}" FAKE_RESTORE=fail FAKE_RESTORE_SAYS="The restore ${says}" FAKE_RUNNING=1 run_deploy --rollback
+    if [ "${code}" -ne 0 ] && clean_output && ! grep -qF 'Container' <<< "${out}" &&
+      grep -qF 'did not restore. The restore gave no reason. Do not start' <<< "${out}"; then
+      ok "--rollback shows only plain text with no path from a failed restore (${says}, ${locale})"
+    else
+      bad "--rollback shows only plain text with no path from a failed restore (${says}, ${locale})"
+    fi
+  done
+done
 new_box
 run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" FAKE_RESTORE=fail run_deploy hosted-v1.1.0

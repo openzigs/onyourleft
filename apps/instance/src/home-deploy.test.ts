@@ -288,6 +288,26 @@ describe('deploy/home/deploy.sh — from a release bundle, with no checkout (#27
     );
   });
 
+  it('the recorded image, started again with nothing running, keeps the way back (#5203)', () => {
+    const recorded = `image=${NEXT}\nprevious=${PREVIOUS}\nsnapshot=snapshot-1\n`;
+    const where = bundle({ releaseImage: NEXT, held: [NEXT, PREVIOUS] });
+    writeFileSync(join(where.root, '.deployed'), recorded);
+    expect(deploy(where, '--image', NEXT).status).toBe(0);
+    expect(running(where)).toBe(NEXT);
+    expect(read(join(where.root, '.deployed'))).toBe(recorded);
+    expect(deploy(where, '--rollback').status).toBe(0);
+    expect(running(where)).toBe(PREVIOUS);
+    expect(
+      calls(where).some((call) => call.includes('restore /backups/pre-deploy/snapshot-1')),
+    ).toBe(true);
+  });
+
+  it('the recorded image, deployed again while it runs, records the snapshot it took', () => {
+    const where = bundle({ releaseImage: NEXT, deployed: NEXT, running: NEXT, held: [NEXT] });
+    expect(deploy(where).status).toBe(0);
+    expect(read(join(where.root, '.deployed'))).toContain('snapshot=snapshot-1');
+  });
+
   it('first update after a compose-only install (no .deployed): snapshots, and rolls back to the running image', () => {
     const where = bundle({
       releaseImage: NEXT,
