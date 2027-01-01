@@ -1167,5 +1167,82 @@ for line in '**If this clone is on no tag**' \
   if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi
 done
 
+# The clone on no tag: the signature is judged before anything moves, and the
+# block that moves it is run here as the page prints it, in folders of its own.
+no_tag="$(awk '/\*\*If this clone is on no tag\*\*/ { on = 1 } /^   Then check that the clone has no changes/ { on = 0 } on' "${GUIDE}")"
+# no_tag_block <n>: its nth code block.
+no_tag_block() { awk -v n="$1" '/^ *```/ { if (!on) at++; on = !on; next } on && at == n' <<< "${no_tag}" | sed 's/^     //'; }
+verified="$(no_tag_block 1)"
+moves="$(no_tag_block 2)"
+between="$(awk '/^ *```/ { if (!on) at++; on = !on; next } !on && at == 1' <<< "${no_tag}" | tr -s ' \n' '  ')"
+if grep -qF 'tag -v <tag>' <<< "${verified}" && ! grep -qE '(^|[ ;&|(])(mv|rm|cp|sudo) ' <<< "${verified}" &&
+  grep -qF '**Stop here, and go on only if it is right**' <<< "${between}" && grep -qF 'mv onyourleft-new' <<< "${moves}"; then
+  ok 'a clone on no tag: the signature is judged in a block of its own, before the block that moves anything'
+else
+  bad 'a clone on no tag: the signature is judged in a block of its own, before the block that moves anything' "${verified}"
+fi
+
+mv_tmp="${tmp}/no-tag"
+mkdir -p "${mv_tmp}/bin"
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "${mv_tmp}/bin/sudo"
+chmod +x "${mv_tmp}/bin/sudo"
+# replace_clone <case> [command run in the old deploy folder first]: the block,
+# on a clone with settings and secrets and a new one beside it. Sets out, code,
+# box (the folder both are in) and to (the deploy folder at the clone's path).
+replace_clone() {
+  box="${mv_tmp}/$1"
+  to="${box}/clone/apps/instance/deploy/vps"
+  mkdir -p "${to}/secrets" "${to}/secrets-restic" "${box}/onyourleft-new/apps/instance/deploy/vps"
+  printf 'old\n' > "${to}/deploy.sh"
+  printf 'new\n' > "${box}/onyourleft-new/apps/instance/deploy/vps/deploy.sh"
+  for path in .env .deployed secrets/key secrets-restic/key; do printf '%s\n' "${path}" > "${to}/${path}"; done
+  (cd "${to}" && eval "${2:-:}")
+  out="$(PATH="${mv_tmp}/bin:${PATH}" bash -c "${moves//"<the clone's folder>"/${box}/clone}" 2>&1)"
+  code=$?
+}
+# untouched: nothing moved.
+untouched() { [ "$(cat "${to}/deploy.sh")" = old ] && [ -e "${to}/secrets/key" ] && [ -d "${box}/onyourleft-new" ]; }
+
+replace_clone moved
+if [ "${code}" -eq 0 ] && [ "$(cat "${to}/deploy.sh")" = new ] && [ "$(cat "${to}/.env")" = .env ] &&
+  [ "$(cat "${to}/secrets/key")" = secrets/key ] && [ "$(cat "${box}/onyourleft-old/apps/instance/deploy/vps/deploy.sh")" = old ] &&
+  [ "${out}" = "moved: .env
+moved: .deployed
+moved: secrets
+moved: secrets-restic" ]; then
+  ok 'a clone on no tag: the block puts the new clone in place, with the settings, the record and the secrets'
+else
+  bad 'a clone on no tag: the block puts the new clone in place, with the settings, the record and the secrets' "${out}"
+fi
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone twice 'mkdir "${box}/onyourleft-old"'
+if [ "${code}" -ne 0 ] && [ "${out}" = 'STOP: onyourleft-old is already there' ] && untouched; then
+  ok 'a clone on no tag: an onyourleft-old that is already there stops it before anything moves'
+else
+  bad 'a clone on no tag: an onyourleft-old that is already there stops it before anything moves' "${out}"
+fi
+for link in .env secrets/key secrets-alloy; do
+  replace_clone "link-${link//\//-}" "rm -rf ${link}; ln -s /nowhere ${link}"
+  if [ "${code}" -ne 0 ] && grep -q '^STOP: not a plain file or folder: .' <<< "${out}" &&
+    [ "$(cat "${to}/deploy.sh")" = old ] && [ -d "${box}/onyourleft-new" ]; then
+    ok "a clone on no tag: a link at ${link} stops it before anything moves"
+  else
+    bad "a clone on no tag: a link at ${link} stops it before anything moves" "${out}"
+  fi
+done
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone no-new 'rm -rf "${box}/onyourleft-new"'
+if [ "${code}" -ne 0 ] && [ "${out}" = 'STOP: onyourleft-new is not there' ] && [ "$(cat "${to}/deploy.sh")" = old ]; then
+  ok 'a clone on no tag: with no new clone to put in place it stops before anything moves'
+else
+  bad 'a clone on no tag: with no new clone to put in place it stops before anything moves' "${out}"
+fi
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+for line in 'no line that sets a `COMPOSE_` or `DOCKER_` name' \
+  'If one is missing, deploy nothing and keep `onyourleft-old`' \
+  'Remove `onyourleft-old` only when `check.sh --inside` passes and'; do
+  if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi
+done
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

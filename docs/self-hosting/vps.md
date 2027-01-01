@@ -944,8 +944,8 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
 brought: a clone whose origin served something other than the project's `main` could pin another key
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
-case. Their options keep git from starting a program the clone names, but git still reads the clone's own
-configuration, so they do not cover a clone changed on the box itself: for that, first run the checks in
+case. Their options keep git from starting a hook or a file monitor the clone names, but git still reads
+the clone's own configuration, so they do not cover a clone changed on the box itself: for that, first run the checks in
 section 6.3, step 2 (no replace refs, no graft file, nothing in its configuration that runs a program,
 only `.sample` hooks), and stop if any fails. Its comparison with a signed tag has nothing to compare
 yet, because this clone is on no tag. If anybody else may have changed the clone, do not check it here:
@@ -1350,7 +1350,7 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
    stop here if anything does. Type each command as it is written: the options keep git from starting a
-   program the clone names.
+   hook, a file monitor or a pager the clone names.
    - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
      and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
      (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
@@ -1384,31 +1384,78 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
 
      **If this clone is on no tag** (it was cloned from `main`, or a commit was checked out by hand), there
      is no release to compare it with. Replace it with a fresh clone of a signed tag before you deploy
-     anything from it: the tag `.deployed` records as running, or your first one before the first deploy. Do
-     it between two backups (`systemctl list-timers` shows the next one) and when the rooms list is empty.
+     anything from it: the tag that runs, as you know it from your own computer, or your first one before the
+     first deploy. Do it between two backups (`systemctl list-timers` shows the next one) and when the rooms list is empty.
 
      ```bash
      cd <the clone's folder>/..
      git clone --branch <tag> https://github.com/openzigs/onyourleft.git onyourleft-new
-     git -C onyourleft-new tag -v <tag>        # a good signature by the release key, as above
-     mv <the clone's folder> onyourleft-old
-     mv onyourleft-new <the clone's folder>
-     cd <the clone's folder>/apps/instance/deploy/vps
-     old=<the clone's folder>/../onyourleft-old/apps/instance/deploy/vps
-     for name in .env .deployed secrets secrets-restic secrets-alloy; do
-       if [ -e "$old/$name" ]; then sudo mv "$old/$name" .; fi
-     done
+     git -C onyourleft-new tag -v <tag>
+     git -C onyourleft-new rev-parse HEAD 'refs/tags/<tag>^{commit}'
      ```
 
-     Go on past `git tag -v` only if it is right. Read `.env` by eye: it is the one file here that no
-     release can vouch for. Then, if the stack is running, start Caddy and Alloy again, because both still
+     **Stop here, and go on only if it is right**: `git clone` made the folder in this run, `git tag -v` shows
+     a line `tag <tag>` and a good signature by the release key's fingerprint, as your own computer shows it,
+     and `git rev-parse` prints the same commit twice. If not, remove `onyourleft-new` and change nothing else.
+
+     Next, read what no release can vouch for. The steps below carry over `.env`, `.deployed` (the deploy's
+     record) and the folders `secrets`, `secrets-restic` and `secrets-alloy`, and root uses them all. Read
+     the first two by eye, in the present clone's `apps/instance/deploy/vps`:
+
+     - `.env` has only settings that you know from `instance.env.example`, with the values you gave them, and no line
+       that sets a `COMPOSE_` or `DOCKER_` name: Docker Compose reads those itself, and one can name other files
+       to run. `grep -nE 'COMPOSE_|DOCKER_' .env` prints nothing;
+     - `.deployed`, if you have deployed, has only `name=value` lines. `commit` is the commit `git rev-parse`
+       printed above, `image` is `OYL_INSTANCE_IMAGE` in `.env`, and `previous`,
+       `previous_tag` and `previous_commit` are an image and a release you know, or empty: a rollback goes
+       where they say.
+
+     If anything there is not yours, stop. Then move the folders, as one command: it stops at the first
+     thing that is wrong.
+
+     ```bash
+     (
+       set -eu
+       clone="<the clone's folder>"
+       vps=apps/instance/deploy/vps
+       cd "$clone/.."
+       if [ -e onyourleft-old ] || [ -L onyourleft-old ]; then echo 'STOP: onyourleft-old is already there'; exit 1; fi
+       if [ ! -d "onyourleft-new/$vps" ]; then echo 'STOP: onyourleft-new is not there'; exit 1; fi
+       set --
+       for name in .env .deployed secrets secrets-restic secrets-alloy; do
+         if [ -e "$clone/$vps/$name" ] || [ -L "$clone/$vps/$name" ]; then set -- "$@" "$clone/$vps/$name"; fi
+       done
+       if [ "$#" -gt 0 ]; then
+         odd="$(sudo find "$@" ! -type f ! -type d)"
+         if [ -n "$odd" ]; then echo "STOP: not a plain file or folder: $odd"; exit 1; fi
+       fi
+       mv "$clone" onyourleft-old
+       mv onyourleft-new "$clone"
+       for path in "$@"; do
+         sudo mv "onyourleft-old/$vps/${path##*/}" "$clone/$vps/"
+         echo "moved: ${path##*/}"
+       done
+     )
+     ```
+
+     It refuses when `onyourleft-old` is already there, because `mv` would put the clone inside it and the
+     secrets would stay behind, and when one of those names, or anything in the folders, is a link or
+     anything else but a plain file or folder. After a `STOP` nothing has been moved. Otherwise it prints a
+     `moved:` line for each thing that it carried over. `.env` and `secrets` must be there, and `.deployed` if you have
+     deployed. Check them in the new clone too: `sudo ls -lA <the clone's folder>/apps/instance/deploy/vps
+     <the clone's folder>/apps/instance/deploy/vps/secrets`. If one is missing, deploy nothing and keep
+     `onyourleft-old`: it is still in there.
+
+     Then, if the stack is running, start Caddy and Alloy again, because both still
      read the old folder (leave `alloy` out until section 7.3 is done):
 
      ```bash
+     cd <the clone's folder>/apps/instance/deploy/vps
      sudo docker compose up -d --no-deps --force-recreate caddy alloy
      ```
 
-     Then deploy that tag (section 6.2), and remove `onyourleft-old` once `check.sh --inside` passes.
+     Then deploy that tag (section 6.2). Remove `onyourleft-old` only when `check.sh --inside` passes and
+     `ls -A onyourleft-old/apps/instance/deploy/vps` shows none of the five names above.
 
    Then check that the clone has no changes to tracked files: `git --no-pager
    -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
