@@ -48,6 +48,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await harness.destroy();
 });
 
@@ -59,11 +60,16 @@ const joined = (...parts: readonly Uint8Array[]): Uint8Array =>
 const ZIP = joined(utf8('PK\u0003\u0004'), new Uint8Array(60));
 
 /** What the Files screen does with what was chosen. */
-async function importing(...sources: readonly ImportSource[]): Promise<ImportReport> {
+async function importing(
+  ...given: readonly (ImportSource | { readonly signal: AbortSignal })[]
+): Promise<ImportReport> {
+  const sources = given.flatMap((each) => ('bytes' in each ? [each] : []));
+  const signal = given.flatMap((each) => ('signal' in each ? [each.signal] : []))[0];
   return harness.write(async (store) =>
     importActivityFiles({
       sources: sources.map(openingCompressed),
       store,
+      signal,
       athleteId: ATHLETE_A,
       newActivityId,
       now: () => IMPORT_CLOCK,
@@ -151,15 +157,15 @@ describe('a compressed file that is not one ride', () => {
     ride.map((byte, index) => (index === ride.length - at ? byte ^ 1 : byte));
 
   it.each([
-    ['cut short', ride.slice(0, -20), 'compressed-damaged'],
-    ['cut in its last eight bytes', ride.slice(0, -3), 'compressed-damaged'],
-    ['only the first two bytes', ride.slice(0, 2), 'compressed-damaged'],
-    ['with nothing in it', gz(''), 'compressed-damaged'],
-    ['in two parts', joined(ride, gz(syntheticGpx(4))), 'compressed-damaged'],
-    ['with something after it', joined(ride, utf8('and more')), 'compressed-damaged'],
-    ['with zeros after it', joined(ride, new Uint8Array(512)), 'compressed-damaged'],
-    ['with a wrong check', wrong(8), 'compressed-damaged'],
-    ['with a wrong length', wrong(4), 'compressed-damaged'],
+    ['cut short', ride.slice(0, -20), 'compressed-unopened'],
+    ['cut in its last eight bytes', ride.slice(0, -3), 'compressed-unopened'],
+    ['only the first two bytes', ride.slice(0, 2), 'compressed-unopened'],
+    ['with nothing in it', gz(''), 'compressed-unopened'],
+    ['in two parts', joined(ride, gz(syntheticGpx(4))), 'compressed-unopened'],
+    ['with something after it', joined(ride, utf8('and more')), 'compressed-unopened'],
+    ['with zeros after it', joined(ride, new Uint8Array(512)), 'compressed-unopened'],
+    ['with a wrong check', wrong(8), 'compressed-unopened'],
+    ['with a wrong length', wrong(4), 'compressed-unopened'],
     ['compressed twice', gz(ride), 'compressed-twice'],
     ['an archive', ZIP, 'archive'],
     ['an archive that is called a ride', ZIP, 'archive'],
@@ -192,9 +198,27 @@ describe('a compressed file that is not one ride', () => {
     expect(report.outcomes[0]?.code).toBe('too-large');
   });
 
+  it('is said to need unpacking in a browser that cannot open one, and a plain ride imports', async () => {
+    vi.stubGlobal('DecompressionStream', undefined);
+    const report = await importing(
+      bytesSource('1.gpx.gz', ride),
+      bytesSource('next.gpx', syntheticGpx(9)),
+    );
+    expect(report.outcomes.map(({ kind, code }) => [kind, code])).toStrictEqual([
+      ['failed', 'compressed-unsupported'],
+      ['imported', undefined],
+    ]);
+    expect(FAILURE_SENTENCE['compressed-unsupported']).toBe(
+      'This browser can’t open compressed files. Unpack it on your device first, then choose the file from it.',
+    );
+  });
+
   it('says what each of them is', () => {
     expect(FAILURE_SENTENCE.archive).toContain('.zip archive');
-    expect(FAILURE_SENTENCE['compressed-damaged']).toContain('compressed file is empty, damaged');
+    expect(FAILURE_SENTENCE['compressed-unopened']).toBe(
+      'This compressed file could not be opened. Unpack it on your device first, then choose the ' +
+        'file from it. If it can’t be unpacked, it may be empty, damaged or incomplete.',
+    );
     expect(FAILURE_SENTENCE['compressed-twice']).toContain('compressed twice');
     expect(FAILURE_SENTENCE['opens-too-large']).toContain('larger than this app can import');
   });
@@ -208,7 +232,10 @@ describe('a small file that opens to a large one', () => {
    * the size of a piece would make no difference here and every difference in
    * the app. Counts what is handed in and what is let out, read or not.
    */
-  function likeABrowser(): { out: number; in: number } {
+  function likeABrowser(told: (out: number) => void = () => undefined): {
+    out: number;
+    in: number;
+  } {
     const count = { out: 0, in: 0 };
     vi.stubGlobal(
       'DecompressionStream',
@@ -221,6 +248,7 @@ describe('a small file that opens to a large one', () => {
             start(controller) {
               inflater.on('data', (opened: Buffer) => {
                 count.out += opened.length;
+                told(count.out);
                 // What is let out after the reader has gone is counted, and lost.
                 try {
                   controller.enqueue(new Uint8Array(opened));
@@ -253,17 +281,68 @@ describe('a small file that opens to a large one', () => {
     const bomb = gz(new Uint8Array(200 * 2 ** 20));
     expect(bomb.length).toBeLessThan(256 * 1024);
     const count = likeABrowser();
-    await expect(openedBytes(bomb, limit)).rejects.toMatchObject({ code: 'opens-too-large' });
+    await expect(openedBytes(bomb, undefined, limit)).rejects.toMatchObject({
+      code: 'opens-too-large',
+    });
     expect(count.out).toBeGreaterThan(limit);
     // One piece past it and no more. In figures, and not in pieces of whatever size.
     expect(count.out).toBeLessThan(limit + 5 * 2 ** 20);
     expect(count.in).toBeLessThan(24 * 1024);
   });
 
+  it('is stopped while it is opened when the rider cancels, and is not called a failure', async () => {
+    const stop = new AbortController();
+    const count = likeABrowser((out) => {
+      if (out > 8 * 2 ** 20) stop.abort();
+    });
+    const report = await importing(
+      { signal: stop.signal },
+      bytesSource('bomb.fit.gz', gz(new Uint8Array(100 * 2 ** 20))),
+      bytesSource('next.gpx', syntheticGpx(9)),
+    );
+    expect(report.outcomes.map(({ kind, reason }) => [kind, reason])).toStrictEqual([
+      ['cancelled', 'cancelled while this file was being read; nothing was written for it'],
+      ['cancelled', 'cancelled before this file was reached; nothing was written for it'],
+    ]);
+    expect(count.out).toBeLessThan(17 * 2 ** 20);
+    const rides = await harness.read(async (store) => store.listActivitySummaries(ATHLETE_A));
+    expect(rides).toStrictEqual([]);
+  });
+
+  it('gives the page a turn, so that a press of Cancel can come between', async () => {
+    // One millisecond for each look at the clock, and a stream that never waits:
+    // with no turn for the page, no timer runs before the end.
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1));
+    let pieces = 0;
+    vi.stubGlobal(
+      'DecompressionStream',
+      class extends TransformStream<Uint8Array, Uint8Array> {
+        constructor() {
+          super({
+            transform(piece, controller) {
+              pieces += 1;
+              controller.enqueue(piece);
+            },
+          });
+        }
+      },
+    );
+    const bytes = new Uint8Array(4 * 2 ** 20);
+    bytes.set([0x1f, 0x8b]);
+    const stop = new AbortController();
+    setTimeout(() => {
+      stop.abort();
+    }, 0);
+    await expect(openedBytes(bytes, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(pieces).toBeGreaterThan(0);
+    expect(pieces).toBeLessThan(512);
+  });
+
   it('opens whole when it is under the limit, over the same stream', async () => {
     const bytes = corpusBytes('nominal-ride.gpx');
     const count = likeABrowser();
-    expect(await openedBytes(gz(bytes), bytes.length)).toStrictEqual(bytes);
+    expect(await openedBytes(gz(bytes), undefined, bytes.length)).toStrictEqual(bytes);
     expect(count.out).toBe(bytes.length);
   });
 
@@ -275,8 +354,10 @@ describe('a small file that opens to a large one', () => {
 
   it('opens one of exactly the limit', async () => {
     const bytes = utf8('a'.repeat(50_000));
-    expect(await openedBytes(gz(bytes), 50_000)).toStrictEqual(bytes);
-    await expect(openedBytes(gz(bytes), 49_999)).rejects.toMatchObject({ code: 'opens-too-large' });
+    expect(await openedBytes(gz(bytes), undefined, 50_000)).toStrictEqual(bytes);
+    await expect(openedBytes(gz(bytes), undefined, 49_999)).rejects.toMatchObject({
+      code: 'opens-too-large',
+    });
   });
 });
 

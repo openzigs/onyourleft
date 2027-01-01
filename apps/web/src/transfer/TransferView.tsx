@@ -713,7 +713,7 @@ function ImportPanel({
       {/* #5284, draft wording. Apart from the line above, which is ADR 0009 R3's own. */}
       <p className="oyl-muted">
         Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the
-        folder it made.
+        files or the folder from it.
       </p>
       <div className="oyl-transfer__form">
         <label htmlFor="oyl-import-files" id="oyl-import-files-label">

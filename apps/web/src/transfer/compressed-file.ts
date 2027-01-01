@@ -20,8 +20,14 @@ import type { ImportSource } from './import-batch';
 export type CompressedFaultCode =
   /** A `.zip`, whatever it is called, or one inside a `.gz`. */
   | 'archive'
-  /** Cut short, damaged, in more than one part, with something after it, or empty. */
-  | 'compressed-damaged'
+  /**
+   * Empty, cut short, damaged, or in more than one part. The last is a valid
+   * file that no browser opens, and nothing tells it from the others, so the
+   * sentence calls none of them damaged for certain.
+   */
+  | 'compressed-unopened'
+  /** This browser has nothing to open one with. */
+  | 'compressed-unsupported'
   /** What came out is compressed again. */
   | 'compressed-twice'
   /** More came out than the largest file this app reads. */
@@ -54,12 +60,20 @@ const isZip = (bytes: Uint8Array): boolean =>
 /**
  * How much of the compressed file is handed over at a time.
  *
- * ⚠️ **The limit holds only as well as this is small.** A browser lets out all that one piece opens
- * to before the reader sees any of it, and deflate opens to at most 1,032 times
- * its size. So a piece of 4 KiB is at most some 4 MiB past the limit, and the
+ * ⚠️ **The limit holds only as well as this is small.** A browser lets out all
+ * that one piece opens to before the reader sees any of it, and deflate opens to
+ * at most 1,032 times its size. So a piece of 4 KiB is at most some 4 MiB past the limit, and the
  * whole file as one piece would be all of it.
  */
 const PIECE_BYTES = 4096;
+
+/**
+ * How long a file is opened before the page gets a turn, in milliseconds.
+ *
+ * ⚠️ Without one a browser opens the whole file before it looks at anything
+ * else, so a press of *Cancel* waits until there is nothing left to cancel.
+ */
+const TURN_MILLISECONDS = 50;
 
 /** The compressed bytes a piece at a time, each only when the one before is used. */
 function pieces(bytes: Uint8Array): ReadableStream<Uint8Array<ArrayBuffer>> {
@@ -79,16 +93,25 @@ function pieces(bytes: Uint8Array): ReadableStream<Uint8Array<ArrayBuffer>> {
   );
 }
 
-async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
+async function gunzip(
+  bytes: Uint8Array,
+  limit: number,
+  signal: AbortSignal | undefined,
+): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let total = 0;
+  let turn = performance.now();
   try {
     const reader = pieces(bytes).pipeThrough(new DecompressionStream('gzip')).getReader();
     for (;;) {
+      if (performance.now() - turn >= TURN_MILLISECONDS) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        turn = performance.now();
+      }
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > limit) {
+      if (total > limit || signal?.aborted === true) {
         // Cancelled, and not only left, so that nothing more is opened.
         await reader.cancel();
         break;
@@ -99,11 +122,12 @@ async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
     // The platform refuses a file that is cut, whose check or length is wrong, or
     // that has a second part or anything else after the first (Compression Standard).
     throw new CompressedFileError(
-      'compressed-damaged',
-      'the compressed file is cut short, damaged, or in more than one part',
+      'compressed-unopened',
+      'the compressed file is cut short or damaged, or is in more than one part, which this app does not open',
       { cause },
     );
   }
+  signal?.throwIfAborted();
   if (total > limit) {
     throw new CompressedFileError(
       'opens-too-large',
@@ -112,7 +136,8 @@ async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
   }
   const out = new Uint8Array(total);
   let at = 0;
-  for (const part of parts) {
+  // Each part is let go as it is copied: until then the ride is here twice.
+  for (let part = parts.shift(); part !== undefined; part = parts.shift()) {
     out.set(part, at);
     at += part.byteLength;
   }
@@ -127,16 +152,24 @@ const archive = (): CompressedFileError =>
  * whatever the file is called, and `bytes` themselves when they are not.
  *
  * @throws {CompressedFileError} for an archive, and for gzip that is not one file.
+ * Throws the signal's reason when it is aborted before the file is open.
  */
 export async function openedBytes(
   bytes: Uint8Array,
+  signal?: AbortSignal,
   limit = MAXIMUM_IMPORT_FILE_BYTES,
 ): Promise<Uint8Array> {
   if (isZip(bytes)) throw archive();
   if (!isGzip(bytes)) return bytes;
-  const inside = await gunzip(bytes, limit);
+  if (typeof DecompressionStream === 'undefined') {
+    throw new CompressedFileError(
+      'compressed-unsupported',
+      'this browser has no DecompressionStream, which opens a .gz',
+    );
+  }
+  const inside = await gunzip(bytes, limit, signal);
   if (inside.length === 0) {
-    throw new CompressedFileError('compressed-damaged', 'there is nothing in the compressed file');
+    throw new CompressedFileError('compressed-unopened', 'there is nothing in the compressed file');
   }
   if (isGzip(inside)) {
     throw new CompressedFileError('compressed-twice', 'the file inside is compressed too');
@@ -151,7 +184,7 @@ export async function openedBytes(
  * the same file — then sees the file that a rider would have unpacked.
  */
 export function openingCompressed(source: ImportSource): ImportSource {
-  return { ...source, bytes: async () => openedBytes(await source.bytes()) };
+  return { ...source, bytes: async (signal) => openedBytes(await source.bytes(signal), signal) };
 }
 
 /** `ride.fit` for `ride.fit.gz`: the name of the file inside. */

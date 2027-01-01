@@ -147,7 +147,7 @@ describe('importActivityFiles — a bulk archive', () => {
     expect(report.failed).toBe(5);
     expect(report.cancelled).toBe(0);
     expect(named(report.outcomes, 'activities.csv').code).toBe('unsupported-format');
-    expect(named(report.outcomes, 'activities/ride-1.fit.gz').code).toBe('compressed-damaged');
+    expect(named(report.outcomes, 'activities/ride-1.fit.gz').code).toBe('compressed-unopened');
     expect(named(report.outcomes, 'README.md').code).toBe('unsupported-format');
     expect(named(report.outcomes, 'activities/empty.fit').code).toBe('undecodable');
     expect(named(report.outcomes, 'activities/hostile.gpx').code).toBe('undecodable');
@@ -453,6 +453,32 @@ describe('importActivityFiles — progress and cancelling', () => {
       expect(outcome.activityId).toBeUndefined();
     }
   });
+
+  it.each(['read', 'refused'] as const)(
+    'does not import the file it was cancelled in, nor call it a failure: %s — #5284',
+    async (how) => {
+      const open = await openSeeded();
+      const controller = new AbortController();
+      const source = bytesSource('slow.gpx', syntheticRide(1));
+      const report = await run(
+        open,
+        [
+          {
+            ...source,
+            bytes: async (signal) => {
+              expect(signal).toBe(controller.signal);
+              controller.abort();
+              return how === 'read' ? source.bytes() : Promise.reject(new Error('stopped'));
+            },
+          },
+        ],
+        { signal: controller.signal },
+      );
+      expect(report.outcomes).toMatchObject([{ kind: 'cancelled', code: undefined }]);
+      const rides = await open.read(async (store) => store.listActivitySummaries(ATHLETE_A));
+      expect(rides).toStrictEqual([]);
+    },
+  );
 
   it('imports nothing when cancelled before it starts, and still reports every file', async () => {
     const open = await openSeeded();
