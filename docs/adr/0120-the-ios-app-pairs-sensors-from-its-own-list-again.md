@@ -93,3 +93,19 @@ A simulator shows none of these, because it invalidates an ASK session (spike 00
 
 - The app's own list failing to find a sensor on an iOS version where Apple's sheet finds it.
 - Apple requiring AccessorySetupKit of an app that pairs Bluetooth sensors.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-31** — **The first Consequence, "an update from the App Store changes nothing about
+  pairing", is not true of what the app says.** 0.10.0 pairs as 0.9.0 does: the same list, and the same
+  press. But it also carries [#3605](https://github.com/openzigs/onyourleft/issues/3605), which 0.9.0
+  does not, and two messages differ. When the connection to a chosen sensor times out, or the system
+  says that the sensor is not found or is busy, 0.10.0 says that it may be connected to another device
+  or app. For any other failed connection it still says 0.9.0's sentence, that the sensor was found and
+  the connection did not come up. When a remembered sensor does not come back at launch, and no other
+  of its kind does, 0.10.0 says the same new sentence; 0.9.0 said nothing.
+  No decision changes ([#5033](https://github.com/openzigs/onyourleft/issues/5033)).
