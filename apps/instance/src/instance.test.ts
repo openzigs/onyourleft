@@ -31,6 +31,7 @@ import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
 import { testConfig } from './instance-testing.ts';
+import { NO_LEGAL_SETTINGS } from './legal.ts';
 import { ROOM_LOST } from './room/close-codes.ts';
 import { joinRoom, type RoomClient } from './room/node/router-testing.ts';
 import { until } from './room/node/node-room-testing.ts';
@@ -2341,6 +2342,50 @@ const SYNC_FAMILY = PHASE_ONE_SEALED_ROUTES.filter(
       reaches: 'own',
     }) === true,
 );
+
+describe('upcoming group rides on the running instance (#5129)', () => {
+  it('answers them sealed where the operator turned them on, and not at all with no keys', async () => {
+    const legal = { ...NO_LEGAL_SETTINGS, events: true };
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const { instance } = await start(path, KEYED, { config: { legal } });
+    await instance.opened;
+    await instance.keysMaintained;
+    const device = await testDevice();
+    const challenge = (await (
+      await fetch(`${instance.url}/v1/auth/challenge`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ publicKey: device.publicKey }),
+      })
+    ).json()) as { nonce: string };
+    const registered = await sealedAt(instance.url, TEST_ORIGIN, {
+      method: 'POST',
+      path: '/v1/auth/session',
+      body: await device.statement(challenge.nonce),
+      signer: device.signingKey,
+    });
+    const token = (JSON.parse(registered.text) as { sessionToken: string }).sessionToken;
+    const listed = await sealedAt(instance.url, TEST_ORIGIN, {
+      method: 'GET',
+      path: '/v1/events',
+      token,
+      signer: device.signingKey,
+    });
+    expect(listed.status, listed.text).toBe(200);
+    expect(JSON.parse(listed.text)).toMatchObject({ mayTakePart: 'member', events: [] });
+
+    const bare = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(bare);
+    const keyless = await start(bare, undefined, { config: { legal } });
+    await keyless.instance.opened;
+    const { sessionToken } = await signIn(keyless.instance.url, 'Ann Rider');
+    const answer = await fetch(`${keyless.instance.url}/v1/events`, {
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    expect(answer.status).toBe(503);
+  });
+});
 
 describe('sync on the running instance — #1195', () => {
   it('serves sync sealed, and refuses every sync route in plaintext with a good token, writing nothing', async () => {

@@ -7,8 +7,8 @@
  * that course's figures and never its line: its id, its length, its climb,
  * its grade steps and a digest. They come from a file this project makes at
  * each release ({@link eventCourseFigures}, written by
- * `tools/event-courses/event-courses.ts`), which the operator's command will
- * read (#5129).
+ * `tools/event-courses/event-courses.ts`), which the operator's command
+ * `event-add` reads.
  *
  * ## The app checks, and never takes the instance's word
  *
@@ -69,8 +69,9 @@ export const EVENT_COURSE_DIFFERS_TEXT =
  * Metres climbed over a course once: each rising step's grade over its length.
  * The sum an instance makes for a public room's climb (`apps/instance`
  * §`climbOf`). ⚠️ A second copy of it, because neither app may import the
- * other: #5129's command will refuse a course whose climb the two make
- * differently, and its tests hold the two together over the committed file.
+ * other: `event-add` refuses a course whose climb the two make differently, and
+ * the instance's `events/plan.test.ts` holds the two together over the
+ * committed file.
  */
 function climbMetres(course: RoomCourse): number {
   let climb = 0;

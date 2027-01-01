@@ -34,6 +34,7 @@ const SET: LegalSettings = {
   legalRepresentative: 'Rep GmbH, 1 Strasse, Musterstadt, rep@rep.example, +49 30 000000',
   privacyPolicyUrl: 'https://club.example/privacy',
   publicRooms: false,
+  events: false,
 };
 
 describe('the legal page (#908)', () => {
@@ -78,6 +79,7 @@ describe('the legal settings (#908)', () => {
       legalRepresentative: null,
       privacyPolicyUrl: null,
       publicRooms: false,
+      events: false,
     });
   });
 
@@ -98,6 +100,7 @@ describe('the legal settings (#908)', () => {
       legalRepresentative: 'Rep GmbH',
       privacyPolicyUrl: 'https://club.example/privacy',
       publicRooms: true,
+      events: false,
     });
   });
 
@@ -115,6 +118,39 @@ describe('the legal settings (#908)', () => {
     }
     // Off, or unset, starts with nothing set: a private instance owes the page less.
     expect(readConfig({ commit: COMMIT, publicRooms: 'off' }).ok).toBe(true);
+  });
+
+  it('holds upcoming group rides to the same, by a setting of their own: off unless said (#5129)', () => {
+    const contact = { contactEmail: 'contact@club.example', accountablePerson: 'Jo Bloggs' };
+    const legalOf = (raw: Parameters<typeof readLegalSettings>[0]) => {
+      const problems: string[] = [];
+      const { publicRooms, events } = readLegalSettings(raw, problems);
+      return { publicRooms, events, problems: problems.length };
+    };
+    expect(legalOf(contact)).toEqual({ publicRooms: false, events: false, problems: 0 });
+    expect(legalOf({ ...contact, publicRooms: 'on' })).toEqual({
+      publicRooms: true,
+      events: false,
+      problems: 0,
+    });
+    expect(legalOf({ ...contact, events: ' On ' })).toEqual({
+      publicRooms: false,
+      events: true,
+      problems: 0,
+    });
+    expect(legalOf({ ...contact, events: 'yes' })).toEqual({
+      publicRooms: false,
+      events: false,
+      problems: 1,
+    });
+    const result = readConfig({ commit: COMMIT, events: 'on' });
+    expect(result.ok ? '' : result.problems.join(' ')).toContain(
+      'OYL_INSTANCE_EVENTS is on, so set OYL_INSTANCE_CONTACT_EMAIL and OYL_INSTANCE_ACCOUNTABLE_PERSON',
+    );
+    // And `serve.ts` hands the setting over.
+    expect(readFileSync(new URL('./serve.ts', import.meta.url), 'utf8')).toContain(
+      'events: process.env.OYL_INSTANCE_EVENTS,',
+    );
   });
 
   it('refuses a contact address that would carry mailto: parameters into the link', () => {

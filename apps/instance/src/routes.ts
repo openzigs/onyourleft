@@ -27,6 +27,7 @@ import { HISTORY_ROUTES } from './history/routes.ts';
 import { ROOM_ROUTES } from './rooms/routes.ts';
 import { ROUTING_ROUTES } from './routing/routes.ts';
 import { SEALED_ROUTES } from './sealed/routes.ts';
+import { EVENT_ROUTES } from './events/routes.ts';
 import { SEGMENT_ROUTES } from './segments/routes.ts';
 import { SYNC_ROUTES } from './sync/routes.ts';
 
@@ -349,6 +350,8 @@ export const ROUTES: readonly Route[] = [
   ...OPERATE_ROUTES,
   ...SYNC_ROUTES,
   ...SEGMENT_ROUTES,
+  // #5129: upcoming group rides, where the operator turned them on.
+  ...EVENT_ROUTES,
   ...HISTORY_ROUTES,
   ...ANALYSIS_ROUTES,
   ...HOSTED_ROUTES,

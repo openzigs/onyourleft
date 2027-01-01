@@ -51,7 +51,7 @@ import { createInstanceKeys } from '../keys/instance-keys.ts';
 import { secretBytes } from '../keys/instance-keys-testing.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
-import { createSealed } from './sealed.ts';
+import { createSealed, MAXIMUM_REPLAYS_IN_MEMORY } from './sealed.ts';
 import {
   answerTo,
   codeOf,
@@ -230,6 +230,24 @@ describe('replay (D-9)', () => {
     expect(await w.sealed.record(enc)).toBe('replayed');
     w.clock.ms += 601_000;
     expect(await w.sealed.record(enc)).toBe('recorded');
+  });
+
+  it('holds the `enc`s of reads that leave no trace as long, and no more of them than its bound (#5129)', async () => {
+    const { world: w } = await start();
+    const enc = (at: number) => new Uint8Array(new Uint32Array([at, 5]).buffer);
+    expect(await w.sealed.recordInMemory(enc(0))).toBe('recorded');
+    w.clock.ms += 599_000;
+    expect(await w.sealed.recordInMemory(enc(0))).toBe('replayed');
+    w.clock.ms += 1_000;
+    expect(await w.sealed.recordInMemory(enc(0))).toBe('recorded');
+    for (let at = 1; at < MAXIMUM_REPLAYS_IN_MEMORY; at += 1) {
+      await w.sealed.recordInMemory(enc(at));
+    }
+    expect(await w.sealed.recordInMemory(enc(1))).toBe('replayed');
+    // One past the bound: the oldest is forgotten, and only it.
+    expect(await w.sealed.recordInMemory(enc(MAXIMUM_REPLAYS_IN_MEMORY))).toBe('recorded');
+    expect(await w.sealed.recordInMemory(enc(2))).toBe('replayed');
+    expect(await w.sealed.recordInMemory(enc(0))).toBe('recorded');
   });
 });
 

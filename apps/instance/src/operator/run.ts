@@ -13,6 +13,9 @@ import {
   backup,
   backupLoop,
   CommandError,
+  eventAdd,
+  eventCancel,
+  eventList,
   OFF_BOX_FAILED,
   instanceKey,
   loadAccountsAdd,
@@ -39,6 +42,9 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   restore <snapshot directory> [--force]
   verify
   room-open <roomId> --kind ride|race --length <metres> [--grade <percent>] [--position hoods|drops|upright] [--countdown <ms>]
+  event-add --courses <event-courses.json> --course <id> --name <text> --start <date and time with offset> --laps <n>|--minutes <n> [--seats 20-50] [--drafting on|off]   (an upcoming group ride)
+  event-cancel <id>
+  event-list
   model-key set --url https://… --model <name>   (the key on standard input)
   model-key status
   model-key clear
@@ -169,6 +175,50 @@ export async function runCommand(
           ...(position === undefined ? {} : { position }),
           ...(countdown === undefined ? {} : { countdownMs: Number(countdown) }),
         });
+        break;
+      }
+      case 'event-add': {
+        const text = (name: string): string => {
+          const value = flag(args, name);
+          if (value === undefined) throw new CommandError(USAGE);
+          return value;
+        };
+        // Digits alone: `Number('')` and `Number(' ')` are 0, and `0x20` is 32.
+        const count = (name: string): number | undefined => {
+          const value = flag(args, name);
+          if (value === undefined) return undefined;
+          return /^[0-9]{1,6}$/.test(value) ? Number(value) : Number.NaN;
+        };
+        const laps = count('--laps');
+        const minutes = count('--minutes');
+        const seats = count('--seats');
+        const drafting = flag(args, '--drafting');
+        const kind = flag(args, '--kind');
+        const given = {
+          coursesFile: text('--courses'),
+          course: text('--course'),
+          name: text('--name'),
+          start: text('--start'),
+        };
+        if (args.length > 0) throw new CommandError(USAGE);
+        report = await eventAdd(paths, {
+          ...given,
+          ...(laps === undefined ? {} : { laps }),
+          ...(minutes === undefined ? {} : { minutes }),
+          ...(seats === undefined ? {} : { seats }),
+          ...(drafting === undefined ? {} : { drafting }),
+          ...(kind === undefined ? {} : { kind }),
+        });
+        break;
+      }
+      case 'event-cancel': {
+        if (args.length !== 1) throw new CommandError(USAGE);
+        report = await eventCancel(paths, args[0] as string);
+        break;
+      }
+      case 'event-list': {
+        if (args.length > 0) throw new CommandError(USAGE);
+        report = await eventList(paths);
         break;
       }
       case 'model-key': {

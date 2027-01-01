@@ -137,6 +137,7 @@ services:
       OYL_INSTANCE_TERMS_FILE: ${OYL_INSTANCE_TERMS_FILE:-}
       OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
       OYL_INSTANCE_PUBLIC_ROOMS: ${OYL_INSTANCE_PUBLIC_ROOMS:-off}
+      OYL_INSTANCE_EVENTS: ${OYL_INSTANCE_EVENTS:-off}
       # #4006: only the project's hosted instance (deploy/vps) serves the
       # project's own documents; a home instance names its own on /legal.
       OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'

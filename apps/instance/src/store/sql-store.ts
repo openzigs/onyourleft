@@ -66,6 +66,7 @@ import type {
   ReportTable,
   PrivateRoomTable,
   ResultTable,
+  EventTable,
   RoomCourseTable,
   RoomTable,
   SegmentEffortTable,
@@ -302,6 +303,39 @@ export interface LapRaceCourse {
   /** The room's own seed, 0 to 2³² − 1. Never sent to a client. */
   readonly seed: number;
 }
+
+/** An event's states (ADR 0128 D-1.1). */
+export type EventState = 'planned' | 'moved' | 'cancelled' | 'over';
+
+/** An upcoming group ride (#5129, ADR 0128 D-1.1). It names no athlete, and no field says who joined. */
+export interface PlannedEvent {
+  /** 32 lower-case hex digits, from the platform's random source. */
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'ride' | 'race';
+  readonly state: EventState;
+  /** Unix seconds, UTC. */
+  readonly startsAt: number;
+  /** Unix seconds: when its planned length has passed. */
+  readonly endsAt: number;
+  /** Laps or minutes: one is a number and the other `null`. */
+  readonly laps: number | null;
+  readonly minutes: number | null;
+  /** The built-in course's id and figures, from the project's own file. Never geometry. */
+  readonly course: string;
+  readonly routeSha256: string;
+  readonly loop: boolean;
+  readonly lengthMetres: number;
+  readonly climbMetres: number;
+  readonly grades: readonly (readonly [number, number])[];
+  readonly seats: number;
+  readonly drafting: boolean;
+  /** Unix seconds. */
+  readonly createdAt: number;
+}
+
+/** An event as a list reads it: everything but its grade steps. */
+export type ListedEvent = Omit<PlannedEvent, 'grades'>;
 
 /** A room's course, as the room core needs it (#780): never geometry. */
 export interface RoomCourse {
@@ -1166,6 +1200,9 @@ export const OPERATOR_ACTIONS = [
   'backup',
   'restore',
   'room_open',
+  // #5129 (ADR 0128 D-1.9): an upcoming group ride planned, or cancelled, from the host.
+  'event_added',
+  'event_cancelled',
   'model_key_set',
   'model_key_clear',
   'instance_key_init',
@@ -1312,6 +1349,9 @@ export const OPERATOR_DETAILS: {
     oneWord: true,
   },
   room_open: { words: ['ride', 'race'], counts: [], oneWord: true },
+  // #5129: never the event's name, course or time.
+  event_added: { words: ['ride'], counts: [] },
+  event_cancelled: { words: [], counts: [] },
   model_key_set: { words: [], counts: [] },
   model_key_clear: { words: ['cleared', 'none_held'], counts: [], oneWord: true },
   instance_key_init: { words: [], counts: [] },
@@ -2910,6 +2950,18 @@ export interface SqlStore {
   /** #835: which models this athlete's index holds passages of, and how many. */
   summariseHistoryIndex(athleteId: string): Promise<readonly HistoryIndexSummary[]>;
 
+  /** #5129: an operator's event. It is nobody's, so no event read is athlete-scoped. */
+  putEvent(event: PlannedEvent): Promise<void>;
+  /** #5129: cancel an event that has not ended by `now`. Whether there was one. */
+  cancelEvent(eventId: string, now: number): Promise<boolean>;
+  /** #5129: one event riders may see at `now` ({@link listEvents}'s own rule), or `undefined`. */
+  getEvent(eventId: string, now: number): Promise<PlannedEvent | undefined>;
+  /**
+   * #5129: the events riders may see at `now`, by their start: one planned
+   * or moved until its length has passed, and one cancelled until its start
+   * has (ADR 0128 D-4.5). One that is over is in no answer.
+   */
+  listEvents(now: number, limit: number): Promise<readonly ListedEvent[]>;
   putRoom(room: Room): Promise<void>;
   getRoom(roomId: string): Promise<Room | undefined>;
   /** A room's course. A room is nobody's, so this is not athlete-scoped. */
@@ -5163,6 +5215,29 @@ const roomFrom = (row: Selectable<RoomTable>): Room => ({
   physicsVersion: row.physics_version,
 });
 
+/** The events riders may see at `now` (#5129): see {@link SqlStore.listEvents}. */
+const shownAt = (now: number) =>
+  sql<boolean>`((state in ('planned', 'moved') and ends_at > ${now}) or (state = 'cancelled' and starts_at > ${now}))`;
+
+const eventFrom = (row: Omit<Selectable<EventTable>, 'grades'>): ListedEvent => ({
+  id: row.id,
+  name: row.name,
+  kind: row.kind,
+  state: row.state,
+  startsAt: row.starts_at,
+  endsAt: row.ends_at,
+  laps: row.laps,
+  minutes: row.minutes,
+  course: row.course,
+  routeSha256: row.route_sha256,
+  loop: row.route_loop === 1,
+  lengthMetres: row.length_metres,
+  climbMetres: row.climb_metres,
+  seats: row.seats,
+  drafting: row.drafting === 1,
+  createdAt: row.created_at,
+});
+
 const roomCourseFrom = (row: Selectable<RoomCourseTable>): RoomCourse => ({
   roomId: row.room_id,
   lengthMetres: row.length_metres,
@@ -7383,6 +7458,88 @@ function storeOver(
           mayBeRaced: row.may_be_raced === null ? null : row.may_be_raced === 1,
           raceRouteSha256: row.race_route_sha256,
         }));
+      }),
+
+    putEvent: (event) =>
+      exclusive(async () => {
+        await db
+          .insertInto('event')
+          .values({
+            id: event.id,
+            name: event.name,
+            kind: event.kind,
+            state: event.state,
+            starts_at: event.startsAt,
+            ends_at: event.endsAt,
+            laps: event.laps,
+            minutes: event.minutes,
+            course: event.course,
+            route_sha256: event.routeSha256,
+            route_loop: event.loop ? 1 : 0,
+            length_metres: event.lengthMetres,
+            climb_metres: event.climbMetres,
+            grades: JSON.stringify(event.grades),
+            seats: event.seats,
+            drafting: event.drafting ? 1 : 0,
+            created_at: event.createdAt,
+          })
+          .execute();
+      }),
+
+    cancelEvent: (eventId, now) =>
+      exclusive(async () => {
+        const result = await db
+          .updateTable('event')
+          .set({ state: 'cancelled' })
+          .where('id', '=', eventId)
+          .where('state', 'in', ['planned', 'moved'])
+          .where('ends_at', '>', now)
+          .executeTakeFirst();
+        return result.numUpdatedRows > 0n;
+      }),
+
+    getEvent: (eventId, now) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('event')
+          .selectAll()
+          .where('id', '=', eventId)
+          .where(shownAt(now))
+          .executeTakeFirst();
+        return row === undefined
+          ? undefined
+          : { ...eventFrom(row), grades: JSON.parse(row.grades) as [number, number][] };
+      }),
+
+    listEvents: (now, limit) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('event')
+          // Not the grades: thousands of steps an event, and a list draws none.
+          .select([
+            'id',
+            'name',
+            'kind',
+            'state',
+            'starts_at',
+            'ends_at',
+            'laps',
+            'minutes',
+            'course',
+            'route_sha256',
+            'route_loop',
+            'length_metres',
+            'climb_metres',
+            'seats',
+            'drafting',
+            'created_at',
+          ])
+          .where(shownAt(now))
+          .orderBy('starts_at')
+          .orderBy('id')
+          .limit(limit)
+          .execute();
+        return rows.map(eventFrom);
       }),
 
     putRoom: (room) =>

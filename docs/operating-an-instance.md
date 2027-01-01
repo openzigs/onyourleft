@@ -2087,7 +2087,8 @@ so the instance gains no new login. The server half is [#2602](https://github.co
   neither: from the app, naming the owner's athlete, and from the CLI on the host
   (`node src/operator/cli.ts …`, the owner's ruling of 2026-11-14), naming **no athlete**, because
   the CLI is run by whoever can reach the data, not by an account. The commands that change state —
-  `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `model-key set|clear`,
+  `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `event-add`,
+  `event-cancel`, `model-key set|clear`,
   `instance-key init|rotate|rotate-identity|reset`, `load-accounts add|erase`, `account-erase
   --confirm`, `analysis-settings clear|others`, `admin-code`, `owner-claim reset` and `rider-tokens
   revoke` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
@@ -2556,9 +2557,28 @@ Running an instance for other people is a set of duties as well as a box:
   | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. It also answers `/` with a welcome page about that instance, draws these pages, `/legal` and `/terms` with that page's header and footer, and gives a browser a page rather than JSON at an address that is not there (#5114). And its main address then serves no admin pages, whatever `OYL_INSTANCE_ADMIN_PAGES` says: they open on the server machine's own listener alone (#5122). On your instance `/` has no route, as before. They are the project's documents, never yours |
   | `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE` | leave it empty (`off`). It stays off on the project's own hosted instance too until the page has had legal review (owner ruling of 2026-12-09, #3515); only then does that instance set `on`, and only with `OYL_INSTANCE_PROJECT_DOCUMENTS=on`: it then serves `/consumer-health-data` and lists it on `/legal`. Off, that path answers `not_found`, and the privacy policy at `/privacy` shows its links to the page as words, not links (#4052) |
   | `OYL_INSTANCE_PUBLIC_ROOMS` | `off` (the default) or `on`. **`on` refuses to start without the contact address and the accountable person.** On, an eligible adult can make a public room (at most 3 a day), and list and join them (#788); off, those routes answer as though they were not there |
+  | `OYL_INSTANCE_EVENTS` | `off` (the default) or `on`, apart from public rooms and with the same refusal to start. On, riders with an account can read the upcoming group rides you planned (#5129, below); off, those routes answer as though they were not there |
 
   The app's *About* links to the page of the instance a rider connected to. The page says plainly
   what you have not set.
+- **Upcoming group rides** ([#5129](https://github.com/openzigs/onyourleft/issues/5129), ADR 0128),
+  with `OYL_INSTANCE_EVENTS=on`. You plan them; riders cannot. The course comes from
+  `event-courses.json`, which is in `apps/web/` of the release your instance runs, and never from a
+  rider. The app shows no list yet.
+
+  ```sh
+  docker compose run --rm --no-deps -v "$PWD/event-courses.json:/tmp/event-courses.json:ro" \
+    --entrypoint node migrate src/operator/cli.ts event-add --courses /tmp/event-courses.json \
+    --course <id> --name "Tuesday steady" --start 2027-01-12T19:00:00+00:00 --minutes 60
+  docker compose run --rm --no-deps --entrypoint node migrate src/operator/cli.ts event-list
+  docker compose run --rm --no-deps --entrypoint node migrate src/operator/cli.ts event-cancel <id>
+  ```
+
+  `--start` says its offset from UTC, and is at most 8 weeks ahead. `--laps <n>` takes the place of
+  `--minutes`. `--seats` is 20 to 50, and 50 unless you say. `--drafting off` turns shelter off. Only
+  group rides can be planned, not races. A cancelled ride tells riders so until its start has passed.
+  An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
+  restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR
   0036 D-6). An operator who modified the instance sets `OYL_INSTANCE_SOURCE_URL` to their own.
 - **Privacy**: Cloudflare terminates TLS on the tunnel's path and can see the instance's traffic in

@@ -556,7 +556,7 @@ export function climbOf(
 const POSITIONS: readonly RidingPosition[] = ['upright', 'hoods', 'drops'];
 
 /** A course's grade steps, checked whole, or the problem with them. */
-function checkedGrades(value: unknown): [number, number][] | string {
+export function checkedGrades(value: unknown): [number, number][] | string {
   if (!Array.isArray(value) || value.length === 0)
     return 'must be a list of [metres, percent] steps';
   if (value.length > MAXIMUM_GRADE_STEPS) {

@@ -18,6 +18,7 @@ import type { LogSink } from './log.ts';
 import type { Operate } from './operate/operate.ts';
 import type { Rooms } from './rooms/rooms.ts';
 import type { Sealed } from './sealed/sealed.ts';
+import type { Events } from './events/events.ts';
 import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Sync } from './sync/sync.ts';
@@ -181,6 +182,8 @@ export interface RouteContext {
   readonly sidePose: SidePose | undefined;
   /** Published segments and their boards (#68). Present for every route that declares `segments`. */
   readonly segments: Segments | undefined;
+  /** Upcoming group rides (#5129). Present for every route that declares `events`. */
+  readonly events: Events | undefined;
   /** The route planner's roads and heights (#2008). Present for every route that declares `routing`. */
   readonly routing: InstanceRouting | undefined;
   /** The owner's Operate area (#2602). Present for every route that declares `operate`. */
@@ -203,6 +206,11 @@ export interface RouteContext {
    * source from it (D-8); absent, the caller is the app.
    */
   readonly adminChannel?: AdminChannel;
+  /** What the inner route a sealed request names declares of itself, or `undefined` for none (#5129). */
+  readonly innerRoute: (
+    method: string,
+    pathname: string,
+  ) => Pick<Route, 'leavesNoTrace' | 'answerBytes'> | undefined;
   /**
    * Dispatch an opened sealed request's INNER request through the same route
    * table (#1191, ADR 0047 D-9): the path matched, the method checked, the
@@ -308,6 +316,30 @@ export interface Route {
    * handed none answers `unavailable` without calling it.
    */
   readonly segments?: true;
+  /**
+   * The route needs upcoming group rides (#5129). An instance handed none
+   * answers `unavailable` without calling it.
+   */
+  readonly events?: true;
+  /**
+   * Asked sealed, the route leaves nothing that says who asked, or when
+   * (#5129, ADR 0128 D-2.6): the device's *last used* time does not move, the
+   * tripwire's row is not renewed, and the replay record is kept in memory
+   * and not in the table. ⚠️ **Only for a `GET` that writes nothing**: such a
+   * request sent twice reads twice and changes nothing, and its answer opens
+   * only for the device that sealed it. `events/events.test.ts` holds every
+   * route that declares it to that, by reading every table before and after.
+   */
+  readonly leavesNoTrace?: true;
+  /**
+   * Asked sealed, every answer's JSON is made this many bytes with spaces
+   * after it, refusals too (#5129), so that the size of what comes back, which
+   * whatever carries it can see, does not say which thing was asked for. For a
+   * route whose answers differ in length by what they are about. A reader of
+   * JSON takes no notice of the spaces. ⚠️ An answer longer than this is sent
+   * as it is: the route's own test holds every answer it can give to one size.
+   */
+  readonly answerBytes?: number;
   /**
    * The route needs the route planner's routing (#2008). An instance handed
    * none answers `unavailable` without calling it.

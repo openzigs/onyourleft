@@ -14,6 +14,7 @@ import type { History } from './history/history.ts';
 import type { InstanceKeys } from './keys/instance-keys.ts';
 import type { Rooms } from './rooms/rooms.ts';
 import type { Sealed } from './sealed/sealed.ts';
+import type { Events } from './events/events.ts';
 import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Operate } from './operate/operate.ts';
@@ -156,6 +157,8 @@ export async function startTestInstance(
     routing?: (log: LogSink) => InstanceRouting;
     /** Published segments and their boards (#68). */
     segments?: Segments;
+    /** Upcoming group rides (#5129). */
+    events?: Events;
     /** The owner's Operate area (#2602). */
     operate?: Operate;
     /** The instance's own admin pages (#2641). */
@@ -191,6 +194,7 @@ export async function startTestInstance(
     ...(options.sidePose === undefined ? {} : { sidePose: options.sidePose }),
     ...(options.routing === undefined ? {} : { routing: options.routing(log) }),
     ...(options.segments === undefined ? {} : { segments: options.segments }),
+    ...(options.events === undefined ? {} : { events: options.events }),
     ...(options.operate === undefined ? {} : { operate: options.operate }),
     ...(options.admin === undefined ? {} : { admin: options.admin }),
     ...(options.observe === undefined ? {} : { observe: options.observe }),

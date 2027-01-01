@@ -58,6 +58,8 @@ import type { Resolver } from '../history/address.ts';
 import type { Embedder } from '../history/embedder.ts';
 import { createHistory, type History } from '../history/history.ts';
 import { scriptedEmbedder } from '../history/history-testing.ts';
+import { createEvents } from '../events/events.ts';
+import type { MayTakePart } from '../events/participation.ts';
 import { createSegments, type Segments } from '../segments/segments.ts';
 import { createSync, type Sync } from '../sync/sync.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
@@ -437,6 +439,10 @@ export async function startIdentityInstance(
     observe?: (route: string | null, status: number, code: string | undefined) => void;
     /** The rooms' Discord voice (#874), as `instance.ts` hands it to them: none unless a test's. */
     voice?: RoomVoice;
+    /** How often one account may read events (#5129): the product's own unless a test's. */
+    eventReads?: RateLimit;
+    /** Who may take part in an event (#5129): everybody, as `instance.ts` leaves it, unless a test's. */
+    mayTakePart?: MayTakePart;
     /** A handler handed no Operate area (#2602), for the `unavailable` it answers then. */
     withoutOperate?: boolean;
     /**
@@ -514,6 +520,8 @@ export async function startIdentityInstance(
     operateStatus,
     resolve,
     admin: adminOptions,
+    eventReads,
+    mayTakePart,
     ...rest
   } = options;
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
@@ -669,6 +677,14 @@ export async function startIdentityInstance(
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
   // The analysis's and the routing's limiters, in one set as `instance.ts` makes them (#4469).
   const riderLimiters = createRateLimiters(() => clock.ms);
+  // #5129: over the same store and clock; the switch is the handler's (`served`).
+  const events = createEvents({
+    store,
+    now: () => clock.ms,
+    limiters: riderLimiters,
+    ...(eventReads === undefined ? {} : { reads: eventReads }),
+    ...(mayTakePart === undefined ? {} : { mayTakePart }),
+  });
   const allowance =
     allowanceOptions === undefined
       ? undefined
@@ -795,6 +811,7 @@ export async function startIdentityInstance(
       identity,
       sync,
       segments,
+      events,
       ...(withoutOperate === true
         ? {}
         : {

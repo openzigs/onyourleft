@@ -20,6 +20,7 @@ import type { InstanceKeys } from './keys/instance-keys.ts';
 import { OPERATE_NEEDS_KEYS, type Operate } from './operate/operate.ts';
 import type { Rooms } from './rooms/rooms.ts';
 import type { Sealed } from './sealed/sealed.ts';
+import type { Events } from './events/events.ts';
 import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Setup } from './setup/setup.ts';
@@ -200,6 +201,8 @@ export interface HandlerOptions {
    * them answers `unavailable`.
    */
   readonly segments?: Segments;
+  /** Upcoming group rides (#5129). Absent, every route that needs them answers `unavailable`. */
+  readonly events?: Events;
   /**
    * The route planner's roads and heights (#2008). Absent, every route that
    * needs them answers `unavailable`.
@@ -489,6 +492,9 @@ export function createHandler(options: HandlerOptions): Handler {
     if (matched.segments === true && options.segments === undefined) {
       return errorResponse('unavailable');
     }
+    if (matched.events === true && options.events === undefined) {
+      return errorResponse('unavailable');
+    }
     if (matched.routing === true && options.routing === undefined) {
       return errorResponse('unavailable');
     }
@@ -563,6 +569,7 @@ export function createHandler(options: HandlerOptions): Handler {
       tactics: options.tactics,
       sidePose: options.sidePose,
       segments: options.segments,
+      events: options.events,
       routing: options.routing,
       operate: options.operate,
       instanceKeys: options.instanceKeys,
@@ -570,8 +577,16 @@ export function createHandler(options: HandlerOptions): Handler {
       sealed: options.sealed,
       sealedRequest,
       ...(asOwner === undefined ? {} : { adminChannel: asOwner.channel }),
+      innerRoute,
       dispatch: dispatchInner,
     });
+  }
+
+  /** #5129: the route a sealed request names, for what it says of its trace and its answers' size. */
+  function innerRoute(method: string, pathname: string): Route | undefined {
+    return innerRoutes.find(
+      (route) => route.method === method && matchPath(route.path, pathname) !== undefined,
+    );
   }
 
   /**
