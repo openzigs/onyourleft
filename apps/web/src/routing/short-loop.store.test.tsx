@@ -55,6 +55,7 @@ import { ROOM_LAP_RACE_TEXT } from '../rooms/RoomPanel';
 import { ROOMS_ORIGIN, ScriptedInstance } from '../rooms/rooms-testing';
 import type { RoutePort } from '../routes/store-port';
 import { AppShell } from '../shell/AppShell';
+import { EVERYTHING_OFFERED, OfferedContext, offeredOn, type Offered } from '../shell/offered';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import {
   activateWithKeyboard,
@@ -146,18 +147,21 @@ async function drawLoopAndSave(
   open: StoreHarness,
   target: string,
   name: string,
+  offered: Offered = EVERYTHING_OFFERED,
 ): Promise<{ readonly readout: string; readonly page: string; readonly saved: string }> {
   const engine = stubMapPort();
   mounted = await mount(
     <main>
       <h1>Draw a route</h1>
-      <RouteBuilderView
-        storage={{ read: () => undefined, write: () => undefined, forget: () => undefined }}
-        map={() => Promise.resolve(engine)}
-        basemap={BASEMAP}
-        routes={realPort(open)}
-        now={() => 1_700_000_000}
-      />
+      <OfferedContext value={offered}>
+        <RouteBuilderView
+          storage={{ read: () => undefined, write: () => undefined, forget: () => undefined }}
+          map={() => Promise.resolve(engine)}
+          basemap={BASEMAP}
+          routes={realPort(open)}
+          now={() => 1_700_000_000}
+        />
+      </OfferedContext>
     </main>,
   );
   await settle();
@@ -206,11 +210,18 @@ async function readBack(open: StoreHarness): Promise<RouteRecord> {
 }
 
 describe('a short loop drawn on the planner — #2102', () => {
-  it('names no room in the copy that opens in a browser — #5059', async () => {
-    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
-    const { saved } = await drawLoopAndSave(await openSeeded(), '3', 'Short loop');
+  it.each([
+    ['the copy that opens in a browser — #5059', 'web', undefined, false],
+    ['the iOS app — #5096', 'app-store', 'ios', false],
+    ['the Android app', 'play', 'android', true],
+    ['the ordinary web build', '', undefined, true],
+  ] as const)('names a room only where there are rooms: %s', async (_, channel, kind, rooms) => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+    const { saved } = await drawLoopAndSave(await openSeeded(), '3', 'Short loop', offeredOn(kind));
     expect(saved).toContain(
-      'It is a loop: choose it on the game’s route picker to race laps on it. Open it in Routes',
+      `It is a loop: choose it on the game’s route picker to race laps on it${
+        rooms ? ', or make a room on it' : ''
+      }. Open it in Routes`,
     );
   });
 

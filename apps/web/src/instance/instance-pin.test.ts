@@ -563,6 +563,8 @@ describe('disconnecting and erasing forget the pin (#1190)', () => {
     );
     expect(keptPin(storage)).toBeUndefined();
     expect(readInstanceAccount(storage)).toBeUndefined();
+    // Nothing a real connect wrote is left, the instance's address least of all (#5097).
+    expect([...storage.map.entries()]).toEqual([]);
   });
 });
 

@@ -52,7 +52,10 @@ import type {
   TransferPort,
   TransferStore,
 } from './store-port';
+import { INSTANCE_SESSION_STORAGE_KEY } from '../instance/instance-port';
+import { INSTANCE_ACCOUNT_STORAGE_KEY } from '../instance/sign-in';
 import { rideTitle } from '../library/ride-title';
+import { signInEraser } from '../sign-in-ports';
 import { FAULTED_GPX_COORDINATES, faultedGpx, syntheticCourseGpx, syntheticGpx } from './testing';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
@@ -62,7 +65,7 @@ import {
   NO_FILE_JOB_HEADING,
   TransferView,
 } from './TransferView';
-import { ERASE_CANNOT_REACH, ERASE_REMOVES } from './erase-device';
+import { ERASE_CANNOT_REACH, ERASE_REFUSAL_TEXT, ERASE_REMOVES } from './erase-device';
 import { FILE_JOBS } from './file-jobs';
 import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
@@ -89,6 +92,8 @@ afterEach(async () => {
   mounted = undefined;
   await harness?.destroy();
   harness = undefined;
+  localStorage.clear();
+  vi.unstubAllEnvs();
 });
 
 /** A port over the real store, with the two browser side effects captured. */
@@ -121,7 +126,7 @@ async function openPort(): Promise<TransferPort> {
     drafts: { forget: () => forgotten.push('draft') },
     theme: { forget: () => forgotten.push('theme') },
     retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },
-    instance: { forget: () => forgotten.push('instance') },
+    instance: { held: () => false, forget: () => forgotten.push('instance') },
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
@@ -1335,6 +1340,58 @@ describe('TransferView — what it may say about another platform', () => {
     expect(
       await (harness ?? never()).read(async (store) => store.listActivitySummaries(ATHLETE_A)),
     ).toStrictEqual([]);
+  });
+
+  it.each([['web'], ['']])(
+    'erases a sign-in when it is all the device holds, on the channel “%s” (#5097)',
+    async (channel) => {
+      // `web` is the copy that opens in a browser, whose own sign-in storage is
+      // empty: the erase reads the real one.
+      vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+      localStorage.setItem(INSTANCE_SESSION_STORAGE_KEY, '{"origin":"https://ride.example"}');
+      localStorage.setItem(INSTANCE_ACCOUNT_STORAGE_KEY, '{"origin":"https://ride.example"}');
+      localStorage.setItem('oyl.other', 'kept');
+      const port = { ...(await openPort()), instance: signInEraser() };
+      mounted = await mount(<TransferView selection="erase" port={port} />);
+      await settle();
+      const press = async (): Promise<void> => {
+        const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+        if (box === null) {
+          throw new Error('the confirmation box is not on the page');
+        }
+        await typeInto(box, 'erase everything');
+        await activateWithKeyboard(buttonNamed('Erase everything'));
+      };
+      await press();
+      await runToCompletion(
+        () => (document.body.textContent ?? '').includes('holds nothing about you'),
+        'the erase to finish',
+      );
+      expect({ ...localStorage }).toStrictEqual({ 'oyl.other': 'kept' });
+
+      // And now there is nothing, and it says so.
+      await press();
+      await settle();
+      expect(document.body.textContent).toContain(ERASE_REFUSAL_TEXT['nothing-to-erase']);
+    },
+  );
+
+  it('erases a sign-in made in another tab after the panel was opened (#5097)', async () => {
+    const port = { ...(await openPort()), instance: signInEraser() };
+    mounted = await mount(<TransferView selection="erase" port={port} />);
+    await settle();
+    localStorage.setItem(INSTANCE_SESSION_STORAGE_KEY, '{"origin":"https://ride.example"}');
+    const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+    if (box === null) {
+      throw new Error('the confirmation box is not on the page');
+    }
+    await typeInto(box, 'erase everything');
+    await activateWithKeyboard(buttonNamed('Erase everything'));
+    await runToCompletion(
+      () => (document.body.textContent ?? '').includes('holds nothing about you'),
+      'the erase to finish',
+    );
+    expect({ ...localStorage }).toStrictEqual({});
   });
 
   it('tells the shell what the unit preference has become, so the screen follows the disk', async () => {
