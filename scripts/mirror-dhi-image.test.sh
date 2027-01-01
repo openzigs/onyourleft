@@ -481,6 +481,24 @@ if grep -qE "^    - cron: '[0-9]{1,2} [0-9]{1,2} \* \* [0-6]'\$" <<< "${out}"; t
 else
   bad 'the mirror workflow runs every week'
 fi
+# uncommented: the workflow with no comment line, so that prose may name what
+# a case refuses.
+uncommented() { grep -vE '^[[:space:]]*#' "${WORKFLOW}"; }
+# #4659: and no oftener. Each run asks dhi.io for every image.
+out="$(uncommented | grep -E "cron['\"]?[[:space:]]*:")"
+if [ "$(grep -c . <<< "${out}")" = 1 ]; then
+  ok 'by one schedule line, with no second and more frequent one'
+else
+  bad 'by one schedule line, with no second and more frequent one'
+fi
+# cancel-in-progress: a run stopped half way leaves one image copied and the
+# next not.
+out="$(uncommented | grep -F 'cancel-in-progress')"
+if [ "${out}" = '  cancel-in-progress: false' ]; then
+  ok 'a new run never stops one that is copying'
+else
+  bad 'a new run never stops one that is copying'
+fi
 out="$(grep -E '^[[:space:]]+runs-on:' "${WORKFLOW}")"
 if [ -n "${out}" ] && ! grep -qvE '^    runs-on: ubuntu-latest$' <<< "${out}"; then
   ok 'on standard runners only'
@@ -492,6 +510,133 @@ if [ -n "${out}" ] && ! grep -qF 'github.event_name' <<< "${out}"; then
   ok 'and no job refuses any event but a pull request'
 else
   bad 'and no job refuses any event but a pull request'
+fi
+# #4659: nor by what only one event carries. github.event.schedule is empty on
+# a push, and the inputs are empty on all but a hand run, so a condition on
+# either can skip the weekly run with no word of an event's name. The one line
+# that may read an input gives dhi-plan the hand run's images.
+# shellcheck disable=SC2016 # the workflow's own text
+out="$(uncommented | grep -vxF '          DHI_IMAGES: ${{ inputs.dhi_images }}' |
+  grep -E "inputs[.[]|github\.event([^_[:alnum:]]|$)|github\[|toJSON\(")"
+if [ -z "${out}" ]; then
+  ok 'and nothing but the image list reads what one event alone carries'
+else
+  bad 'and nothing but the image list reads what one event alone carries'
+fi
+
+# --- The report of a failed run (#4659) -----------------------------------------------
+
+# report_job: the workflow's `report` job, with no comment line.
+report_job() {
+  uncommented | awk '/^  [A-Za-z0-9_-]+:/ { on = ($0 == "  report:") } on'
+}
+report_has() { grep -qxF -- "$1" <<< "$(report_job)"; }
+out="$(report_job)"
+if report_has '    needs: [dhi-plan, dhi]' && report_has '      always() &&' &&
+  grep -qF "contains(needs.*.result, 'failure')" <<< "${out}" &&
+  grep -qF "contains(needs.*.result, 'cancelled')" <<< "${out}" &&
+  grep -qF "contains(needs.*.result, 'abandoned')" <<< "${out}" &&
+  ! grep -qF 'github.event' <<< "${out}" && ! grep -qF 'continue-on-error' <<< "$(uncommented)"; then
+  ok 'a failed, stopped or never started job of either kind is reported, whatever started the run'
+else
+  bad 'a failed, stopped or never started job of either kind is reported, whatever started the run'
+fi
+out="$(report_job | awk '/^    permissions:/ { on = 1; next } /^    [^ ]/ { on = 0 } on')"
+if [ "${out}" = '      issues: write' ] && ! grep -qE '^ +(- )?(uses|environment):' <<< "$(report_job)" &&
+  ! grep -qF 'secrets.' <<< "$(report_job)"; then
+  ok 'the report writes issues and nothing else: no checkout, no action, no environment, no secret'
+else
+  bad 'the report writes issues and nothing else: no checkout, no action, no environment, no secret'
+fi
+
+# run_report <issues, one "number state author title" a line>: the job's own
+# script, with a gh that records what it is asked. It answers as the real one
+# does, through the script's own --jq program: the issues in the state and by
+# the author it is given (open ones, by anybody, when it is given none), and a
+# run with one job that failed at a step, one that passed and one that no
+# runner took. ${tmp}/gh-api-fails: the steps cannot be read.
+run_report() {
+  report_job | awk '/^        run: \|$/ { on = 1; next } on' | sed 's/^          //' > "${tmp}/report.sh"
+  jq -R -s '[split("\n")[] | select(. != "") | split(" ") |
+    { number: (.[0] | tonumber), state: .[1], author: .[2], title: (.[3:] | join(" ")) }]' <<< "$1" > "${tmp}/issues.json"
+  cat > "${tmp}/jobs.json" << 'EOF'
+{"jobs": [
+  {"name": "Mirror node to GHCR", "conclusion": "failure", "steps": [
+    {"name": "Log in", "conclusion": "success"}, {"name": "Mirror", "conclusion": "failure"}]},
+  {"name": "Plan", "conclusion": "success", "steps": [{"name": "Read", "conclusion": "success"}]},
+  {"name": "Mirror static to GHCR", "conclusion": "cancelled", "steps": []}
+]}
+EOF
+  : > "${tmp}/gh-calls"
+  cat > "${tmp}/bin/gh" << EOF
+#!/usr/bin/env bash
+what="\$1 \$2" state=open author='' program=.
+args=("\$@")
+while [ "\$#" -gt 0 ]; do
+  case "\$1" in --state) state="\$2" ;; --author) author="\$2" ;; --jq) program="\$2" ;; esac
+  shift
+done
+case "\${what}" in
+  api\ *) [ ! -e "${tmp}/gh-api-fails" ] && jq -r "\${program}" "${tmp}/jobs.json" ;;
+  'issue list')
+    jq --arg state "\${state}" --arg author "\${author}" \
+      '[.[] | select((\$state == "all" or .state == \$state) and (\$author == "" or .author == \$author))]' \
+      "${tmp}/issues.json" | jq -r "\${program}"
+    ;;
+  *) printf '%s\n' "\${args[@]}" >> "${tmp}/gh-calls" ;;
+esac
+EOF
+  chmod +x "${tmp}/bin/gh"
+  out="$(GH_REPO=example/repo RUN_URL=https://example.invalid/run/1 RUN_ID=1 RUN_ATTEMPT=1 HEAD_SHA=abc \
+    PATH="${tmp}/bin:${PATH}" bash -eo pipefail "${tmp}/report.sh" 2>&1)" || out="${out} (exit non-zero)"
+  out="${out}$(cat "${tmp}/gh-calls")"
+}
+MIRROR_TITLE='Base-image mirror run failed'
+
+new_fixture
+run_report ''
+if grep -qx 'create' <<< "${out}" && grep -qxF "${MIRROR_TITLE}" <<< "${out}" && grep -qF 'https://example.invalid/run/1' <<< "${out}" &&
+  [ "$(grep '^- ' <<< "${out}")" = '- Mirror node to GHCR: Mirror (failure)
+- Mirror static to GHCR: cancelled, with no step to name' ]; then
+  ok 'the first failed run opens an issue that names the run and the steps that went red, and no other'
+else
+  bad 'the first failed run opens an issue that names the run and the steps that went red, and no other'
+fi
+run_report "41 open app/github-actions ${MIRROR_TITLE}"
+if grep -qx 'comment' <<< "${out}" && grep -qx '41' <<< "${out}" && ! grep -qx 'create' <<< "${out}"; then
+  ok 'the next failed run comments on the open issue'
+else
+  bad 'the next failed run comments on the open issue'
+fi
+# Anybody may open an issue with the title. nightly.yml reports the same way.
+for case in "mirror-base-image ${MIRROR_TITLE}" 'nightly Nightly heavy checks failed'; do
+  name="${case%% *}" title="${case#* }"
+  others="39 closed app/github-actions ${title}
+40 open somebody ${title}
+42 open app/github-actions ${title} again"
+  # shellcheck disable=SC2030,SC2031 # the other cases read mirror-base-image.yml
+  out="$(WORKFLOW="${WORKFLOW%/*}/${name}.yml"; run_report "${others}
+41 open app/github-actions ${title}"; printf '%s' "${out}")"
+  if grep -qx 'comment' <<< "${out}" && grep -qx '41' <<< "${out}" && ! grep -qxE '39|40|42|create' <<< "${out}" &&
+    grep -qxF -- '- Mirror node to GHCR: Mirror (failure)' <<< "${out}" && ! grep -qF '(success)' <<< "${out}"; then
+    ok "${name}.yml comments on the open issue its own account opened with the title, and on no other"
+  else
+    bad "${name}.yml comments on the open issue its own account opened with the title, and on no other"
+  fi
+  # shellcheck disable=SC2030,SC2031 # as above
+  out="$(WORKFLOW="${WORKFLOW%/*}/${name}.yml"; run_report "${others}"; printf '%s' "${out}")"
+  if grep -qx 'create' <<< "${out}" && ! grep -qx 'comment' <<< "${out}"; then
+    ok "${name}.yml opens its own when only a closed one, somebody else's or a longer title is there"
+  else
+    bad "${name}.yml opens its own when only a closed one, somebody else's or a longer title is there"
+  fi
+done
+: > "${tmp}/gh-api-fails"
+run_report ''
+if grep -qx 'create' <<< "${out}" && grep -qF '(the steps could not be read; open the run)' <<< "${out}"; then
+  ok 'steps that cannot be read do not cost the issue'
+else
+  bad 'steps that cannot be read do not cost the issue'
 fi
 
 # --- From the files (a push to main, and every week) ---------------------------------
