@@ -112,6 +112,11 @@ let signals: (AbortSignal | undefined)[] = [];
 let answer: (outcome: RealisticWorldOutcome) => void = () => undefined;
 let refuse: (error: unknown) => void = () => undefined;
 let prepares: (() => void)[] = [];
+/**
+ * Whether the view has a context to draw with. A ride is handed no frame for one
+ * that has none (#2524), and everything else of it goes on: the ladder too.
+ */
+let hasContext = true;
 let controller: Controller = { written: [], laps: [], recordings: 0 };
 let pending: FrameRequestCallback[] = [];
 let mounted: Mounted | undefined;
@@ -140,7 +145,9 @@ function renderer(): GameRenderer {
       const drawing = (): World => (loaded && wanted === 'realistic' ? 'realistic' : 'stylised');
       calls.push({ kind: 'create', world: drawing() });
       return {
-        hasContext: true,
+        get hasContext() {
+          return hasContext;
+        },
         prepare: () => {
           calls.push({ kind: 'prepare', world: drawing() });
           return new Promise<void>((resolve) => {
@@ -203,6 +210,7 @@ beforeEach(() => {
   answer = () => undefined;
   refuse = () => undefined;
   prepares = [];
+  hasContext = true;
   controller = { written: [], laps: [], recordings: 0 };
   pending = [];
   offers = [];
@@ -493,9 +501,12 @@ describe('a realistic ride waits for its world on a loading screen — #4362', (
     while (prepares.length > 0) await settlePrepare();
     // Enough slow frames for a realistic ladder to step down every rung and
     // leave, with what the screen said read on each (a notice shows a while).
+    // Drawn for the first few and handed no frame after them: the ladder reads
+    // how long a frame took, and nothing here what was in it (#5187).
     let saidLeft = false;
     const frames = REALISTIC_SETTLING_SAMPLES + (REALISTIC_LADDER.length + 2) * SUSTAINED_SAMPLES;
     for (let frame = 0; frame < frames; frame += 1) {
+      hasContext = frame < 5;
       await pump();
       saidLeft ||= text().includes(REALISTIC_WORLD_LEFT_NOTICE);
     }

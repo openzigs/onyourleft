@@ -701,6 +701,10 @@ describe('the route planner sends its instance no point inside a zone — #2008'
           getItem: (key: string) => map.get(key) ?? null,
           setItem: (key: string, value: string) => void map.set(key, value),
           removeItem: (key: string) => void map.delete(key),
+          get length() {
+            return map.size;
+          },
+          key: (index: number) => [...map.keys()][index] ?? null,
         },
         signingKey: () =>
           harness.write(async (open) => {
@@ -840,6 +844,10 @@ describe('an instance is sent no coordinate at all — #777', () => {
         getItem: (key) => map.get(key) ?? null,
         setItem: (key, value) => void map.set(key, value),
         removeItem: (key) => void map.delete(key),
+        get length() {
+          return map.size;
+        },
+        key: (index) => [...map.keys()][index] ?? null,
       },
       ensureLocalAthlete: () =>
         harness.write(async (open) => ensureLocalAthlete(open, unixSeconds(1_790_000_000))),

@@ -83,13 +83,35 @@
 # next run that GHCR's list is not dhi.io's, and copies it again. That run is
 # the next push to `main` that touches the mirror's paths, one started by hand,
 # or the weekly one (#4272), whichever is first: so the scan can believe such
-# a list for about a week, and for longer if the weekly run fails.
+# a list for about a week. ⚠️ That window holds only while the weekly run is
+# green: each week it fails adds a week. A failed run opens an issue (#4659).
 #
 # `--insecure-ignore-tlog=true`: DHI does not always record its signatures in
 # the public transparency log (docs.docker.com/dhi/how-to/verify/), so the
 # check is the signature against the committed key, not a log entry.
 # `--experimental-oci11`: the signatures are OCI 1.1 referrers, as the
 # keyring's README verifies them.
+#
+# A signature that could not be FETCHED is told apart from one that does not
+# verify, and tried again (#5156). cosign 2.6.6 does not tell them apart: when
+# the registry answers 429, 500 or 503 for a list of signatures, a signature's
+# manifest or its payload, or drops the connection, cosign ends with `Error: no
+# signatures found` and status 10, word for word what it says of a signature by
+# another key and of an image with none. (Tried on 2026-12-31 against a local
+# registry that answers so, and against GHCR.) What does tell them apart is
+# its `-d` log, which has the registry's answer to every request. So:
+#   - a signature verifies only if cosign exits 0. Nothing in the log can make
+#     an image pass: it is read only after cosign has failed;
+#   - it could not be fetched (DHI009) if the last answer to some request was
+#     429 or 5xx, or none came, and no signature's payload was fetched. That is
+#     tried again, twice at most, after 5 and then 10 seconds;
+#   - everything else does not verify and is never tried again: a payload that
+#     was fetched and refused, whatever else failed beside it, a 401, 403 or
+#     404, and a log with no such line in it.
+# Both fail. cosign's own error and the answers that were not a success go to
+# stderr. The log itself is not kept or printed: it holds the addresses GHCR
+# redirects a payload to, each signed for whoever has it, so every address is
+# printed without its query.
 #
 # Needs cosign, regctl and jq, logged in to the registry the image is on
 # (mirror-base-image.yml installs both, pinned by SHA-256).
@@ -108,6 +130,8 @@
 #           statement could not be fetched as one JSON value
 #   DHI008  an attestation's statement's predicateType is not the predicate
 #           type its listing names
+#   DHI009  a signature, the image's or an attestation's, could not be
+#           fetched, so nothing is known of it
 #
 # A reference with no tag (`<registry>/<name>@sha256:...`) is checked for its
 # signed repository only: there is no tag to look for. Every pin REL005
@@ -167,12 +191,72 @@ timed() {
   return "${status}"
 }
 
-# verify_signature <reference> [<file>]: the verified payloads go to the
-# file, for signed_for to read; an attestation's are not read.
+# How often cosign is asked for one signature, when it cannot be fetched.
+TRIES=3
+# How long one of them may take, where cosign's own limit is three minutes: a
+# registry that never answers costs three of these and the two waits, 195 s.
+TRY_FOR=60s
+# What verify_signature returns for a signature that could not be fetched.
+UNFETCHED=2
+
+# fetch_failed <cosign's -d log>: whether cosign failed because a signature
+# could not be fetched, by the rule in this file's header. The log's lines are
+#   <date> <time> <-- 503 https://ghcr.io/v2/... (1.2ms)
+#   <date> <time> <-- dial tcp: ... connection refused GET https://... (1.2ms)
+# and cosign asks again by itself, so the LAST answer to an address counts.
+# The scheme is left out because a registry on localhost is asked by https and
+# then by http.
+# shellcheck disable=SC2329 # called from verify_signature
+fetch_failed() {
+  awk '
+    $3 != "<--" { next }
+    { status = $4; url = $5 }
+    status !~ /^[0-9][0-9][0-9]$/ {
+      status = "none"
+      url = ""
+      for (i = 4; i < NF; i++) if (($i == "GET" || $i == "HEAD") && $(i + 1) ~ /^https?:/) url = $(i + 1)
+    }
+    url == "" { next }
+    { sub(/^https?:\/\//, "", url); sub(/\?.*/, "", url); last[url] = status }
+    END {
+      for (url in last) {
+        if (last[url] == "200" && url ~ /\/blobs\//) judged = 1
+        if (last[url] == "none" || last[url] == "429" || last[url] ~ /^5/) failed = 1
+      }
+      exit !(failed && !judged)
+    }' "$1"
+}
+
+# cosign_said <reference> <cosign's -d log>: its error, and each answer that was
+# not a success, on stderr. An address loses its query and its user, a
+# credential its value, and a line its control characters. `##[` is broken up: a
+# registry's words are in these lines, and a workflow's log reads `##[...]` as a command.
+# shellcheck disable=SC2329 # called from verify_signature
+cosign_said() {
+  grep -E '^Error: |^[^ ]+ [^ ]+ <-- ([^23]|[23][^0-9]|[23][0-9][^0-9])' "$2" | LC_ALL=C tr -d '\000-\011\013-\037\177' |
+    LC_ALL=C sed -E -e 's/^[^ ]+ [^ ]+ <-- //' -e 's/\?[^ ]*/?.../g' -e 's#//[^/ ]*@#//#g' \
+      -e 's/([Bb]earer|[Bb]asic) +[^ ]+/\1 .../g' -e 's/ \[body redacted.*//' -e 's/##\[/# [/g' |
+    LC_ALL=C cut -c1-400 | uniq | head -n 20 |
+    while IFS= read -r line; do printf 'verify-dhi-image: cosign, %s: %s\n' "$1" "${line}" >&2; done
+}
+
+# verify_signature <reference> [<file>]: 0 only if cosign verified it,
+# UNFETCHED if it could not be fetched in TRIES tries, 1 otherwise. The verified
+# payloads go to the file, for signed_for to read; an attestation's are not read.
 # shellcheck disable=SC2329 # called through timed
 verify_signature() {
-  cosign verify --key "${KEY}" --experimental-oci11 --insecure-ignore-tlog=true "$1" \
-    >"${2:-/dev/null}" 2>"${work}/cosign-${1##*@}.err"
+  local log="${work}/cosign-${1##*@}.err" try=1
+  while :; do
+    cosign verify --key "${KEY}" -d --timeout "${TRY_FOR}" --experimental-oci11 --insecure-ignore-tlog=true "$1" \
+      >"${2:-/dev/null}" 2>"${log}" && return 0
+    cosign_said "$1" "${log}"
+    fetch_failed "${log}" || return 1
+    [ "${try}" -lt "${TRIES}" ] || return "${UNFETCHED}"
+    printf 'verify-dhi-image: the signature of %s could not be fetched, trying again (%d of %d)\n' \
+      "$1" "$((try + 1))" "${TRIES}" >&2
+    sleep "$((5 * try))"
+    try=$((try + 1))
+  done
 }
 
 # one_value <file> <filter> [<jq option>...]: whether the file holds exactly
@@ -253,13 +337,19 @@ in_list() {
 #     concurrent cosign processes, with the VEX document fetched beside them;
 #     every one must succeed, and one that did not finish is a failure.
 verify() {
-  local image="$1" repository name tag label types type digest listed pending=() failures='' platform vex_files=()
+  local image="$1" repository name tag label types type digest listed pending=() failures='' unfetched='' status=0 platform vex_files=()
   [[ "${image}" =~ ${SHAPE} ]] || { printf 'DHI001 not <registry>/<name>[:tag]@sha256:<digest>'; return 1; }
   repository="${BASH_REMATCH[1]}"
   tag="${BASH_REMATCH[4]#:}"
   name="${repository##*/}"
-  timed "cosign verify ${image}" verify_signature "${image}" "${work}/payloads" ||
-    { printf 'DHI002 the signature does not verify against scripts/dhi/dhi-2.pub'; return 1; }
+  timed "cosign verify ${image}" verify_signature "${image}" "${work}/payloads" || status=$?
+  if [ "${status}" -eq "${UNFETCHED}" ]; then
+    printf 'DHI009 the signature could not be fetched in %d tries, so it was not checked' "${TRIES}"
+    return 1
+  elif [ "${status}" -ne 0 ]; then
+    printf 'DHI002 the signature does not verify against scripts/dhi/dhi-2.pub'
+    return 1
+  fi
   signed_for "${work}/payloads" "dhi/${name}" "${tag}" ||
     { printf 'DHI006 the signature is for another image: it does not name dhi/%s%s' "${name}" "${tag:+:${tag}}"; return 1; }
   if ! timed "regctl artifact list ${image} --platform ${PLATFORM}" list_referrers "${image}"; then
@@ -298,21 +388,32 @@ verify() {
     fi
   done
   while read -r label digest _; do
-    rm -f "${work}/ok-${digest}" "${work}/statement-${digest}"
-    ( timed "cosign verify ${repository}@${digest} (${label})" verify_signature "${repository}@${digest}" &&
-      : > "${work}/ok-${digest}" ) &
+    rm -f "${work}/ok-${digest}" "${work}/unfetched-${digest}" "${work}/statement-${digest}"
+    (
+      timed "cosign verify ${repository}@${digest} (${label})" verify_signature "${repository}@${digest}"
+      case "$?" in
+        0) : > "${work}/ok-${digest}" ;;
+        "${UNFETCHED}") : > "${work}/unfetched-${digest}" ;;
+      esac
+    ) &
     pending+=("$!")
     timed "regctl artifact get ${repository}@${digest} (${label})" \
       get_statement "${repository}@${digest}" "${work}/statement-${digest}" &
     pending+=("$!")
   done < "${work}/checked"
   wait "${pending[@]}"
-  # Fail closed: a signature is good only if its own process said so.
+  # Fail closed: a signature is good only if its own process said so. One that
+  # does not verify is named before one that could not be fetched.
   while read -r label digest _; do
     [ -e "${work}/ok-${digest}" ] && continue
     [ "${label}" != provenance ] || label='SLSA provenance'
+    if [ -e "${work}/unfetched-${digest}" ]; then
+      unfetched="${unfetched:-$(printf 'DHI009 the signature of the %s attestation %s could not be fetched in %d tries, so it was not checked' "${label}" "${digest}" "${TRIES}")}"
+      continue
+    fi
     failures="${failures:-$(printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}")}"
   done < "${work}/checked"
+  failures="${failures:-${unfetched}}"
   [ -z "${failures}" ] || { printf '%s' "${failures}"; return 1; }
   # Every VEX document, not only the first (#3860).
   while read -r label digest _; do

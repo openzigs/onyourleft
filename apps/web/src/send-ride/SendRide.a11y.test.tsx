@@ -29,7 +29,7 @@ import { activateWithKeyboard, mount, queryAll, settledWhen, type Mounted } from
 import type { SavedTo } from '../transfer/store-port';
 import { NOT_SAVED } from '../transfer/save-file';
 
-import { OPEN_UPLOAD_PAGE_LABEL, SEND_RIDE_LABEL } from './send-ride';
+import { OPEN_UPLOAD_PAGE_LABEL, SEND_RIDE_LABEL, WHOLE_RIDE_TEXT } from './send-ride';
 import { recordingSendRidePort, seedRideFromHome } from './testing';
 
 const CAPABILITIES = { bluetooth: undefined, secureContext: true } as const;
@@ -57,8 +57,9 @@ const buttons = (): readonly HTMLButtonElement[] =>
 async function showShell(
   place: 'list' | 'page' | 'card',
   save?: () => Promise<SavedTo>,
+  zone = true,
 ): Promise<ReturnType<typeof recordingSendRidePort>> {
-  const { ride } = await seedRideFromHome(harness);
+  const { ride } = await seedRideFromHome(harness, {}, { zone });
   const activity: ActivityRecord = stubActivity({ id: ride.id, athleteId: ride.athleteId });
   const port = recordingSendRidePort(harness, save);
   const controller = stubRideController(ridingSnapshot());
@@ -120,6 +121,16 @@ describe.each(['list', 'page', 'card'] as const)('on the %s', (place) => {
     );
     // A press the rider made is answered where they are: focus has not moved.
     expect(document.activeElement).toBe(button);
+    audit();
+  });
+
+  it('tells a rider with no privacy zone that the whole ride goes in, before the press — #5287', async () => {
+    const port = await showShell(place, undefined, false);
+    const button = buttons()[0] as HTMLButtonElement;
+    const described = (): string | null | undefined =>
+      document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent;
+    await settledWhen(() => described() === WHOLE_RIDE_TEXT, 'the line being drawn');
+    expect(port.did).toStrictEqual([]);
     audit();
   });
 

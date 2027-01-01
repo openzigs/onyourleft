@@ -307,16 +307,29 @@ const reportsAbout = (trx: Transaction<InstanceDatabase>, id: string) =>
  * ⚠️ Its number alone does not say so: a report goes with its reporter's
  * account, and a later one, about anybody, can be given the number again. What
  * an entry decided closed its report in the same step, with the same time and
- * moderator; and a refusal closed none, and is not older than its report.
+ * moderator, and of two such entries of one second only the newer closed the
+ * report that is there now. A refusal closed none: it is newer than its
+ * report, or it says no number.
+ *
+ * The entries that closed the account's reports are found once for the whole
+ * statement, in one way through the log: asked for each entry in turn, a long
+ * log made one page take seconds, and the store does one thing at a time.
  */
 const itsReport = (id: string) =>
-  sql<boolean>`exists (select 1 from report as its
-    where its.id = moderation_log.report_id
-      and its.target_athlete_id = ${id}
-      and its.created_at <= moderation_log.at
-      and (moderation_log.action like 'refused%'
-        or (its.closed_at = moderation_log.at
-          and its.closed_by_athlete_id = moderation_log.actor_athlete_id)))`;
+  sql<boolean>`case when moderation_log.action like 'refused%'
+    then exists (select 1 from report as its
+      where its.id = moderation_log.report_id
+        and its.target_athlete_id = ${id}
+        and its.created_at < moderation_log.at)
+    else moderation_log.id in (select max(entry.id)
+      from moderation_log as entry
+      cross join report as its on its.id = entry.report_id
+      where its.target_athlete_id = ${id}
+        and its.closed_at = entry.at
+        and its.closed_by_athlete_id = entry.actor_athlete_id
+        and entry.action not like 'refused%'
+      group by its.id)
+    end`;
 
 /**
  * The moderation log's entries that name the account, and those that name nobody and are about

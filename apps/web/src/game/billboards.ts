@@ -284,6 +284,7 @@ function meetsAStructure(
   const near = structuresAt(profile, origin, seed, along - reach, along + reach, {
     maxItems: Number.POSITIVE_INFINITY,
     riderMetres: along,
+    everyBoundary: true,
   });
   return near.some((item) =>
     footprintsMeet(

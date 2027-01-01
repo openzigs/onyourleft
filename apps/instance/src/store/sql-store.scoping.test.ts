@@ -600,6 +600,16 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
       'one account, for the owner alone, who is checked in its own transaction; that it is that account’s alone is rider-admin.test.ts’s (#5119)',
   },
   showRiderEmailToOwner: { notAScopedRead: 'the same, with its email addresses (#5119)' },
+  readRiderToDecide: {
+    notAScopedRead:
+      'one account’s name and state, for the owner alone, who is checked in its own transaction; rider-changes.test.ts (#5119)',
+  },
+  endRiderSessionsAsOwner: {
+    notAScopedRead: 'the owner’s write to one account, held to it by rider-changes.test.ts (#5119)',
+  },
+  revokeRiderDeviceAsOwner: {
+    notAScopedRead: 'the owner’s write to one account, held to it by rider-changes.test.ts (#5119)',
+  },
   recordListing: { notAScopedRead: 'a log write, with no row of anybody (#5119)' },
   operateJobs: {
     notAScopedRead:

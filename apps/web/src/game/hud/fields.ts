@@ -1141,19 +1141,14 @@ export function isRoomReading(reading: HudReading): boolean {
 
 /**
  * Whether a reading gives way to the room's on a phone — #1356: the pacer's
- * gap, the ghost's gap (and the dashed field that stands in for both) and the
+ * gap, the ghost's gap and the
  * wind. `theme.css` §"A ROOM RIDE ON A PHONE" hides them while a room's
  * readings are on the HUD, and says what that costs. Since #1812 they give way
  * to a Delivery round's readings the same way. Since #2425 a solo ride's
  * draft does too: it is the pacer's and the ghost's, and goes with them.
  */
 export function givesWayToTheRoom(reading: HudReading): boolean {
-  return (
-    reading.key === 'gap' ||
-    reading.key.startsWith('gap-') ||
-    reading.key === 'wind' ||
-    reading.key === SOLO_DRAFT_KEY
-  );
+  return reading.key.startsWith('gap-') || reading.key === 'wind' || reading.key === SOLO_DRAFT_KEY;
 }
 
 /**
@@ -1538,24 +1533,13 @@ function withPowerToWeight(reading: HudReading, wattsPerKilogram: number | undef
 }
 
 /**
- * The key of the dashed gap field a ride with nobody to chase shows. The demo
- * (#1650) leaves it out: it has no pacer to chase, ever. @see HudCoreProps.withoutPacer
- */
-export const EMPTY_GAP_KEY = 'gap';
-
-/**
- * The gap fields: one per rider being chased, or a single dashed one.
- *
- * ⚠️ The placeholder carries the **pacer's** label rather than no label,
- * because a `dt` with nothing in it is a field a rider cannot find by position
- * — which is the whole reason an unavailable field is rendered at all.
+ * The gap fields: one per rider being chased, and none with nobody to chase —
+ * #5027. Until then such a ride carried a dashed *Pacer*, which took a cell
+ * for the whole ride to name a pacer nobody had chosen; both are chosen before
+ * the ride, so a field never comes or goes during one.
  */
 function gapReadings(input: HudInput): readonly HudReading[] {
-  const chases = input.chases ?? [];
-  if (chases.length === 0) {
-    return [{ key: EMPTY_GAP_KEY, label: LABELS.bot, value: NO_READING, unit: '', stale: false }];
-  }
-  return chases.map((chase) => gapReading(chase));
+  return (input.chases ?? []).map((chase) => gapReading(chase));
 }
 
 /** What each chased rider is called on the HUD. */

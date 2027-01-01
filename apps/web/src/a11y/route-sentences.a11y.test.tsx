@@ -454,6 +454,11 @@
  * button to the Routes screen says "a route file" on the trainer game's empty
  * chooser and the two course pickers. It said "a GPX file", and TCX and FIT
  * files have made routes since #4104.
+ *
+ * ⚠️ **Edited by #5287, its wording approved by the owner on 2027-01-01**, on a
+ * ride's page and on Activities with a ride selected: one line added, under
+ * *Send to Strava*, for a rider with no privacy zone. Neither walk had that
+ * button before, so the shell is now handed a {@link SEND_RIDE}.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -464,6 +469,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
+import { stubActivity } from '../detail/testing';
 import { ALL_ROUTES, hrefForSelection, routeById, type RouteDefinition } from '../shell/routes';
 import {
   everySelection,
@@ -473,6 +479,7 @@ import {
   visitEverySelection,
 } from '../testing/hierarchy-walk';
 import { activateWithKeyboard, queryAll, settle, type Mounted } from '../testing/mount';
+import type { SendRidePort } from '../send-ride/send-ride-port';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
 import { faultedGpx } from '../transfer/testing';
@@ -541,11 +548,30 @@ afterEach(async () => {
   globalThis.location.hash = '';
 });
 
+/** #5287: a rider with no privacy zone, and a ride outdoors. Nothing here presses it. */
+const SEND_RIDE: SendRidePort = {
+  athleteId: stubActivity().athleteId,
+  store: {
+    getActivity: () => Promise.resolve(stubActivity({ hasPosition: true })),
+    getStreamSet: () => Promise.resolve(undefined),
+    listLaps: () => Promise.resolve([]),
+    listPrivacyZones: () => Promise.resolve([]),
+    getTrimKey: () => Promise.resolve(undefined),
+    putTrimKey: () => Promise.resolve(),
+  },
+  save: () => Promise.resolve('cancelled'),
+  rideInProgress: () => false,
+  openPage: () => undefined,
+};
+
 /** Open a route over a fixture, with a store behind the Files screen. */
 async function open(route: RouteDefinition, populated: boolean): Promise<Element> {
   const transfer = await emptyTransferPort();
   harness = transfer.harness;
-  mounted = await openRoute(route, populated, undefined, { transfer: transfer.port });
+  mounted = await openRoute(route, populated, undefined, {
+    transfer: transfer.port,
+    sendRide: SEND_RIDE,
+  });
   expect(document.querySelector('h1')?.textContent).toBe(route.title);
   const main = document.querySelector('main');
   if (main === null) throw new Error('the shell rendered no main');
@@ -884,6 +910,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.':
       'That is why it deserves the same care as the rides themselves.',
     'FIT — carries everything stored': 'FIT — keeps the most',
+    // #5205: a route is made from the other two types as well.
+    'A course you plan to ride is a route, and the Trainer game rides routes — every GPX you choose here can be made into one below, without finding the file again.':
+      'A course you plan to ride is a route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here that has a GPS track can be made into one below, without finding the file again.',
   };
 
   for (const data of ['empty', 'populated'] as const) {
@@ -981,6 +1010,10 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     // #4699: and a ride with no workout on the Ride screen has neither.
     'Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the ride screen.':
       'Off unless you turn it on; Mute sounds and the volume are in the trainer game, and under a workout’s More.',
+    // #5269: on a phone the gradient is beside the map, not on it (#5027).
+    'The compact route panel is a small map with the gradient on it, in place of the height profile and the map.':
+      'The compact route panel is a small map and the gradient, in place of the height profile and the map.',
+    'Compact: a small map with the gradient on it': 'Compact: a small map and the gradient',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

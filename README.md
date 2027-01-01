@@ -98,11 +98,13 @@ What to expect from a bulk import:
 
 - **Every file is reported by name**, as imported, already here, or not imported with the reason.
   One file that cannot be read never stops the rest of the batch.
-- **An archive contains things that are not rides** — a summary spreadsheet, compressed copies,
-  media — and each of those is listed as not imported rather than silently skipped. Compressed
-  rides (`.fit.gz`) are not read; unpack them first.
+- **An archive contains things that are not rides** — a summary spreadsheet, media — and each of
+  those is listed as not imported rather than silently skipped.
+- **Compressed rides are opened for you** (`.fit.gz`, `.gpx.gz` and `.tcx.gz`). A `.zip` is not:
+  unzip it first, then choose the files or the folder from it.
 - **The same file imported twice does not become two rides.** A ride is recognised by the SHA-256 of
-  the file's bytes, so re-importing an archive you have already brought in is safe.
+  the file's bytes — of the file inside, for a compressed one — so re-importing an archive you have
+  already brought in is safe.
 - **Cancelling stops the import; it does not undo it.** Whatever had already been imported stays.
 - Importing needs `crypto.subtle`, which browsers only provide over `https` or on `localhost`. Open
   the app from a file and the page will say so rather than offering a control that cannot work.

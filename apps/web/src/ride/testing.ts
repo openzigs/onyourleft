@@ -94,6 +94,8 @@ export interface RecordedCalls {
   /** #1244 — *Switch re-plans off*. */
   switchReplansOff: number;
   tick: number;
+  /** Clocks started and not gone. */
+  clocks: number;
 }
 
 export interface StubRideController {
@@ -253,6 +255,7 @@ export function stubRideController(
     keepThePlan: 0,
     switchReplansOff: 0,
     tick: 0,
+    clocks: 0,
   };
 
   const notify = (): void => {
@@ -463,6 +466,12 @@ export function stubRideController(
     tickNow: async () => {
       calls.tick += 1;
       return Promise.resolve();
+    },
+    clockStarted: () => {
+      calls.clocks += 1;
+      return () => {
+        calls.clocks -= 1;
+      };
     },
     dispose: () => {
       listeners.clear();

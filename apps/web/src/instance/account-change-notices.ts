@@ -39,8 +39,12 @@ export interface AccountChangeEntry {
     | 'key_added'
     | 'key_revoked'
     // #3931: a username set or changed. The name itself is in no field.
-    | 'username_set';
-  readonly actorKey: string;
+    | 'username_set'
+    // #5119: what the instance's operator did. The address is in no field.
+    | 'key_revoked_by_operator'
+    | 'address_cleared_by_operator';
+  /** The key that made the change; `null` for the operator's two kinds alone. */
+  readonly actorKey: string | null;
   readonly subjectKey: string | null;
   /** Unix seconds: the day {@link subjectKey} was added; `null` with no subject. */
   readonly subjectAddedAt: number | null;
@@ -141,7 +145,8 @@ function revokedKeyName(entry: AccountChangeEntry, day: DayFormat = formatDay): 
 
 /**
  * One notice, in a sentence or two: what happened, when, by which key — and,
- * for anything but a key added, what to do if it was not the rider.
+ * for anything but a key added, what to do if it was not the rider. After what
+ * the operator did there is no key to revoke, so it says nothing of that (#5119).
  */
 export function noticeText(
   entry: AccountChangeEntry,
@@ -150,9 +155,17 @@ export function noticeText(
   day: DayFormat = formatDay,
 ): string {
   const when = day(entry.at);
-  const actor = keyName(entry.actorKey, keys, thisDevice, day);
+  const operator = `On ${when} the operator of this server`;
+  const actor =
+    entry.actorKey === null
+      ? 'the operator of this server'
+      : keyName(entry.actorKey, keys, thisDevice, day);
   const by = (did: string): string => `On ${when} ${actor} ${did}. ${IF_NOT_YOU_TEXT}`;
   switch (entry.kind) {
+    case 'key_revoked_by_operator':
+      return `${operator} revoked ${revokedKeyName(entry, day)}.`;
+    case 'address_cleared_by_operator':
+      return `${operator} removed a recovery address, because the device that added it was revoked.`;
     case 'codes_replaced':
       return by('replaced your recovery codes');
     case 'address_added':

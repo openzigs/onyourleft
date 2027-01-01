@@ -150,6 +150,10 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['riders_shown', 'Many riders shown in a day'],
   ['rider_opened', 'One rider’s page opened'],
   ['rider_email_shown', 'Email address shown'],
+  ['rider_suspended', 'Account suspended'],
+  ['rider_unsuspended', 'Suspension lifted'],
+  ['rider_sessions_ended', 'Rider signed out everywhere'],
+  ['rider_device_revoked', 'Rider’s device revoked'],
 ]);
 
 /** An action in words; one this build does not know — a newer instance's — is shown by its own name. */

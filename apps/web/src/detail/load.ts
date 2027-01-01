@@ -247,8 +247,8 @@ export async function loadSharedTrack(
 }
 
 /**
- * The rider's **own** track: every stored fix, split only where the stream has
- * a gap.
+ * The rider's **own** track: every stored fix, split only where the recording
+ * has a hole (`privacy.ts` §`gapSeconds`).
  *
  * The same function as the shared preview, called with no zones — which is the
  * whole point rather than a shortcut. ADR 0004 decision E and #51's export path

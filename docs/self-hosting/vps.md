@@ -49,8 +49,9 @@ account names, not the provider's account or project IDs (the hosted deploy rule
   runs with `sudo`. `lxd` counts even with no LXD on the box, because Ubuntu ships `lxd-installer`,
   which installs it on demand. The bootstrap stops if the ops user is in either group (section 3.1,
   step 2 takes it out). Outside them, a stolen SSH key is not root on its own: root also takes the sudo
-  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's stock image does not start that way**: its default user is root without a
-  password until you do section 3.1, step 2.
+  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's
+  stock image does not start that way**: its default user is root without a password until you do
+  section 3.1, step 2.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
   **expires** by default, and when the box's key expires it drops off the tailnet and SSH is gone until
@@ -141,7 +142,8 @@ What it does, in short (the script's header says why for each):
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user. It runs sshd as `ssh.service` instead of from
   Ubuntu's `ssh.socket`, ends an old sshd that still holds port 22, and keeps open sessions. Then it asks
-  the new sshd for its host key, and if none comes it puts the previous arrangement back;
+  the new sshd for its host key, at every address sshd listens on, and if one does not answer it puts
+  the previous arrangement back;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
   incoming, allow 80/tcp and 443/tcp, allow 22/tcp **only on the tailnet**, logging off. It compares
   rules by what they mean, not by how ufw words them, and never deletes the tailnet SSH rule;
@@ -184,7 +186,7 @@ What it does, in short (the script's header says why for each):
       login and its old groups.
 
       ```bash
-      ssh -o ControlPath=none <ops user>@<the box's address>
+      ssh -o ControlPath=none <ops user>@<the address or tailnet name you logged in with>
       ```
 
       Then, in that session:
@@ -252,10 +254,12 @@ What it does, in short (the script's header says why for each):
    To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
    makes the ops user root without a password again, so do this step again afterwards.
 
-   **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
-   (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
-   changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
-   whole step again, with a new password.
+   **After a restore of the whole disk or a move to a new server, run `check.sh --inside` (section 4.2)
+   before anything else**: cloud-init runs its first-boot steps again when the instance ID changes, which can
+   write the rule back and lock the password again. **After `cloud-init clean`, run it after the first
+   restart**, not before: the steps run again at that restart. If the `sudo` line FAILs, do this whole step
+   again, with a new password. **A rebuild from the provider's stock image** is a new box: start at section 3
+   again.
 
    Nothing the project runs needs `sudo` without a password: its timers run as root from systemd, the
    login push runs from PAM, and `oyl-release` asks you for the password and sends it (section 6.4). What
@@ -269,10 +273,9 @@ What it does, in short (the script's header says why for each):
 
    Both read sudo's own answer (`sudo -l -U <ops user>`), so a rule counts in whichever file it is and
    however it names the user: by name, group, user ID, alias or `ALL`. A rule for one command counts too,
-   because many commands are a way to root. **They do not cover** other users' rules, the `docker` and
-   `lxd` groups (the bootstrap refuses those, `check.sh` does not look:
-   [#5084](https://github.com/openzigs/onyourleft/issues/5084)), changed PAM or polkit settings, or how long
-   sudo remembers a password.
+   because many commands are a way to root. The `docker` and `lxd` groups have a line of their own in
+   `check.sh --inside`, and the bootstrap stops at either. **Neither covers** other users' rules or
+   groups, changed PAM or polkit settings, or how long sudo remembers a password.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash
@@ -320,10 +323,14 @@ When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of 
 
 - **`the previous arrangement is back, and sshd answers`.** You can still log in. Prove it from a second
   terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
-  again.
-- **`the previous arrangement does not answer either`.** No new SSH login works, on the public address
-  or over the tailnet: a connection opens and is dropped at once, or is refused. **Keep your open
-  session.** The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
+  again. On a first run it also prints `SSH is not hardened`, because there is no earlier run's setting
+  to keep: password login and the old key exchanges are as the image left them until a run passes this
+  step. The run stops there, so it has not set up the firewall either. Scanners that keep public port 22 busy can be the whole reason, and then a later run can pass.
+- **`the previous arrangement does not answer at every address`.** sshd is silent at one or more of the addresses it
+  is set to listen on, so a new login may not work: a connection opens and is dropped at once, or is
+  refused. **Keep your open session.** An old `ListenAddress` for an address the box no longer has gives
+  the same line: `sudo sshd -T | grep -i listenaddress` lists them, and one that is wrong comes out of
+  its file in `/etc/ssh`. The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
   separation directory: /run/sshd` mean an old sshd still holds the port.
 
 A bootstrap from before #5069 could leave a stock Ubuntu 24.04 box that way with no warning but
@@ -406,9 +413,10 @@ sudo bash apps/instance/deploy/vps/check.sh --inside
 It checks ufw (deny incoming, logging off, only the three rules, and each of them for IPv6 too with
 `IPV6=yes`), sshd (no password or root login, hybrid post-quantum key exchange only (section 10),
 listening on the tailnet only), that `sudo` asks the ops user (the one name in sshd's `AllowUsers`)
-for a password whatever it runs (section 3.1, step 2), Tailscale SSH off, that
-nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
-two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
+for a password whatever it runs (section 3.1, step 2) and that the same user is in neither the `docker`
+nor the `lxd` group (section 2), Tailscale SSH off, that nothing listens publicly except 80 and 443,
+unattended upgrades (all three origins, a run in the last two days), core dumps and swap off, Docker's
+log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
 `DOCKER-USER`, `FORWARD` still jumping to that chain with nothing before the jump but Tailscale's
 `ts-forward`, its unit enabled, no rule in the chain logging, and both commands on the nft backend),
@@ -865,7 +873,8 @@ your model service's own `provider` and `reasoning` fields to every request on t
 object in single quotes in `.env`. A value it does not accept stops the instance starting.
 [`operating-an-instance.md`](../operating-an-instance.md) gives its shape and says what happens when
 the key has no credit left: a `hosted-ai-no-credit` line, `oyl_hosted_ai_no_credit_total`, and that
-kind of call paused for five minutes. No alert rule reads that metric yet.
+kind of call paused for five minutes. The rule `oyl-ai-no-credit` alerts you (section 7.2): add credit
+at the model service, and it starts again by itself.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
@@ -947,19 +956,22 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
 brought: a clone whose origin served something other than the project's `main` could pin another key
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
-case. They run with the clone's own git configuration, so they do not cover a clone changed on the
-box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
-nothing in its configuration that runs a program, only `.sample` hooks; its comparison with a signed tag
-comes after the first deploy), and stop if any fails. Then,
+case. Their options switch off the clone's own hooks, file monitor and pager, and nothing else. Git still
+reads the clone's configuration, and a `filter` set there runs its program on a checkout or a status, and an
+`uploadpack` on a fetch. So run the checks in section 6.3, step 2 first (no replace refs, no graft file,
+nothing in its configuration that runs a program, only `.sample` hooks), which look for those, and stop if
+any fails. Its comparison with a signed tag has nothing to compare
+yet, because this clone is on no tag. If anybody else may have changed the clone, do not check it here:
+replace it with a fresh clone of your first signed tag, as that step says. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
 
 ```bash
-git fetch origin main
-git fsck --no-dangling                           # names no bad object
-git checkout --detach <that commit id>
-git status --porcelain --untracked-files=no      # prints nothing
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null fetch origin main
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null fsck --no-dangling   # names no bad object
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null checkout --detach <that commit id>
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no --ignore-submodules=dirty   # prints nothing
 cat apps/instance/deploy/vps/release-key-fingerprint.txt
 ```
 
@@ -1021,8 +1033,9 @@ upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObje
 (an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
-worktree's `config.worktree`, with `nothing was changed`. `git --no-pager config --list --show-origin` shows
-what to remove and which file it is in.
+worktree's `config.worktree`, with `nothing was changed`. Do the checks of section 6.3, step 2 first: they
+read the clone's own files before any git runs there. Then `git --no-pager config --list --show-origin`
+shows what to remove and which file it is in.
 
 Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
 running now. A deploy that did not come up would roll back to these. The image must be the one built from
@@ -1136,10 +1149,15 @@ image `.deployed` names, and where section 8.3's timers are installed,
   later.
 - **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
-  for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
+  for you, with or without the timers. **First decide whether somebody else may still be using the box**: a
+  login push you did not cause, or a process, a user or a file you cannot explain. If so, check no file
+  there: they can change one after you read it, and the tools you read it with. Log out, and follow
+  [the runbook](vps-runbooks.md#2-incident-the-box-may-be-compromised), which copies the disk and then cuts
+  the box off or powers it off before anything is read. Otherwise go on. **If it names `.git` or the
+  clone's folder**, what git answers there
   may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
-  git's own files without git, runs git so that it starts nothing they name, and compares the files with the
-  released ones. If it finds anything,
+  git's own files without git for anything that would make it run a program, then runs git and compares the
+  files with the released ones. If it finds anything,
   the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
   as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
   **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
@@ -1344,8 +1362,9 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
-   stop here if anything does. Type each command as it is written: the options keep git from starting a
-   program the clone names.
+   stop here if anything does. Type each command as it is written: the options switch off the
+   clone's own hooks, file monitor and pager, and nothing else. A `filter` or an `uploadpack` key, say, still
+   runs its program. The first check below looks for the keys that do, before any git runs, so do it first:
    - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
      and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
      (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
@@ -1372,7 +1391,117 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
      `git tag -v` shows a line `tag <tag>` and a good signature by the release key's fingerprint, as your
      own computer shows it. `diff` prints nothing, except `Only in` for a file or folder you put in the
      clone yourself. It leaves out the names that only the box has: your settings, the secrets and the
-     deploy's record. Then go back to the clone (`cd <the clone's folder>`), and remove the new folder.
+     deploy's record. **It compares content, not modes or owners**: a file that somebody else owns or can
+     write to prints nothing. `deploy.sh` looks for that write on the few files and folders root reads there,
+     and says `FAIL clone` (section 6.2); nothing looks at the rest. Then go back to the clone
+     (`cd <the clone's folder>`), and remove the new folder.
+
+     **If this clone is on no tag** (it was cloned from `main`, or a commit was checked out by hand), there
+     is no release to compare it with. Replace it with a fresh clone of a signed tag before you deploy
+     anything from it: the tag that runs, as you know it from your own computer, or your first one before the
+     first deploy. Do it between two backups (`systemctl list-timers` shows the next one) and when the rooms list is empty.
+
+     ```bash
+     cd <the clone's folder>/..
+     git clone --branch <tag> https://github.com/openzigs/onyourleft.git onyourleft-new
+     git -C onyourleft-new tag -v <tag>
+     git -C onyourleft-new rev-parse HEAD 'refs/tags/<tag>^{commit}'
+     ```
+
+     **Stop here, and go on only if it is right**: `git clone` made the folder in this run, `git tag -v` shows
+     a line `tag <tag>` and a good signature by the release key's fingerprint, as your own computer shows it,
+     and `git rev-parse` prints the same commit twice. If not, remove `onyourleft-new` and change nothing else.
+
+     Next, read what no release can vouch for. The steps below carry over `.env`, `.deployed` (the deploy's
+     record) and the folders `secrets`, `secrets-restic` and `secrets-alloy`, and root uses them all. Read
+     the first two by eye, in the present clone's `apps/instance/deploy/vps`:
+
+     - `.env` has only settings that you know from `instance.env.example`, with the values you gave them, and no line
+       that sets a `COMPOSE_` or `DOCKER_` name: Docker Compose reads those itself, and one can name other files
+       to run. `grep -nE 'COMPOSE_|DOCKER_' .env` prints nothing;
+     - `.deployed`, if you have deployed, has only `name=value` lines. `commit` is the commit `git rev-parse`
+       printed above, `image` is `OYL_INSTANCE_IMAGE` in `.env`, and `previous`,
+       `previous_tag` and `previous_commit` are an image and a release you know, or empty: a rollback goes
+       where they say.
+
+     If anything there is not yours, stop. Then move the folders, as one command: it stops at the first
+     thing that is wrong. `<the clone's folder>` is the path `pwd -P` prints in the clone.
+
+     ```bash
+     (
+       set -eu
+       clone="<the clone's folder>"
+       vps=apps/instance/deploy/vps
+       state='nothing was moved'
+       stop() { trap - EXIT; echo "STOP: $1; $state"; exit 1; }
+       trap 'echo "STOP: a command failed; $state"' EXIT
+       trap 'exit 1' HUP INT TERM
+       # What is carried over, in $names: plain files and folders, in a folder reached through no link.
+       carried() {
+         if [ "$(cd "$clone/$vps" && pwd -P)" != "$clone/$vps" ]; then stop 'the way to the deploy folder has a link in it, or is not as pwd -P prints it'; fi
+         names=''
+         for name in .env .deployed secrets secrets-restic secrets-alloy; do
+           if [ -e "$clone/$vps/$name" ] || [ -L "$clone/$vps/$name" ]; then names="$names $name"; fi
+         done
+         if [ -z "$names" ]; then return; fi
+         odd="$(cd "$clone/$vps" && sudo find $names ! -type f ! -type d)"
+         if [ -n "$odd" ]; then stop "not a plain file or folder: $(LC_ALL=C; printf %q "$odd")"; fi
+       }
+       cd "$clone/.."
+       if [ -e onyourleft-old ] || [ -L onyourleft-old ]; then stop 'onyourleft-old is already there'; fi
+       if [ ! -d "onyourleft-new/$vps" ]; then stop 'onyourleft-new is not there'; fi
+       carried
+       before="$names"
+       mv -T "$clone" onyourleft-old
+       state='the clone was moved: deploy nothing, and keep onyourleft-old'
+       mv -T onyourleft-new "$clone"
+       for name in $before; do
+         sudo mv -T "onyourleft-old/$vps/$name" "$clone/$vps/$name"
+         echo "moved: $name"
+       done
+       carried
+       if [ "$names" != "$before" ]; then stop 'not everything arrived'; fi
+       trap - EXIT
+       echo 'done: everything arrived, as plain files and folders'
+     )
+     ```
+
+     It refuses when `onyourleft-old` is already there, because the secrets could stay behind in it, and when
+     one of those names, anything in the folders, or the way to them is a link or anything else but a plain
+     file or folder. It looks again in the new clone after the moves. Each way it can fail ends in one `STOP`
+     line, which says whether anything was moved:
+
+     - `nothing was moved`: this try moved nothing. Put right what the line names, and run it again. A link
+       that you did not make is not yours: stop.
+     - `the clone was moved`: deploy nothing. What has no `moved:` line is still in `onyourleft-old`.
+
+     **If a try ended part-way, finish it by hand.** The next try says only that nothing was moved, because it
+     stops before it moves anything: at `onyourleft-old is already there`, or at `a command failed` when the
+     clone's folder is gone. First put right what the first try named.
+
+     - The clone's folder is gone: `mv -T onyourleft-old <the clone's folder>` puts it back, and you can start
+       again.
+     - The new clone is in its place: move each of the five names that is still in
+       `onyourleft-old/apps/instance/deploy/vps` to the same place in the new clone, one at a time, with
+       `sudo mv -T`. Then, in the new clone's `apps/instance/deploy/vps`, `sudo find .env .deployed secrets*
+       ! -type f ! -type d` prints nothing (leave out `.deployed` if you have not deployed), and that counts
+       as the `done:` line.
+
+     Go on only after the `done:` line. `.env` and `secrets` must have a `moved:` line, and `.deployed` if you
+     have deployed: if one is missing, deploy nothing and keep `onyourleft-old`. **Before anything is deployed
+     or started, read `.env` and `.deployed` again, now in the new clone**, for the same things as above:
+     somebody else could have changed them after you read them the first time.
+
+     Then, if the stack is running, start Caddy and Alloy again, because both still
+     read the old folder (leave `alloy` out until section 7.3 is done):
+
+     ```bash
+     cd <the clone's folder>/apps/instance/deploy/vps
+     sudo docker compose up -d --no-deps --force-recreate caddy alloy
+     ```
+
+     Then deploy that tag (section 6.2). Remove `onyourleft-old` only when `check.sh --inside` passes and
+     `ls -A onyourleft-old/apps/instance/deploy/vps` shows none of the five names above.
 
    Then check that the clone has no changes to tracked files: `git --no-pager
    -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
@@ -1398,7 +1527,8 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    (`sed -n 's/^image=//p' apps/instance/deploy/vps/.deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
-   runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
+   runs. Check the running commit out again: `git --no-pager -c core.fsmonitor=false
+   -c core.hooksPath=/dev/null checkout --detach "$(sed -n 's/^commit=//p'
    apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out (the
    snapshot restore failed, or the previous image did not come back ready), the clone is on
    *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line: start the instance
@@ -1567,10 +1697,10 @@ public listening socket, an unattended-upgrades failure, more than 4 GiB sent in
 stale, a mail send failure and a mail budget refusal, a push from the instance that was not taken
 (section 7.5), and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
-room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
-rule alerts on no data**: a metric that stops arriving is an alert, so a dead instance cannot hide
-spend. The file has no contact point, receiver or notification policy; you set those in
-the stack.
+room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6),
+and the shared AI key's prepaid credit running out. **Every rule alerts on no data**: a metric that stops
+arriving is an alert, so a dead instance cannot hide spend. The file has no contact point, receiver or
+notification policy; you set those in the stack.
 
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
@@ -1583,6 +1713,14 @@ Grafana's messages (section 7.4).
 - **The phone push rule needs a build with [#5124](https://github.com/openzigs/onyourleft/issues/5124)**:
   import `oyl-phone-alert-failed` once that build is deployed, or it alerts on no data. Send it by email:
   it says that a push did not go.
+- **The credit rule needs Share mode** ([#5168](https://github.com/openzigs/onyourleft/issues/5168)).
+  `oyl-ai-no-credit` reads a count that the instance writes only while `OYL_INSTANCE_SHARED_MODEL` is on
+  (section 5.6), so import it once Share mode is on, or it alerts on no data. If you turn Share mode off,
+  pause the rule. It is one alert for as long as calls are refused, however many there are, and it ends an
+  hour after the last refusal. If nobody asks for hosted AI for an hour while the credit is still out, it
+  ends too, and comes back at the next refused call. **It hears only a service that answers `402`.** One
+  that reports used-up credit, or a monthly limit reached, with another status (`429`, for one) does not
+  fire it, while riders' calls are refused. Check what yours answers for both when you choose it.
 - **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
   and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
   counted.

@@ -205,13 +205,16 @@ function indoorRide(power: Samples<'power'> = powerSeries(1200)): StubDetail {
 /** A track running due north away from `HOME`, so the first points are inside a home zone. */
 const METRES_PER_DEGREE_LATITUDE = 111_194.93;
 
-function outdoorRide(zones: readonly PrivacyZoneRecord[]): StubDetail {
+/** One fix every `spacing` seconds, in a series with a slot for each second. */
+function outdoorRide(zones: readonly PrivacyZoneRecord[], spacing = 1): StubDetail {
   const count = 300;
   const latitude = Array.from({ length: count }, (_unused, index) =>
-    degreesLatitude(HOME.latitude + (index * 10) / METRES_PER_DEGREE_LATITUDE),
+    index % spacing === 0
+      ? degreesLatitude(HOME.latitude + (index * 10) / METRES_PER_DEGREE_LATITUDE)
+      : undefined,
   ) as Samples<'latitude'>;
-  const longitude = Array.from({ length: count }, () =>
-    degreesLongitude(HOME.longitude),
+  const longitude = Array.from({ length: count }, (_unused, index) =>
+    index % spacing === 0 ? degreesLongitude(HOME.longitude) : undefined,
   ) as Samples<'longitude'>;
   return stubDetail(
     ATHLETE,
@@ -1119,6 +1122,14 @@ describe('#63 — the map on the detail screen', () => {
     expect(document.querySelector('.oyl-map__attribution')?.textContent).toBe(
       '© OpenStreetMap contributors',
     );
+  });
+
+  it('hands the map one line for a ride with a fix every 5 seconds — #5297', async () => {
+    const map = stubMapPort();
+    mounted = await open(outdoorRide([homeZone()], 5), RIDE, { map, basemap: BASEMAP });
+    const drawn = map.created[0]?.tracks.at(-1)?.geometry.coordinates;
+    expect(drawn?.map((line) => line.length)).toEqual([60]);
+    expect(document.body.innerHTML).not.toContain('separate parts');
   });
 
   it('draws tiles from the configured host for a device that never chose', async () => {

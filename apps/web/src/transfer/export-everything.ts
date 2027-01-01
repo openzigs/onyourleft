@@ -168,8 +168,10 @@ export interface ManifestEntry {
    * had a record" from "the export dropped it". A record is destroyed by the
    * erase and can never be re-minted (ADR 0014 D-7), so that distinction is the
    * difference between a rider knowing what they lost and not.
+   *
+   * `{ unreadable }` for a record that is here and cannot be read (#5208).
    */
-  readonly signedRecord: string | null;
+  readonly signedRecord: string | { readonly unreadable: string } | null;
   /**
    * What the side camera's report said about this ride — #388 — or **`null`**
    * when it was not filmed, for {@link signedRecord}'s reason: an omitted
@@ -324,7 +326,11 @@ export type ManifestWorkoutGoals =
 export const WORKOUT_GOALS_UNREADABLE =
   'this device holds workout goals that could not be read, so this archive does not contain them';
 
-/** What the manifest says of goals, notes or documents on this device that could not be read. */
+/**
+ * What the manifest says of anything else on this device that could not be read:
+ * goals, notes and documents, and since #5208 a zone, a segment, a route, a
+ * workout, a signed record, and the rider's own row.
+ */
 export const RIDER_TEXTS_UNREADABLE =
   'this device holds some of these that could not be read, so this archive does not contain them';
 
@@ -471,6 +477,8 @@ export interface AccountExportReport {
    * manifest's `camera` says — #5068. Fewer went is a copy that is not whole.
    */
   readonly pictures: { readonly kept: number; readonly written: number };
+  /** How much that is not a ride could not be read, so is not in these files (#5208). */
+  readonly unreadable: number;
   /**
    * The marks of everything these files hold **in full** (`held.ts`), which is
    * what *Erase* may rest on in an app — #5068. A ride in a format that drops
@@ -617,7 +625,10 @@ export function accountManifest(input: {
         readonly riderBody?: string | undefined;
       }
     | undefined;
-  readonly deviceKey: { readonly algorithm: string; readonly publicKey: string } | undefined;
+  /** #5208: said when `athlete` is missing because its row could not be read. */
+  readonly athleteUnreadable?: Unreadable | undefined;
+  readonly deviceKey:
+    { readonly algorithm: string; readonly publicKey: string } | Unreadable | undefined;
   readonly privacyZones: readonly unknown[];
   readonly segments: readonly unknown[];
   readonly routes: readonly unknown[];
@@ -644,6 +655,7 @@ export function accountManifest(input: {
         }[];
         readonly check?: FramingCheckRecord | undefined;
       }
+    | Unreadable
     | undefined;
   readonly exportedAt: number;
 }): DownloadableFile {
@@ -688,13 +700,17 @@ export function accountManifest(input: {
       // each field AS STORED and never fills one from the other: a row written
       // before the ruling may hold them disagreeing, and the archive says so.
       riderBody: input.athlete?.riderBody,
+      // #5208: the row is here and could not be read.
+      ...input.athleteUnreadable,
     },
     // The public half only. See the file header: the private half is a handle
     // and would serialise to `{}`, which reads as "exported" and is not.
     deviceKey:
       input.deviceKey === undefined
         ? undefined
-        : { algorithm: input.deviceKey.algorithm, publicKey: input.deviceKey.publicKey },
+        : 'unreadable' in input.deviceKey
+          ? input.deviceKey
+          : { algorithm: input.deviceKey.algorithm, publicKey: input.deviceKey.publicKey },
     privacyZones: input.privacyZones,
     segments: input.segments,
     routes: input.routes,
@@ -717,18 +733,20 @@ export function accountManifest(input: {
     framingReference:
       input.framingReference === undefined
         ? null
-        : {
-            aspect: input.framingReference.aspect,
-            landmarks: input.framingReference.landmarks.map((landmark) => ({
-              name: landmark.name,
-              x: landmark.x,
-              y: landmark.y,
-            })),
-            // #530, D-7: whether the check passed in the session these numbers
-            // came from. `null` when the row predates the record, so "not
-            // recorded" is written down rather than omitted.
-            check: input.framingReference.check ?? null,
-          },
+        : 'unreadable' in input.framingReference
+          ? input.framingReference
+          : {
+              aspect: input.framingReference.aspect,
+              landmarks: input.framingReference.landmarks.map((landmark) => ({
+                name: landmark.name,
+                x: landmark.x,
+                y: landmark.y,
+              })),
+              // #530, D-7: whether the check passed in the session these numbers
+              // came from. `null` when the row predates the record, so "not
+              // recorded" is written down rather than omitted.
+              check: input.framingReference.check ?? null,
+            },
   };
   return {
     fileName: MANIFEST_FILE_NAME,
@@ -841,11 +859,18 @@ export function pictureMark(id: string): string {
   return `picture ${id}`;
 }
 
+/** What stands in the manifest for a row that could not be read, and carries nothing of it. */
+interface Unreadable {
+  readonly unreadable: typeof RIDER_TEXTS_UNREADABLE;
+}
+
 /**
  * Export every ride this athlete has, plus the manifest.
  *
- * **Never throws for anything one ride did.** A ride whose streams cannot be
- * encoded, or whose laps cannot be read, is a `failed` outcome and the export carries on — an archive missing
+ * **Never throws for anything one ride did**, nor for any other row that cannot
+ * be read (#5208). A ride whose streams cannot be
+ * encoded, or whose row, samples or laps cannot be read, is a `failed` outcome
+ * and the export carries on — an archive missing
  * one ride is worth having and an export that aborts on the first bad ride is
  * not. The only exceptions that escape are the ones that mean this client is
  * broken.
@@ -876,7 +901,7 @@ export async function exportEverything(
   const { store, athleteId, format, onFile } = options;
   const limit = options.limit ?? ACCOUNT_EXPORT_LIMIT;
 
-  const summaries = await store.listActivitySummaries(athleteId, {
+  const entries = await store.listActivityEntries(athleteId, {
     orderBy: 'startedAt',
     direction: 'ascending',
     limit: limit + 1,
@@ -891,8 +916,35 @@ export async function exportEverything(
       ? {}
       : { startedAfter: options.after.startedAt, afterActivityId: options.after.activityId }),
   });
-  const wanted = summaries.slice(0, limit);
-  const more = summaries.length > limit;
+  const wanted = entries.slice(0, limit);
+  const more = entries.length > limit;
+  // #5257: with no date these have no place in the list, so they come after the
+  // last of it, in the run that reaches its end. Each is said to be missing.
+  const undated = more ? [] : await store.listUndatedActivities(athleteId);
+  const rides = [...wanted, ...undated.map((ride) => ({ ...ride, summary: undefined }))];
+
+  let unreadableRows = 0;
+  const unreadable = (): Unreadable => {
+    unreadableRows += 1;
+    return { unreadable: RIDER_TEXTS_UNREADABLE };
+  };
+  /** One row read, or what stands for it. A failure that is not the row's is thrown. */
+  const orUnreadable = async <T>(read: Promise<T>): Promise<T | Unreadable> => {
+    try {
+      return await read;
+    } catch (error) {
+      if (!(error instanceof StoreDecodeError)) throw error;
+      return unreadable();
+    }
+  };
+  /** The rows of a list, and apart from them what stands for the ones left out. */
+  const listEach = async <T>(
+    read: (onUnreadable: () => void) => Promise<readonly T[]>,
+  ): Promise<{ readonly rows: readonly T[]; readonly lines: readonly (T | Unreadable)[] }> => {
+    const left: Unreadable[] = [];
+    const rows = await read(() => left.push(unreadable()));
+    return { rows, lines: [...rows, ...left] };
+  };
 
   const outcomes: AccountExportOutcome[] = [];
   const marks: string[] = [];
@@ -920,13 +972,14 @@ export async function exportEverything(
     return `${name}.${format}`;
   };
 
-  for (const summary of wanted) {
-    const fileName = uniqueName(fileStemOf(summary));
+  for (const entry of rides) {
+    const { summary } = entry;
+    const fileName = uniqueName(fileStemOf(entry));
     // Checked at the top, so a cancelled ride is one no file was handed over
     // for, rather than one handed over and then reported as cancelled.
     if (options.signal?.aborted === true) {
       const outcome: AccountExportOutcome = {
-        activityId: summary.id,
+        activityId: entry.id,
         fileName,
         kind: 'cancelled',
         lost: [],
@@ -934,7 +987,7 @@ export async function exportEverything(
         signedRecord: undefined,
       };
       outcomes.push(outcome);
-      options.onProgress?.({ completed: outcomes.length, total: wanted.length, outcome });
+      options.onProgress?.({ completed: outcomes.length, total: rides.length, outcome });
       continue;
     }
 
@@ -943,14 +996,16 @@ export async function exportEverything(
     // cannot be re-minted afterwards (ADR 0014 D-7), so a ride whose streams
     // will not encode must not take its record down with it. That is the whole
     // complaint the issue makes about the pair of them.
-    const stored = await store.getActivityRecord(athleteId, summary.id);
+    const stored = await orUnreadable(store.getActivityRecord(athleteId, entry.id));
+    const record = stored === undefined || 'unreadable' in stored ? undefined : stored.record;
     // #388. Read with the ride, so it is inside this run's bound and in the
     // manifest entry of the ride it is about.
-    const sideReport = await readSideCameraReport(store, athleteId, summary.id);
+    const sideReport = await readSideCameraReport(store, athleteId, entry.id);
     // #801. The write-up is the same kind of thing — about this ride, kept
     // with it — so it is read at the same moment and listed on the same entry.
-    const writeUp = await readRideWriteUp(store, athleteId, summary.id);
-    const recordName = stored === undefined ? undefined : signedRecordFileName(fileName);
+    const writeUp = await readRideWriteUp(store, athleteId, entry.id);
+    unreadableRows += [sideReport, writeUp].filter((each) => each === 'unreadable').length;
+    const recordName = record === undefined ? undefined : signedRecordFileName(fileName);
 
     let outcome: AccountExportOutcome;
     let written: boolean;
@@ -959,7 +1014,7 @@ export async function exportEverything(
       const exported = await exportActivity({
         store,
         athleteId,
-        activityId: summary.id,
+        activityId: entry.id,
         format,
       });
       // The de-duplicated name, not `exported.file.fileName` — that is the
@@ -967,9 +1022,10 @@ export async function exportEverything(
       const file = { ...exported.file, fileName };
       await onFile(file);
       written = true;
-      if (format === 'fit' && exported.lost.length === 0) marks.push(rideMark(summary));
+      if (format === 'fit' && exported.lost.length === 0 && summary !== undefined)
+        marks.push(rideMark(summary));
       outcome = {
-        activityId: summary.id,
+        activityId: entry.id,
         fileName,
         kind: 'exported',
         lost: exported.lost,
@@ -991,7 +1047,7 @@ export async function exportEverything(
       }
       written = false;
       outcome = {
-        activityId: summary.id,
+        activityId: entry.id,
         fileName,
         kind: 'failed',
         lost: [],
@@ -999,11 +1055,11 @@ export async function exportEverything(
         signedRecord: recordName,
       };
     }
-    if (stored !== undefined && recordName !== undefined) {
+    if (record !== undefined && recordName !== undefined) {
       // Not inside the `try`: a record is not what `ActivityExportError`
       // describes, so a throw from here is a bug in this client and belongs
       // uncaught, exactly as the narrowing above intends.
-      await onFile(signedRecordFile(recordName, stored.record));
+      await onFile(signedRecordFile(recordName, record));
     }
     // ⚠️ Listed even when no file was written. An archive whose manifest
     // simply omits a ride leaves nothing saying it ever existed — the rider
@@ -1011,12 +1067,12 @@ export async function exportEverything(
     // one. `written: false` says "this ride is yours and this archive does
     // not contain it", which is the honest record.
     listed.push({
-      activityId: summary.id,
+      activityId: entry.id,
       fileName,
       written,
       ...(reason === undefined ? {} : { reason }),
       // `null`, never omitted. See {@link ManifestEntry.signedRecord}.
-      signedRecord: recordName ?? null,
+      signedRecord: stored !== undefined && 'unreadable' in stored ? stored : (recordName ?? null),
       // Fields, not the row: its athlete and activity are the entry's own.
       sideCameraReport:
         sideReport === undefined
@@ -1034,24 +1090,30 @@ export async function exportEverything(
           : writeUp === 'unreadable'
             ? { unreadable: RIDE_WRITE_UP_UNREADABLE }
             : manifestWriteUpOf(writeUp),
-      rideFacts: summary.rideFacts === undefined ? null : manifestFactsOf(summary.rideFacts),
+      rideFacts: summary?.rideFacts === undefined ? null : manifestFactsOf(summary.rideFacts),
     });
     outcomes.push(outcome);
-    options.onProgress?.({ completed: outcomes.length, total: wanted.length, outcome });
+    options.onProgress?.({ completed: outcomes.length, total: rides.length, outcome });
   }
 
   const [athlete, deviceKey, privacyZones, segments, routes, workouts, framingReference] =
     await Promise.all([
-      store.getAthlete(athleteId),
-      store.getDeviceKey(athleteId),
-      store.listPrivacyZones(athleteId),
-      store.listSegments(athleteId),
-      store.listRoutes(athleteId),
-      store.listWorkouts(athleteId),
-      store.getFramingReference(athleteId),
+      orUnreadable(store.getAthlete(athleteId)),
+      orUnreadable(store.getDeviceKey(athleteId)),
+      listEach(async (left) => store.listPrivacyZones(athleteId, left)),
+      listEach(async (left) => store.listSegments(athleteId, undefined, left)),
+      listEach(async (left) => store.listRoutes(athleteId, undefined, left)),
+      listEach(async (left) => store.listWorkouts(athleteId, undefined, left)),
+      orUnreadable(store.getFramingReference(athleteId)),
     ]);
   const riderTexts = await readRiderTexts(store, athleteId);
   const workoutGoals = manifestWorkoutGoalsOf(await store.getWorkoutGoals(athleteId));
+  unreadableRows += [
+    riderTexts.goals,
+    ...riderTexts.rideNotes,
+    ...riderTexts.documents,
+    workoutGoals,
+  ].filter((each) => each != null && 'unreadable' in each).length;
 
   // #384, ADR 0029 D-3.
   //
@@ -1088,7 +1150,7 @@ export async function exportEverything(
   // the break, because aborting before the first file is answered by either
   // one alone.
   if (!stopped()) {
-    const carried = await store.listCameraFrames(athleteId, ACCOUNT_EXPORT_FRAME_LIMIT);
+    const carried = await store.listCameraFrames(athleteId, ACCOUNT_EXPORT_FRAME_LIMIT, unreadable);
     for (const [ordinal, frame] of carried.entries()) {
       if (stopped()) {
         break;
@@ -1129,12 +1191,14 @@ export async function exportEverything(
   await onFile(
     accountManifest({
       athleteId,
-      athlete,
+      ...(athlete !== undefined && 'unreadable' in athlete
+        ? { athlete: undefined, athleteUnreadable: athlete }
+        : { athlete }),
       deviceKey,
-      privacyZones,
-      segments,
-      routes,
-      workouts,
+      privacyZones: privacyZones.lines,
+      segments: segments.lines,
+      routes: routes.lines,
+      workouts: workouts.lines,
       activities: listed,
       camera: {
         kept: keptCameraFrames,
@@ -1150,7 +1214,7 @@ export async function exportEverything(
     }),
   );
 
-  marks.push(...(await Promise.all([...routes, ...workouts].map(rowMark))));
+  marks.push(...(await Promise.all([...routes.rows, ...workouts.rows].map(rowMark))));
 
   const cancelled = outcomes.filter((each) => each.kind === 'cancelled').length;
   // ⚠️ **The last ride this run actually finished with, not the last one it
@@ -1159,9 +1223,11 @@ export async function exportEverything(
   // screen invites exactly that by offering Stop and then "run it again to
   // continue". A cancelled ride is one that has not been exported, so the
   // cursor must not have passed it.
-  const lastFinished = wanted.find(
-    (ride) => ride.id === outcomes.filter((each) => each.kind !== 'cancelled').at(-1)?.activityId,
+  // Nor one with no date, which no cursor can name: a run after this one finds it again.
+  const finished = new Set(
+    outcomes.filter((each) => each.kind !== 'cancelled').map((each) => each.activityId),
   );
+  const lastFinished = wanted.filter((ride) => finished.has(ride.id)).at(-1);
   return {
     outcomes,
     exported: outcomes.filter((each) => each.kind === 'exported').length,
@@ -1169,13 +1235,17 @@ export async function exportEverything(
     cancelled,
     signedRecords: outcomes.filter((each) => each.signedRecord !== undefined).length,
     pictures: { kept: keptCameraFrames, written: cameraFiles.length },
+    unreadable: unreadableRows,
     carried: marks,
     // More to do when the library ran past the limit **or** when this run was
     // stopped part-way. Both mean "there is more of your history than this
     // archive holds", which is the only thing the sentence claims.
     continueAfter:
-      (more || cancelled > 0) && lastFinished !== undefined
-        ? { startedAt: lastFinished.startedAt, activityId: lastFinished.id }
+      more || cancelled > 0
+        ? lastFinished === undefined
+          ? // Stopped before a ride with a date was finished: where this run began.
+            options.after
+          : { startedAt: lastFinished.startedAt, activityId: lastFinished.id }
         : undefined,
   };
 }

@@ -28,6 +28,13 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { RIDER_HEIGHT_METRES } from '../src/game/bicycle';
+import {
+  CAMERA_BEHIND_METRES,
+  CAMERA_TARGET_AHEAD_METRES,
+  cameraRig,
+  projectToFrame,
+} from '../src/game/camera';
 import { OSM_ATTRIBUTION } from '../src/map/basemap';
 
 import {
@@ -46,7 +53,7 @@ import {
 } from './ride-stage';
 import { attachSharedPageOnFailure, releaseSharedPage } from './shared-load';
 
-import type { StageMeasurement } from './ride-harness';
+import type { Box, StageMeasurement } from './ride-harness';
 
 // The page the cases below share goes when this file's cases do (`shared-load.ts`).
 test.afterAll(releaseSharedPage);
@@ -117,6 +124,50 @@ function clearOfEverything(seen: StageMeasurement, viewport: Viewport, how: stri
   ).toEqual([]);
   expect(overlap(line.box, riderBox(viewport)), `${how}: over the rider`).toBe(false);
 }
+
+/** #5027: the helmets of riders up the road, where this viewport's frame has them. */
+function helmetsAhead(viewport: Viewport): readonly { readonly name: string; readonly box: Box }[] {
+  const aspect = viewport.width / viewport.height;
+  const found: { name: string; box: Box }[] = [];
+  for (const grade of [0, 0.02, 0.04]) {
+    // Along +x, so the frame's right is +z (`camera.ts` §`projectToFrame`).
+    const rig = cameraRig({
+      x: 0,
+      y: 0,
+      z: 0,
+      headingX: 1,
+      headingZ: 0,
+      eyeRoadY: -grade * CAMERA_BEHIND_METRES,
+      targetRoadY: grade * CAMERA_TARGET_AHEAD_METRES,
+      targetAheadMetres: CAMERA_TARGET_AHEAD_METRES,
+    });
+    for (const ahead of [15, 20, 30, 45, 60]) {
+      for (const across of [-1.5, 0, 1.5]) {
+        const top = { x: ahead, y: grade * ahead + RIDER_HEIGHT_METRES, z: across };
+        const point = projectToFrame(rig, aspect, top);
+        const under = projectToFrame(rig, aspect, { ...top, y: top.y - HELMET_METRES });
+        if (point === undefined || under === undefined) throw new Error('a helmet off the frame');
+        const height = (under.top - point.top) * viewport.height;
+        const middle = point.left * viewport.width;
+        found.push({
+          name: `${String(ahead)} m ahead, ${String(across)} m across, ${String(grade * 100)} %`,
+          box: {
+            left: middle - height / 2,
+            right: middle + height / 2,
+            top: point.top * viewport.height,
+            bottom: under.top * viewport.height,
+            width: height,
+            height,
+          },
+        });
+      }
+    }
+  }
+  return found;
+}
+
+/** A helmet, top to chin: what the credit hid of a rider. */
+const HELMET_METRES = 0.25;
 
 test.describe('#1552 attribution on a mapped ride', () => {
   for (const viewport of OVERLAY_VIEWPORTS) {
@@ -216,6 +267,35 @@ test.describe('#1552 attribution on a mapped ride', () => {
         }
       });
     }
+  }
+
+  /**
+   * #5027: in a lap race upright the credit was across the middle of the road
+   * just where the helmets ahead are. Held against helmets projected through
+   * the game's own camera (`projectToFrame`): riders 15 to 60 m ahead, up to
+   * 1.5 m to either side of the rider, the road between level and climbing 4 %.
+   *
+   * At 360×752 alone did the old one-line credit cover one of those helmets, so
+   * its own edge is held too, at every upright phone: it ended 202 px across,
+   * about the middle of each, and now ends 117 to 129 px across.
+   */
+  for (const viewport of OVERLAY_VIEWPORTS.filter(isColumn)) {
+    test(`#5027 in a lap race the credit is clear of the helmets ahead — ${viewport.name}`, async ({
+      browser,
+    }) => {
+      const page = await sharedRide(browser, viewport, '?corridor=archive&room=lap-race');
+      await expect(credit(page)).toBeVisible();
+      for (const [how, seen] of await bothWays(page)) {
+        clearOfEverything(seen, viewport, how);
+        const line = named(seen.items, 'the map credit');
+        expect(line.box.right, `${how}: ${describeItem(line)}`).toBeLessThan(viewport.width * 0.4);
+        const covered = helmetsAhead(viewport).filter((each) => overlap(each.box, line.box));
+        expect(
+          covered.map((each) => each.name),
+          `${how}: helmets under ${describeItem(line)}`,
+        ).toEqual([]);
+      }
+    });
   }
 
   test('the HUD keeps its own palette on a dark page, so the pair is the same AA pair', async ({

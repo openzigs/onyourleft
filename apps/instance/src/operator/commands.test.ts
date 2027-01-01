@@ -11,17 +11,31 @@
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync } from 'node:fs';
-import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { createRooms } from '../rooms/rooms.ts';
 import { ROOM_GPX, roomBody } from '../rooms/rooms-testing.ts';
-import { openDatabase } from '../store/node-sqlite.ts';
+import { holdFile, openDatabase } from '../store/node-sqlite.ts';
 import { openServingStore } from '../store/serving.ts';
 import { ATHLETE_A, activityRecordFixture, seedWorld } from '../store/testing/index.ts';
 import { backupLoop } from './commands.ts';
@@ -29,6 +43,8 @@ import { runCommand } from './run.ts';
 
 const INSTANCE = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+/** Cuts a restore short at a step it is told (#5164). */
+const CUT = new URL('./restore-cut-testing.ts', import.meta.url).href;
 /**
  * The longest one command's child process may take (#2568, #1688). Vitest
  * cannot interrupt a synchronous child, so this is what stops a hung one,
@@ -119,6 +135,41 @@ async function populated() {
     await blobs.put(new TextEncoder().encode('a second FIT file')),
   ];
   return { directory, live, store, keys };
+}
+
+/**
+ * A rollback journal SQLite would play back into the snapshot's database:
+ * that of an unfinished transaction over a copy whose activities were all
+ * renamed first, so it holds the renamed pages.
+ */
+async function leftoverJournal(root: string, snapshot: string): Promise<string> {
+  const copy = join(root, 'journal-copy.sqlite');
+  const journal = join(root, 'leftover-journal');
+  await cp(join(snapshot, 'instance.sqlite'), copy);
+  const database = openDatabase(copy);
+  try {
+    database.exec('PRAGMA journal_mode = DELETE');
+    // Written as it goes, so the file is whole while the transaction is open.
+    database.exec('PRAGMA synchronous = OFF');
+    database.exec("update athlete set display_name = 'Not the snapshot'");
+    database.exec('begin immediate');
+    database.exec("update athlete set display_name = 'Never committed'");
+    copyFileSync(`${copy}-journal`, journal);
+    database.exec('rollback');
+  } finally {
+    database.close();
+  }
+  return journal;
+}
+
+/** Every athlete's name in the database at `path`, read on a connection of its own. */
+function namesIn(path: string): unknown[] {
+  const database = openDatabase(path);
+  try {
+    return database.prepare('select display_name from athlete order by id').all();
+  } finally {
+    database.close();
+  }
 }
 
 /** A copy of a snapshot with one blob removed from it. */
@@ -414,41 +465,6 @@ describe('a restore is checked before it replaces anything — #895 review N1, N
     expect((await inProcess(live, 'verify')).report.blobs).toBe(2);
   });
 
-  /**
-   * A rollback journal SQLite would play back into the snapshot's database:
-   * that of an unfinished transaction over a copy whose activities were all
-   * renamed first, so it holds the renamed pages.
-   */
-  async function leftoverJournal(root: string, snapshot: string): Promise<string> {
-    const copy = join(root, 'journal-copy.sqlite');
-    const journal = join(root, 'leftover-journal');
-    await cp(join(snapshot, 'instance.sqlite'), copy);
-    const database = openDatabase(copy);
-    try {
-      database.exec('PRAGMA journal_mode = DELETE');
-      // Written as it goes, so the file is whole while the transaction is open.
-      database.exec('PRAGMA synchronous = OFF');
-      database.exec("update athlete set display_name = 'Not the snapshot'");
-      database.exec('begin immediate');
-      database.exec("update athlete set display_name = 'Never committed'");
-      copyFileSync(`${copy}-journal`, journal);
-      database.exec('rollback');
-    } finally {
-      database.close();
-    }
-    return journal;
-  }
-
-  /** Every athlete's name in the database at `path`, read on a connection of its own. */
-  function namesIn(path: string): unknown[] {
-    const database = openDatabase(path);
-    try {
-      return database.prepare('select display_name from athlete order by id').all();
-    } finally {
-      database.close();
-    }
-  }
-
   it.each(['instance.sqlite', 'instance.sqlite.restoring'])(
     'restores the snapshot’s own content whatever file SQLite would read is left beside %s (#5124)',
     async (beside) => {
@@ -493,6 +509,534 @@ describe('a restore is checked before it replaces anything — #895 review N1, N
       const taken = run(live, 'backup', join(root, 'backups'), '--keep', keep);
       expect(taken.status, keep).toBe(1);
       expect(taken.stderr).toContain('--keep');
+    },
+  );
+});
+
+describe('a restore that is cut short (#5164)', () => {
+  /** Every change to files a restore over a database in place makes, in order. */
+  const STEPS = [
+    'rm instance.sqlite.restoring',
+    'rm instance.sqlite.restoring-journal',
+    'rm instance.sqlite.restoring-wal',
+    'rm instance.sqlite.restoring-shm',
+    'rm blobs.restoring',
+    'cp to instance.sqlite.restoring',
+    'cp to objects',
+    'sync instance.sqlite.restoring',
+    'sync blobs',
+    'sync blobs',
+    'sync blobs',
+    'sync blobs',
+    'sync objects',
+    'sync blobs.restoring',
+    'rm blobs.replaced',
+    'rm instance.sqlite-journal',
+    'rm instance.sqlite-shm',
+    'rm instance.sqlite-wal',
+    'rename instance.sqlite.restoring to instance.sqlite',
+    'sync killed',
+    'rename blobs to blobs.replaced',
+    'rename blobs.restoring to blobs',
+    'sync killed',
+    'rm blobs.replaced',
+  ] as const;
+  /** The step from whose end on the database at the name is the snapshot's. */
+  const REPLACED = STEPS.indexOf('rename instance.sqlite.restoring to instance.sqlite');
+
+  /**
+   * A snapshot, and an instance that went on after it and was KILLED: a ride
+   * and a file the snapshot lacks, the ride still only in the write-ahead log.
+   */
+  async function makeKilledInstance(): Promise<string> {
+    const { directory: root, live, store } = await populated();
+    await store.close();
+    expect((await inProcess(live, 'backup', join(root, 'backups'))).status).toBe(0);
+    const running = openServingStore(live.database);
+    const data = killedPaths(root);
+    try {
+      await running.putActivityRecord(activityRecordFixture(ATHLETE_A, 'after'));
+      await createDiskBlobStore(live.blobs).put(new TextEncoder().encode('written after'));
+      await cp(live.blobs, data.blobs, { recursive: true });
+      for (const suffix of ['', '-wal', '-shm']) {
+        copyFileSync(`${live.database}${suffix}`, `${data.database}${suffix}`);
+      }
+    } finally {
+      await running.close();
+    }
+    return root;
+  }
+
+  const killedPaths = (root: string) => ({
+    database: join(root, 'killed', 'instance.sqlite'),
+    blobs: join(root, 'killed', 'blobs'),
+  });
+
+  // Made once, and copied for each case: a case's own time is then the restores it is about.
+  let made: string | undefined;
+  beforeAll(async () => {
+    made = await makeKilledInstance();
+    directory = undefined;
+  });
+  afterAll(async () => {
+    if (made !== undefined) await rm(made, { recursive: true, force: true });
+  });
+  async function killedInstance() {
+    const root = await mkdtemp(join(tmpdir(), 'oyl-instance-operator-'));
+    directory = root;
+    await cp(made ?? '', root, { recursive: true });
+    const [name] = await readdir(join(root, 'backups'));
+    return { root, data: killedPaths(root), snapshot: join(root, 'backups', name ?? '') };
+  }
+
+  /** Whether the ride made after the snapshot is there, read as the instance reads it. */
+  async function rideAfter(database: string): Promise<boolean> {
+    const store = openServingStore(database);
+    try {
+      const read = (seed?: string) => {
+        const { contentSha256 } = activityRecordFixture(ATHLETE_A, seed);
+        return store.getActivityRecord(ATHLETE_A, contentSha256);
+      };
+      // One from before the snapshot, which both databases hold.
+      expect(await read()).toMatchObject(activityRecordFixture(ATHLETE_A));
+      return (await read('after')) !== undefined;
+    } finally {
+      await store.close();
+    }
+  }
+
+  /** `restore --force` as the operator runs it, cut as `cut` says. */
+  function cutRestore(
+    data: { database: string; blobs: string },
+    snapshot: string,
+    cut: Readonly<Record<string, string>>,
+  ) {
+    return spawnSync(
+      process.execPath,
+      [
+        '--import',
+        `${CUT}?${new URLSearchParams(cut).toString()}`,
+        CLI,
+        'restore',
+        snapshot,
+        '--force',
+      ],
+      {
+        cwd: INSTANCE,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          OYL_INSTANCE_DATABASE: data.database,
+          OYL_INSTANCE_BLOBS: data.blobs,
+        },
+        timeout: CHILD_WAIT_MS,
+      },
+    );
+  }
+
+  /** The same restore, done again by hand: it finishes, and leaves the snapshot's data and nothing else. */
+  async function doneAgain(
+    data: { database: string; blobs: string },
+    snapshot: string,
+  ): Promise<void> {
+    const again = await inProcess(data, 'restore', snapshot, '--force');
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.report).toMatchObject({ integrity: true, blobs: 2 });
+    expect(await rideAfter(data.database)).toBe(false);
+    const found = (await inProcess(data, 'verify')).report;
+    expect(found).toMatchObject({ integrity: true, blobs: 2 });
+    const left = await readdir(join(data.database, '..'));
+    expect(left.filter((name) => /restoring|replaced/.test(name))).toEqual([]);
+  }
+
+  it('makes these changes to files, in this order: a new one needs its own case here', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const steps = join(root, 'steps');
+    const done = cutRestore(data, snapshot, { steps: steps });
+    expect(done.status, done.stderr).toBe(0);
+    expect((await readFile(steps, 'utf8')).trim().split('\n')).toEqual(STEPS);
+    expect(await rideAfter(data.database)).toBe(false);
+  });
+
+  it.each(STEPS.map((name, index) => [index + 1, name] as const))(
+    'killed at step %i, %s: a whole database is at its name, and the same restore finishes',
+    async (at, name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, { kill: String(at) });
+      expect(cut.signal, `${name}: ${cut.stderr}`).toBe('SIGKILL');
+      expect(existsSync(data.database)).toBe(true);
+      const old = at - 1 <= REPLACED;
+      const found = (await inProcess(data, 'verify')).report;
+      // The old one with all it held, its last ride and every file, or the snapshot's.
+      expect(found).toMatchObject(old ? { integrity: true, blobs: 3 } : { integrity: true });
+      expect(await rideAfter(data.database)).toBe(old);
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it.each([
+    ['rm instance.sqlite-shm', 'instance.sqlite-shm'],
+    ['rm instance.sqlite-journal', 'instance.sqlite-journal'],
+    ['rm instance.sqlite-wal', 'instance.sqlite-wal'],
+    ['rename instance.sqlite.restoring to instance.sqlite', 'checked copy'],
+  ] as const)(
+    'fails at %s: says so, and the database that was in place is there with all it held',
+    async (name, said) => {
+      const { data, snapshot } = await killedInstance();
+      const at = STEPS.indexOf(name) + 1;
+      // A rename refused with EACCES is tried five times, for Windows' sake.
+      const cut = cutRestore(data, snapshot, {
+        [name.startsWith('rename') ? 'fail-from' : 'fail']: String(at),
+      });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain(said);
+      expect(cut.stderr).toContain('EACCES');
+      expect(cut.stderr).toContain('The database that was in place is still there');
+      expect(cut.stderr).toMatch(/do the restore again/i);
+      expect(cut.stderr).not.toContain('Nothing in place was changed');
+      if (!name.startsWith('rename')) {
+        // The copies do not stay on the disk. (From a refused rename on, here, nothing can be removed.)
+        const left = await readdir(join(data.database, '..'));
+        expect(left.filter((file) => file.includes('.restoring'))).toEqual([]);
+      }
+      expect(await rideAfter(data.database)).toBe(true);
+      expect((await inProcess(data, 'verify')).report).toMatchObject({ integrity: true, blobs: 3 });
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it.each(['rename blobs to blobs.replaced', 'rename blobs.restoring to blobs'] as const)(
+    'fails at %s: says that the database is the snapshot’s and its files are not, and the same restore finishes',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, {
+        'fail-from': String(STEPS.indexOf(name) + 1),
+      });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain('the database is the snapshot’s now');
+      expect(cut.stderr).toContain('Do the same restore again, with --force,');
+      expect(await rideAfter(data.database)).toBe(false);
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it('says when the files it replaced could not all be removed: the restore is done, and they are riders’', async () => {
+    const { data, snapshot } = await killedInstance();
+    const cut = cutRestore(data, snapshot, { fail: String(STEPS.length) });
+    expect(cut.status, cut.stderr).toBe(0);
+    expect(cut.stderr).toContain('Remove blobs.replaced by hand');
+    expect(cut.stderr).toContain('The next restore tries that first');
+    // For `deploy.sh`, which hides the sentence.
+    expect(JSON.parse(cut.stdout.trim().split('\n').at(-1) ?? '{}')).toMatchObject({
+      oldFilesLeft: true,
+    });
+    expect(await rideAfter(data.database)).toBe(false);
+    expect((await inProcess(data, 'verify')).report).toMatchObject({ blobs: 2 });
+    await doneAgain(data, snapshot);
+  });
+
+  /** What a restore that stops leaves: no copy of the snapshot, whatever else. */
+  async function copiesLeft(data: { database: string }): Promise<string[]> {
+    return (await readdir(join(data.database, '..'))).filter((name) => name.includes('.restoring'));
+  }
+
+  /** The place as an unfinished restore found it: the old database with all it held, and every file. */
+  async function untouched(data: { database: string; blobs: string }): Promise<void> {
+    expect(await copiesLeft(data)).toEqual([]);
+    expect(await rideAfter(data.database)).toBe(true);
+    expect((await inProcess(data, 'verify')).report).toMatchObject({ integrity: true, blobs: 3 });
+  }
+
+  it.each(['cp to instance.sqlite.restoring', 'cp to objects', 'sync objects'] as const)(
+    'stopped by the disk at %s: says that nothing was changed, and leaves no copies to fill it',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, { fail: String(STEPS.indexOf(name) + 1) });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain('(EACCES). Nothing in place was changed.');
+      expect(cut.stderr).not.toContain('blobs.replaced');
+      expect(cut.stderr).not.toContain('could not all be removed');
+      expect(cut.stderr).not.toContain('do not start the instance');
+      await untouched(data);
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it('stops, before anything is replaced, when files an earlier restore left cannot be removed, and names them', async () => {
+    const { data, snapshot } = await killedInstance();
+    await mkdir(`${data.blobs}.replaced`);
+    await writeFile(join(`${data.blobs}.replaced`, 'old'), 'an old file');
+    const cut = cutRestore(data, snapshot, {
+      fail: String(STEPS.indexOf('rm blobs.replaced') + 1),
+    });
+    expect(cut.status).toBe(1);
+    expect(cut.stderr).toContain('blobs.replaced, which an earlier restore left');
+    expect(cut.stderr).toContain('Nothing in place was changed');
+    await untouched(data);
+    // And while the disk is full, it is said to take room.
+    const full = cutRestore(data, snapshot, { fail: String(STEPS.indexOf('cp to objects') + 1) });
+    expect(full.stderr).toContain('blobs.replaced, which an earlier restore left, takes room too');
+    await doneAgain(data, snapshot);
+  });
+
+  it('stops when the last changes cannot be put into the database in place, which may not be written: nothing is lost', async () => {
+    const { data, snapshot } = await killedInstance();
+    const wal = await readFile(`${data.database}-wal`);
+    await chmod(data.database, 0o444);
+    const refused = await inProcess(data, 'restore', snapshot, '--force');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('only in instance.sqlite-wal');
+    expect(refused.stderr).toMatch(/\(SQLite error code \d+\)/);
+    expect(refused.stderr).toContain('The database that was in place is still there');
+    expect(await readFile(`${data.database}-wal`)).toEqual(wal);
+    await chmod(data.database, 0o644);
+    await untouched(data);
+    await doneAgain(data, snapshot);
+  });
+
+  it('stops while another program reads the database in place, and takes nothing from either', async () => {
+    const { data, snapshot } = await killedInstance();
+    const reader = openDatabase(data.database);
+    try {
+      reader.exec('BEGIN');
+      reader.prepare('select count(*) from athlete').get();
+      const refused = await inProcess(data, 'restore', snapshot, '--force');
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('(another program has it open)');
+      expect(refused.stderr).toContain('Stop the instance and the backup service');
+      expect((await stat(`${data.database}-wal`)).size).toBeGreaterThan(0);
+    } finally {
+      reader.close();
+    }
+    await untouched(data);
+    await doneAgain(data, snapshot);
+  });
+
+  it('replaces a database that cannot be read, and never says that one is still there', async () => {
+    const { data, snapshot } = await killedInstance();
+    await writeFile(data.database, 'not a database at all, '.repeat(400));
+    await writeFile(`${data.database}-wal`, 'nor its log');
+    await rm(`${data.database}-shm`);
+    const at = STEPS.indexOf('rename instance.sqlite.restoring to instance.sqlite') + 1;
+    const cut = cutRestore(data, snapshot, { 'fail-from': String(at) });
+    expect(cut.stderr).toContain('checked copy could not take');
+    expect(cut.stderr).not.toContain('still there');
+    await doneAgain(data, snapshot);
+  });
+
+  it('refuses a second restore into the same place while one runs, and opens nothing for it', async () => {
+    const { data, snapshot } = await killedInstance();
+    const before = await bytesOf(data.database, '-wal');
+    const lock = `${data.database}.restore-lock`;
+    const release = holdFile(lock);
+    expect(release).toBeDefined();
+    // Held without a write, so that a full disk does not stop it.
+    expect(existsSync(`${lock}-journal`)).toBe(false);
+    const second = cutRestore(data, snapshot, {});
+    expect(second.status).toBe(1);
+    expect(second.stderr).toContain('Another restore into the same place is still running');
+    // Nor for one that would be refused anyway, for want of --force.
+    expect((await inProcess(data, 'restore', snapshot)).stderr).toContain('Another restore');
+    expect(await bytesOf(data.database, '-wal')).toEqual(before);
+    release?.();
+    await doneAgain(data, snapshot);
+  });
+
+  it('puts the files in place when their folder is named with a slash at its end', async () => {
+    const { data, snapshot } = await killedInstance();
+    const restored = await inProcess(
+      { ...data, blobs: `${data.blobs}/` },
+      'restore',
+      snapshot,
+      '--force',
+    );
+    expect(restored.status, restored.stderr).toBe(0);
+    await doneAgain(data, snapshot);
+  });
+
+  it('puts the folder of the database on the disk before it moves files that are in another', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const steps = join(root, 'steps');
+    const files = { ...data, blobs: join(root, 'files', 'blobs') };
+    await mkdir(join(root, 'files'));
+    await rename(data.blobs, files.blobs);
+    expect(cutRestore(files, snapshot, { steps }).status).toBe(0);
+    const made = (await readFile(steps, 'utf8')).trim().split('\n');
+    const at = made.indexOf('rename instance.sqlite.restoring to instance.sqlite');
+    expect(made.slice(at + 1, at + 4)).toEqual([
+      'sync killed',
+      'sync files',
+      'rename blobs to blobs.replaced',
+    ]);
+  });
+
+  it.each(['cp to objects', 'rm instance.sqlite-shm'] as const)(
+    'names the copies it could not remove when it stops at %s',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, { 'fail-from': String(STEPS.indexOf(name) + 1) });
+      expect(cut.status).toBe(1);
+      const left = (await copiesLeft(data)).sort().reverse();
+      expect(left).toEqual(['instance.sqlite.restoring', 'blobs.restoring']);
+      expect(cut.stderr).toContain(
+        `could not all be removed: ${left.join(', ')}. The next restore tries that first, and stops if it cannot: then remove it by hand.`,
+      );
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it.each(['cp to objects', 'rm instance.sqlite-shm'] as const)(
+    'keeps the files of before while none are in place, when a second restore stops at %s, and warns of it',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const files = await readdir(join(data.blobs, 'objects'));
+      const first = STEPS.indexOf('rename blobs.restoring to blobs') + 1;
+      expect(cutRestore(data, snapshot, { kill: String(first) }).signal).toBe('SIGKILL');
+      expect(existsSync(data.blobs)).toBe(false);
+      // One step fewer before the log: what an earlier restore left is not cleared yet.
+      const at = STEPS.indexOf(name) + (name === 'cp to objects' ? 1 : 0);
+      const cut = cutRestore(data, snapshot, { fail: String(at) });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain('do not start the instance before a restore has finished');
+      expect(await readdir(join(`${data.blobs}.replaced`, 'objects'))).toEqual(files);
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it('warns of the files that are missing for a snapshot that does not match too, and only while a database is in place', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const first = STEPS.indexOf('rename blobs.restoring to blobs') + 1;
+    expect(cutRestore(data, snapshot, { kill: String(first) }).signal).toBe('SIGKILL');
+    const short = await withoutOneBlob(snapshot, join(root, 'short'));
+    const refused = await inProcess(data, 'restore', short, '--force');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('does not match its snapshot');
+    expect(refused.stderr).toContain('do not start the instance before a restore has finished');
+    // With no database either, there is none whose files could be missing.
+    for (const suffix of ['', '-wal', '-shm']) {
+      await rm(`${data.database}${suffix}`, { force: true });
+    }
+    const none = await inProcess(data, 'restore', short);
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain('does not match its snapshot');
+    expect(none.stderr).not.toContain('files of the database in place');
+    await doneAgain(data, snapshot);
+  });
+
+  it('does not follow a link at its lock', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const elsewhere = join(root, 'elsewhere');
+    await symlink(elsewhere, `${data.database}.restore-lock`);
+    await doneAgain(data, snapshot);
+    expect(existsSync(elsewhere)).toBe(false);
+  });
+
+  const bytesOf = (database: string, ...suffixes: string[]) =>
+    Promise.all(['', ...suffixes].map((suffix) => readFile(`${database}${suffix}`)));
+
+  it.each(STEPS.slice(0, -1).map((name, index) => [index + 1, name] as const))(
+    'plays no leftover journal into the database, whichever step fails: step %i, %s',
+    async (at, name) => {
+      const { root, data, snapshot } = await killedInstance();
+      const old = at - 1 <= REPLACED;
+      // Read from a copy: to open it here would put its log away.
+      const copy = join(root, 'read');
+      await cp(old ? join(data.database, '..') : snapshot, copy, { recursive: true });
+      const wanted = namesIn(join(copy, 'instance.sqlite'));
+      const journal = `${data.database}-journal`;
+      await cp(await leftoverJournal(root, snapshot), journal);
+      const before = await bytesOf(data.database, '-wal', '-journal');
+      const cut = cutRestore(data, snapshot, {
+        [name.startsWith('rename') ? 'fail-from' : 'fail']: String(at),
+      });
+      expect(cut.status).toBe(1);
+      if (at - 1 <= STEPS.indexOf('rm instance.sqlite-journal')) {
+        // Nothing opened it, not even for the log entry, and the output says so.
+        expect(await bytesOf(data.database, '-wal', '-journal')).toEqual(before);
+        expect(cut.stderr).toContain('the failed restore was not written to the operator log');
+        await rm(journal);
+      } else {
+        expect(existsSync(journal)).toBe(false);
+        expect(cut.stderr).not.toContain('was not written to the operator log');
+      }
+      expect(namesIn(data.database)).toEqual(wanted);
+      expect(await rideAfter(data.database)).toBe(old);
+    },
+  );
+
+  it('opens no database beside a leftover journal for a restore refused before its first step either', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    await cp(await leftoverJournal(root, snapshot), `${data.database}-journal`);
+    const before = await bytesOf(data.database, '-wal', '-journal');
+    for (const args of [[snapshot], [root, '--force']]) {
+      expect((await inProcess(data, 'restore', ...args)).status).toBe(1);
+    }
+    expect(await bytesOf(data.database, '-wal', '-journal')).toEqual(before);
+  });
+
+  it('does not say that a database is still there when none was, and the same restore then needs no --force', async () => {
+    const { data, snapshot } = await killedInstance();
+    for (const suffix of ['', '-wal', '-shm']) await rm(`${data.database}${suffix}`);
+    const cut = cutRestore(data, snapshot, {
+      fail: String(STEPS.indexOf('rm instance.sqlite-shm') + 1),
+    });
+    expect(cut.stderr).toContain('instance.sqlite-shm could not be removed');
+    expect(cut.stderr).not.toContain('still there');
+    expect((await inProcess(data, 'restore', snapshot)).status).toBe(0);
+  });
+
+  it('refuses files that are a volume of their own before anything is touched, and says what to set', async () => {
+    const made = await killedInstance();
+    const { snapshot } = made;
+    // A space, which the system's list writes in octal.
+    const folder = join(made.root, 'a folder');
+    await rename(join(made.data.database, '..'), folder);
+    const data = { database: join(folder, 'instance.sqlite'), blobs: join(folder, 'blobs') };
+    const mount = join(await realpath(join(data.blobs, '..')), 'blobs');
+    const cut = cutRestore(data, snapshot, { mount });
+    expect(cut.status).toBe(1);
+    expect(cut.stderr).toContain('blobs is a volume of its own');
+    expect(cut.stderr).toContain('remove the old files at the top of that volume by hand');
+    await untouched(data);
+    // One at the folder above, as in the templates, is none of this.
+    expect(cutRestore(data, snapshot, { mount: join(mount, '..') }).status).toBe(0);
+  });
+
+  it('is not stopped by a log that is not the database’s', async () => {
+    const { data, snapshot } = await killedInstance();
+    openDatabase(data.database).close();
+    await writeFile(`${data.database}-wal`, 'the log of nothing '.repeat(400));
+    await doneAgain(data, snapshot);
+  });
+
+  it.each(['a folder', 'a link to a folder', 'a link to a database'] as const)(
+    'replaces %s at the database’s own name, and follows no link',
+    async (what) => {
+      const { root, data, snapshot } = await killedInstance();
+      const outside = join(root, 'outside');
+      await mkdir(outside);
+      await writeFile(join(outside, 'kept'), 'not the instance’s');
+      await rename(data.database, join(outside, 'elsewhere.sqlite'));
+      // Not in the write-ahead mode every opener here sets, so opening it at all would change it.
+      const elsewhere = openDatabase(join(outside, 'elsewhere.sqlite'));
+      elsewhere.exec('PRAGMA journal_mode = DELETE');
+      elsewhere.close();
+      const before = await readFile(join(outside, 'elsewhere.sqlite'));
+      if (what === 'a folder') {
+        await mkdir(data.database);
+        await symlink(outside, join(data.database, 'link'));
+      } else {
+        await symlink(
+          what === 'a link to a folder' ? outside : join(outside, 'elsewhere.sqlite'),
+          data.database,
+        );
+      }
+      const restored = await inProcess(data, 'restore', snapshot, '--force');
+      expect(restored.status, restored.stderr).toBe(0);
+      expect((await lstat(data.database)).isFile()).toBe(true);
+      expect(await rideAfter(data.database)).toBe(false);
+      expect(await readFile(join(outside, 'kept'), 'utf8')).toBe('not the instance’s');
+      expect(await readFile(join(outside, 'elsewhere.sqlite'))).toEqual(before);
     },
   );
 });

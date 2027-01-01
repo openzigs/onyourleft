@@ -94,7 +94,8 @@ describe('the Devices screen, pairing', () => {
     );
   });
 
-  it('passes the audit in the iOS app on iOS 18+, with a Can’t find button on every kind (#3604)', async () => {
+  // ADR 0120: no release switches Apple's sheet on. This is the screen as it would be with it.
+  it('passes the audit in the iOS app were Apple’s sheet switched on, with a Can’t find button on every kind (#3604)', async () => {
     const stub = busyController();
     const shell = capacitorShellSupport(
       {
@@ -116,7 +117,7 @@ describe('the Devices screen, pairing', () => {
       </main>,
     );
     await settle();
-    expectClean('Devices in the iOS app, Apple’s sheet with the list behind it');
+    expectClean('Devices in the iOS app, were Apple’s sheet switched on with the list behind it');
     // Each one is a control a keyboard reaches, and each is named for its kind.
     const reached = tabbableElements(document).map((element) => element.textContent?.trim());
     for (const step of PAIRING_STEPS) {
@@ -275,6 +276,7 @@ describe('#942 — the garage: one card per kind of device, its state in words',
         "armStop": 0,
         "cancelStop": 0,
         "clearTarget": 0,
+        "clocks": 0,
         "confirmDiscard": 0,
         "confirmStop": 0,
         "continueRecovered": [],

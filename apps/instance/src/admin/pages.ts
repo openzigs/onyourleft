@@ -165,6 +165,7 @@ import {
   type OperatorSource,
 } from '../store/sql-store.ts';
 import { DAY_COUNTS, RIDERS_AN_ANSWER } from '../store/rider-admin.ts';
+import type { ChangeReason } from '../store/rider-changes.ts';
 import { sectionLinks } from './admin-routes.ts';
 import { cardWithCode, qrSvg } from './qr.ts';
 import { ADMIN_STYLE } from './style.ts';
@@ -750,6 +751,10 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   riders_shown: 'Many riders shown in a day',
   rider_opened: 'One rider’s page opened',
   rider_email_shown: 'Email address shown',
+  rider_suspended: 'Account suspended',
+  rider_unsuspended: 'Suspension lifted',
+  rider_sessions_ended: 'Rider signed out everywhere',
+  rider_device_revoked: 'Rider’s device revoked',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */
@@ -796,6 +801,16 @@ const RIDERS_SHOWN_WORDS = {
 const SESSIONS_ENDED_WORDS = {
   sessions_ended: (n: number) => counted(n, 'session ended', 'sessions ended'),
 };
+const RIDER_CHANGE_WORDS: Readonly<
+  Record<ChangeReason, string> & { ended: (n: number) => string }
+> = {
+  rider_asked: 'the rider asked',
+  device_lost: 'the device was lost',
+  account_misused: 'the account was misused',
+  other: 'another reason',
+  // It follows the reason, so it starts no sentence.
+  ended: (n) => (n === 0 ? 'no session ended' : SESSIONS_ENDED_WORDS.sessions_ended(n)),
+};
 const EARLIER_CODE_WORDS = { voided_unused: 'an earlier unused code stopped working' };
 
 /**
@@ -810,6 +825,8 @@ const DETAIL_WORDS: {
   rooms_listed: RIDERS_SHOWN_WORDS,
   riders_listed: { ...RIDERS_SHOWN_WORDS, searched: 'by search', filtered: 'by state' },
   rider_opened: { shown: RIDERS_SHOWN_WORDS.shown },
+  rider_sessions_ended: RIDER_CHANGE_WORDS,
+  rider_device_revoked: RIDER_CHANGE_WORDS,
   riders_shown: Object.fromEntries(
     DAY_COUNTS.map(({ riders, word }) => [
       word,
@@ -1269,7 +1286,10 @@ export interface AccountsNotice {
 /** What the Accounts page draws: the status read, the queue read, the session, and the last decision. */
 export interface AccountsView {
   readonly status: OperateStatusAnswer | undefined;
+  /** The riders of this page of the queue alone, of {@link WAITING_SHOWN} at the most. */
   readonly registrations: readonly RegistrationAnswer[] | undefined;
+  /** How many wait in all, and which page of them this is, from 1. */
+  readonly waiting: { readonly total: number; readonly page: number };
   /** No registrations, because the session's passkey has to answer first: only after a decision. */
   readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
@@ -1292,6 +1312,19 @@ export const ACCOUNTS_MODE_SHOWN_TEXT =
   'These pages show the mode and cannot change it. On the instance’s host:';
 
 export const REGISTRATIONS_HEADING = 'Waiting for approval';
+
+/** How many riders who wait one page of Accounts shows (ADR 0132, its amendment). */
+export const WAITING_SHOWN = 10;
+
+/** How many pages `total` riders who wait take. */
+export const waitingPages = (total: number): number =>
+  Math.max(1, Math.ceil(total / WAITING_SHOWN));
+
+const pageOf = (path: string, page: number): string =>
+  page === 1 ? path : `${path}?page=${String(page)}`;
+
+/** The address of one page of Accounts. ⚠️ A number and nobody's id. */
+export const accountsPath = (page: number): string => pageOf('/admin/accounts', page);
 export const NO_REGISTRATIONS_TEXT = 'Nobody is waiting for approval.';
 export const REGISTRATIONS_UNREADABLE_TEXT =
   'The riders waiting for approval could not be read from the instance, so none is shown here.';
@@ -1325,7 +1358,7 @@ export const DECISION_NOT_SHOWN_TEXT =
  * page opens, which is what a screen reader then says: a `status` that is there
  * from the start is said by none.
  */
-const outcomeHtml = (done: boolean, text: string): string =>
+export const outcomeHtml = (done: boolean, text: string): string =>
   `<p class="${done ? 'notice' : 'problem'}" role="${done ? 'status' : 'alert'}" tabindex="-1" autofocus>${escapeHtml(text)}</p>\n`;
 
 function accountsNotice(notice: AccountsNotice | null): string {
@@ -1353,7 +1386,8 @@ function registrationItem(
             const id = `${decision}-reason-${String(index)}`;
             const words = DECISION_TEXT[decision];
             return stepUpForm(
-              `/admin/accounts/${decision}`,
+              // Which page the decision was made on, and is answered with.
+              pageOf(`/admin/accounts/${decision}`, view.waiting.page),
               `registration_${decision}`,
               view.csrf,
               `${words.button} ${registration.displayName}`,
@@ -1386,9 +1420,33 @@ function registrationsPart(view: AccountsView): string {
   if (view.registrations.length === 0) {
     return card(`${heading}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
   }
-  return card(`${heading}${reads}<ul class="registrations items">
+  return card(`${heading}${reads}<p class="count">${waitingCount(view)}</p>
+<ul class="registrations items">
 ${view.registrations.map((each, index) => registrationItem(view, each, index)).join('\n')}
-</ul>`);
+</ul>${waitingPager(view)}`);
+}
+
+function waitingCount({ registrations, waiting: { total, page } }: AccountsView): string {
+  const count = total === 1 ? '1 rider' : `${String(total)} riders, the longest wait first`;
+  const pages = waitingPages(total);
+  return pages === 1
+    ? `${count}.`
+    : `${count}. ${String(registrations?.length ?? 0)} on this page, page ${String(page)} of ${String(pages)}.`;
+}
+
+/** The way to the pages before and after, in the words of the list of riders. */
+function waitingPager({ waiting: { total, page } }: AccountsView): string {
+  const links = [
+    ...(page > 1 ? [[page - 1, 'Previous riders']] : []),
+    ...(page < waitingPages(total) ? [[page + 1, 'Next riders']] : []),
+    ...(page > 2 ? [[1, 'First page']] : []),
+  ] as const;
+  return links
+    .map(
+      ([to, label]) =>
+        `\n<p class="pager"><a href="${accountsPath(Number(to))}">${String(label)}</a></p>`,
+    )
+    .join('');
 }
 
 function modePart(status: OperateStatusAnswer): string {

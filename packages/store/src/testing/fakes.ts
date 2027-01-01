@@ -156,6 +156,8 @@ function bindStore(real: ActivityStore): PersistentStore {
     putFinishedRide: async (ride) => real.putFinishedRide(ride),
     getActivity: async (owner, id) => real.getActivity(owner, id),
     listActivitySummaries: async (owner, options) => real.listActivitySummaries(owner, options),
+    listActivityEntries: async (owner, options) => real.listActivityEntries(owner, options),
+    listUndatedActivities: async (owner) => real.listUndatedActivities(owner),
     findActivityByOriginalFileHash: async (owner, sha256) =>
       real.findActivityByOriginalFileHash(owner, sha256),
     listRouteAttempts: async (owner, route, limit) => real.listRouteAttempts(owner, route, limit),
@@ -175,7 +177,7 @@ function bindStore(real: ActivityStore): PersistentStore {
     putLap: async (record) => real.putLap(record),
     listLaps: async (owner, activity) => real.listLaps(owner, activity),
     putPrivacyZone: async (record) => real.putPrivacyZone(record),
-    listPrivacyZones: async (owner) => real.listPrivacyZones(owner),
+    listPrivacyZones: async (owner, onUnreadable) => real.listPrivacyZones(owner, onUnreadable),
     putStreamSet: async (set) => real.putStreamSet(set),
     getStreamSet: async (owner, activity) => real.getStreamSet(owner, activity),
     getStreamSetSummary: async (owner, activity) => real.getStreamSetSummary(owner, activity),
@@ -198,7 +200,8 @@ function bindStore(real: ActivityStore): PersistentStore {
     getActivityRecord: async (owner, id) => real.getActivityRecord(owner, id),
     putSegment: async (record) => real.putSegment(record),
     getSegment: async (owner, id) => real.getSegment(owner, id),
-    listSegments: async (owner, limit) => real.listSegments(owner, limit),
+    listSegments: async (owner, limit, onUnreadable) =>
+      real.listSegments(owner, limit, onUnreadable),
     deleteSegment: async (owner, id) => real.deleteSegment(owner, id),
     putActivityEfforts: async (owner, activityId, efforts) =>
       real.putActivityEfforts(owner, activityId, efforts),
@@ -213,15 +216,17 @@ function bindStore(real: ActivityStore): PersistentStore {
     clearMatchCheckpoint: async (owner) => real.clearMatchCheckpoint(owner),
     putRoute: async (record) => real.putRoute(record),
     getRoute: async (owner, id) => real.getRoute(owner, id),
-    listRoutes: async (owner, limit) => real.listRoutes(owner, limit),
+    listRoutes: async (owner, limit, onUnreadable) => real.listRoutes(owner, limit, onUnreadable),
     deleteRoute: async (owner, id) => real.deleteRoute(owner, id),
     recordBestLap: async (owner, id, lap) => real.recordBestLap(owner, id, lap),
     putWorkout: async (record, condition) => real.putWorkout(record, condition),
     getWorkout: async (owner, id) => real.getWorkout(owner, id),
-    listWorkouts: async (owner, limit) => real.listWorkouts(owner, limit),
+    listWorkouts: async (owner, limit, onUnreadable) =>
+      real.listWorkouts(owner, limit, onUnreadable),
     deleteWorkout: async (owner, id) => real.deleteWorkout(owner, id),
     putCameraFrame: async (record) => real.putCameraFrame(record),
-    listCameraFrames: async (owner, limit) => real.listCameraFrames(owner, limit),
+    listCameraFrames: async (owner, limit, onUnreadable) =>
+      real.listCameraFrames(owner, limit, onUnreadable),
     countCameraFrames: async (owner) => real.countCameraFrames(owner),
     countExportableCameraFrames: async (owner) => real.countExportableCameraFrames(owner),
     deleteCameraFrames: async (owner) => real.deleteCameraFrames(owner),

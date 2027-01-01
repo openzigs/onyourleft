@@ -2349,15 +2349,24 @@ for (const [viewport, size] of [
  * *Send to Strava* (#5064) and *Start a new ride* with no scrolling, each {@link FOLD_MARGIN_PIXELS} clear
  * of the fold, and that no fact spills out of its track. The margins are
  * published at every tablet.
+ *
+ * #5287: and the same of an open-world ride's card, which has no game outcome
+ * and, for a rider with no privacy zone, the line about the whole ride.
  */
 const SAVED_CARD_VIEWPORTS: readonly Viewport[] = [...TABLETS, TABLET_UPRIGHT_IN_THE_SHELL];
 
-for (const viewport of SAVED_CARD_VIEWPORTS) {
-  test.describe(`#1042 — the result card — ${viewport.name}`, () => {
+for (const [viewport, track] of SAVED_CARD_VIEWPORTS.flatMap((each) => [
+  [each, ''] as const,
+  [each, '&track=open-world'] as const,
+])) {
+  test.describe(`#1042 — the result card${track} — ${viewport.name}`, () => {
     test('Done, the ride’s page and Start a new ride clear the fold, and no fact spills', async ({
       page,
     }, testInfo) => {
-      await open(page, viewport, '?ride=saved');
+      await open(page, viewport, `?ride=saved${track}`);
+      await expect(page.locator('.oyl-result .oyl-send-ride__whole')).toHaveCount(
+        track === '' ? 0 : 1,
+      );
       const seen = await measure(page);
       const card = seen.resultCard;
       expect(card, 'the result card did not render').toBeDefined();
@@ -2430,6 +2439,59 @@ test('#5064 — a file that was not saved is said where the rider can see it —
   expect(box!.y).toBeGreaterThan(0);
   expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y + 1);
 });
+
+/**
+ * #5287 — before the press, a rider with no privacy zone reads under the card's
+ * buttons that the whole ride goes into the file. The line is whole, on the
+ * card, under every button of the row and over none, at the largest text too.
+ */
+for (const viewport of [
+  { name: 'a phone — 360×740', width: 360, height: 740 },
+  { name: 'a phone on its side — 844×390', width: 844, height: 390 },
+  ...SAVED_CARD_VIEWPORTS,
+] satisfies readonly Viewport[]) {
+  for (const size of ['100%', '200%']) {
+    test(`#5287 — the whole ride is said to go in, under the card’s buttons, text at ${size} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport, '?ride=saved&track=open-world');
+      await page.addStyleTag({ content: `html { font-size: ${size} !important; }` });
+      const line = page.locator('.oyl-result .oyl-send-ride__whole');
+      await expect(line).toBeVisible();
+      const seen = await line.evaluate((node) => {
+        const words = document.createRange();
+        words.selectNodeContents(node);
+        const plain = (rect: DOMRect): Record<'left' | 'right' | 'top' | 'bottom', number> => ({
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        });
+        const row = node.parentElement;
+        const across = (): number =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const withIt = across();
+        (node as HTMLElement).style.display = 'none';
+        const without = across();
+        (node as HTMLElement).style.display = '';
+        return {
+          words: plain(words.getBoundingClientRect()),
+          card: plain((node.closest('.oyl-result') as HTMLElement).getBoundingClientRect()),
+          buttons: [...(row?.querySelectorAll('button, a') ?? [])].map(
+            (each) => each.getBoundingClientRect().bottom,
+          ),
+          widens: withIt - without,
+        };
+      });
+      expect(seen.buttons).toHaveLength(3);
+      expect(seen.words.top).toBeGreaterThanOrEqual(Math.max(...seen.buttons));
+      expect(seen.words.left).toBeGreaterThanOrEqual(seen.card.left);
+      expect(seen.words.right).toBeLessThanOrEqual(seen.card.right);
+      expect(seen.words.bottom).toBeLessThanOrEqual(seen.card.bottom);
+      expect(seen.widens).toBe(0);
+    });
+  }
+}
 
 /**
  * #1083 — the result card's readings fit their facts at a ten-hour ride.

@@ -85,6 +85,15 @@ import {
   type RidersQuery,
 } from './rider-admin.ts';
 import {
+  CHANGE_REASONS,
+  endRiderSessions,
+  revokeRiderDevice,
+  riderToDecide,
+  type ChangeReason,
+  type RiderChangeOutcome,
+  type RiderToDecide,
+} from './rider-changes.ts';
+import {
   riderEmail,
   riderPage,
   type RiderQuery,
@@ -1247,6 +1256,11 @@ export const OPERATOR_ACTIONS = [
   // One rider's page opened, and one of their email addresses shown.
   'rider_opened',
   'rider_email_shown',
+  // One rider's account changed from their page.
+  'rider_suspended',
+  'rider_unsuspended',
+  'rider_sessions_ended',
+  'rider_device_revoked',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1310,6 +1324,8 @@ export const OPERATOR_COUNT_LIMITS = {
   invites_voided: 999_999_999,
   // #5119: riders on one page.
   shown: 999_999_999,
+  // #5119: sessions one rider's account had open.
+  ended: 999_999_999,
 } as const;
 
 /**
@@ -1481,6 +1497,20 @@ export const OPERATOR_DETAILS: {
   // rider's page counts with every other account it names (ADR 0132 D-1).
   rider_opened: { words: [], counts: ['shown'] },
   rider_email_shown: { words: [], counts: [] },
+  // The reason typed for these two is in the moderation log, and never here.
+  rider_suspended: { words: [], counts: [] },
+  rider_unsuspended: { words: [], counts: [] },
+  // Why, and how many sessions ended. Which device is never said.
+  rider_sessions_ended: {
+    words: CHANGE_REASONS,
+    counts: ['ended'],
+    oneWord: true,
+  },
+  rider_device_revoked: {
+    words: CHANGE_REASONS,
+    counts: ['ended'],
+    oneWord: true,
+  },
 };
 
 /**
@@ -1940,6 +1970,8 @@ export interface OperatorChange<T> {
   readonly outcome: Exclude<OperatorOutcome, 'failed'>;
   /** Held to the action's vocabulary ({@link OPERATOR_DETAILS}), or `null`. */
   readonly detail?: string | null;
+  /** For an entry about one rider alone (migration 0073): the account, which must have been found. */
+  readonly accountId?: string;
   readonly value: T;
 }
 
@@ -1968,7 +2000,10 @@ export type AccountChangeKind =
   | 'key_added'
   | 'key_revoked'
   // #3931, migration 0063: a username set or changed, by `actorKey`; the name is in no column.
-  | 'username_set';
+  | 'username_set'
+  // #5119, migration 0076: what the instance's operator did, which no key of the athlete's authorised.
+  | 'key_revoked_by_operator'
+  | 'address_cleared_by_operator';
 
 /** How a key was added (#1193). */
 export type KeyAddedVia = 'link_code' | 'recovery_code' | 'email_token';
@@ -1984,7 +2019,8 @@ export interface AccountChange {
   readonly athleteId: string;
   readonly at: number;
   readonly kind: AccountChangeKind;
-  readonly actorKey: string;
+  /** `null` for the two kinds that are the operator's, and for no other. */
+  readonly actorKey: string | null;
   /** The key added or revoked. */
   readonly subjectKey: string | null;
   readonly via: KeyAddedVia | null;
@@ -3259,7 +3295,8 @@ export interface SqlStore {
   touchAdminSession(tokenSha256: string, at: number): Promise<void>;
   /**
    * Keep which page asked this session for a read check (#5122): the route
-   * table's own path, and the account the page is about, or `null` (#5119).
+   * table's own path and, for Accounts, the number of its page; and the
+   * account the page is about, or `null` (#5119).
    * The newest wins.
    */
   noteAdminReadPage(tokenSha256: string, page: string, account: string | null): Promise<void>;
@@ -3605,6 +3642,38 @@ export interface SqlStore {
     | { readonly wait: number }
     | 'many'
   >;
+  /**
+   * The rider the page to suspend an account is about (#5119), with the entry
+   * and the count of an opened rider's page; `'no_report'` where `reportId` is
+   * no open report about them. It answers `'ask'` sooner than that page does
+   * (`rider-changes.ts` §`riderToDecide`).
+   */
+  readRiderToDecide(
+    lookUp: LookUp,
+    id: string,
+    reportId: number | null,
+  ): Promise<RiderToDecide | 'unknown' | 'no_report' | 'ask'>;
+  /**
+   * Every session of one rider's account ended by the owner, with its
+   * `rider_sessions_ended` entry, or neither. Refused for the owner's own.
+   */
+  endRiderSessionsAsOwner(
+    lookUp: LookUp,
+    id: string,
+    why: ChangeReason,
+  ): Promise<RiderChangeOutcome>;
+  /**
+   * One device of a rider's revoked by the owner as the rider's own revoke
+   * does it, with its `rider_device_revoked` entry and the rider's own, or
+   * none of it. Refused for the owner's own account and for the last device
+   * that works.
+   */
+  revokeRiderDeviceAsOwner(
+    lookUp: LookUp,
+    id: string,
+    device: { readonly publicKey: string; readonly heldSince: number },
+    why: ChangeReason,
+  ): Promise<RiderChangeOutcome>;
   /**
    * The entry of a page that shows riders and reads them through routes of its
    * own (#5119): Accounts and Rooms, and how many each showed. It throws when
@@ -4775,13 +4844,15 @@ async function logAccountChange(
  * 0047 D-8), in `trx`: the address unbound, every unredeemed token mailed to
  * it voided, every pending confirmation of it voided, `address_cleared`
  * logged by `actorKey`. A link code redeems no address, so none is voided.
+ * With no `actorKey` the operator did it, and the entry does not say which
+ * address (ADR 0132 D-7).
  */
 async function clearAddressIn(
   trx: Transaction<InstanceDatabase>,
   athleteId: string,
   address: string,
   at: number,
-  actorKey: string,
+  actorKey: string | null,
 ): Promise<void> {
   await trx
     .deleteFrom('recovery_email')
@@ -4801,7 +4872,12 @@ async function clearAddressIn(
     .where('address', '=', address)
     .where('used_at', 'is', null)
     .execute();
-  await logAccountChange(trx, { athleteId, at, kind: 'address_cleared', actorKey, address });
+  await logAccountChange(
+    trx,
+    actorKey === null
+      ? { athleteId, at, kind: 'address_cleared_by_operator', actorKey }
+      : { athleteId, at, kind: 'address_cleared', actorKey, address },
+  );
 }
 
 /**
@@ -4809,14 +4885,15 @@ async function clearAddressIn(
  * sessions ended, the link codes it minted voided, its pending confirmation
  * cancelled, and every address it bound that is still HELD cleared under the
  * removal rule. An established address, and the recovery codes, are never
- * touched. `key_revoked` is logged by `actorKey` when the key was live.
+ * touched. `key_revoked` is logged by `actorKey` when the key was live; with
+ * no `actorKey`, `key_revoked_by_operator` (#5119).
  */
 async function revokeKeyIn(
   trx: Transaction<InstanceDatabase>,
   athleteId: string,
   publicKey: string,
   at: number,
-  actorKey: string,
+  actorKey: string | null,
   heldSince: number,
 ): Promise<void> {
   const before = await trx
@@ -4856,7 +4933,7 @@ async function revokeKeyIn(
     await logAccountChange(trx, {
       athleteId,
       at,
-      kind: 'key_revoked',
+      kind: actorKey === null ? 'key_revoked_by_operator' : 'key_revoked',
       actorKey,
       subjectKey: publicKey,
     });
@@ -8620,7 +8697,14 @@ function storeOver(
                 'detail must be words and counts from its action’s closed vocabulary, each count a whole number.',
               );
             }
-            const logId = await appendOperatorLog(trx, entry, changed.outcome, detail);
+            const logId = await appendOperatorLog(
+              trx,
+              entry,
+              changed.outcome,
+              detail,
+              null,
+              changed.accountId ?? null,
+            );
             return { value: changed.value, logId };
           });
         } catch (error) {
@@ -9233,6 +9317,38 @@ function storeOver(
         db
           .transaction()
           .execute((trx) => riderEmail(trx, appendCheckedEntry, storedBytes, lookUp, id)),
+      ),
+
+    readRiderToDecide: (lookUp, id, reportId) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => riderToDecide(trx, appendCheckedEntry, lookUp, id, reportId)),
+      ),
+
+    endRiderSessionsAsOwner: (lookUp, id, why) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => endRiderSessions(trx, appendCheckedEntry, lookUp, id, why)),
+      ),
+
+    revokeRiderDeviceAsOwner: (lookUp, id, device, why) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) =>
+            revokeRiderDevice(
+              trx,
+              appendCheckedEntry,
+              (within, athleteId, publicKey, at, heldSince) =>
+                revokeKeyIn(within, athleteId, publicKey, at, null, heldSince),
+              lookUp,
+              id,
+              device,
+              why,
+            ),
+          ),
       ),
 
     recordListing: (lookUp, action, shown) =>

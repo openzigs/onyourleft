@@ -195,6 +195,7 @@ interface AccountsView {
         readonly adultConfirmed: boolean;
       }[]
     | undefined;
+  readonly waiting: { readonly total: number; readonly page: number };
   readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
@@ -263,21 +264,30 @@ interface OneRiderPage {
   readonly RIDER_CLOSED_HEADING: string;
 }
 
+/** `apps/instance` §`admin/rider-changes.ts` (#5119), as far as it is used here. */
+interface RiderChanges {
+  decideBody(view: Readonly<Record<string, unknown>>): string;
+  readonly SUSPEND_HEADING: string;
+  readonly LIFT_HEADING: string;
+}
+
 let riderPages: RiderPages;
+let riderChanges: RiderChanges;
 let oneRiderPage: OneRiderPage;
 let routes: AdminRoutes;
 let style: AdminStyle;
 let tokens: AdminTokens;
 
 beforeAll(async () => {
-  [pages, riderPages, oneRiderPage, routes, style, tokens] = (await Promise.all([
+  [pages, riderPages, oneRiderPage, riderChanges, routes, style, tokens] = (await Promise.all([
     import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'rider-page.ts')),
+    import(/* @vite-ignore */ join(ADMIN, 'rider-changes.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'admin-routes.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'style.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'tokens.ts')),
-  ])) as [AdminPages, RiderPages, OneRiderPage, AdminRoutes, AdminStyle, AdminTokens];
+  ])) as [AdminPages, RiderPages, OneRiderPage, RiderChanges, AdminRoutes, AdminStyle, AdminTokens];
 });
 
 const NOW = Date.parse('2026-11-14T21:00:00.000Z');
@@ -385,6 +395,7 @@ const SCRIPTED = new Set([
   '/admin/sign-in',
   '/admin/passkeys',
   '/admin/riders/{id}',
+  '/admin/riders/{id}/suspend',
   '/admin/analysis',
   '/admin/accounts',
   '/admin/backups',
@@ -503,6 +514,7 @@ const accountsPage = (
     pages.accountsBody({
       status: SCRIPTED_STATUS,
       registrations: WAITING,
+      waiting: { total: WAITING.length, page: 1 },
       strength,
       csrf: 'a'.repeat(64),
       notice: null,
@@ -552,6 +564,8 @@ const riderPage = (
       readAt: 1_763_110_000,
       addresses: null,
       older: null,
+      who: 'rider',
+      notice: null,
       inForce: { writeUps: true, tactics: true },
       closing: { closes: 720, warns: 600, hides: 120, closed: '/admin/riders/a/closed', stay: '/' },
       record: {
@@ -570,6 +584,31 @@ const riderPage = (
     }),
     true,
   );
+};
+/** The page to suspend an account, or to lift that (#5119). */
+const decidePage = (
+  rider: Readonly<Record<string, unknown>>,
+  who: 'own' | 'moderator' | 'rider' = 'rider',
+  stay: string | null = '/',
+): string =>
+  pages.shellPage(
+    { ...shell('/admin/riders', null, 'passkey'), listener: 'loopback', riderPages: true },
+    rider.state === 'suspended' ? riderChanges.LIFT_HEADING : riderChanges.SUSPEND_HEADING,
+    riderChanges.decideBody({
+      csrf: 'a'.repeat(64),
+      rider: { id: 'a', displayName: AWKWARD_NAME, state: 'active', reportId: null, ...rider },
+      who,
+      closing: { closes: 720, warns: 600, hides: 120, closed: '/admin/riders/a/closed', stay },
+    }),
+    true,
+  );
+const TWO_DEVICES = {
+  rider: { ...SCRIPTED_RIDER, username: null, devices: 2 },
+  devices: {
+    rows: ['a', 'b'].map((each) => ({ publicKey: each.repeat(64), addedAt: 1, revokedAt: null })),
+    total: 2,
+    older: null,
+  },
 };
 const AT = 1_763_110_000;
 const BY = { id: 'b', displayName: AWKWARD_NAME };
@@ -702,6 +741,20 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
   ],
   '/admin/riders/{id}': [
     ['a new account', () => riderPage({}, {})],
+    [
+      'two devices, after a change was made',
+      () => riderPage(TWO_DEVICES, { notice: { ok: true, text: 'The device is revoked.' } }),
+    ],
+    [
+      'two devices, after a change was refused',
+      () => riderPage(TWO_DEVICES, { notice: { ok: false, text: 'Nothing was changed.' } }),
+    ],
+    ['the owner’s own account', () => riderPage(TWO_DEVICES, { who: 'own' })],
+    [
+      'a moderator’s, suspended',
+      () =>
+        riderPage({ rider: { ...TWO_DEVICES.rider, state: 'suspended' } }, { who: 'moderator' }),
+    ],
     ['a history, with more of each list', () => riderPage(RIDER_HISTORY, {}, AWKWARD_NAME)],
     ['older rows of one list', () => riderPage(RIDER_HISTORY, { older: 'reports' })],
     [
@@ -728,6 +781,22 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
             { address: 'b@example.org', confirmed: false },
           ],
         }),
+    ],
+  ],
+  '/admin/riders/{id}/suspend': [
+    ['to suspend, with an awkward name', () => decidePage({})],
+    ['for a report', () => decidePage({ reportId: 3 })],
+    ['to lift', () => decidePage({ state: 'suspended' })],
+    ['the owner’s own account', () => decidePage({}, 'own')],
+    ['a moderator’s', () => decidePage({}, 'moderator')],
+    [
+      'about to close',
+      () => decidePage({}).replace('<p class="warning" hidden>', '<p class="warning">'),
+    ],
+    [
+      'about to close with the sign-in',
+      () =>
+        decidePage({}, 'rider', null).replace('<p class="warning" hidden>', '<p class="warning">'),
     ],
   ],
   '/admin/riders/{id}/closed': [
@@ -809,6 +878,10 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     [
       'nothing readable',
       () => accountsPage('passkey', { status: undefined, registrations: undefined }),
+    ],
+    [
+      'a page in the middle of many who wait',
+      () => accountsPage('passkey', { waiting: { total: 250, page: 3 } }),
     ],
     [
       'approved, and the passkey asked for before it shows who waits',

@@ -8833,6 +8833,14 @@ select.oyl-input {
   flex: 1 0 100%;
 }
 
+/* #5287: what a rider with no privacy zone reads before the press. Last in the
+   row, whatever follows the button in it, so that no button moves as it comes. */
+.oyl-send-ride__whole {
+  flex: 1 0 100%;
+  margin: 0;
+  order: 1;
+}
+
 /*
  * The workout goals (#1237, `workout-goals/`). Eight boxes, each its label,
  * its box and its description, side by side where the card is wide enough and
@@ -11771,10 +11779,14 @@ html:has(.oyl-open-world__go) {
   vector-effect: non-scaling-stroke;
 }
 
+/* #5027: the land's own colour under the sheet, so ground with no map data
+   loaded (`street-map.ts`: the covered tiles alone are drawn) reads as land
+   with no streets and not as a black hole in the map. */
 .oyl-hud__street-map {
   position: relative;
   overflow: hidden;
   container-type: size;
+  background: var(--oyl-color-hud-map-land);
 }
 
 .oyl-hud__street-map-sheet {
@@ -12539,6 +12551,21 @@ html:has(.oyl-open-world__go) {
     grid-area: 4 / 1 / 5 / 2;
     top: 0;
     left: 0;
+  }
+
+  /* #5027: a LAP RACE upright. The line was 185 px of a 360 to 412 px road,
+     past its middle, just where the helmets of the riders ahead are: near the
+     horizon, 47 % of the way down. So in a lap race it is two lines at the
+     road's start edge, in the HUD's own face (the same width on every
+     machine), close under the panel above it. The same words, the same size
+     and the same backing. 15ch holds "© OpenStreetMap" and not the word after.
+     A lap race only: on other rides the second line is height that 360×752
+     does not have (§"#2072 — AN UPRIGHT PHONE UNDER 24 REM"). */
+  .oyl-game--riding .oyl-hud:has(.oyl-hud__field--lap-race) .oyl-hud__attribution {
+    top: -0.375rem;
+    max-width: 15ch;
+    font-family: var(--oyl-font-family-display);
+    line-height: 1.2;
   }
 }
 
@@ -14100,7 +14127,7 @@ html:has(.oyl-open-world__go) {
  * name, as the label, wrapped to three lines and was most of that.
  *
  * ⚠️ #419 asks that what gives way be recorded, so: **on a phone, in a room,
- * the pacer's gap, the ghost's gap (or the dash that stands in for them) and
+ * the pacer's gap, the ghost's gap and
  * the wind are not shown**, and the room's readings take their places. In a
  * room the gap a rider rides against is a real rider's, and the pacer, the
  * ghost and the wind are references a rider chose for a ride alone. They are
@@ -14119,7 +14146,7 @@ html:has(.oyl-open-world__go) {
  *
  * ⚠️ **A Delivery round's two readings (#1812) take the same places**, for
  * the same height: *Houses* and *Score* would be a third row beside the
- * pacer's dashed field. On a Delivery round what a rider rides against is
+ * pacer's gap. On a Delivery round what a rider rides against is
  * the round, so the pacer, the ghost and the wind give way to it, as they do
  * to a room's. `hud.browser.spec.ts` §"#1812" holds the secondary panel on a
  * phone to the same two rows with the round's readings as without (no row
@@ -14405,20 +14432,27 @@ html:has(.oyl-open-world__go) {
  * Under 49 rem, the owner's full-screen room, so full screen the two stay
  * stacked as the owner saw them in #3371. ⚠️ A 4:3 tablet full screen,
  * 1024×768, has 752 px of room and so has the pair in one row too, with
- * nothing else changed. On a group ride only, and only
- * on a tablet on its side: `container-type: size` contains the HUD's layout,
+ * nothing else changed.
+ *
+ * **Held upright, at any height (#5029).** With sounds on, a row for *Sit in*
+ * made the actions panel 375 px tall and put its top over the leaning rider:
+ * 40 px at 820×1180, 31 px at 1032×1376. In one row with *Pull off left* it is
+ * 52 px shorter. *Pause* and *End ride* come down with the panel's top; no
+ * control is hidden, and none moves sideways but *Sit in*.
+ *
+ * On a group ride only: `container-type: size` contains the HUD's layout,
  * and every other ride keeps the HUD it had. Its size is the stage's, never
  * its content's (`position: absolute; inset: 0` above), so the containment
  * changes no box. Taller than 30 rem, because the phone's rule already holds
  * below it.
  */
-@media (min-width: 46rem) and (height > 30rem) and (orientation: landscape) {
+@media (min-width: 46rem) and (height > 30rem) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] {
     container: oyl-hud / size;
   }
 }
 
-@container oyl-hud (height < 49rem) {
+@container oyl-hud (height < 49rem) or (orientation: portrait) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
     grid-template-columns: repeat(2, max-content);
     column-gap: var(--oyl-space-sm);
@@ -14439,6 +14473,19 @@ html:has(.oyl-open-world__go) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item > .oyl-hud__pull-off ~ button {
     grid-column: 2;
     grid-row: 1;
+  }
+}
+
+/* #5029: and upright it keeps only the panel's own 8 px gap under *Pause*, as
+   in a room's lap race on a phone (§"#1912"): with 24 px
+   safe areas at 820×1180 the panel's top was still 4 px over the rider.
+   ⚠️ And the second column is what the panel has left, never the widest row's
+   own width: the touch lock's sentence spans both, and in a `max-content`
+   track it ran off the screen on one line and took *Sit in* with it. */
+@container oyl-hud (orientation: portrait) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    grid-template-columns: max-content 1fr;
+    margin-block-start: 0;
   }
 }
 
@@ -16067,7 +16114,7 @@ html:has(.oyl-open-world__go) {
       anchor-name: --oyl-hud-secondary;
     }
 
-    .oyl-game--riding .oyl-hud__fields--secondary::before {
+    .oyl-game--riding .oyl-hud:has(.oyl-hud__field--gradient) .oyl-hud__fields--secondary::before {
       content: '';
     }
 
@@ -16083,7 +16130,7 @@ html:has(.oyl-open-world__go) {
 @supports not (anchor-name: --oyl-probe) {
   @media (min-width: 22.5rem) and (width < 25.5rem) and (min-height: 47rem),
     (min-width: 25.5rem) and (width < 46rem) and (min-height: 47rem) and (height < 53rem) {
-    .oyl-game--riding .oyl-hud__fields--secondary::before {
+    .oyl-game--riding .oyl-hud:has(.oyl-hud__field--gradient) .oyl-hud__fields--secondary::before {
       content: '';
     }
 
@@ -16106,6 +16153,101 @@ html:has(.oyl-open-world__go) {
   .oyl-game--riding .oyl-hud__fields--primary > .oyl-hud__field--gradient .oyl-hud__unit {
     display: inline;
     font-size: var(--oyl-font-size-sm);
+  }
+}
+
+/*
+ * AN UPRIGHT PHONE WITH THE READINGS TURNED OFF — #5027.
+ *
+ * *Ride readings* off (#2079) keeps the three times in the secondary list,
+ * and upright all three are drawn elsewhere: the moving time beside the
+ * controls, the other two in the primary panel's clock row. So the panel
+ * itself had nothing in it, a black bar across the sky, and on the phones
+ * that draw the gradient in its first cell that cell had no row to be tall,
+ * so the label was cut by the panel under it.
+ *
+ * Where the gradient is drawn there, the panel is that one cell, whole: a
+ * label's line and a value's, no wider than the steepest gradient needs.
+ * Everywhere else upright it has no size, so nothing is
+ * painted. A mode's readings are
+ * kept with the readings off, so a ride with a mode is not touched.
+ */
+@media (min-width: 25.5rem) and (width < 46rem) and (min-height: 53rem) {
+  .oyl-game--riding
+    .oyl-hud__fields--secondary:not(
+      :has(
+        > .oyl-hud__field:not(
+            .oyl-hud__field--moving,
+            .oyl-hud__field--elapsed,
+            .oyl-hud__field--clock
+          )
+      )
+    ) {
+    width: 0;
+    padding: 0;
+    border: 0;
+  }
+}
+
+@media (min-width: 22.5rem) and (width < 25.5rem) and (min-height: 47rem),
+  (min-width: 25.5rem) and (width < 46rem) and (min-height: 47rem) and (height < 53rem) {
+  .oyl-game--riding
+    .oyl-hud__fields--secondary:not(
+      :has(
+        > .oyl-hud__field:not(
+            .oyl-hud__field--moving,
+            .oyl-hud__field--elapsed,
+            .oyl-hud__field--clock
+          )
+      )
+    ) {
+    justify-self: start;
+  }
+
+  .oyl-game--riding
+    .oyl-hud:has(.oyl-hud__field--gradient)
+    .oyl-hud__fields--secondary:not(
+      :has(
+        > .oyl-hud__field:not(
+            .oyl-hud__field--moving,
+            .oyl-hud__field--elapsed,
+            .oyl-hud__field--clock
+          )
+      )
+    )::before {
+    /* The label's line, and the value's: 1.5 rem at line-height 1.05. */
+    width: 6.5rem;
+    height: calc(1lh + 1.05 * 1.5rem);
+    font-size: var(--oyl-font-size-sm);
+  }
+}
+
+/*
+ * A DELIVERY ROUND'S STRIP ON A PHONE — #5027.
+ *
+ * The round's default view (#2514) draws power and speed and the round's own
+ * three readings, in panels sized for a ride's whole set: the power stood
+ * alone in a row for four with a line held under it for a clock that is not
+ * there, and the secondary panel held its first cell for a gradient that is
+ * not there. So the power's panel is as wide as the power (wide enough for
+ * four digits, so it keeps its width as the rider's watts change), and the
+ * strip's four readings are two rows of two where four tracks do not fit.
+ * *Everything* in Settings is a ride's whole set, and is not touched.
+ */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
+  (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud--delivery-game .oyl-hud__fields--primary {
+    align-self: start;
+    justify-self: start;
+    grid-template-columns: minmax(7.5rem, max-content);
+    padding-block-end: var(--oyl-space-sm);
+  }
+}
+
+@media (min-width: 46rem) and (width < 51rem) and (min-height: 22.5rem) and (max-height: 30rem),
+  (min-width: 22.5rem) and (width < 25.5rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud--delivery-game .oyl-hud__fields--secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -17214,6 +17356,12 @@ html:has(.oyl-open-world__go) {
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
   (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
   .oyl-game--riding .oyl-hud__recent {
+    display: none;
+  }
+
+  /* #5027: with the route turned off (#2079) the graph is all the route
+     panel holds, so here the panel was an empty bar. */
+  .oyl-game--riding .oyl-hud__route:has(> .oyl-hud__recent:only-child) {
     display: none;
   }
 }
@@ -18438,11 +18586,11 @@ html:has(.oyl-open-world__go) {
  * at 768×1024 it measured 13 px under the rider with no insets, which a
  * gesture bar's inset would take, so a tablet that short keeps it hidden.
  *
- * Under 51 rem wide only, the upright templates' three-column range
- * (§"THE HUD'S TEXT SIZE" §"Upright"). From 51 to 60 rem wide, an upright
- * 820×1180, 834×1194 or 900×1100, the larger text sizes' actions column is
- * 132 to 212 px, its cells 27 to 54 px, and every value ran over the next
- * one (PR #2413's review), so a tablet that wide upright keeps it hidden.
+ * Under 51 rem wide only. From 51 to 60 rem, upright at 820×1180 or 834×1194,
+ * it is not drawn, since the strip was measured at 800×1280 alone. The first
+ * reason has gone: the larger text sizes' second column was 132 to 212 px and
+ * every value ran over the next one (PR #2413's review), and since #5025 the
+ * actions panel uses the whole row, 320 px at every text size.
  *
  * A phone held upright is not given it (§"Anywhere else" above): between the
  * leaning rider and the actions panel there are 135 px at 412×915, 115 at
@@ -18507,8 +18655,8 @@ html:has(.oyl-open-world__go) {
  *
  * The rider's choice in Settings → Ride HUD (`hud-layout-preference.ts`
  * §"The route panel"): the route's map alone, as a small tile in the route
- * panel's corner, with the current gradient printed in its top corner
- * (`HudCore.tsx` §`RouteTile`). No elevation strip, no road ahead.
+ * panel's corner, with the current gradient printed in its top corner, or
+ * beside it on a phone (#5027) (`HudCore.tsx` §`RouteTile`). No elevation strip, no road ahead.
  *
  * THE TILE'S SIZE. As tall as the plan view's box in each layout — every rule
  * above that sizes `.oyl-hud__plan-svg` still does, the tall upright phone's
@@ -18521,13 +18669,14 @@ html:has(.oyl-open-world__go) {
  * lays out, so the compact panel covers no road the full one left clear. With
  * the recent graph shown as well (#2078) the panel is 12 rem wide, for the
  * graph, and the tile stands at its start; where the graph is hidden (a
- * phone) the panel is the tile.
+ * phone) the panel is the tile and the gradient beside it.
  *
  * THE GRADIENT. Its digits are 1.5 rem, the secondary tier's, which is
  * #2291's floor for a band's colour (large text, a declared 3:1 on the
  * surface in `tokens.ts`); the sign and the unit are the HUD's small sizes in
  * its ink. On the panel's own opaque surface, so it reads over any map, and
- * in the box's top start corner, clear of the rider's mark in its middle.
+ * off a phone in the box's top start corner, clear of the rider's mark in its
+ * middle.
  * ========================================================================== */
 .oyl-game--riding .oyl-hud__route.oyl-hud__route--compact,
 .oyl-hud__route.oyl-hud__route--compact {
@@ -18553,6 +18702,8 @@ html:has(.oyl-open-world__go) {
 
 .oyl-hud__tile {
   position: relative;
+  display: flex;
+  gap: var(--oyl-space-sm);
 }
 
 .oyl-hud__route--compact .oyl-hud__tile .oyl-hud__plan-svg {
@@ -18562,14 +18713,10 @@ html:has(.oyl-open-world__go) {
 }
 
 .oyl-hud__tile-grade {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
+  /* The widest label, `-19.9 %` and its glyph, so the panel keeps its width
+     as the road's gradient changes. */
+  min-width: 5.5rem;
   margin: 0;
-  padding: 0 var(--oyl-space-xs);
-  background: var(--oyl-color-hud-surface);
-  border-bottom-right-radius: var(--oyl-radius);
   color: var(--oyl-color-hud-ink);
   font-family: var(--oyl-font-family-display);
   font-size: 1.5rem;
@@ -18578,6 +18725,27 @@ html:has(.oyl-open-world__go) {
   line-height: 1.1;
   pointer-events: none;
   white-space: nowrap;
+}
+
+/* #5027: over the map only off a phone. On a phone the tile is 72 to 128 px
+   tall, and the label covered up to a third of it, the road ahead on a map
+   turned so that ahead is up. There it stands beside the map, on the panel,
+   still inside the full panel's box. */
+@media (min-width: 46rem) and (height > 30rem) {
+  .oyl-hud__tile {
+    display: block;
+  }
+
+  .oyl-hud__tile-grade {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    min-width: 0;
+    padding: 0 var(--oyl-space-xs);
+    background: var(--oyl-color-hud-surface);
+    border-bottom-right-radius: var(--oyl-radius);
+  }
 }
 
 /* #2416: ON THE ROUTE OUTLINE THE LABEL TAKES THE HALF THE MARK IS NOT IN.
@@ -19008,6 +19176,26 @@ html:has(.oyl-open-world__go) {
   }
 }
 
+/* And *Elapsed* gets a track as wide as `9:59:59`, 135.2 px (#5029): it falls
+   in the fourth, cut for *Distance*, and ran 6 to 11 px over *Clock*. From
+   60 rem wide it falls in the first of three columns, 15 px over at 960 px
+   wide: there the tab gives its own column's spare width to the readings. */
+@media (min-width: 46rem) and (width < 60rem) and (min-height: 50rem) and (orientation: portrait) {
+  .oyl-game--riding
+    .oyl-hud:has(> .oyl-hud__fields--primary.oyl-hud__panel--collapsed)
+    > .oyl-hud__fields--secondary.oyl-hud__panel {
+    grid-template-columns:
+      minmax(6.875rem, 1fr) minmax(7.25rem, 1fr) minmax(9.625rem, 1fr) minmax(8.5rem, 1fr)
+      minmax(6.25rem, 1fr) minmax(5rem, 7.25rem);
+  }
+}
+
+@media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait) {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--primary.oyl-hud__panel--collapsed) {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  }
+}
+
 @media (min-width: 46rem) and (min-height: 47rem) and (height < 50rem) {
   .oyl-game--riding
     .oyl-hud:has(> .oyl-hud__fields--secondary.oyl-hud__panel--collapsed)
@@ -19047,8 +19235,9 @@ html:has(.oyl-open-world__go) {
  *   at 800×1280: a row of four left this panel 146 px at 834. Narrower than
  *   60 rem a notice stands beside them, where it is clear of the rider.
  *
- * Narrower than 60 rem, "upright" is a window at least a quarter taller than it
- * is wide, as every tablet that wide is. `orientation: portrait` alone is true
+ * Narrower than 60 rem, "upright" is a window at least a fifth taller than it
+ * is wide: every tablet that wide is a quarter taller, and a browser's bars
+ * take up to 100 px of it (834×1012 to 1042, #5029). `orientation: portrait` alone is true
  * of a 900×900 desktop window too, where the row under the primary panel puts
  * the notices over the leaning rider; that window keeps the rules above.
  *
@@ -19064,7 +19253,7 @@ html:has(.oyl-open-world__go) {
 }
 
 @media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait),
-  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 5/6) {
   .oyl-game--riding .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large) {
     grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
   }
@@ -19076,7 +19265,7 @@ html:has(.oyl-open-world__go) {
   }
 }
 
-@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 5/6) {
   .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--secondary) {
     grid-template-areas:
       'primary beside'
@@ -19104,6 +19293,17 @@ html:has(.oyl-open-world__go) {
 
   .oyl-game--riding .oyl-hud > .oyl-hud__actions {
     grid-column: 1 / -1;
+  }
+
+  /* #5029: with a safe area at the top the readings went 1 to 9 px into the
+     leaning rider's box at extra-large text. A numeral has no descender, so the
+     lines of these two rows can close up under it: the readings rise 29 px
+     (26 at large text), and no size changes. */
+  .oyl-game--riding
+    :is(.oyl-hud--text-large, .oyl-hud--text-extra-large)
+    .oyl-hud__fields--primary
+    .oyl-hud__value {
+    line-height: 0.9;
   }
 
   /* The map credit keeps the `notices` row; only a notice moves up. */

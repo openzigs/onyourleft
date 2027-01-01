@@ -33,7 +33,7 @@ import { SectionHeading } from '../../design/SectionHelp';
 import { StatusMessage } from '../../design/StatusMessage';
 import { Stepper } from '../../design/Stepper';
 import type { StorageManagerLike } from '../../support/persistent-storage';
-import { inBrowserCopy } from '../../support/release-channel';
+import { useOffered } from '../../shell/offered';
 import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
@@ -123,7 +123,7 @@ export function assumedWeightStart(units: UnitSystem): number {
 export const WEIGHT_WHERE_IT_GOES =
   'It is stored on this device with your rides. Joining a private room sends it to that room’s instance, and asking for a ride analysis sends it to the model you chose. A ride you sync with an instance carries your power per kilogram.';
 
-/** All of it that is so in the copy that opens in a browser, which sends it nowhere (#5059). */
+/** All of it that is so where no instance is offered: the browser copy (#5059) and iOS (#5232). */
 const WEIGHT_STAYS_HERE = 'It is stored on this device with your rides.';
 
 /**
@@ -322,6 +322,7 @@ function WeightPanel({
    */
   readonly storage?: StorageManagerLike | undefined;
 }): JSX.Element {
+  const offered = useOffered();
   const current = riderMassFor(riderMass);
   // ⚠️ Here rather than in `WeightField`, which is remounted by a save. See the
   // note above: this is the state the field's own key used to discard.
@@ -371,7 +372,7 @@ function WeightPanel({
         Your weight
       </SectionHeading>
       <KeptVisible>
-        <p className="oyl-muted">{inBrowserCopy() ? WEIGHT_STAYS_HERE : WEIGHT_WHERE_IT_GOES}</p>
+        <p className="oyl-muted">{offered.instance ? WEIGHT_WHERE_IT_GOES : WEIGHT_STAYS_HERE}</p>
       </KeptVisible>
 
       {port === undefined ? (
@@ -528,6 +529,7 @@ function RiderBodyPanel({
   readonly riderBody?: RiderBody | undefined;
   readonly onRiderBodyChange?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }): JSX.Element {
+  const offered = useOffered();
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
 
   async function choose(chosen: RiderBody): Promise<void> {
@@ -564,8 +566,8 @@ function RiderBodyPanel({
         <>
           <KeptVisible>
             <p className="oyl-muted">{RIDER_BODY_IS_ONE_CHOICE}</p>
-            {/* #5059: the copy that opens in a browser offers no room. */}
-            {inBrowserCopy() ? null : <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p>}
+            {/* #5059, #5232: where no instance is offered there is no room. */}
+            {offered.instance ? <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p> : null}
           </KeptVisible>
           <fieldset className="oyl-segmented">
             <legend>Are you a female or a male rider?</legend>

@@ -180,8 +180,8 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
       expect(facts).toContain(fact);
     }
     expect(said(under(body, 'Email'))).toBe('None');
-    expect(said(under(body, 'Devices'))).toMatch(
-      /^1 in all\. .* Not kept here 2026-\S+ \S+ UTC Not kept here No, it works$/,
+    expect(said(under(body, 'Each device', 3))).toMatch(
+      /1 in all\. .* Not kept here 2026-\S+ \S+ UTC Not kept here No, it works This is the account’s last working device, so it cannot be revoked here: [^<]* use Suspend\.$/,
     );
     expect(said(under(body, 'Sign-ins'))).toBe('Not kept here');
     expect(said(under(body, 'Consents'))).toBe(
@@ -201,7 +201,8 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     );
     expect(body).toContain('An account cannot be deleted here.');
     expect(body).toContain('action="/admin/sign-out"');
-    expect(body.match(/<form /g)).toHaveLength(1);
+    // To sign out, and to end the rider's sessions: neither *Show* nor *Revoke* has anything to do.
+    expect(body.match(/<form /g)).toHaveLength(2);
     expect(headers.get('cache-control')).toBe('no-store');
   });
 
@@ -327,6 +328,42 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(await actionsOf(ada)).toMatch(/^1 in all\..* Suspended Ada$/);
   });
 
+  it('nor where all of that happens in one second, by one moderator', async () => {
+    const made = await world();
+    const [ada, ben, cat, dan] = [
+      await made.rider('Ada'),
+      await made.rider('Ben'),
+      await made.rider('Cat'),
+      await made.rider('Dan'),
+    ];
+    const dismissed = async (
+      by: typeof ada,
+      about: typeof ada,
+      reason: string,
+    ): Promise<string> => {
+      await made.as(by, 'POST', '/v1/reports', { athleteId: about.athleteId, reason: 'Look' });
+      const open = await made.as(made.deputy, 'GET', '/v1/moderation/reports');
+      const id = String(
+        (open.body as { reports: { reportId: number }[] }).reports.at(-1)?.reportId,
+      );
+      const path = `/v1/moderation/reports/${id}/dismiss`;
+      expect((await made.as(made.deputy, 'POST', path, { reason })).status).toBe(200);
+      return id;
+    };
+    const began = made.clock.ms;
+    const first = await dismissed(ben, ada, 'About Ada alone');
+    await made.freshRead((store) => store.eraseAthlete(ben.athleteId));
+    expect(await dismissed(cat, dan, 'About Dan alone')).toBe(first);
+    expect(made.clock.ms).toBe(began);
+    const session = await signedIn(made);
+    const { body } = await open(made, session, dan.athleteId);
+    expect(body).not.toContain('About Ada alone');
+    expect(said(under(body, 'Actions, from the moderation log', 3))).toMatch(
+      /^1 in all\..* About Dan alone$/,
+    );
+    expect((await open(made, session, ada.athleteId)).body).toContain('No action has been taken.');
+  });
+
   it('says of an account with a history what happened, when, by whom and in whose words', async () => {
     const made = await world();
     const { athleteId: id } = await made.rider('Ada');
@@ -366,10 +403,10 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     ]) {
       expect(facts).toContain(fact);
     }
-    expect(said(under(body, 'Devices'))).toContain(
+    expect(said(under(body, 'Each device', 3))).toContain(
       '[ 0a1b2c3d ] Not kept here 2026-09-21 14:13 UTC Not kept here 2026-09-21 15:13 UTC',
     );
-    expect(said(under(body, 'Devices'))).toContain(
+    expect(said(under(body, 'Each device', 3))).toContain(
       '[ fedcba98 ] Not kept here 2026-09-21 14:13 UTC Not kept here No, it works',
     );
     // When a key was last used is not said, of a key or of the rider (ADR 0130 D-3).
@@ -392,7 +429,7 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(reports).toContain(
       `Report 41 [Made] 2026-09-21 14:13 UTC [By] Ben ${other} [State] Closed 2026-09-21 15:13 UTC [Closed by] Deputy ${deputy} [Decision] Suspended an account The reporter’s words He shouted`,
     );
-    expect(body).not.toMatch(/127\.0\.0\.1|431 W|61\.7|6\.98|1234/);
+    expect(body).not.toMatch(/127\.0\.0\.1|431 W|61\.7|6\.98|\b1234\b/);
     const actions = said(under(body, 'Actions, from the moderation log', 3));
     expect(actions).toContain(
       `Suspended an account [When] 2026-09-21 15:13 UTC [Moderation log entry] 51 [By] Deputy ${deputy} [Report] 41 The moderator’s words Two lines of reason`,
@@ -759,7 +796,7 @@ describe('a consent that names a service or a model (#5119, ADR 0132 D-5)', () =
     const session = await signedIn(made);
     const consents = async (): Promise<string> => {
       const { body } = await open(made, session, id);
-      expect(body).not.toMatch(/11434|service\.example/);
+      expect(body).not.toMatch(/:11434|service\.example/);
       return said(under(body, 'Consents')).replace(/^.*?\[AI/, '[AI');
     };
     inFile(

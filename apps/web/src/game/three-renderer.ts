@@ -538,6 +538,7 @@ import {
   CASTS_CONTACT_SHADOW,
   CONTACT_SHADOW_DARKNESS,
   CONTACT_SHADOW_LIFT_METRES,
+  onTheSlope,
   placeContactShadow,
   sunThrowPerMetre,
   type ContactShadow,
@@ -1209,6 +1210,7 @@ import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
   type GroundNow,
+  grassShare,
   groundNowIn,
   roofSnowIn,
   SNOW,
@@ -5327,7 +5329,9 @@ export class ContactShadowBelt {
       this.#position.set(shadow.x, shadow.y, shadow.z);
       this.#turn.setFromAxisAngle(this.#up, shadow.yaw);
       this.#stretch.set(shadow.halfAcross, 1, shadow.halfAlong);
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#stretch));
+      this.#matrix.compose(this.#position, this.#turn, this.#stretch);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       slot += 1;
     }
     this.#mesh.count = slot;
@@ -5342,6 +5346,9 @@ export class ContactShadowBelt {
     this.#material.dispose();
   }
 }
+
+/** Where the realistic bicycle's two hubs are along it. */
+const AERO_HUBS_Z = [AERO_REAR_HUB_Z, AERO_FRONT_HUB_Z] as const;
 
 /** The blob's instance attribute: how much of its rider is faded out — #2596. */
 const BLOB_FADED_ATTRIBUTE = 'oylFaded';
@@ -5633,7 +5640,9 @@ export class RiderSilhouetteBelt {
       }
       this.#position.set(marker.x, marker.y + CONTACT_SHADOW_LIFT_METRES, marker.z);
       this.#turn.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#unit));
+      this.#matrix.compose(this.#position, this.#turn, this.#unit);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       this.#throws.setXYZW(slot, this.#throw.x, this.#throw.z, faded, 0);
       slot += 1;
     }
@@ -7715,8 +7724,8 @@ export class HorizonRing {
    * Centres the ring on the camera, and colours it from this frame's world
    * and `horizon` — the colour the view's fog is this frame, in linear light.
    *
-   * `crestFloor` is the lowest any crest is drawn, in local metres, reached by
-   * lifting the whole ridge so its shape is kept: nothing in
+   * `crestFloor` is where the lowest crest is drawn, in local metres, reached by
+   * moving the whole ridge, up or down (#5026), so its shape is kept: nothing in
    * the stylised world, and in the realistic world the photograph's own
    * skyline (`realistic-light.ts` §`skylineCrestFloor`, #544) — which follows
    * the eye and binds on practically every realistic frame, so there the
@@ -7754,7 +7763,7 @@ export class HorizonRing {
     if (this.#built !== relief || this.#floor !== crestFloor) {
       this.#built = relief;
       this.#floor = crestFloor;
-      // #544: the WHOLE ridge is lifted until its lowest crest meets the
+      // #544: the WHOLE ridge is moved until its lowest crest meets the
       // floor, never each crest clamped to it — clamping flattened every low
       // crest onto one level line, which is a hard straight edge of its own.
       const lift = ridgeLift(relief.tops, crestFloor);
@@ -13412,6 +13421,8 @@ const SEASON = {
   oylSnowPixel: { value: 0 },
   oylSnowEven: { value: 0 },
   oylBareGround: { value: new Color(UNSET_COLOUR) },
+  /** #5241: how much of the ground's own colour is stone, and not grass (`world.ts` §`grassShare`). */
+  oylStonyGround: { value: 0 },
   oylSnowGround: { value: new Color(SNOW) },
   /**
    * #4728: how many mip levels under the rung's read the ground's near sample
@@ -26321,11 +26332,12 @@ export function photographicGroundMaterial(
     // #4710: the season's snow on the ground, shared by every ground as the
     // slush is and written by the view that draws.
     shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.uniforms['oylStonyGround'] = SEASON.oylStonyGround;
     shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       // #4759: and what of it lies at this fragment, the same unless it lies in patches.
-      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOW_PATCH_PARS}\n${SNOWED_TEXEL_GLSL}`,
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylStonyGround;\nuniform float oylSnowGrainLevels;\n${SNOW_PATCH_PARS}\n${SNOWED_TEXEL_GLSL}`,
     );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
@@ -26388,6 +26400,9 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
 ${blended && varied ? GRASS_PIECE_TEXEL : `  vec3 oylNear = texture(map, vMapUv, ${GRASS_BIAS}).rgb;`}
   vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
+  // #5241: and on stone its light and dark with none of its colour, which on a
+  // grey ground was blades of magenta and green. A branch on a uniform.
+  if (oylStonyGround > 0.0) oylTexel = oylSnowedTexel(oylTexel, oylTexel, oylMean, 0.0, oylStonyGround);
   // #4710: under snow the photograph's grain, whose one patch showed as a
   // quilt, fades to its mean with distance, and (#4728) what stays of it is
   // its light and dark with none of its colour. A branch on a uniform: the
@@ -27123,8 +27138,8 @@ export class RealisticRiderBelt {
     rider.root.visible = false;
     const triangles = new Float32Array(corners);
     return {
-      day: softenedSilhouette(triangles, DAY_RIM),
-      dusk: softenedSilhouette(triangles, DUSK_RIM),
+      day: softenedSilhouette(triangles, DAY_RIM, AERO_HUBS_Z),
+      dusk: softenedSilhouette(triangles, DUSK_RIM, AERO_HUBS_Z),
     };
   }
 
@@ -40004,7 +40019,12 @@ class ThreeGameView implements GameView {
     horizonColour: UNSET_COLOUR,
     fogDensity: 0,
     sun: { x: 0, y: 1, z: 0, ambient: 0, direct: 0 },
-    snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
+    snow: {
+      bareColour: UNSET_COLOUR,
+      aboveSnowMetres: 0,
+      winterLoweringMetres: 0,
+      summerRaisingMetres: 0,
+    },
   };
   #widthCssPixels = 1;
   /** #4728: the frame the drawing buffer was last sized for, as {@link #applySize} left it. */
@@ -40300,11 +40320,21 @@ class ThreeGameView implements GameView {
     // #4865, #4886: the ground under its autumn and its bare trees as well.
     const now =
       this.#drawing === 'realistic'
-        ? groundNowIn(frame.world, this.#season.nature.autumn, winter, this.#leaves.bare)
+        ? groundNowIn(
+            frame.world,
+            this.#season.nature.autumn,
+            winter,
+            this.#leaves.bare,
+            // #5026: and with what a summer has melted of the snow above the tree line.
+            this.#season.nature.snowMelted,
+          )
         : groundNowIn(frame.world, 0, 0, 0);
     const { snowCover, drawn: ground } = now;
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
+    // #5241: by the ground's own colour, before its season and its snow.
+    SEASON.oylStonyGround.value =
+      this.#drawing === 'realistic' ? 1 - grassShare(frame.world.snow.bareColour) : 0;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =

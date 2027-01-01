@@ -548,6 +548,12 @@ if [ "${code}" -ne 0 ] && grep -q '^FAIL daily check: healthchecks pinged -- the
 else
   bad "daily-check: a ping that does not go through is a FAIL"
 fi
+if [ "$(calls)" = 1 ] && [ "$(unbounded_retries)" = 0 ]; then
+  ok "daily-check: a Retry-After of hours does not hold the ping up (#5082)"
+else
+  out="$(sent)"
+  bad "daily-check: a Retry-After of hours does not hold the ping up (#5082)"
+fi
 
 for script in daily-check login-push; do
   new_case
@@ -561,6 +567,15 @@ for script in daily-check login-push; do
     ok "${script}: prints no URL"
   fi
 done
+
+# One way to send a ping: daily-check.sh calls vps_ping and no curl of its own.
+# shellcheck disable=SC2016 # the script's own text, not an expansion here
+if grep -qF 'vps_ping "${HEALTHCHECKS_URL_FILE}"' "${HERE}/daily-check.sh" &&
+  ! grep -qw curl <<< "$(grep -vE '^[[:space:]]*#' "${HERE}/daily-check.sh")"; then
+  ok "daily-check: the ping goes through vps_ping, like the others"
+else
+  bad "daily-check: the ping goes through vps_ping, like the others"
+fi
 
 # --- host-metrics.sh ---------------------------------------------------------
 
