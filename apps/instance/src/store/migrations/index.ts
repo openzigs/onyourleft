@@ -90,6 +90,7 @@ import * as adminPageLocks from './0071-admin-page-locks.ts';
 import * as operatorLogPasskey from './0072-operator-log-passkey.ts';
 import * as events from './0073-events.ts';
 import * as eventRooms from './0074-event-rooms.ts';
+import * as eventLimits from './0075-event-limits.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -172,4 +173,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0072-operator-log-passkey': operatorLogPasskey,
   '0073-events': events,
   '0074-event-rooms': eventRooms,
+  '0075-event-limits': eventLimits,
 };

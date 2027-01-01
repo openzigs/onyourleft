@@ -78,6 +78,7 @@ import {
   SYNC_KINDS,
   type ActivityRecord,
   type ActivityVisibility,
+  type EventRemoval,
   type IngestionLimits,
   type ManifestPosition,
   type SqlStore,
@@ -361,6 +362,11 @@ export interface AccountExport {
     readonly reason: string;
     readonly createdAt: number;
   }[];
+  /**
+   * The upcoming group rides a moderator removed this athlete from (#5131,
+   * ADR 0128 D-1.8), until each has ended: the ride's id, when, and until when.
+   */
+  readonly eventRemovals: readonly EventRemoval[];
   /**
    * Recovery addresses given and waiting to be confirmed, or spent (#865): the
    * address in plain text, as the instance holds it, and never the token's hash.
@@ -746,6 +752,7 @@ export function createSync(options: SyncOptions): Sync {
             reason: report.reason,
             createdAt: report.createdAt,
           })),
+          eventRemovals: await store.listEventRemovals(caller.athleteId),
           recoveryEmailConfirmations: (await store.listEmailConfirmations(caller.athleteId))
             .map((confirmation) => ({
               address: confirmation.address,

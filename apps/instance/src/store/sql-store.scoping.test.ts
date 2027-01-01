@@ -30,6 +30,7 @@ import {
   SHARED_CONTENT_SHA256,
   syncItemFixtures,
   createStoreHarness,
+  eventOf,
   HISTORY_FIXTURE_CONVENTION,
   HISTORY_FIXTURE_DIMENSION,
   HISTORY_FIXTURE_MODEL,
@@ -176,6 +177,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
       return counted === own.length ? own : [{ athleteId: `counted ${String(counted)}` }];
     },
   },
+  listEventRemovals: {
+    // The fixture removes each athlete from an event of their own (#5131).
+    probe: async (store, athleteId) =>
+      (await store.listEventRemovals(athleteId)).map((removal) => ({
+        athleteId: ATHLETES.find((each) => eventOf(each) === removal.eventId) ?? 'nobody',
+      })),
+  },
   listReports: {
     probe: async (store, athleteId) =>
       (await store.listReports(athleteId)).map((report) => ({
@@ -225,6 +233,23 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'ids of rooms of operators’ events, for the instance to end (#5130)',
   },
   listEvents: { notAScopedRead: 'operators’ events, which name no athlete (#5129)' },
+  // #5131 (ADR 0128 D-1.8): what is kept back, and an event that never opened, name nobody.
+  listEventsKeptBack: {
+    notAScopedRead: 'operators’ events and their rooms, which name no athlete (#5131)',
+  },
+  listEventsNeverOpened: { notAScopedRead: 'operators’ events, which name no athlete (#5131)' },
+  endEventNeverOpened: {
+    notAScopedRead: 'a write to an operator’s event, which names no athlete (#5131)',
+  },
+  getOpenRoomOfSameEvent: { notAScopedRead: 'an event’s room, which names no athlete (#5131)' },
+  isRemovedFromEvent: {
+    notAScopedRead:
+      'a yes or no about the CALLER’s own removal from an event, asked when they join it (#5131)',
+  },
+  letBackIntoEvent: { notAScopedRead: 'the operator’s write; operator/events.test.ts (#5131)' },
+  deleteEndedEventRemovals: {
+    notAScopedRead: 'the instance’s own sweep, which answers a count (#5131)',
+  },
   findDeviceKey: {
     notAScopedRead: 'authentication: the public key is what names the athlete (#772)',
   },

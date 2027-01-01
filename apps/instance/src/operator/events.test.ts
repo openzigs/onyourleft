@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { COURSE, eventFixture } from '../events/events-testing.ts';
 import { EVENT_COURSES_FORMAT } from '../events/plan.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { openServingStore } from '../store/serving.ts';
 import { runCommand } from './run.ts';
 
@@ -22,6 +23,9 @@ let data: { readonly database: string; readonly blobs: string };
 let courses: string;
 let printed = '';
 let complained = '';
+
+/** What the operator's command is given of the instance's own settings. */
+let settings: { maxRoomsRunning?: string; maxRidersSeated?: string } = {};
 
 async function cli(...args: string[]): Promise<number> {
   printed = '';
@@ -35,7 +39,7 @@ async function cli(...args: string[]): Promise<number> {
     return true;
   });
   try {
-    return await runCommand(args, data);
+    return await runCommand(args, { ...data, ...settings });
   } finally {
     out.mockRestore();
     err.mockRestore();
@@ -43,6 +47,7 @@ async function cli(...args: string[]): Promise<number> {
 }
 
 beforeEach(async () => {
+  settings = {};
   directory = await mkdtemp(join(tmpdir(), 'oyl-instance-events-'));
   data = { database: join(directory, 'instance.sqlite'), blobs: join(directory, 'blobs') };
   courses = join(directory, 'event-courses.json');
@@ -158,6 +163,40 @@ describe('event-add', () => {
     expect(events.map((each) => each.id)).toContain(event.id);
   });
 
+  it('keeps back at most half of the riders the instance seats, over every ride that overlaps', async () => {
+    settings = { maxRidersSeated: '150' };
+    const at = (minutes: number): string =>
+      `${new Date((now() + 86_400 + minutes * 60) * 1000).toISOString().slice(0, 16)}:00Z`;
+    expect(await cli(...add({ '--seats': '37', '--start': at(0) }))).toBe(0);
+    expect(JSON.parse(printed)).toMatchObject({ mayKeepBack: { rooms: null, seats: 75 } });
+    expect(await cli(...add({ '--seats': '37', '--start': at(30) }))).toBe(0);
+    expect(await cli(...add({ '--seats': '20', '--start': at(60) }))).toBe(1);
+    expect(complained).toContain('more than half of OYL_INSTANCE_MAX_RIDERS_SEATED');
+    expect((await read()).events).toHaveLength(2);
+    expect((await read()).log.at(0)).toEqual(['event_added', 'cli', null, null, 'refused']);
+    // The second ends at 90 minutes, and a third keeps places from 30 before it starts.
+    expect(await cli(...add({ '--seats': '50', '--start': at(120) }))).toBe(0);
+    // A cancelled one keeps nothing back.
+    const second = (await read()).events.at(1)?.id as string;
+    expect(await cli('event-cancel', second)).toBe(0);
+    expect(await cli(...add({ '--seats': '25', '--start': at(45) }))).toBe(0);
+  });
+
+  it('counts a ride in laps for its longest time, and rooms as seats are counted', async () => {
+    settings = { maxRoomsRunning: '2' };
+    // 20 laps of 4 km are 8 hours at 10 km/h.
+    expect(await cli(...add({ '--minutes': undefined, '--laps': '20' }))).toBe(0);
+    const later = `${new Date((now() + 86_400 + 7 * 3_600) * 1000).toISOString().slice(0, 16)}:00Z`;
+    expect(await cli(...add({ '--start': later }))).toBe(1);
+    expect(complained).toContain('more than half of OYL_INSTANCE_MAX_ROOMS_RUNNING');
+    settings = { maxRoomsRunning: 'many' };
+    expect(await cli(...add({ '--start': later }))).toBe(1);
+    expect(complained).toContain('OYL_INSTANCE_MAX_ROOMS_RUNNING must be empty');
+    settings = {};
+    expect(await cli(...add({ '--start': later }))).toBe(0);
+    expect(JSON.parse(printed)).toMatchObject({ mayKeepBack: { rooms: null, seats: null } });
+  });
+
   it('refuses the kind `race`, and writes nothing', async () => {
     expect(await cli(...add({ '--kind': 'race' }))).toBe(1);
     expect(complained).toContain('Only a group ride can be planned');
@@ -221,5 +260,30 @@ describe('event-cancel and event-list', () => {
     expect(await cli('event-list')).toBe(0);
     expect(JSON.parse(printed)).toEqual({ command: 'event-list', events: [added] });
     expect((await read()).log).toHaveLength(1);
+  });
+});
+
+describe('event-let-back', () => {
+  it('lets a removed rider back, once, and logs neither who nor which ride', async () => {
+    await cli(...add());
+    const { id } = (JSON.parse(printed) as { event: { id: string } }).event;
+    const database = openDatabase(data.database);
+    database.exec(
+      `INSERT INTO athlete (id, display_name, created_at, registration_state) VALUES ('ann', 'Ann', 1, 'active');
+       INSERT INTO event_removal VALUES ('ann', '${id}', 5, 9999999999)`,
+    );
+    database.close();
+    expect(await cli('event-let-back', id)).toBe(1);
+    expect(await cli('event-let-back', 'not-an-id', 'ann')).toBe(1);
+    expect(await cli('event-let-back', id, 'bob')).toBe(1);
+    expect(complained).toContain('No rider with that id is kept out');
+    expect(await cli('event-let-back', id, 'ann')).toBe(0);
+    expect(JSON.parse(printed)).toEqual({ command: 'event-let-back', id });
+    expect(await cli('event-let-back', id, 'ann')).toBe(1);
+    expect((await read()).log.slice(0, 3)).toEqual([
+      ['event_removal_lifted', 'cli', null, null, 'refused'],
+      ['event_removal_lifted', 'cli', null, null, 'done'],
+      ['event_removal_lifted', 'cli', null, null, 'refused'],
+    ]);
   });
 });

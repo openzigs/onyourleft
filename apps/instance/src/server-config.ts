@@ -259,6 +259,36 @@ function roomCeiling(
   return parsed;
 }
 
+/**
+ * The ceilings on rooms and riders seated alone, for `event-add` (#5131),
+ * which runs in a process of its own: read as the instance reads them.
+ */
+export function readEventCeilings(raw: {
+  readonly maxRoomsRunning?: string | undefined;
+  readonly maxRidersSeated?: string | undefined;
+}): {
+  readonly rooms: number | undefined;
+  readonly seated: number | undefined;
+  readonly problems: readonly string[];
+} {
+  const problems: string[] = [];
+  return {
+    rooms: roomCeiling(
+      raw.maxRoomsRunning,
+      'OYL_INSTANCE_MAX_ROOMS_RUNNING',
+      MAXIMUM_ROOMS_RUNNING,
+      problems,
+    ),
+    seated: roomCeiling(
+      raw.maxRidersSeated,
+      'OYL_INSTANCE_MAX_RIDERS_SEATED',
+      MAXIMUM_RIDERS_SEATED,
+      problems,
+    ),
+    problems,
+  };
+}
+
 function onOff(value: string | undefined, name: string, problems: string[]): boolean {
   if (!present(value)) return false;
   const text = value.trim().toLowerCase();

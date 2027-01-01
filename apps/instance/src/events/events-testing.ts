@@ -12,7 +12,7 @@ import type { PlannedEvent } from '../store/sql-store.ts';
 
 /** The options of a world whose operator turned events on, and nothing else. */
 export const EVENTS_ON = {
-  config: { legal: { ...NO_LEGAL_SETTINGS, events: true }, eventJoins: true },
+  config: { legal: { ...NO_LEGAL_SETTINGS, events: true } },
 } as const;
 
 /** Unix seconds: the world's clock as it starts (`identity-testing.ts`). */

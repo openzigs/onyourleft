@@ -288,6 +288,8 @@ export interface EventTable {
   readonly seats: number;
   readonly drafting: number;
   readonly created_at: number;
+  /** 1 on one that is `over` because the instance had no place for its room in time (#5131). */
+  readonly could_not_start: Generated<number>;
 }
 
 /** What a room is ridden on, as the room core needs it (#780, migration 0005). */
@@ -510,6 +512,19 @@ export interface RoomRemovalTable {
   readonly room_id: string;
   readonly athlete_id: string;
   readonly removed_at: number;
+}
+
+/**
+ * A rider a moderator removed from an event (#5131, ADR 0128 D-1.8, the
+ * event-limits migration): kept out of every room it has until `ends_at`, the
+ * event's own end, when the row is deleted.
+ */
+export interface EventRemovalTable {
+  readonly athlete_id: string;
+  readonly event_id: string;
+  /** Unix seconds, both: the removal that stands, and when it ends. */
+  readonly removed_at: number;
+  readonly ends_at: number;
 }
 
 /** One moderator action (#83). Append-only: the schema refuses an UPDATE or a DELETE. */
@@ -1304,6 +1319,7 @@ export interface InstanceDatabase {
   readonly backup_request: BackupRequestTable;
   readonly backup_lease: BackupLeaseTable;
   readonly room_removal: RoomRemovalTable;
+  readonly event_removal: EventRemovalTable;
   readonly invite_code: InviteCodeTable;
   readonly sync_item: SyncItemTable;
   readonly history_source: HistorySourceTable;

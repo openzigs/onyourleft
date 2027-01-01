@@ -234,6 +234,9 @@ export const ATHLETE_B = 'athlete-b';
 export const ATHLETE_C = 'athlete-c';
 export const ATHLETES = [ATHLETE_A, ATHLETE_B, ATHLETE_C] as const;
 
+/** The event {@link seedWorld} removes this athlete from (#5131). */
+export const eventOf = (athleteId: string): string => hexOf(`event-${athleteId}`).slice(0, 32);
+
 /** The one room all three rode in, so a room's results hold every athlete. */
 export const SHARED_ROOM: Room = {
   id: 'room-shared',
@@ -536,6 +539,44 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       reason: 'Seeded',
       at: 1_790_000_550,
       roomId: `room-of-${athlete}`,
+    });
+    // #5131: and each from an event of their own, in its room.
+    await store.putEvent({
+      id: eventOf(athlete),
+      name: 'Seeded',
+      kind: 'ride',
+      state: 'planned',
+      startsAt: 1_790_000_560,
+      endsAt: 1_790_004_160,
+      laps: null,
+      minutes: 60,
+      course: 'circuit:seeded',
+      routeSha256: hexOf('seeded-course'),
+      loop: true,
+      lengthMetres: 450,
+      climbMetres: 0,
+      grades: [[0, 0]],
+      seats: 20,
+      drafting: true,
+      createdAt: 1_790_000_540,
+    });
+    const eventRoom = await store.openEventRoom({
+      eventId: eventOf(athlete),
+      roomId: `event-room-of-${athlete}`,
+      physicsVersion: 1,
+      ridingPosition: 'hoods',
+      codeSha256: hexOf(`event-code-${athlete}`),
+      at: 1_790_000_550,
+      startsBy: 1_790_000_560,
+    });
+    await store.moderate({
+      action: 'remove_from_room',
+      actorAthleteId: next,
+      targetAthleteId: athlete,
+      reportId: null,
+      reason: 'Seeded',
+      at: 1_790_000_555,
+      roomId: eventRoom ?? null,
     });
     // Migration 0020's (#1095): a job that ran, with a progress event and its result.
     await seedAnalysisJob(store, athlete);

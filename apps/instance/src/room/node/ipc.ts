@@ -84,6 +84,8 @@ export type ToWorker =
       readonly roomId: string;
       readonly athleteId: string;
     }
+  /** The athlete has taken a seat in another room (#5131): theirs here is given up. No answer. */
+  | { readonly type: 'give-up'; readonly roomId: string; readonly athleteId: string }
   /** The session a seated socket was let in with has ended: it is closed. No answer. */
   | { readonly type: 'disconnect'; readonly socketId: string }
   /** The room's voice link changed (#876): its riders are told, but `withheldFrom`. No answer. */
@@ -146,6 +148,8 @@ export type FromWorker =
       readonly seated: number;
       readonly held: number;
       readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
+      /** And since #5131 how many each room with any has: what an event's room has left of its own. */
+      readonly rooms: readonly (readonly [roomId: string, seated: number])[];
     }
   /**
    * A socket has been seated. One taken on probation (#3793) is a rider back
@@ -153,7 +157,7 @@ export type FromWorker =
    */
   | { readonly type: 'socket-seated'; readonly socketId: string }
   /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
-  | { readonly type: 'seat-take'; readonly id: number }
+  | { readonly type: 'seat-take'; readonly id: number; readonly roomId: string }
   /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */
   | { readonly type: 'seat-release' }
   /** The room closed a socket for a protocol reason (#1400): counts only. */

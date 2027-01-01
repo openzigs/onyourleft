@@ -139,6 +139,16 @@ function service(name: string, text = COMPOSE): string {
   return end < 0 ? rest : rest.slice(0, end);
 }
 
+describe('deploy/home/compose.yaml — the service `event-add` is run in (#5131)', () => {
+  it('is given the ceilings the instance has', () => {
+    for (const name of ['OYL_INSTANCE_MAX_RIDERS_SEATED', 'OYL_INSTANCE_MAX_ROOMS_RUNNING']) {
+      const line = `      ${name}: \${${name}:-}\n`;
+      expect(service('migrate')).toContain(line);
+      expect(service('instance')).toContain(line);
+    }
+  });
+});
+
 describe('deploy/home/compose.yaml — the remote path is a profile (#2805, ADR 0079 D-1)', () => {
   /** A service's uncommented lines. */
   const code = (name: string): string =>

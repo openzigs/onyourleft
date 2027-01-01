@@ -62,6 +62,12 @@ export interface EventSummary {
   readonly climbMetres: number;
   readonly seats: number;
   readonly drafting: boolean;
+  /**
+   * Whether the instance has a place for its room (#5131, ADR 0128 D-1.8).
+   * `waiting` from when it can be joined, while there is none; then, 15
+   * minutes after its start, `could-not-start`, and it is over.
+   */
+  readonly opening: 'as-planned' | 'waiting' | 'could-not-start';
 }
 
 /** What every answer carries beside its events. */
@@ -102,12 +108,17 @@ export interface Events {
 }
 
 export interface EventsOptions {
-  readonly store: Pick<SqlStore, 'listEvents' | 'getEvent' | 'openEventRoom' | 'hasOpenEventRoom'>;
+  readonly store: Pick<
+    SqlStore,
+    'listEvents' | 'getEvent' | 'openEventRoom' | 'hasOpenEventRoom' | 'isRemovedFromEvent'
+  >;
+  /** An event's room was made or found: what is kept back is read again (#5131) before its rider comes. */
+  readonly afterJoin?: () => Promise<void>;
   /** Who a *Join* let in: the one book the ticket route reads too (`auth/identity.ts` §`ticket`). */
   readonly admissions: EventAdmissions;
   /** Whether the rider has said they are 18 or over (D-2.3), through the identity's own account read. */
   readonly saidAdult: (caller: Caller) => Promise<boolean>;
-  /** Whether the instance runs as many rooms as its operator set (#3749). Absent is never. */
+  /** Whether an event's room that is not open could not be ridden now (#5131): `router.ts` §`noPlaceForEvent`. Absent is never. */
   readonly full?: () => boolean;
   /** Unix milliseconds. */
   readonly now: () => number;
@@ -118,7 +129,7 @@ export interface EventsOptions {
   readonly joins?: RateLimit;
 }
 
-const summary = (event: ListedEvent): EventSummary => ({
+const summary = (event: ListedEvent, opening: EventSummary['opening']): EventSummary => ({
   eventId: event.id,
   name: event.name,
   kind: event.kind,
@@ -132,6 +143,7 @@ const summary = (event: ListedEvent): EventSummary => ({
   climbMetres: event.climbMetres,
   seats: event.seats,
   drafting: event.drafting,
+  opening,
 });
 
 export function createEvents(options: EventsOptions): Events {
@@ -140,6 +152,15 @@ export function createEvents(options: EventsOptions): Events {
   const reads = options.limiters.make(options.reads ?? EVENT_READS_PER_ATHLETE);
   const joins = options.limiters.make(options.joins ?? EVENT_JOINS_PER_ATHLETE);
   const seconds = (): number => Math.floor(options.now() / 1000);
+  const openingOf = async (event: ListedEvent, now: number): Promise<EventSummary['opening']> => {
+    // The one way an event that is over is still in an answer.
+    if (event.state === 'over') return 'could-not-start';
+    if (event.state === 'cancelled' || event.startsAt > now + JOIN_OPENS_SECONDS) {
+      return 'as-planned';
+    }
+    if (options.full?.() !== true) return 'as-planned';
+    return (await store.hasOpenEventRoom(event.id)) ? 'as-planned' : 'waiting';
+  };
   const answered = async (caller: Caller, now: number): Promise<Answered> => ({
     now,
     mayTakePart: await mayTakePart(caller),
@@ -159,8 +180,16 @@ export function createEvents(options: EventsOptions): Events {
       if (!(await options.saidAdult(caller))) return { ok: false, code: 'adult_unconfirmed' };
       const now = seconds();
       const event = await store.getEvent(eventId, now);
-      if (event === undefined) return { ok: false, code: 'not_found' };
-      if (event.state === 'cancelled' || event.startsAt > now + JOIN_OPENS_SECONDS) {
+      // #5131: a rider a moderator removed is told what no event tells them, as
+      // for a room (`auth/identity.ts` §`ticket`). Their statement says why.
+      if (event === undefined || (await store.isRemovedFromEvent(eventId, caller.athleteId))) {
+        return { ok: false, code: 'not_found' };
+      }
+      if (
+        event.state === 'cancelled' ||
+        event.state === 'over' ||
+        event.startsAt > now + JOIN_OPENS_SECONDS
+      ) {
         return { ok: false, code: 'event_not_open' };
       }
       if (options.full?.() === true && !(await store.hasOpenEventRoom(eventId))) {
@@ -178,6 +207,7 @@ export function createEvents(options: EventsOptions): Events {
       });
       // Cancelled between the two reads.
       if (roomId === undefined) return { ok: false, code: 'event_not_open' };
+      await options.afterJoin?.();
       options.admissions.joined(caller.athleteId, eventId, roomId);
       return {
         ok: true,
@@ -195,7 +225,9 @@ export function createEvents(options: EventsOptions): Events {
       if (!reads.allow(caller.athleteId)) return { ok: false, code: 'rate_limited' };
       const now = seconds();
       const events = await store.listEvents(now, MAXIMUM_LISTED_EVENTS);
-      return { ok: true, value: { ...(await answered(caller, now)), events: events.map(summary) } };
+      const summaries: EventSummary[] = [];
+      for (const event of events) summaries.push(summary(event, await openingOf(event, now)));
+      return { ok: true, value: { ...(await answered(caller, now)), events: summaries } };
     },
     async get(caller, eventId) {
       if (!reads.allow(caller.athleteId)) return { ok: false, code: 'rate_limited' };
@@ -207,7 +239,11 @@ export function createEvents(options: EventsOptions): Events {
         ok: true,
         value: {
           ...(await answered(caller, now)),
-          event: { ...summary(event), routeSha256: event.routeSha256, grades: event.grades },
+          event: {
+            ...summary(event, await openingOf(event, now)),
+            routeSha256: event.routeSha256,
+            grades: event.grades,
+          },
         },
       };
     },

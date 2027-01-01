@@ -63,6 +63,8 @@ if (secrets.ok) {
     origin: process.env.OYL_INSTANCE_ORIGIN,
     secretsDirectory: process.env.OYL_INSTANCE_SECRETS_DIR,
     loopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
+    maxRoomsRunning: process.env.OYL_INSTANCE_MAX_ROOMS_RUNNING,
+    maxRidersSeated: process.env.OYL_INSTANCE_MAX_RIDERS_SEATED,
     readStandardInput,
   });
 } else {

@@ -104,6 +104,7 @@ describe('what a rider with an account reads', () => {
       climbMetres: COURSE.climbMetres,
       seats: 30,
       drafting: true,
+      opening: 'as-planned',
     };
     // Exactly these fields: who is coming, how many, and who planned it are in none.
     expect(await w.call('GET', '/v1/events', { token })).toEqual({
@@ -474,6 +475,7 @@ describe('how often one account may ask', () => {
         getEvent: () => Promise.resolve(undefined),
         openEventRoom: () => Promise.resolve(undefined),
         hasOpenEventRoom: () => Promise.resolve(false),
+        isRemovedFromEvent: () => Promise.resolve(false),
       },
       now: () => now,
       limiters,
@@ -499,6 +501,7 @@ describe('the row (ADR 0128 D-1.1)', () => {
       expect(columns.sort()).toEqual(
         [
           'climb_metres',
+          'could_not_start',
           'course',
           'created_at',
           'drafting',

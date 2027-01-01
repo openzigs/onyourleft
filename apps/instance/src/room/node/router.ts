@@ -11,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { requestUrl } from '../../node-listener.ts';
 import { REFUSAL_CLOSE, ROOM_LOST, type CloseFrame } from '../close-codes.ts';
 import type { Admission, RoomPhase } from '../core/room.ts';
+import { halfOf } from '../../events/reserve.ts';
 import type { RoomPlan } from '../room-plan.ts';
 import { withAutoPongBound } from './auto-pongs.ts';
 import type { FromWorker, ToWorker, UpgradeRequest, WorkerSettings } from './ipc.ts';
@@ -95,6 +96,9 @@ import type {
  *   socket for a room that does not exist, is over or could not start evicts
  *   nobody. The riders-seated ceiling is the worker's to apply at hello, from
  *   the router's count ({@link RoomRouter.counts}).
+ * - **Places are kept back for upcoming events** (#5131, `events/reserve.ts`):
+ *   every other room meets each ceiling that much sooner. Nothing a rider
+ *   already has is taken back for it.
  * - **Past the socket ceiling, a rider coming back is told from a stranger
  *   before the hello** (#3793), which the minimum age alone could not do: a
  *   stranger opening a socket each time the last one came of age held the
@@ -193,6 +197,13 @@ export interface InstanceCounts {
   readonly seated: number;
 }
 
+/** An event whose places are kept back now (#5131, `events/reserve.ts`). */
+export interface ReservedEvent {
+  /** Its open room, or `undefined` until its first *Join* makes one. */
+  readonly roomId: string | undefined;
+  readonly seats: number;
+}
+
 /**
  * What the router is told about a room id.
  *
@@ -256,6 +267,14 @@ export interface RouterOptions {
   readonly respawn?: boolean;
   /** The instance's ceilings (#3749). None unless the operator set them. */
   readonly ceilings?: InstanceCeilings;
+  /** The events whose places are kept back now (#5131). None where the instance has no events. */
+  readonly reserved?: () => readonly ReservedEvent[];
+  /**
+   * Whether one account has one seat on the instance (#5131, ADR 0128 D-1.8):
+   * being seated in one room gives up the seat it has in another, on whatever
+   * worker that is.
+   */
+  readonly oneSeatEach?: boolean;
   /**
    * How long a probation socket is safe from eviction once it is taken
    * (#3770): {@link DEFAULT_PROBATION_MIN_AGE_MS} unless a test says otherwise.
@@ -307,6 +326,10 @@ interface Slot {
   seated: number;
   /** How many of those are held by a rider who dropped. */
   held: number;
+  /** How many each of its rooms has (#5131). */
+  roomSeats: ReadonlyMap<string, number>;
+  /** Whose ticket each of its sockets not yet seated was let in by (#5131). */
+  readonly admitted: Map<string, { readonly roomId: string; readonly athleteId: string }>;
   /** Whose those are (#3793), each as {@link holderKey}. */
   holders: ReadonlySet<string>;
   /** New seats granted to its hellos and not yet given back. */
@@ -462,6 +485,8 @@ export class RoomRouter {
    * older than that is dropped at the next one written.
    */
   readonly #youngEvictions = new Map<string, number>();
+  /** The room each athlete was last seated in, while it runs (#5131): {@link RouterOptions.oneSeatEach}. */
+  readonly #seatedIn = new Map<string, string>();
   #nextRequest = 0;
   #stopping = false;
 
@@ -557,14 +582,62 @@ export class RoomRouter {
     return this.#options.ceilings ?? {};
   }
 
+  /** Whether `roomId` is an event's whose places are kept back now (#5131). */
+  #isReserved(roomId: string): boolean {
+    return (this.#options.reserved?.() ?? []).some((event) => event.roomId === roomId);
+  }
+
+  /**
+   * What is kept back for events now (#5131, `events/reserve.ts`), from every
+   * room that is not one of theirs: a running room for each that has none, and
+   * each one's seats nobody has taken yet. Never more than half of a ceiling,
+   * whatever the events add up to. An event's own room gives way to no other
+   * event: short of places, each takes what is free.
+   */
+  #keptBack(): { readonly rooms: number; readonly seats: number; readonly sockets: number } {
+    let rooms = 0;
+    let seats = 0;
+    for (const event of this.#options.reserved?.() ?? []) {
+      const slot = event.roomId === undefined ? undefined : this.#placement.get(event.roomId);
+      if (slot?.alive !== true) rooms += 1;
+      const taken = slot?.alive === true ? (slot.roomSeats.get(event.roomId as string) ?? 0) : 0;
+      seats += Math.max(0, event.seats - taken);
+    }
+    const most = this.#options.ceilings;
+    const within = (kept: number, ceiling: number | undefined): number =>
+      ceiling === undefined ? 0 : Math.min(kept, halfOf(ceiling));
+    return {
+      rooms: within(rooms, most?.rooms),
+      seats: within(seats, most?.seated),
+      // A seat is ridden over a socket, so one is kept for each.
+      sockets: within(seats, most?.sockets),
+    };
+  }
+
   /**
    * Whether the rooms ceiling is reached (#3749): no room that is not running
    * may start. Room creation asks it too, so it stores no route for a room
-   * nobody could ride now (`rooms/rooms.ts`).
+   * nobody could ride now (`rooms/rooms.ts`). What is kept back for events
+   * (#5131) counts as running, but not for `roomId`, one of theirs.
    */
-  roomsFull(): boolean {
+  roomsFull(roomId?: string): boolean {
     const most = this.#options.ceilings?.rooms;
-    return most !== undefined && this.counts().rooms >= most;
+    if (most === undefined) return false;
+    const kept = roomId !== undefined && this.#isReserved(roomId) ? 0 : this.#keptBack().rooms;
+    return this.counts().rooms + kept >= most;
+  }
+
+  /**
+   * Whether an event's room that is not running could not be ridden now
+   * (#5131): no room may start, or nobody more may be seated, whatever is kept
+   * back for it — the reserve falls short where its places were taken before.
+   */
+  noPlaceForEvent(): boolean {
+    const { rooms, seated } = this.#options.ceilings ?? {};
+    const now = this.counts();
+    return (
+      (rooms !== undefined && now.rooms >= rooms) || (seated !== undefined && now.seated >= seated)
+    );
   }
 
   /** Refusals the router gave itself, by reason. */
@@ -777,7 +850,7 @@ export class RoomRouter {
     // once cannot both pass its last place. #3770: a socket that could have a
     // place only by evicting one is looked up first, with none (`later`).
     const rejoins = this.#rejoins(roomId, request);
-    const taken = this.#takeSocketPlace(false, rejoins);
+    const taken = this.#takeSocketPlace(roomId, false, rejoins);
     if (taken === undefined) {
       this.#refuseInWords(request, socket, head, 'instance-full');
       return;
@@ -872,12 +945,16 @@ export class RoomRouter {
    * minimum age (`#youngEvictions`), and is refused the next time.
    */
   #takeSocketPlace(
+    roomId: string,
     mayEvict: boolean,
     rejoins: string | undefined,
   ): true | ProbationPlace | 'later' | undefined {
     const most = this.#options.ceilings?.sockets;
     const counted = mayEvict ? 1 : 0;
-    if (most === undefined || this.counts().sockets - counted < most) return true;
+    if (most === undefined) return true;
+    // #5131: what is kept back for events is taken already, but not for theirs.
+    const kept = this.#isReserved(roomId) ? 0 : this.#keptBack().sockets;
+    if (this.counts().sockets - counted + kept < most) return true;
     let held = 0;
     for (const each of this.#slots) if (each.alive) held += each.held;
     if (held === 0) return undefined;
@@ -946,7 +1023,7 @@ export class RoomRouter {
       return undefined;
     }
     // #3749: the rooms ceiling, before anything is placed or handed on.
-    if (live?.alive !== true && this.roomsFull()) {
+    if (live?.alive !== true && this.roomsFull(roomId)) {
       this.#refuseInWords(request, socket, head, 'instance-full');
       return undefined;
     }
@@ -976,7 +1053,7 @@ export class RoomRouter {
     // awaited from here to the hand-over: a place taken here is handed on.
     let place = taken;
     if (place === 'later') {
-      const late = this.#takeSocketPlace(true, rejoins);
+      const late = this.#takeSocketPlace(roomId, true, rejoins);
       if (late === undefined || late === 'later') {
         this.#refuseInWords(request, socket, head, 'instance-full');
         return undefined;
@@ -1024,6 +1101,7 @@ export class RoomRouter {
     // Told once: a worker may say it twice.
     if (slot.sockets.delete(socketId)) this.#options.onSocketGone?.(socketId);
     slot.socketRooms.delete(socketId);
+    slot.admitted.delete(socketId);
     for (const place of this.#probation) {
       if (place.slot === slot && place.socketId === socketId) this.#probation.delete(place);
     }
@@ -1096,6 +1174,8 @@ export class RoomRouter {
       socketRooms: new Map(),
       seated: 0,
       held: 0,
+      roomSeats: new Map(),
+      admitted: new Map(),
       holders: new Set(),
       reserved: 0,
     };
@@ -1133,17 +1213,20 @@ export class RoomRouter {
         return;
       case 'room-closed':
         if (this.#placement.get(message.roomId) === slot) this.#placement.delete(message.roomId);
+        this.#forgetSeats((roomId) => roomId === message.roomId);
         this.#track(this.#options.onRoomClosed?.(message.roomId, message.phase));
         return;
       case 'seats':
         slot.seated = message.seated;
         slot.held = message.held;
+        slot.roomSeats = new Map(message.rooms);
         slot.holders = new Set(
           message.holders.map(([roomId, athleteId]) => holderKey(roomId, athleteId)),
         );
         return;
       case 'socket-seated':
         this.#options.onSocketSeated?.(message.socketId);
+        this.#seated(slot, message.socketId);
         // #3793: a rider on probation is back in their seat. Their socket stays
         // counted; the probation place it took is the next rejoiner's.
         for (const place of this.#probation) {
@@ -1158,7 +1241,9 @@ export class RoomRouter {
         const most = this.#options.ceilings?.seated;
         let taken = 0;
         for (const each of this.#slots) if (each.alive) taken += each.seated + each.reserved;
-        const ok = most === undefined || taken < most;
+        // #5131: and, in any room but an event's own, every seat kept back.
+        const kept = this.#isReserved(message.roomId) ? 0 : this.#keptBack().seats;
+        const ok = most === undefined || taken + kept < most;
         if (ok) slot.reserved += 1;
         this.#post(slot, { type: 'seat-granted', id: message.id, ok });
         return;
@@ -1233,12 +1318,51 @@ export class RoomRouter {
       // A socket already gone is let in to nothing.
       if (slot.sockets.has(asked.socketId)) {
         admission = (await this.#options.admit(asked.roomId, asked.ticket, asked.socketId)) ?? null;
+        // Asked again after the wait: a socket gone during it is nobody's.
+        if (admission !== null && slot.sockets.has(asked.socketId)) {
+          slot.admitted.set(asked.socketId, {
+            roomId: asked.roomId,
+            athleteId: admission.athleteId,
+          });
+        }
       }
     } catch {
       // `admit` logs its own.
       admission = 'unread';
     }
     this.#post(slot, { type: 'admitted', id: asked.id, admission });
+  }
+
+  /**
+   * `socketId` is seated. Its athlete's seat in any other room is given up
+   * (#5131): the last room each was seated in is known here for as long as it
+   * runs, a seat held for a dropped rider included, so the last one is always
+   * the only one.
+   */
+  #seated(slot: Slot, socketId: string): void {
+    const admitted = slot.admitted.get(socketId);
+    slot.admitted.delete(socketId);
+    if (admitted === undefined || this.#options.oneSeatEach !== true) return;
+    const { roomId, athleteId } = admitted;
+    const before = this.#seatedIn.get(athleteId);
+    this.#seatedIn.set(athleteId, roomId);
+    if (before === undefined || before === roomId) return;
+    const holding = this.#placement.get(before);
+    if (holding?.alive === true) {
+      this.#post(holding, { type: 'give-up', roomId: before, athleteId });
+    }
+  }
+
+  /** How many accounts {@link RouterOptions.oneSeatEach} knows a room of: what a test of the forgetting reads. */
+  accountsSeated(): number {
+    return this.#seatedIn.size;
+  }
+
+  /** The rooms `over` names run no more, and nobody has a seat in them. */
+  #forgetSeats(over: (roomId: string) => boolean): void {
+    for (const [athleteId, roomId] of this.#seatedIn) {
+      if (over(roomId)) this.#seatedIn.delete(athleteId);
+    }
   }
 
   #track(write: Promise<void> | undefined): void {
@@ -1293,6 +1417,7 @@ export class RoomRouter {
     for (const [roomId, placed] of this.#placement) {
       if (placed === slot) {
         this.#placement.delete(roomId);
+        this.#forgetSeats((each) => each === roomId);
         rooms += 1;
       }
     }

@@ -247,7 +247,7 @@ export interface HostedRoomSummary {
  */
 export interface SeatCeiling {
   /** Whether a NEW seat may be taken now. A `true` is held for this host until {@link release}. */
-  take(): Promise<boolean>;
+  take(roomId: string): Promise<boolean>;
   /**
    * The hello a `take` answered `true` for has been handled; the seat it took,
    * if it took one, was in the count {@link HostOptions.onSeats} was told first.
@@ -261,6 +261,8 @@ export interface SeatCounts {
   readonly held: number;
   /** Whose the held seats are (#3793): a room id and an athlete id each, in room order. */
   readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
+  /** How many are on the road in each room that has any (#5131), in room order. */
+  readonly rooms: readonly (readonly [roomId: string, seated: number])[];
 }
 
 /** Which seat a room's rider is, and the room's tick now (#789): what a report from the room names. */
@@ -424,10 +426,10 @@ export class RoomHost {
   readonly #lateness: number[] = [];
   readonly #refusals = new Map<string, number>();
   readonly #pinger: TimerHandle | undefined;
-  /** The seats last told to {@link HostOptions.onSeats}: the counts and the holders, as JSON. */
-  #toldSeats = '[0,0,[]]';
+  /** The seats last told to {@link HostOptions.onSeats}: the count, the rooms and the holders, as JSON. */
+  #toldSeats = '[0,[],[]]';
   /** Each room's seats on the road, as `#reportSeats` last counted them. */
-  readonly #roomSeats = new Map<string, SeatCounts>();
+  readonly #roomSeats = new Map<string, Omit<SeatCounts, 'rooms'>>();
   /** Sockets welcomed since the seats were last counted: told once they are. */
   readonly #seatedSockets: string[] = [];
   #stopping = false;
@@ -585,6 +587,13 @@ export class RoomHost {
     if (hosted === undefined) return false;
     this.#call(hosted, (room) => room.remove(athleteId, this.#options.now()));
     return true;
+  }
+
+  /** `athleteId` has a seat in another room now (#5131): `room.ts` §`giveUp`. */
+  giveUp(roomId: string, athleteId: string): void {
+    const hosted = this.#rooms.get(roomId);
+    if (hosted === undefined) return;
+    this.#call(hosted, (room) => room.giveUp(athleteId, this.#options.now()));
   }
 
   /** Closes the seated socket `socketId`, whose session has ended: `room.ts` §`end`. */
@@ -825,7 +834,7 @@ export class RoomHost {
         }),
         ceiling === undefined || connection.probation
           ? Promise.resolve(false)
-          : ceiling.take().catch(() => false),
+          : ceiling.take(hosted.roomId).catch(() => false),
       ]);
       hosted.admitted.set(ticket, admission);
       granted = grant;
@@ -897,16 +906,18 @@ export class RoomHost {
     }
     let seated = 0;
     const holders: (readonly [string, string])[] = [];
-    for (const each of this.#roomSeats.values()) {
+    const rooms: (readonly [string, number])[] = [];
+    for (const [roomId, each] of this.#roomSeats) {
       seated += each.seated;
+      if (each.seated > 0) rooms.push([roomId, each.seated]);
       holders.push(...each.holders);
     }
     // #3793: the holders are part of what is told, so one rider coming back
     // as another drops in the same tick — the same counts — is still told.
-    const told = JSON.stringify([seated, holders.length, holders]);
+    const told = JSON.stringify([seated, rooms, holders]);
     if (told === this.#toldSeats) return;
     this.#toldSeats = told;
-    this.#options.onSeats({ seated, held: holders.length, holders });
+    this.#options.onSeats({ seated, held: holders.length, holders, rooms });
   }
 
   #closed(hosted: HostedRoom, connection: Connection): void {

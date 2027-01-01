@@ -154,7 +154,16 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
       [...service(name).matchAll(/^ {4}([^\s#][^:]*):/gm)].map((match) => match[1] ?? '').sort();
     const hardening = ['cap_drop', 'mem_limit', 'pids_limit', 'read_only', 'security_opt'];
     const expected: Record<string, string[]> = {
-      migrate: ['<<', 'command', 'healthcheck', 'restart', 'tmpfs', 'volumes', ...hardening],
+      migrate: [
+        '<<',
+        'command',
+        'environment',
+        'healthcheck',
+        'restart',
+        'tmpfs',
+        'volumes',
+        ...hardening,
+      ],
       instance: [
         '<<',
         'depends_on',
@@ -445,6 +454,12 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_MAX_ROOMS_RUNNING')).toBe('30');
     // The fourth ruling is every room's own default, which nothing here overrides.
     expect(DEFAULT_ROOM_CAPACITY).toBe(50);
+  });
+
+  it('gives the service `event-add` is run in the ceilings the instance has (#5131)', () => {
+    for (const name of ['OYL_INSTANCE_MAX_RIDERS_SEATED', 'OYL_INSTANCE_MAX_ROOMS_RUNNING']) {
+      expect(environment('migrate').get(name)).toBe(instance.get(name));
+    }
   });
 
   it('holds each rider to 2 GB of storage, and leaves the rides a month and rooms a day unset until ADR 0105 Q5 (#4318)', () => {

@@ -236,6 +236,8 @@ export type Outbound =
       readonly kind: 'close';
       readonly connection: ConnectionId;
       readonly refusal?: RefuseReason;
+      /** The athlete has a seat elsewhere now (#5131): closed `replaced`, with no `refuse`. */
+      readonly replaced?: true;
     };
 
 export type RoomPhase = 'lobby' | 'countdown' | 'running' | 'finished' | 'closed';
@@ -299,6 +301,14 @@ export interface Room {
    * changes, and the rider may come back with a new ticket.
    */
   end(connection: ConnectionId, nowMs: number): Outbound[];
+  /**
+   * `athleteId` has taken a seat in another room, and one account has one
+   * seat on the instance (#5131, ADR 0128 D-1.8): their seat here goes as in
+   * {@link remove}, connected or held, and their socket is closed `replaced`.
+   * Unlike a removal it bars nobody: they may take a seat here again, which
+   * gives up the other. Nothing for an athlete with no seat.
+   */
+  giveUp(athleteId: string, nowMs: number): Outbound[];
   /**
    * The room's Discord voice link (#875), said in every welcome from now on —
    * the first and every rejoin — and never in anything else, so a rider the
@@ -566,6 +576,32 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
         },
       },
     ];
+  }
+
+  /** `athleteId`'s seat is theirs no more: a race's is a did-not-finish, a finisher's result stays. */
+  function vacate(
+    athleteId: string,
+    nowMs: number,
+    close: (connection: ConnectionId) => Outbound[],
+  ): Outbound[] {
+    const seat = seats.get(athleteId);
+    if (seat === undefined) return [];
+    const out: Outbound[] = [];
+    if (seat.connection !== undefined) {
+      byConnection.delete(seat.connection);
+      out.push(...close(seat.connection));
+      seat.connection = undefined;
+    }
+    seat.latest = undefined;
+    if (settings.kind === 'race' && phase !== 'lobby' && seat.state !== 'finished') {
+      seat.state = 'dnf';
+    } else if (seat.state !== 'finished') {
+      seats.delete(athleteId);
+    }
+    if (closesEmpty() && ![...seats.values()].some((other) => other.connection !== undefined)) {
+      emptySinceMs ??= nowMs;
+    }
+    return out;
   }
 
   function hello(
@@ -1264,24 +1300,14 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     remove(athleteId, nowMs) {
       expireHeldSeats(nowMs);
       barred.add(athleteId);
-      const seat = seats.get(athleteId);
-      if (seat === undefined) return [];
-      const out: Outbound[] = [];
-      if (seat.connection !== undefined) {
-        byConnection.delete(seat.connection);
-        out.push(...refuseAndClose(seat.connection, 'ticket-refused'));
-        seat.connection = undefined;
-      }
-      seat.latest = undefined;
-      if (settings.kind === 'race' && phase !== 'lobby' && seat.state !== 'finished') {
-        seat.state = 'dnf';
-      } else if (seat.state !== 'finished') {
-        seats.delete(athleteId);
-      }
-      if (closesEmpty() && ![...seats.values()].some((other) => other.connection !== undefined)) {
-        emptySinceMs ??= nowMs;
-      }
-      return out;
+      return vacate(athleteId, nowMs, (connection) => refuseAndClose(connection, 'ticket-refused'));
+    },
+
+    giveUp(athleteId, nowMs) {
+      expireHeldSeats(nowMs);
+      return vacate(athleteId, nowMs, (connection) => [
+        { kind: 'close', connection, replaced: true },
+      ]);
     },
 
     end(connection, nowMs) {

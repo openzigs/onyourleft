@@ -80,7 +80,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   room: `INSERT INTO room VALUES ('room', 'race', 'private', '${'2'.repeat(64)}', 1)`,
   result: `INSERT INTO result (room_id, athlete_id, finish_ms, flags) VALUES ('room', 'a', 1000, 0)`,
   // #5129: an event. It names no athlete.
-  event: `INSERT INTO event VALUES ('${'ab'.repeat(16)}', 'Tuesday', 'ride', 'planned', 100, 3700, NULL, 60, 'circuit:x', '${'2'.repeat(64)}', 1, 450.5, 3, '[[0,0],[150,2]]', 30, 1, 16)`,
+  // The columns named, so the event-limits migration's `could_not_start` takes its default (#5131).
+  event: `INSERT INTO event (id, name, kind, state, starts_at, ends_at, laps, minutes, course, route_sha256, route_loop, length_metres, climb_metres, grades, seats, drafting, created_at) VALUES ('${'ab'.repeat(16)}', 'Tuesday', 'ride', 'planned', 100, 3700, NULL, 60, 'circuit:x', '${'2'.repeat(64)}', 1, 450.5, 3, '[[0,0],[150,2]]', 30, 1, 16)`,
   // The columns named, so migration 0033's `starts_at` is NULL (#788).
   private_room: `INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at) VALUES ('room', '${'c'.repeat(64)}', 0, 16, NULL)`,
   room_member: `INSERT INTO room_member VALUES ('room', 'a', 'creator', 17)`,
@@ -124,6 +125,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   athlete_hosted_consent: `INSERT INTO athlete_hosted_consent (athlete_id, origin, recorded_at) VALUES ('a', 'https://models.example', 26)`,
   athlete_tactics_consent: `INSERT INTO athlete_tactics_consent VALUES ('a', 'http://ollama:11434/v1', 26)`,
   room_removal: `INSERT INTO room_removal VALUES ('room', 'a', 23)`,
+  event_removal: `INSERT INTO event_removal VALUES ('a', '${'ab'.repeat(16)}', 23, 3700)`,
   moderation_log: `INSERT INTO moderation_log (id, actor_athlete_id, action, target_athlete_id, reason, at) VALUES (1, 'a', 'suspend', 'b', 'Why', 12)`,
   statement: `INSERT INTO statement VALUES (1, 'b', 'suspend', 'Facts', 'report', NULL, 'Terms 2', NULL, 0, NULL, 28)`,
   appeal: `INSERT INTO appeal VALUES (1, 1, 'b', 'Grounds', 29, NULL, NULL, NULL, NULL, NULL)`,

@@ -93,7 +93,7 @@ import { assessReadiness, type MigrationState } from './readiness.ts';
 import type { InstanceProbes, SidePose } from './route-kit.ts';
 import { planFor } from './room/room-plan.ts';
 import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
-import { RoomRouter, type RoomLookup } from './room/node/router.ts';
+import { RoomRouter, type ReservedEvent, type RoomLookup } from './room/node/router.ts';
 import { createRooms, ROOM_SWEEP_PERIOD_MS, type Rooms } from './rooms/rooms.ts';
 import { NOTICE_RETENTION_SWEEP_PERIOD_MS } from './moderation/notice-retention.ts';
 import { xwingAvailable } from './auth/crypto.ts';
@@ -115,6 +115,7 @@ import {
 import { statusSources, tunnelReadiness, type DiskProbe } from './operate/status.ts';
 import { createEventAdmissions } from './events/admissions.ts';
 import { createEvents, type Events } from './events/events.ts';
+import { KEPT_BACK_SECONDS, WAITS_FOR_ROOM_SECONDS } from './events/reserve.ts';
 import { createSegments, type Segments } from './segments/segments.ts';
 import { createSync, type Sync } from './sync/sync.ts';
 import { createDiscordClient } from './voice/discord.ts';
@@ -530,6 +531,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   // #5130: who a *Join* let in to an event's room. In memory, and nowhere else.
   const eventAdmissions = createEventAdmissions(now);
 
+  // #5131: the events whose places are kept back now, as the store last said.
+  let keptBack: readonly ReservedEvent[] = [];
+  const readKeptBack = async (from: SqlStore): Promise<void> => {
+    const at = Math.floor(now() / 1000);
+    keptBack = (await from.listEventsKeptBack(at, at + KEPT_BACK_SECONDS)).map((event) => ({
+      roomId: event.roomId ?? undefined,
+      seats: event.seats,
+    }));
+  };
+
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
     const room = await store.getRoom(roomId);
@@ -621,6 +632,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     },
     // #3749: the operator's ceilings, each none unless set.
     ceilings: server.roomCeilings,
+    // #5131 (ADR 0128 D-1.8): only where upcoming group rides are on.
+    reserved: () => keptBack,
+    oneSeatEach: options.config.legal.events,
     lookup,
     admit: async (roomId, ticket, socketId) => {
       // Before the wait, as `roomSessions.admit` does: a socket gone meanwhile
@@ -712,7 +726,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     startRoom: async (roomId, athleteId) =>
       (await router.startRoom(roomId, athleteId)) ? 'started' : 'not_found',
     seatOf: (roomId, riderId) => router.seatOf(roomId, riderId),
-    removeFromRoom: (roomId, athleteId) => router.removeFromRoom(roomId, athleteId),
+    removeFromRoom: async (roomId, athleteId) => {
+      // #5131: an event may have opened another room since the one named.
+      const now = await store?.getOpenRoomOfSameEvent(roomId);
+      if (now !== undefined) await router.removeFromRoom(now, athleteId);
+      return router.removeFromRoom(roomId, athleteId);
+    },
     // #876: a removal and a ban reach the room's Discord voice, where there is any.
     afterRoomRemoval: async (removal) => {
       await voiceModeration?.afterRemoval(removal);
@@ -1237,6 +1256,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       riderLimiters = limiters;
       // #5129: upcoming group rides, where the operator turned them on and, for
       // the segments' reason, only where the instance holds keys.
+      const eventStore = store;
       events =
         keys.configured && options.config.legal.events
           ? createEvents({
@@ -1248,7 +1268,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 const held = await people.account(caller);
                 return held.ok && held.value.adultConfirmedAt !== null;
               },
-              full: () => router.roomsFull(),
+              full: () => router.noPlaceForEvent(),
+              afterJoin: () => readKeptBack(eventStore),
             })
           : undefined;
       hostedSettings = createHostedSettings({
@@ -1484,28 +1505,43 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #5130: `event-cancel` runs in a process of its own, so this one looks.
         const eventStore = store;
         const eventRooms = rooms;
-        let ending = false;
-        const endCancelled = async (): Promise<void> => {
+        /** One that fails is tried again next time, and keeps no other from being done. */
+        const attempt = (work: () => Promise<unknown>): Promise<unknown> =>
+          work().catch((error: unknown) => logUnhandled(log, null, error));
+        let checking = false;
+        const checkEvents = async (): Promise<void> => {
           eventAdmissions.sweep();
-          if (ending) return;
-          ending = true;
+          if (checking) return;
+          checking = true;
+          const at = Math.floor(now() / 1000);
           try {
-            for (const roomId of await eventStore.listOpenRoomsOfCancelledEvents()) {
-              // One that cannot be ended is tried again next time, and keeps no other open.
-              await router
-                .endRoom(roomId, () => eventRooms.end(roomId, (close) => close(eventStore)))
-                .catch((error: unknown) => logUnhandled(log, null, error));
-            }
-          } catch (error) {
-            logUnhandled(log, null, error);
+            await attempt(async () => {
+              for (const roomId of await eventStore.listOpenRoomsOfCancelledEvents()) {
+                await attempt(() =>
+                  router.endRoom(roomId, () =>
+                    eventRooms.end(roomId, (close) => close(eventStore)),
+                  ),
+                );
+              }
+            });
+            // #5131: it waited for a place as long as it may, and there is none.
+            await attempt(async () => {
+              const never = await eventStore.listEventsNeverOpened(at, at - WAITS_FOR_ROOM_SECONDS);
+              for (const eventId of never) {
+                if (router.noPlaceForEvent()) await eventStore.endEventNeverOpened(eventId);
+              }
+            });
+            await attempt(() => eventStore.deleteEndedEventRemovals(at));
+            await attempt(() => readKeptBack(eventStore));
           } finally {
-            ending = false;
+            checking = false;
           }
         };
+        void attempt(() => readKeptBack(eventStore));
         stopCheckingEvents = sweepOnBoundaries(
           {
             periodMs: options.eventCheckPeriodMs ?? EVENT_CHECK_PERIOD_MS,
-            run: () => void endCancelled(),
+            run: () => void checkEvents(),
           },
           options.sweepTimers,
         );

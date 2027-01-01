@@ -65,6 +65,7 @@ const summaryProperties: Readonly<Record<string, Schema>> = {
   climbMetres: integer,
   seats: integer,
   drafting: boolean,
+  opening: { type: 'string', enum: ['as-planned', 'waiting', 'could-not-start'] },
 };
 
 const answeredProperties: Readonly<Record<string, Schema>> = {
@@ -104,7 +105,7 @@ export const EVENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/events',
     operationId: 'listEvents',
-    summary: `The upcoming group rides, soonest first, at most 100 (ADR 0128). Each until its planned length has passed, and a cancelled one until its start has. Times are Unix seconds, and \`now\` is the instance’s own. Never who is coming, how many, or who planned it.${OFF}`,
+    summary: `The upcoming group rides, soonest first, at most 100 (ADR 0128). Each until its planned length has passed, and a cancelled one until its start has. \`opening\` is \`waiting\` while the instance has no place for its room, and \`could-not-start\` on one that is over because it never had. Times are Unix seconds, and \`now\` is the instance’s own. Never who is coming, how many, or who planned it.${OFF}`,
     errors: ['unauthenticated', 'account_unconfirmed', 'rate_limited'],
     response: {
       contentType: 'application/json',
@@ -140,12 +141,10 @@ export const EVENT_ROUTES: readonly Route[] = [
   },
   {
     ...EVENT,
-    // ⚠️ Not yet, switch or no switch: `config.ts` §`eventJoins`.
-    served: (config) => config.legal.events && config.eventJoins === true,
     method: 'POST',
     path: '/v1/events/{eventId}/join',
     operationId: 'joinEvent',
-    summary: `Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. ⚠️ Served by no instance yet, whatever its settings: the limits of #5131 come first. Refused about the caller first: \`cannot_take_part\`, then \`adult_unconfirmed\`.${OFF}`,
+    summary: `Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. Taking a seat in its room gives up the seat the account has in any other room. Refused \`instance_full\` while the instance has no place for the room, which it waits for until 15 minutes after the start. Refused about the caller first: \`cannot_take_part\`, then \`adult_unconfirmed\`.${OFF}`,
     errors: [
       'unauthenticated',
       'account_unconfirmed',

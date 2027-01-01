@@ -39,6 +39,11 @@ services:
   migrate:
     <<: *instance-image
     command: ['node', 'src/operator/cli.ts', 'migrate']
+    # #5131: `event-add` is run in this service, and keeps back at most half of
+    # what the instance below is given. The same two values, always.
+    environment:
+      OYL_INSTANCE_MAX_RIDERS_SEATED: '150'
+      OYL_INSTANCE_MAX_ROOMS_RUNNING: '30'
     volumes:
       - data:/data
     restart: 'no'
