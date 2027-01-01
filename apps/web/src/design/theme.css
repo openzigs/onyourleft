@@ -19285,7 +19285,8 @@ html:has(.oyl-open-world__go) {
 
   /* #5029: with a safe area at the top the readings went 1 to 9 px into the
      leaning rider's box at extra-large text. A numeral has no descender, so the
-     lines of these two rows can close up under it: 24 px, and no size changes. */
+     lines of these two rows can close up under it: the readings rise 29 px
+     (26 at large text), and no size changes. */
   .oyl-game--riding
     :is(.oyl-hud--text-large, .oyl-hud--text-extra-large)
     .oyl-hud__fields--primary
