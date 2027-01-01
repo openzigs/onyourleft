@@ -1537,6 +1537,19 @@ const STANDS_OVER_METRES = 0.05;
 const LEGS_PART_METRES = 20;
 
 /**
+ * Or in how much road they would be clear of each other at the rate they part,
+ * in metres: **130** — #4997. The legs of a turn of 168° take 38 m to be clear,
+ * of 172° 57 m and of 176° 115 m, and on a climb of 10 % they are 5 m apart in
+ * height after 25 m: for the road between, the later leg was drawn up to 21 m
+ * over the one being ridden. A stacked switchback's legs run beside each other
+ * and do not part at all, so they are two roads still (#3140).
+ *
+ * ⚠️ The rate and not where they are clear: a corridor holds 60 m of road
+ * behind the rider, and the leg being ridden ends there beside one that goes on.
+ */
+const LEGS_PARTING_METRES = 130;
+
+/**
  * How much further than {@link LEGS_CLEAR_METRES} such a leg is not drawn, in
  * metres along it: **10** — #4986, over which `landform.ts` lets its ground in
  * (§`UNDER_RAMP_METRES`).
@@ -1852,14 +1865,23 @@ export function retracedRows(
   // #4986: and on until it is clear, whatever the two heights, and then for
   // {@link LEG_GROUND_METRES} more, so that its ground, let in over those before
   // its road is drawn, is clear of the other leg as well. One not clear in
-  // {@link LEGS_PART_METRES} is another road beside this one, and is drawn.
+  // {@link LEGS_PART_METRES}, and not parting from the other fast enough for
+  // {@link LEGS_PARTING_METRES}, is another road beside this one, and is drawn.
   for (let leg = 0; leg < legs.length; leg += 3) {
     const away = legs[leg + 1] as number;
     const next = (legs[leg] as number) + away;
     const alongAt = (row: number): number => centre[row]?.along ?? Number.NaN;
     let clear = next;
     while ((beside[clear] ?? Number.NaN) < LEGS_CLEAR_METRES) clear += away;
-    if (!(Math.abs(alongAt(clear) - alongAt(next)) <= LEGS_PART_METRES)) continue;
+    const from = beside[next] ?? Number.NaN;
+    const parted = (beside[clear - away] ?? Number.NaN) - from;
+    const over = Math.abs(alongAt(clear - away) - alongAt(next));
+    if (
+      !(Math.abs(alongAt(clear) - alongAt(next)) <= LEGS_PART_METRES) &&
+      !(parted * LEGS_PARTING_METRES > (LEGS_CLEAR_METRES - from) * over)
+    ) {
+      continue;
+    }
     // ⚠️ Nor a leg the rider is still on, where the two part this soon: they are
     // on it for longer than the other lies along it, and would cross bare ground.
     if ((legs[leg + 2] as number) - alongAt(clear) <= CORNER_PARTS_WHOLE_METRES) continue;

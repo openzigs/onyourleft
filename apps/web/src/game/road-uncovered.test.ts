@@ -336,6 +336,12 @@ const LEGS = [
   ['a turn back at 160° climbing at 3 %', () => climbing(reversalRoute(160), 0.03), 870, 1_005],
   // Where it is the leg behind the rider that is hidden until its verge is clear.
   ['a turn back at 167° falling at 10 %', () => climbing(reversalRoute(167), -0.1), 950, 1_030],
+  // #4997: legs 5 m apart in height long before they are 8 m apart in plan. The
+  // later one was drawn up to 10.3 m over the ridden road.
+  ['a turn back at 170° falling at 10 %', () => climbing(reversalRoute(170), -0.1), 850, 1_030],
+  ['a turn back at 172° climbing at 10 %', () => climbing(reversalRoute(172), 0.1), 850, 1_030],
+  ['a turn back at 172° falling at 10 %', () => climbing(reversalRoute(172), -0.1), 850, 1_030],
+  ['a turn back at 172° climbing at 5 %', () => climbing(reversalRoute(172), 0.05), 850, 1_030],
   // Where the legs part before the camera's look ahead, 25 m, is ridden.
   ...[155, 156, 157, 158, 159].flatMap((degrees) =>
     [0.05, 0.1].map(
@@ -366,6 +372,27 @@ describe('no later leg of the road stands over the ridden one — #4986', () => 
     // Non-vacuity: the two legs do meet in what is read.
     expect(most.road).toBeGreaterThan(-1);
   });
+
+  // #4997: what is left at the tip of the sharpest, where they stood 13 m to 20 m over it.
+  it.each([
+    ['174° climbing', 174, 0.1],
+    ['174° falling', 174, -0.1],
+    ['176° climbing', 176, 0.1],
+    ['176° falling', 176, -0.1],
+  ] as const)(
+    'and is no more than 0.6 m over it on a turn back at %s at 10 %%',
+    (_n, turn, grade) => {
+      const profile = climbing(reversalRoute(turn), grade);
+      let most = Number.NEGATIVE_INFINITY;
+      for (let along = 850; along <= 1_040; along += 3) {
+        const { corridor, mesh } = groundAt(profile, along);
+        const frame = { corridor, terrain: { mesh } } as unknown as Frame;
+        most = Math.max(most, groundOverRoad(frame, along), roadOverRoad(frame, along));
+      }
+      expect(most).toBeLessThan(0.6);
+      expect(most).toBeGreaterThan(-1);
+    },
+  );
 
   // The camera looks past the turn 25 m before the rider is at it, and the
   // frame then hid the leg they were on: on turns of 156° to 159° for the last
