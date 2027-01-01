@@ -693,6 +693,15 @@ describe('rule 2 flags, and never stops a rider — ADR 0028 D-2 rules 2 and 3',
     second(heavy, 6, { 1: 800 });
     expect(distanceOf(heavy, 0)).toBeGreaterThan(moved);
   });
+
+  it('keeps a group ride’s breach in the seat view’s durations, and out of its flags — #5316', () => {
+    const room = testRoom({ kind: 'ride', countdownMs: 0 }, { tiny: 40 });
+    room.receive(1, helloText('ticket-tiny'), 0);
+    for (let t = 0; t < 6; t += 1) second(room, t, { 1: 800 }); // 20 W/kg
+    const [tiny] = room.view().seats;
+    expect(tiny?.flaggedDurationsSeconds).toEqual([5]);
+    expect(tiny?.flags).toBe(0);
+  });
 });
 
 describe('determinism — the same calls give byte-identical frames', () => {
