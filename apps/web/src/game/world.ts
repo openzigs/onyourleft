@@ -698,7 +698,7 @@ export function grassInSeason(bare: number, autumn: number, winter: number): num
 const LEAST_GREEN_LEAD = (0x63 - 0x5a) / 0x63;
 
 /** How much of a ground's `colour` is grass, 0 to 1: all of it at any grass's own colour, none where green does not lead. */
-function grassShare(colour: number): number {
+export function grassShare(colour: number): number {
   const green = (colour >> 8) & 0xff;
   const lead = green - Math.max((colour >> 16) & 0xff, colour & 0xff);
   return green > 0 ? clamp01(lead / green / LEAST_GREEN_LEAD) : 0;

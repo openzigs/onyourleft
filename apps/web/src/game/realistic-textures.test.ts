@@ -5596,6 +5596,19 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, snowedGround);
       expect(vergeSlushIn(frame.world, 1)).toBeGreaterThan(0.5);
       expect(vergeSlush(realistic)).toBe(vergeSlushIn(frame.world, 1));
+      // #5241: and how much of the ground is stone, which snow and season have no part in.
+      const stony = (bareColour: number): unknown => {
+        const of = framed();
+        const { snow } = of.world;
+        realistic.render({ ...of, world: { ...of.world, snow: { ...snow, bareColour } } });
+        return groundUniform(realistic, 'oylStonyGround');
+      };
+      expect(stony(0x7a7468)).toBe(1);
+      expect(stony(0x3f6b2e)).toBe(0);
+      expect(stony(0x6f6f58)).toBeCloseTo(1, 9);
+      expect(stony(0x6c7058)).toBeGreaterThan(0.3);
+      expect(stony(0x6c7058)).toBeLessThan(0.8);
+      realistic.render(framed());
       // #4710: and the ground's photograph is told the same snow the colour was mixed by.
       expect(snowCoverIn(frame.world, 1)).toBeGreaterThan(0.5);
       expect(groundSnow(realistic)).toBe(snowCoverIn(frame.world, 1));
