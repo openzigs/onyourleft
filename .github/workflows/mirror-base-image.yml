@@ -273,7 +273,9 @@ jobs:
           ${steps:-(the steps could not be read; open the run)}
 
           This run is not a required check and blocks no merge (.github/workflows/mirror-base-image.yml, #4659). If a login or a pull from dhi.io failed, the registry token may have expired. Close this issue once a run is green again."
-          existing=$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
+          # Only an issue this workflow's own account opened: anybody may open one
+          # with the same title.
+          existing=$(gh issue list --state open --author 'app/github-actions' --search "\"${title}\" in:title" --json number,title \
             --jq ".[] | select(.title == \"${title}\") | .number" | head -n 1)
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" --body "${body}"

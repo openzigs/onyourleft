@@ -549,23 +549,31 @@ else
   bad 'the report writes issues and nothing else: no checkout, no action, no environment, no secret'
 fi
 
-# run_report <open issues, as `gh issue list` prints them for the title>: the
-# job's own script, with a gh that records what it is asked. ${tmp}/gh-api-fails:
-# the steps cannot be read.
+# run_report <open issues with the title, one "author number" a line>: the job's
+# own script, with a gh that records what it is asked and lists the issues of
+# the author it is given, or all of them. ${tmp}/gh-api-fails: the steps cannot
+# be read.
 run_report() {
   report_job | awk '/^        run: \|$/ { on = 1; next } on' | sed 's/^          //' > "${tmp}/report.sh"
-  printf '%s' "$1" > "${tmp}/open-issues"
+  printf '%s\n' "$1" > "${tmp}/open-issues"
   : > "${tmp}/gh-calls"
   cat > "${tmp}/bin/gh" << EOF
 #!/usr/bin/env bash
 case "\$1 \$2" in
   api\ *) [ -e "${tmp}/gh-api-fails" ] && exit 1; printf '%s\n' '- Mirror node to GHCR: Mirror (failure)' ;;
-  'issue list') cat "${tmp}/open-issues" ;;
+  'issue list')
+    author=''
+    while [ "\$#" -gt 0 ]; do
+      [ "\$1" != --author ] || author="\$2"
+      shift
+    done
+    awk -v author="\${author}" 'NF && (author == "" || \$1 == author) { print \$2 }' "${tmp}/open-issues"
+    ;;
   *) printf '%s\n' "\$@" >> "${tmp}/gh-calls" ;;
 esac
 EOF
   chmod +x "${tmp}/bin/gh"
-  out="$(GH_REPO=example/repo RUN_URL=https://example.invalid/run/1 RUN_ID=1 RUN_ATTEMPT=1 \
+  out="$(GH_REPO=example/repo RUN_URL=https://example.invalid/run/1 RUN_ID=1 RUN_ATTEMPT=1 HEAD_SHA=abc \
     PATH="${tmp}/bin:${PATH}" bash -eo pipefail "${tmp}/report.sh" 2>&1)" || out="${out} (exit non-zero)"
   out="${out}$(cat "${tmp}/gh-calls")"
 }
@@ -578,12 +586,30 @@ if grep -qx 'create' <<< "${out}" && grep -qx 'Base-image mirror run failed' <<<
 else
   bad 'the first failed run opens an issue that names the run and the step'
 fi
-run_report '41'
+run_report 'app/github-actions 41'
 if grep -qx 'comment' <<< "${out}" && grep -qx '41' <<< "${out}" && ! grep -qx 'create' <<< "${out}"; then
   ok 'the next failed run comments on the open issue'
 else
   bad 'the next failed run comments on the open issue'
 fi
+# Anybody may open an issue with the title. nightly.yml reports the same way.
+for name in mirror-base-image nightly; do
+  # shellcheck disable=SC2030,SC2031 # the other cases read mirror-base-image.yml
+  out="$(WORKFLOW="${WORKFLOW%/*}/${name}.yml"; run_report "somebody 40
+app/github-actions 41"; printf '%s' "${out}")"
+  if grep -qx 'comment' <<< "${out}" && grep -qx '41' <<< "${out}" && ! grep -qx '40' <<< "${out}"; then
+    ok "${name}.yml comments on the issue its own account opened, and on nobody else's"
+  else
+    bad "${name}.yml comments on the issue its own account opened, and on nobody else's"
+  fi
+  # shellcheck disable=SC2030,SC2031 # as above
+  out="$(WORKFLOW="${WORKFLOW%/*}/${name}.yml"; run_report 'somebody 40'; printf '%s' "${out}")"
+  if grep -qx 'create' <<< "${out}" && ! grep -qx 'comment' <<< "${out}"; then
+    ok "${name}.yml opens its own issue when only somebody else's has the title"
+  else
+    bad "${name}.yml opens its own issue when only somebody else's has the title"
+  fi
+done
 : > "${tmp}/gh-api-fails"
 run_report ''
 if grep -qx 'create' <<< "${out}" && grep -qF '(the steps could not be read; open the run)' <<< "${out}"; then
