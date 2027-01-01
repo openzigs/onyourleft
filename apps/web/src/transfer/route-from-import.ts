@@ -39,6 +39,7 @@ import { unixSeconds, type UnixSeconds } from '@onyourleft/domain';
 import type { AthleteId, RouteId, RouteRecord } from '@onyourleft/store';
 
 import { routeFromFileBytes } from '../routes/save';
+import { nameInside } from './compressed-file';
 import { courseNote } from './course-shaped';
 import type { ImportOutcome, ImportSource } from './import-batch';
 import type { CourseStore } from './store-port';
@@ -143,7 +144,7 @@ export async function routeFromImportedFile(
   const outcome = routeFromFileBytes(bytes, {
     id: options.id,
     owner: options.owner,
-    fileName: options.source.fileName,
+    fileName: nameInside(options.source.fileName),
     now: unixSeconds(Math.floor(options.now)),
   });
   if (outcome.status === 'refused') {

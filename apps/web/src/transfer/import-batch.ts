@@ -53,6 +53,7 @@ import {
   type RecordedCourseLap,
 } from '@onyourleft/store';
 
+import { CompressedFileError, nameInside, type CompressedFaultCode } from './compressed-file';
 import type { CourseVerdict } from './course-shaped';
 import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import {
@@ -86,7 +87,8 @@ export interface ImportSource {
    * larger than {@link MAXIMUM_IMPORT_FILE_BYTES} is refused and never read.
    */
   readonly byteLength?: number | undefined;
-  bytes(): Promise<Uint8Array>;
+  /** `signal` is the batch's: a source that takes its time over one file stops at it. */
+  bytes(signal?: AbortSignal): Promise<Uint8Array>;
 }
 
 /** What became of one file. */
@@ -97,12 +99,13 @@ export type ImportOutcomeKind =
   | 'duplicate'
   /** Named, with a reason. The batch carried on. */
   | 'failed'
-  /** The rider cancelled before this file was reached. Nothing was written. */
+  /** The rider cancelled before this file was imported. Nothing was written. */
   | 'cancelled';
 
 /** Why a file failed, beyond what the codec itself can say. */
 export type ImportFailureCode =
   | ImportFaultCode
+  | CompressedFaultCode
   /** The file could not be read off the disk at all. */
   | 'unreadable'
   /** It decoded, and the store refused or failed to hold it. */
@@ -124,6 +127,16 @@ export const FAILURE_SENTENCE: Readonly<Record<ImportFailureCode, string>> = {
   'no-timestamped-samples': 'This file has no times in it, so it isn’t a ride this app can read.',
   'too-many-samples': 'This ride is longer than this app can import.',
   'too-large': 'This file is larger than this app can import.',
+  // #5284, draft wording for the maintainer.
+  archive:
+    'This is a .zip archive, not a ride. Unzip it on your device first, then choose the files or the folder from it.',
+  'compressed-unopened':
+    'This compressed file could not be opened. Unpack it on your device first, then choose the file from it. If it can’t be unpacked, it may be empty, damaged or incomplete.',
+  'compressed-unsupported':
+    'This browser can’t open a compressed file. Unpack it on your device first, then choose the file from it.',
+  'compressed-twice':
+    'This file was compressed twice. Unpack it on your device first, then choose the file from it.',
+  'opens-too-large': 'The file in this compressed file is larger than this app can import.',
   unreadable: 'This file could not be read from your device. Choose it again and retry.',
   'not-stored': 'This ride could not be saved on this device, so nothing was imported.',
 };
@@ -310,7 +323,7 @@ export interface ImportBatchOptions {
    * still gets its figure and a heart-rate ride gets none.
    */
   readonly athlete?: AthleteRecord | undefined;
-  /** Aborting stops the loop between files. Nothing already written is undone. */
+  /** Aborting stops the loop, and the file being read. Nothing already written is undone. */
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: ImportProgress) => void) | undefined;
 }
@@ -330,15 +343,9 @@ export async function importActivityFiles(options: ImportBatchOptions): Promise<
     // that has not been written rather than one written and then reported as
     // cancelled — which would leave the report disagreeing with the disk.
     if (options.signal?.aborted === true) {
-      outcomes.push({
-        fileName: source.fileName,
-        kind: 'cancelled',
-        activityId: undefined,
-        reason: 'cancelled before this file was reached; nothing was written for it',
-        code: undefined,
-        course: undefined,
-        faults: [],
-      });
+      outcomes.push(
+        cancelled(source, 'cancelled before this file was reached; nothing was written for it'),
+      );
       continue;
     }
     const outcome = await importOne(source, options);
@@ -376,8 +383,10 @@ async function importOne(
   }
   let bytes: Uint8Array;
   try {
-    bytes = await source.bytes();
+    bytes = await source.bytes(options.signal);
   } catch (error: unknown) {
+    if (options.signal?.aborted === true) return cancelled(source, CANCELLED_WHILE_READ);
+    if (error instanceof CompressedFileError) return failure(source, error.code, error.message);
     // Separate from a decode failure on purpose. "This file could not be read"
     // is a permission or a removed drive and the rider's next step is
     // different from "this file is not an activity file".
@@ -388,7 +397,9 @@ async function importOne(
   let ride: ImportedRide;
   try {
     sha256 = await options.digest(bytes);
-    ride = readActivityFile(source.fileName, bytes);
+    // Asked again before the longest step, which cannot be stopped once begun.
+    if (options.signal?.aborted === true) return cancelled(source, CANCELLED_WHILE_READ);
+    ride = readActivityFile(nameInside(source.fileName), bytes);
   } catch (error: unknown) {
     if (error instanceof ActivityImportError) {
       return failure(source, error.code, error.message, error.course);
@@ -581,6 +592,21 @@ function lapRowsOf(ride: ImportedRide, activityId: ActivityId): readonly NewLap[
     () => lapId(`${activityId}:lap:${String(ordinal++)}`),
     ride.movingTime,
   );
+}
+
+/** Said of the file that a cancelled batch was in the middle of (#5284). */
+const CANCELLED_WHILE_READ = 'cancelled while this file was being read; nothing was written for it';
+
+function cancelled(source: ImportSource, reason: string): ImportOutcome {
+  return {
+    fileName: source.fileName,
+    kind: 'cancelled',
+    activityId: undefined,
+    reason,
+    code: undefined,
+    course: undefined,
+    faults: [],
+  };
 }
 
 function failure(

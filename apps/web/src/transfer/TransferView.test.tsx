@@ -13,6 +13,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -505,6 +506,36 @@ describe('TransferView — a file that was not imported, said plainly (#4017)', 
       `notes.txt: ${FAILURE_SENTENCE['unsupported-format']}`,
       `bad.fit: ${FAILURE_SENTENCE.undecodable}`,
     ]);
+  });
+
+  it('opens a compressed ride, makes a route of it, and calls a .zip an archive — #5284', async () => {
+    const packed = gzipSync(syntheticGpx(7));
+    const file = new File([new Uint8Array(packed)], 'ride.gpx.gz');
+    const zip = new File([new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])], 'export.zip');
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    // Behind the section's ⓘ: the screen itself keeps one short line (#1013).
+    const help = [...document.querySelectorAll('.oyl-section-help')].find((each) =>
+      (each.querySelector('summary')?.textContent ?? '').includes('Help with Import'),
+    );
+    expect(help?.textContent).toContain(
+      'Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the ' +
+        'files or the folder from it.',
+    );
+    await choose([file, zip]);
+    await activateWithKeyboard(buttonNamed('Import 2 files'));
+    await runToCompletion(finished, 'the batch to finish');
+    expect(failures().map((each) => each.sentence)).toEqual([
+      `export.zip: ${FAILURE_SENTENCE.archive}`,
+    ]);
+    const rides = await port.store.listActivitySummaries(ATHLETE_A);
+    expect(rides.map((ride) => ride.name)).toEqual(['Ride 7']);
+    await activateWithKeyboard(buttonNamed('Make a route from ride.gpx.gz'));
+    await runToCompletion(
+      () => (document.body.textContent ?? '').includes('as a route. It is private.'),
+      'the route to be saved',
+    );
+    expect(await port.store.listRoutes(ATHLETE_A)).toHaveLength(1);
   });
 
   it('counts one file as one file, not “1 of 1 files”', async () => {
