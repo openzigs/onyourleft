@@ -46,7 +46,8 @@ if [ "${code}" -eq 0 ] && [ "${fails}" -eq 0 ] && [ "${passes}" -gt 0 ]; then
     printf 'FAIL daily check: healthchecks pinged -- no ping URL in %s\n' "${HEALTHCHECKS_URL_FILE#"${R}"}"
     exit 1
   fi
-  if curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null "${url}" > /dev/null 2>&1; then
+  # --retry-max-time: no Retry-After holds the run up (#5082, lib.sh vps_ping).
+  if curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 --retry-max-time 20 -o /dev/null "${url}" > /dev/null 2>&1; then
     printf 'PASS daily check: healthchecks pinged\n'
     exit 0
   fi

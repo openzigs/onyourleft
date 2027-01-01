@@ -684,12 +684,15 @@ vps_read_untrusted() {
 
 # vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
 # true when it answered 2xx. Nothing of the URL is printed; without one
-# (vps_url_config) it is a failure and nothing is sent.
+# (vps_url_config) it is a failure and nothing is sent. --retry-max-time
+# bounds the retries, whatever Retry-After says (#5082, and vps_ntfy_push
+# below): with one last try of --max-time, it is over within 30 seconds.
 vps_ping() {
   local config
   config="$(vps_url_config "$1")" || return 1
   printf '%s\n' "${config}" |
-    curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null --config - > /dev/null 2>&1
+    curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 --retry-max-time 20 \
+      -o /dev/null --config - > /dev/null 2>&1
 }
 
 # vps_ntfy_push <file> <title> <message>: push to the ntfy topic whose URL the

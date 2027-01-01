@@ -548,6 +548,12 @@ if [ "${code}" -ne 0 ] && grep -q '^FAIL daily check: healthchecks pinged -- the
 else
   bad "daily-check: a ping that does not go through is a FAIL"
 fi
+if [ "$(calls)" = 1 ] && [ "$(unbounded_retries)" = 0 ]; then
+  ok "daily-check: a Retry-After of hours does not hold the ping up (#5082)"
+else
+  out="$(sent)"
+  bad "daily-check: a Retry-After of hours does not hold the ping up (#5082)"
+fi
 
 for script in daily-check login-push; do
   new_case
