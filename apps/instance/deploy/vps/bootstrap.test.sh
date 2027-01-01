@@ -477,9 +477,15 @@ new_box() {
   write_fakes
   ROOT="${tmp}/root"
   S="${tmp}/state"
-  # The box has IPv6: the kernel lists ::1 first.
+  # The box has IPv6. The real list has a size of 0 and something in it, which
+  # an ordinary file cannot have, so on Linux another file of the kernel's
+  # stands for it. A Mac has none: there an ordinary file does.
   mkdir -p "${ROOT}/proc/net"
-  printf '00000000000000000000000000000001 01 80 10 80       lo\n' > "${ROOT}/proc/net/if_inet6"
+  if [ -r /proc/version ]; then
+    ln -s /proc/version "${ROOT}/proc/net/if_inet6"
+  else
+    printf '00000000000000000000000000000001 01 80 10 80       lo\n' > "${ROOT}/proc/net/if_inet6"
+  fi
   mkdir -p "${ROOT}/etc/default" "${ROOT}/etc/ufw" "${ROOT}/home/ops/.ssh" "${ROOT}/var/log" \
     "${S}/keys" "${S}/sessions"
   printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_CODENAME=noble\n' > "${ROOT}/etc/os-release"
@@ -1216,7 +1222,7 @@ printf 'other\n' > "${S}/old-sshd-name"
 printf '%s\n' "${old}" > "${S}/old-sshd"
 run_bootstrap
 check "another program on port 22 is not ended; FAIL says a login may not work and names both ways back" \
-  '[ "${code}" -ne 0 ] && alive "${old}" && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && grep -q "^bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. .*restart the box from the provider.*console with the break-glass password" <<< "${out}" && pass_or_fail_only && no_values'
+  '[ "${code}" -ne 0 ] && alive "${old}" && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer at every address" <<< "${out}" && grep -q "^bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. .*restart the box from the provider.*console with the break-glass password" <<< "${out}" && pass_or_fail_only && no_values'
 end_stand_ins
 
 # The new arrangement does not work: what the box had comes back.
@@ -1306,15 +1312,40 @@ for silent in 203.0.113.40 198.51.100.40; do
   printf '%s\n' "${silent}" > "${S}/no-key-from"
   run_bootstrap
   check "sshd listens at two addresses and is silent at one (${silent}): FAIL, ufw untouched" \
-    '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && ! grep -qF "${silent}" <<< "${out}"'
+    '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer at every address" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && ! grep -qF "${silent}" <<< "${out}"'
 done
 
-# IPv6 off: sshd still lists the IPv6 wildcard, and there is no ::1.
+# IPv6 on: both loopbacks are asked, and then both tailnet addresses.
 new_box
-: > "${ROOT}/proc/net/if_inet6"
-printf '::1\n' > "${S}/no-key-from"
+: > "${S}/keyscan-asked"
 run_bootstrap
-check "a box with IPv6 off: IPv4 loopback alone is asked, and the run passes" '[ "${code}" -eq 0 ]'
+check "a box with IPv6 on: IPv4 and IPv6 are both asked, on loopback and then on the tailnet" \
+  '[ "${code}" -eq 0 ] && [ "$(LC_ALL=C sort -u "${S}/keyscan-asked")" = "$(printf "%s\n" 127.0.0.1 ::1 "${TS4}" "${TS6}" | LC_ALL=C sort)" ] && [ "$(grep -c "^ListenAddress" <<< "$(sshd_dropin)")" = 2 ]'
+
+# IPv6 off, as sysctl does it (an empty list) and as the kernel's own switch
+# does (no list). sshd still lists the IPv6 wildcard, and there is no ::1.
+# Tailscale still names an IPv6 address, which the box does not have either.
+for list in empty none; do
+  new_box
+  rm "${ROOT}/proc/net/if_inet6"
+  [ "${list}" = none ] || : > "${ROOT}/proc/net/if_inet6"
+  printf '::1\n%s\n' "${TS6}" > "${S}/no-key-from"
+  run_bootstrap
+  check "a box with IPv6 off (${list}): IPv4 alone is asked and written down, and public 22 closes" \
+    '[ "${code}" -eq 0 ] && [ "$(grep "^ListenAddress" <<< "$(sshd_dropin)")" = "ListenAddress ${TS4}" ] && ! grep -qx "allow 22/tcp" "${S}/ufw-rules"'
+done
+
+# A box set up before, whose drop-in has the tailnet's IPv6 address.
+new_box
+run_bootstrap
+rm "${ROOT}/proc/net/if_inet6"
+printf '::1\n%s\n' "${TS6}" > "${S}/no-key-from"
+run_bootstrap
+check "IPv6 goes off on a box set up before: the next run takes the IPv6 address out and passes" \
+  '[ "${code}" -eq 0 ] && [ "$(grep "^ListenAddress" <<< "$(sshd_dropin)")" = "ListenAddress ${TS4}" ]'
+run_bootstrap
+check "... and the run after that restarts nothing" \
+  '[ "${code}" -eq 0 ] && ! grep -q "(changed)" <<< "${out}"'
 
 # sshd -T prints nothing: loopback is asked, until the drop-in names the tailnet.
 new_box
@@ -1325,13 +1356,13 @@ check "sshd -T prints nothing: loopback is asked, and the step passes" \
   '[ "${code}" -eq 0 ] && [ "$(head -n 1 "${S}/keyscan-asked")" = 127.0.0.1 ]'
 
 # sshd accepts and says nothing: 5 seconds a try, at two addresses, for the new
-# arrangement and then the old one. Ten tries each would take 200 seconds.
+# arrangement and then the old one (a second run asks once more, before it restarts). Ten tries each would take 200 seconds.
 new_box
 : > "${S}/keyscan-silent"
 printf '1000\n' > "${S}/clock"
 run_bootstrap
 check "sshd accepts and says nothing: each of the two waits ends after 30 seconds of it" \
-  '[ "${code}" -ne 0 ] && [ "$(cat "${S}/clock")" = 1060 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}"'
+  '[ "${code}" -ne 0 ] && [ "$(cat "${S}/clock")" = 1060 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer at every address" <<< "${out}"'
 
 # A port other than 22 is no way in: the firewall allows 22 alone.
 new_box

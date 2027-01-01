@@ -567,6 +567,10 @@ services() {
 
 # --- 6. the tailnet --------------------------------------------------------
 
+# ipv6_off: the kernel lists no IPv6 address, not even loopback's. The list is
+# read and not measured: a file under /proc/net has a size of 0 whatever it holds.
+ipv6_off() { ! grep -q . "${R}/proc/net/if_inet6" 2> /dev/null; }
+
 tailnet() {
   ensure_enabled tailscaled || stop "tailnet signed in" "tailscaled is not running"
   TS4="$(tailscale ip -4 2> /dev/null | head -n 1)"
@@ -576,6 +580,10 @@ tailnet() {
     stop "tailnet signed in"
   fi
   if [ -n "${TS6}" ] && ! vps_in_tailnet "${TS6}"; then TS6=""; fi
+  # With IPv6 off the box does not have that address, and `tailscale ip -6`
+  # prints it all the same: it is the one the tailnet gave the box. sshd could
+  # not answer there, and public 22 would never close.
+  if ipv6_off; then TS6=""; fi
   say_step "tailnet signed in"
   # Tailscale SSH is off: SSH is OpenSSH, keys only, on the tailnet.
   if grep -qE '"RunSSH": *true' <<< "$(tailscale debug prefs 2> /dev/null)"; then
@@ -721,7 +729,7 @@ sshd_addresses() {
         if ($2 == "::") $2 = "::1"
         print $2
       }')"
-    if [ ! -s "${R}/proc/net/if_inet6" ] && grep -qvx '::1' <<< "${at}"; then at="$(grep -vx '::1' <<< "${at}")"; fi
+    if ipv6_off && grep -qvx '::1' <<< "${at}"; then at="$(grep -vx '::1' <<< "${at}")"; fi
   fi
   printf '%s\n' "${at:-127.0.0.1}"
 }
@@ -778,7 +786,7 @@ sshd_put_back() {
   fi
   sshd_start "${unit}" && stop "sshd hardened" "$1; the previous arrangement is back, and sshd answers"
   printf 'bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
-  stop "sshd hardened" "$1, and the previous arrangement does not answer either"
+  stop "sshd hardened" "$1, and the previous arrangement does not answer at every address"
 }
 
 restart_sshd() {
