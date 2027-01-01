@@ -23,8 +23,8 @@
  * that brings the number to {@link RIDERS_AN_ANSWER} takes the answer away in
  * the same transaction. So look-ups sent together are counted one after the
  * other, and none after that one shows anybody. The most one answer can show
- * is therefore {@link RIDERS_AN_ANSWER} - 1 and one page more: 249 on Riders,
- * whose page is at most {@link RIDERS_SHOWN}, and 209 on Accounts, whose page
+ * is therefore {@link RIDERS_AN_ANSWER} - 1 and one page more: 249 on Riders
+ * and Sign-ins, whose pages are at most {@link RIDERS_SHOWN} riders, and 209 on Accounts, whose page
  * holds ten who wait (`admin/pages.ts` §`WAITING_SHOWN`), and 299 on the Audit
  * log, whose 50 entries name two accounts each at most. Rooms is one page,
  * however many are riding.

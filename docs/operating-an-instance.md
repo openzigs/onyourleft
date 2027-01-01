@@ -2404,7 +2404,7 @@ first asks for your passkey, which needs the page's one script.
   Each session also counts the riders its pages have shown since the passkey last answered
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
   twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
-  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10. Audit log adds
+  riders on Riders or Sign-ins, where a page holds 50, and 209 on Accounts, where it holds 10. Audit log adds
   at most 100, two accounts for each of its 50 entries, so 299. Rooms is one page, however long.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
   through 1,000 riders.

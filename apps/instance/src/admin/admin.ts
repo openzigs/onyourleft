@@ -2241,14 +2241,20 @@ export function createAdmin(options: AdminOptions): Admin {
           400,
         );
       }
-      const answer = await view.seam.riders('POST', SIGN_INS_DATA_ROUTE, view.client, {
-        caller: view.caller,
-        outside: view.outside === true,
-        body: { ...query },
-      });
-      if (answer.status === 404) await askIfNeeded(session);
+      // As for the Audit log below: a read that throws changed nothing.
+      const answer = await view.seam
+        .riders('POST', SIGN_INS_DATA_ROUTE, view.client, {
+          caller: view.caller,
+          outside: view.outside === true,
+          body: { ...query },
+        })
+        .catch((error: unknown) => {
+          view.seam.failed(error);
+          return undefined;
+        });
+      if (answer?.status === 404) await askIfNeeded(session);
       const shown: SignInsView['shown'] =
-        answer.status === 200
+        answer?.status === 200
           ? { kind: 'page', ...((await answer.json()) as Omit<SignInsShown, 'kind'>) }
           : { kind: 'unreadable' };
       return adminResponse(

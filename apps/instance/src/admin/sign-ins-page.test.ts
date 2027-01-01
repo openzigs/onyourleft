@@ -38,6 +38,7 @@ import {
   SIGN_INS_CLAIM_TEXT,
   SIGN_INS_NO_COUNTRIES_TEXT,
   SIGN_INS_NOT_KEPT_TEXT,
+  SIGN_INS_UNREADABLE_TEXT,
 } from './sign-ins-page.ts';
 
 const PORT = 8788;
@@ -342,6 +343,35 @@ describe('the Sign-ins page (#5122, ADR 0130 D-7)', () => {
     );
     expect(ids).toEqual(inOrder.map((row) => `${momentOf(row.at)} ${row.name} ${row.id}`));
     expect(listings(made)).toEqual(['shown=1,filtered', 'shown=2,filtered', 'shown=1,filtered']);
+  });
+
+  it('says so where the sign-ins cannot be read, shows nobody, and leaves a line of it', async () => {
+    const made = await world();
+    seed(made, await made.rider('Ada'), { at: nowOf(made) - 500 });
+    const session = await signedIn(made);
+    run(made, 'alter table sign_in rename to elsewhere');
+    const before = made.instance.lines.length;
+    const { status, body } = await read(made, session, PAGE);
+    expect(status).toBe(503);
+    expect(body).toContain(`<p class="problem">${SIGN_INS_UNREADABLE_TEXT}</p>`);
+    expect(body).not.toContain('Ada');
+    expect(made.instance.lines.slice(before).join('\n')).toContain('"event":"unhandled"');
+  });
+
+  it('says a field’s hint at the field itself', async () => {
+    const made = await world();
+    const { body } = await read(made, await signedIn(made), PAGE);
+    const hintOf = (name: string): string => {
+      const field = new RegExp(`<(?:input|select)[^>]* id="sign-ins-${name}"[^>]*>`).exec(
+        body,
+      )?.[0];
+      const hint = /aria-describedby="([^"]*)"/.exec(field ?? '')?.[1] ?? 'none';
+      return new RegExp(`id="${hint}">([^<]*)<`).exec(body)?.[1] ?? 'none';
+    };
+    for (const name of ['from', 'to']) expect(hintOf(name), name).toBe('Days are in UTC.');
+    for (const name of ['country', 'kind']) {
+      expect(hintOf(name), name).toMatch(/^A country is two letters.* leaves out the admin pages/);
+    }
   });
 
   it('counts the riders it shows towards the last 24 hours’ number', async () => {

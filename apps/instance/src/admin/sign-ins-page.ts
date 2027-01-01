@@ -189,25 +189,26 @@ const choice = <T extends string>(
   values: readonly T[],
   words: Readonly<Record<T, string>>,
   chosen: T | null,
+  hint = '',
 ): string => `<div><label for="sign-ins-${name}">${label}</label>
-<select id="sign-ins-${name}" name="${name}">
+<select id="sign-ins-${name}" name="${name}"${hint === '' ? '' : ` aria-describedby="${hint}"`}>
 ${[option('', every, chosen === null), ...values.map((value) => option(value, words[value], chosen === value))].join('\n')}
 </select></div>`;
 
 const day = (name: string, label: string, value: string): string =>
   `<div><label for="sign-ins-${name}">${label}</label>
-<input type="date" id="sign-ins-${name}" name="${name}" value="${value}"></div>`;
+<input type="date" id="sign-ins-${name}" name="${name}" value="${value}" aria-describedby="sign-ins-days-hint"></div>`;
 
 const filter = ({ from, until, kind, country, who }: SignInsQuery): string =>
   card(`<form method="get" action="/admin/sign-ins" class="band" autocomplete="off" aria-label="Find sign-ins">
 ${day('from', 'From', from === null ? '' : dayOf(from))}
 ${day('to', 'To', until === null ? '' : dayOf(until - DAY_SECONDS))}
-${choice('kind', 'How', 'Every way', SIGN_IN_KINDS, KIND_TEXT, kind)}
+${choice('kind', 'How', 'Every way', SIGN_IN_KINDS, KIND_TEXT, kind, 'sign-ins-country-hint')}
 <div><label for="sign-ins-country">Country</label>
 <input type="text" id="sign-ins-country" name="country" value="${country ?? ''}" maxlength="7" autocapitalize="characters" spellcheck="false" aria-describedby="sign-ins-country-hint"></div>
 ${choice('who', 'Who', 'Everybody', SIGN_IN_WHO, WHO_TEXT, who)}
 <button type="submit" class="primary">Show sign-ins</button>
-<p class="hint" id="sign-ins-country-hint">A country is two letters, such as GB, or unknown. Choosing one, or a way of signing in, leaves out the admin pages’ sign-ins. Days are in UTC.</p>
+<p class="hint"><span id="sign-ins-country-hint">A country is two letters, such as GB, or unknown. Choosing one, or a way of signing in, leaves out the admin pages’ sign-ins.</span> <span id="sign-ins-days-hint">Days are in UTC.</span></p>
 </form>`);
 
 function cellsOf(signIn: ListedSignIn): readonly string[] {
