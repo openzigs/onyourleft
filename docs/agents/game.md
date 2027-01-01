@@ -2576,7 +2576,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         far as the far pass is moved. Such a frame hides no
                         pass, so the corridor says it is at a turnaround
                         (`RoadCorridor.steadied`) and no seam is taken past
-                        its start there either
+                        its start there either, once the rider has turned
+                        round. Before that the line to the corridor's end keeps
+                        a bank off a hairpin's far leg
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

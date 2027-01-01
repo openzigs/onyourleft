@@ -6715,8 +6715,11 @@ function seamReach(
   // #4594: whether the frame holds two passes of one road, one of them not
   // drawn. Nothing that asks it is done in any other frame.
   const holdsTwoPasses = pass.includes(1);
-  const ends = runEndsOf(retraced, pass, holdsTwoPasses || steadied);
   const isPastTheTurn = (holdsTwoPasses || steadied) && hasTurnedRound(centre, normals);
+  // ⚠️ Where no pass is hidden, only past the turn: on the way to a hairpin of
+  // 140° the line to the corridor's end is what keeps a bank off the far leg's
+  // road (`landform.test.ts`: "over no bank beyond the bend").
+  const ends = runEndsOf(retraced, pass, holdsTwoPasses || isPastTheTurn);
   if (lentFacing.length < centre.length) lentFacing = new Float64Array(centre.length);
   const facing = lentFacing;
   // #4970: each stretch's own numbers once, and not once a row.
@@ -6836,8 +6839,8 @@ function seamReach(
  * {@link lentRunEnds} — #4594: a run is rows one after another that are all
  * ground of their own and all of one pass. −1 at the corridor's own two ends
  * unless the frame is `atATurnaround` — it holds two passes of one road, or
- * since #4605 is near a turn it hides no pass of (`RoadCorridor.steadied`) —
- * so every other frame's seams are as they were.
+ * since #4605 is just past a turn it hides no pass of (`RoadCorridor.steadied`)
+ * — so every other frame's seams are as they were.
  */
 function runEndsOf(roles: Uint8Array, pass: Uint8Array, atATurnaround: boolean): Int32Array {
   const rows = roles.length;

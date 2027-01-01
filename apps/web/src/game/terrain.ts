@@ -457,8 +457,8 @@ export interface RoadCorridor {
    * Given where the points near a turnaround were put at whole steps from its
    * tip (#3254, @see steadiedAtTurns): the frame is at one, whether or not it
    * leaves a pass out ({@link retraced}). `landform.ts` §`seamReach` takes no
-   * seam past the corridor's start in such a frame, and §`runOnBehind` runs the
-   * ground there on — #4605.
+   * seam past the corridor's start once the rider has turned round in such a
+   * frame, and §`runOnBehind` runs the ground there on — #4605.
    */
   readonly steadied?: true;
   /**
