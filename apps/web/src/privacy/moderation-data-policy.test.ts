@@ -53,7 +53,9 @@ describe('what moderation keeps, in the table of data (#5174)', () => {
     expect(deletion).toContain(
       'It stays when you delete your account there, but the limit and the seconds are erased from it: your account id stays in it, and then leads to no account.',
     );
-    expect(DELETE_PAGE).toContain('the limit and the seconds are erased from it.');
+    expect(DELETE_PAGE).toContain(
+      "A report from a room's check also holds the power limit you went over and for how many seconds. Both are erased when you delete your account.",
+    );
   });
 
   // The whole clause, the kinds of room included: "In a race, the room also
