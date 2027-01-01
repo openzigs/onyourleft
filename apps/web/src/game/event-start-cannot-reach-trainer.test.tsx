@@ -310,9 +310,30 @@ describe('every way off the line, and out of the ride (D-9.6, gate (x))', () => 
       w.room.ticketAnswer = () => ({ kind: 'unreachable' });
       w.room.closeFromServer(1006);
     }
-    await w.frames(480);
+    // Two minutes is how long the app tries to come back; the others say so at once.
+    await w.frames(way === 'stays' || way === 'gives a rejoin up' ? 480 : 120);
     return { slopes: heldToTheLimiter(w.writes), text: w.text() };
   }
+
+  /** The ride of the rider who stays, ridden once: the same for every way out. */
+  let stays: Awaited<ReturnType<typeof ridden>> | undefined;
+  async function whoStayed() {
+    if (stays !== undefined) return stays;
+    stays = await ridden('stays');
+    mounted?.unmount();
+    mounted = undefined;
+    controller?.dispose();
+    controller = undefined;
+    pending = [];
+    nowMs = 1_000_000;
+    return stays;
+  }
+
+  it('stays: the slopes of the ride every other is compared with', async () => {
+    const stayed = await whoStayed();
+    expect(stayed.slopes.length).toBeGreaterThan(20);
+    expect(stayed.text).not.toContain(ROOM_GONE_TEXT);
+  });
 
   it.each([
     ['cancelled', ROOM_REFUSED_TEXT['room-closed']],
@@ -321,19 +342,13 @@ describe('every way off the line, and out of the ride (D-9.6, gate (x))', () => 
   ] as const)(
     '%s mid-ride: rides on alone, said, and the trainer is sent what the rider who stayed is',
     async (way, words) => {
-      const stayed = await ridden('stays');
-      mounted?.unmount();
-      mounted = undefined;
-      controller?.dispose();
-      controller = undefined;
-      pending = [];
-      nowMs = 1_000_000;
+      const stayed = await whoStayed();
       const alone = await ridden(way);
       expect(stayed.text).not.toContain(words);
       expect(alone.text).toContain(words);
-      expect(stayed.slopes.length).toBeGreaterThan(20);
+      expect(alone.slopes.length).toBeGreaterThan(20);
       // The same slopes, write for write: alone, a rider's place is their own.
-      expect(alone.slopes).toEqual(stayed.slopes);
+      expect(alone.slopes).toEqual(stayed.slopes.slice(0, alone.slopes.length));
     },
   );
 

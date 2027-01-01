@@ -19,12 +19,14 @@ import { until } from '../room/node/node-room-testing.ts';
 import { joinRoom, type RoomClient } from '../room/node/router-testing.ts';
 import { sealedAt } from '../sealed/sealed-testing.ts';
 import { readServerConfig } from '../server-config.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import { fakeDiscord, TEST_BOT_TOKEN, TEST_GUILD_ID } from '../voice/discord-testing.ts';
 import { eventFixture, EVENTS_ON } from './events-testing.ts';
 
 const ID = 'e1'.repeat(16);
+const OTHER = 'e2'.repeat(16);
 
 let directory: string | undefined;
 let running: StartedInstance | undefined;
@@ -144,8 +146,8 @@ async function take(url: string, rider: Rider, roomId: string): Promise<RoomClie
   return client;
 }
 
-async function joinEvent(url: string, rider: Rider): Promise<string> {
-  const joined = await ask(url, rider, `/v1/events/${ID}/join`);
+async function joinEvent(url: string, rider: Rider, id = ID): Promise<string> {
+  const joined = await ask(url, rider, `/v1/events/${id}/join`);
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
   return joined.body.roomId as string;
 }
@@ -206,6 +208,34 @@ describe('an event’s room on the running instance', () => {
     expect((await asOperator((store) => store.getPrivateRoom(roomId)))?.closedAt).not.toBeNull();
     expect((await ticketFor(url, ann, roomId)).status).toBe(404);
     expect((await ask(url, ann, `/v1/events/${ID}/join`)).status).toBe(409);
+  });
+
+  it('is ended even where another cancelled event’s room cannot be', async () => {
+    await planned(600);
+    const startsAt = Math.floor(Date.now() / 1000) + 600;
+    await asOperator((store) =>
+      store.putEvent(eventFixture({ id: OTHER, startsAt, endsAt: startsAt + 3_600 })),
+    );
+    const url = await serve();
+    const riders = new Map<string, RoomClient>();
+    for (const id of [ID, OTHER]) {
+      const rider = await signIn(url);
+      const roomId = await joinEvent(url, rider, id);
+      riders.set(roomId, await take(url, rider, roomId));
+    }
+    // The one the instance comes to first cannot be written as over.
+    const [stuck, later] = [...riders.keys()].sort() as [string, string];
+    const database = openDatabase(databasePath());
+    database.exec(
+      `CREATE TRIGGER stuck BEFORE UPDATE ON private_room WHEN old.room_id = '${stuck}'
+       BEGIN SELECT RAISE(ABORT, 'stuck'); END`,
+    );
+    database.close();
+    await asOperator(async (store) => {
+      for (const id of [ID, OTHER]) await store.cancelEvent(id, Math.floor(Date.now() / 1000));
+    });
+    expect((await riders.get(later)?.closed)?.code).toBe(4005);
+    expect((await asOperator((store) => store.getPrivateRoom(stuck)))?.closedAt).toBeNull();
   });
 
   it('opens again after a restart, at the start line, by a *Join* and not by the ticket route', async () => {
