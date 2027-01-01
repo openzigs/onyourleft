@@ -260,8 +260,9 @@ const HAZE_RING_DEPTH = 0.16;
  * wheel's is. It has faint rings, because whatever turns is drawn out along
  * its circle: with none the wheel looked like tinted glass.
  *
- * @test-facing the shader says it again ({@link WHEEL_HAZE_GLSL}):
- * `aero-bike.test.ts` holds the two together
+ * The shader says it again ({@link WHEEL_HAZE_GLSL}): `aero-bike.test.ts`
+ * holds the two together. The wheels' shadow is made with it
+ * (`rider-silhouette.ts` §`softenedSilhouette`).
  */
 export function wheelHaze(radius: number): number {
   if (radius >= WHEEL_HAZE_RADIUS_METRES) return 0;

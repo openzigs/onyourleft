@@ -368,6 +368,7 @@ import {
   crossingCarsInReach,
   movingCarsClearOf,
   movingCarTouches,
+  secondsToPassOncoming,
   CROSSING_CAR_PACE,
   CROSSING_REACH_METRES,
   JUNCTION_CLEAR_METRES,
@@ -880,6 +881,17 @@ export interface SceneInput {
    * `GameView` asked `sceneFrame` for.
    */
   readonly movingCarMemory?: MovingCarMemory | undefined;
+  /**
+   * Whether a member of the group may move into the oncoming lane within so
+   * many seconds — #4374 (`group-ride/ride-group.ts` §`groupPullOffWithin`),
+   * from the rules' own clock: an oncoming car that would still be coming by
+   * then is never brought into view ({@link placedMovingCars}), rather than
+   * hidden in the middle of the road as the member moves out. Asked once a
+   * car, as it comes into reach, and only with {@link movingCarMemory}, which
+   * says which cars are in reach already. Absent on every ride but a group's,
+   * and no car is then held back.
+   */
+  readonly pullOffWithin?: ((seconds: number) => boolean) | undefined;
   /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
@@ -2703,6 +2715,11 @@ interface HeldMovingCars {
    * the road once whoever it was hidden for is out of its way.
    */
   readonly hidden: Set<string>;
+  /**
+   * Every oncoming car that has come into reach, and where on the route it
+   * meets the rider, metres: any other is only now coming into view (#4374).
+   */
+  readonly met: Map<string, number>;
   /** The crossing cars on their path last frame, and how each was placed. @see crossingCarsHeld */
   crossing: ReadonlyMap<string, HeldCrossing>;
   /** The crossing cars that have left their path, or are held off it, by their junction. @see crossingCarsHeld */
@@ -2732,6 +2749,7 @@ function heldFor(memory: MovingCarMemory, profile: RouteProfile): HeldMovingCars
     memory.held = {
       profile,
       hidden: new Set(),
+      met: new Map(),
       crossing: new Map(),
       gone: new Map(),
       last: undefined,
@@ -3050,6 +3068,21 @@ export function placedMovingCars(
   const hidden = held?.hidden ?? new Set<string>();
   const inReach = new Set([...placed.map((each) => each.id), ...crossing.map(crossingId)]);
   for (const id of hidden) if (!inReach.has(id)) hidden.delete(id);
+  // #4374: an oncoming car is ruled on once more, as it comes into view: where
+  // a member of the group may pull off into its lane before it has passed, it
+  // is held back from the start. Already in view, it has only the rule below.
+  if (held !== undefined) {
+    const { met } = held;
+    // One the rider has met and that has gone out of reach never comes back.
+    for (const [id, meeting] of met) if (meeting < rider && !inReach.has(id)) met.delete(id);
+    for (const { id, oncoming } of placed) {
+      if (oncoming === undefined || met.has(id)) continue;
+      met.set(id, oncoming.meeting);
+      if (input.pullOffWithin?.(secondsToPassOncoming(oncoming, rider, speed)) === true) {
+        hidden.add(id);
+      }
+    }
+  }
   if (shared) {
     outOfTheWay(
       hidden,
@@ -6247,14 +6280,10 @@ const GHOST_SPEED_HALF_WINDOW_SECONDS = 0.5;
  * past its far end — it is `fallback`, the segment's heading, unturned.
  */
 function facingAt(
-  corridor: RoadCorridor,
-  atDistance: number,
+  { rear, front }: WheelsOnRoad,
   across: Across,
   fallback: { readonly headingX: number; readonly headingZ: number },
 ): { readonly headingX: number; readonly headingZ: number } {
-  const half = BICYCLE_LENGTH_METRES / 2;
-  const rear = placeOnCorridor(corridor, atDistance - half);
-  const front = placeOnCorridor(corridor, atDistance + half);
   const dx = front.x - rear.x;
   const dz = front.z - rear.z;
   const chord = Math.hypot(dx, dz);
@@ -6267,6 +6296,36 @@ function facingAt(
   const cos = Math.cos(turn);
   const sin = Math.sin(turn);
   return { headingX: roadX * cos - roadZ * sin, headingZ: roadZ * cos + roadX * sin };
+}
+
+/** Where the road is under a bicycle's two wheels, and how far apart along it those are. */
+interface WheelsOnRoad {
+  readonly rear: CorridorPlacement;
+  readonly front: CorridorPlacement;
+  /** Metres ridden from one to the other: a bicycle's length, and less at the corridor's ends. */
+  readonly apart: number;
+}
+
+function wheelsOnRoad(corridor: RoadCorridor, atDistance: number): WheelsOnRoad {
+  const rear = clampedTo(corridor, atDistance - BICYCLE_LENGTH_METRES / 2);
+  const front = clampedTo(corridor, atDistance + BICYCLE_LENGTH_METRES / 2);
+  return {
+    rear: placeOnCorridor(corridor, rear),
+    front: placeOnCorridor(corridor, front),
+    apart: front - rear,
+  };
+}
+
+/**
+ * How much the drawn road rises for each metre ridden under a bicycle — #5026:
+ * between the places {@link facingAt} faces it by, so it slides past a corridor
+ * point with no step either. ⚠️ Over the metres RIDDEN between them, and not
+ * the straight line, which a tight bend all but closes: that read a steady
+ * 10 % as 50 in a hairpin of 2 m. Nought past the corridor's end and on a
+ * one-point corridor. @see RiderMarker.roadRise
+ */
+function roadRiseAt({ rear, front, apart }: WheelsOnRoad): number {
+  return apart < 1e-9 ? 0 : (front.y - rear.y) / apart;
 }
 
 /**
@@ -6313,6 +6372,7 @@ function markerAt(
       z,
       headingX: facing.headingX,
       headingZ: facing.headingZ,
+      roadRise: roadRiseAt(wheelsOnRoad(corridor, atDistance)),
       lean: roll.bicycle,
       bodyLean: roll.body,
       pedalling: motion.pedalling,
@@ -6345,7 +6405,8 @@ function markerAt(
   // (#1995's review on the owner's course). A pure function of distance, so
   // frame-rate independent, and every rider's marker is placed here, bots
   // included.
-  const facing = facingAt(corridor, atDistance, across, road);
+  const wheels = wheelsOnRoad(corridor, atDistance);
+  const facing = facingAt(wheels, across, road);
   // #499: across the road along its own normal, `(−headingZ, headingX)` —
   // the rider's right, on the screen and since #583 on the map (it was called
   // the left until then) — and at the road's
@@ -6357,6 +6418,7 @@ function markerAt(
     z: at.z + road.headingX * lateral,
     headingX: facing.headingX,
     headingZ: facing.headingZ,
+    roadRise: roadRiseAt(wheels),
     lean: roll.bicycle,
     bodyLean: roll.body,
     pedalling: motion.pedalling,

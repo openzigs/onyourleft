@@ -2362,7 +2362,7 @@ const NO_WORLD: WorldStyle = {
   // that stopped reading the real one go on passing.
   sun: { x: 0, y: 1, z: 0, ambient: 0, direct: 0 },
   // #1623: no snow, for the same reason.
-  snow: { bareColour: 0, aboveSnowMetres: 0, winterLoweringMetres: 0 },
+  snow: { bareColour: 0, aboveSnowMetres: 0, winterLoweringMetres: 0, summerRaisingMetres: 0 },
 };
 
 /** One pixel out of the drawing buffer, in readPixels coordinates (origin bottom left). */
@@ -12191,7 +12191,12 @@ function distanceFadeProbe(
   view.setQuality(top);
 
   // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
-  const snow = { ...grey.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snow = {
+    ...grey.world.snow,
+    aboveSnowMetres: SNOW_BAND_METRES,
+    winterLoweringMetres: 0,
+    summerRaisingMetres: 0,
+  };
   const snowed: SceneFrame = {
     ...grey,
     world: { ...grey.world, snow, groundColour: groundColourIn({ snow }, 0) },
@@ -15518,7 +15523,12 @@ function nearSnowProbe(
     left + NEAR_SNOW_BLOCK.width <= canvas.width &&
     bottom + NEAR_SNOW_BLOCK.height <= canvas.height;
   // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
-  const snow = { ...frame.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snow = {
+    ...frame.world.snow,
+    aboveSnowMetres: SNOW_BAND_METRES,
+    winterLoweringMetres: 0,
+    summerRaisingMetres: 0,
+  };
   const snowed: SceneFrame = {
     ...frame,
     world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
@@ -15577,6 +15587,7 @@ function partSnowProbe(
       ...base.world.snow,
       aboveSnowMetres: cover * SNOW_BAND_METRES,
       winterLoweringMetres: 0,
+      summerRaisingMetres: 0,
     };
     const frame: SceneFrame = {
       ...base,

@@ -112,7 +112,11 @@ after a gradient, the floor after an ERG target (never above it, never above
 `workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. ⚠️ **After a descent the flat road
 is the heavier of the two**, so the release first walks up to it on the controller's tick, 2 % a second
 by the domain's `limitGradeChange`, and the ride is saved without waiting for it; a gradient or a target
-asked for meanwhile goes out after the Stop. A walk that cannot go on (the page hidden, `dispose`, a step
+asked for meanwhile goes out once the Stop is answered (`unansweredRelease`), and a target not at all if
+the Stop never is: a workout then asks again. So it is behind every release's Stop, not only a walk's. A newer target replaces one that waits (`erg-writer.ts`
+§`ErgSink.turn`), and a workout's is dropped by its pause and asked for afresh each second, so a block
+that is over sends nothing; one set by hand is not withdrawn by pausing the ride. A walk that cannot go on (the page hidden,
+`dispose`, the ride's clock gone with a page that crashed, §`clockStarted`, a step
 refused or unanswered) sends the flat road and the Stop at once; one cut off by a lost link or lost
 control owes the trainer its Stop (`controller.ts` §`endTheWalkOnALoss`), and the next ride's first
 gradient is walked from the lowest grade the trainer may still hold, not from flat (§`heldSinceLoss`,
@@ -2569,7 +2573,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         walked once a 5 m place of the camera, not a frame. `horizonRelief` takes the
                         mask and the camera, and `horizonTop` is the one crest
                         the ring draws and the browser probe aims at. The
-                        realistic crest floor (#544) still holds it at 5°
+                        realistic crest floor (#544) still holds it at 5°,
+                        and since #5026 it brings the whole ridge DOWN to 5°
+                        too: at the foot of a long climb the route's own
+                        heights stood it 26 to 44° high, over the whole sky
     src/game/waterways.ts
                         water and bridges (#459) — a stream at every valley
                         floor of the route's own elevation, a lake beside a
@@ -3488,7 +3495,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
-                        reach). What a ride remembers between frames — the
+                        reach). #4374: in a group ride, one that the next
+                        pull-off would meet is never brought into view: the
+                        rules are asked once a car, as it comes into reach
+                        (`SceneInput.pullOffWithin`, `ride-group.ts`
+                        §`groupPullOffWithin`). What a ride remembers between frames — the
                         cars hidden, what placed each crossing under way
                         (§`crossingCarsHeld`) — is the caller's
                         `SceneInput.movingCarMemory`, one a ride in `GameView`,

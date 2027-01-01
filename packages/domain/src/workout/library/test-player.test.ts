@@ -322,6 +322,15 @@ describe('a stall outside the effort is the ordinary rescue, not the end of the 
 });
 
 describe('the player around the end', () => {
+  it('asks again for a target withdrawn before it was sent', () => {
+    const player = playerFor(RAMP_TEST);
+    player.start(seconds(0));
+    expect(player.tick(seconds(0), {}).intent.kind).toBe('write-target');
+    expect(player.tick(seconds(1), {}).intent.kind).toBe('hold');
+    player.notSent();
+    expect(player.tick(seconds(2), {}).intent.kind).toBe('write-target');
+  });
+
   it('records a stop during the effort as where the effort ended', () => {
     const player = playerFor(RAMP_TEST);
     player.start(seconds(0));

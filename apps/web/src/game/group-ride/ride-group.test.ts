@@ -49,6 +49,7 @@ import {
   GROUP_WAITING_BACK_METRES,
   GROUP_RIDE_RIDER_ID,
   groupLine,
+  groupPullOffWithin,
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
@@ -2022,5 +2023,70 @@ describe('setting off with the rider — #3593, the ride of 2026-12-01', () => {
     // And it is at the plan's speed once they are up to it.
     expect(last(frames).state.noDrop.setOffSinceMs).toBeNull();
     expect(last(frames).groupSpeedMps).toBeCloseTo(last(frames).road.plan.speedNowAt(0), 6);
+  });
+});
+
+describe('who may pull off within a time, for the scenery’s cars — #4374', () => {
+  it('says so from just before a bot’s pull ends until it is back in the line', () => {
+    const { frames } = ride(started({ bots: 3 }), 80, 120);
+    const [before] = frames;
+    // The line still forming runs no pull, so nobody is about to move.
+    expect(before?.state.rotation.pull).toBeNull();
+    expect(groupPullOffWithin(before as GroupRideSession, 1e6)).toBe(false);
+    const aside = frames.findIndex((frame) => frame.state.rotation.aside !== null);
+    expect(aside).toBeGreaterThan(40);
+    const back = frames.findIndex((frame, at) => at > aside && frame.state.rotation.aside === null);
+    // Foreseen ten seconds out, and never a surprise: in every frame of the
+    // ten seconds before, and not in the frames before those.
+    const tenSeconds = 10_000 / FRAME_MS;
+    for (let at = aside - tenSeconds + 4; at < aside; at += 1) {
+      expect(groupPullOffWithin(frames[at] as GroupRideSession, 10), String(at)).toBe(true);
+    }
+    expect(groupPullOffWithin(frames[aside - tenSeconds - 8] as GroupRideSession, 10)).toBe(false);
+    for (let at = aside; at < back; at += 1) {
+      expect(groupPullOffWithin(frames[at] as GroupRideSession, 0), String(at)).toBe(true);
+    }
+    // Any time at all, for a rider who stands.
+    expect(groupPullOffWithin(frames[aside - 60] as GroupRideSession, Infinity)).toBe(true);
+  });
+
+  it('does not foresee a bot’s that a climb holds, but does a rider’s own', () => {
+    // 600 m level, then a climb of 1 km at 6 %, and level again.
+    const hill = northRoute(4_000, (along) => 0.06 * Math.min(1_000, Math.max(0, along - 600)));
+    const session = started({ profile: hill });
+    const front = session.botIds[0] as string;
+    const at = (distanceM: number, by = front): GroupRideSession => {
+      const bot = session.state.bots[front] as (typeof session.state.bots)[string];
+      const { rotation } = session.state;
+      return {
+        ...session,
+        state: {
+          ...session.state,
+          bots: { ...session.state.bots, [front]: { ...bot, distanceM, speedMps: 5 } },
+          rotation: {
+            ...rotation,
+            pull: {
+              by,
+              fromMs: 0,
+              endsAtMs: session.state.atMs,
+              asked: 0,
+              fadingSinceMs: null,
+              fadingFromMps: null,
+              surgingSinceMs: null,
+            },
+          },
+        },
+      };
+    };
+    // Its pull is over in all of these. Well before the climb it may go now.
+    expect(groupPullOffWithin(at(100), 10)).toBe(true);
+    // From 300 m short of it to its crest it may not,
+    expect(groupPullOffWithin(at(400), 10)).toBe(false);
+    expect(groupPullOffWithin(at(1_000), 10)).toBe(false);
+    // unless the front is over the crest within the time: 50 m on, at 5 m/s.
+    expect(groupPullOffWithin(at(1_575), 3)).toBe(false);
+    expect(groupPullOffWithin(at(1_575), 10)).toBe(true);
+    // And a climb holds no rider on the front.
+    expect(groupPullOffWithin(at(1_000, GROUP_RIDE_RIDER_ID), 10)).toBe(true);
   });
 });
