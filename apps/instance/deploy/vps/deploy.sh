@@ -1225,7 +1225,7 @@ verify_previous() {
 # started. <whose> says where the snapshot came from (#3998): ".deployed
 # names" for --rollback, "this deploy took" for a deploy's own.
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken report
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
   # #3869: what .deployed says, checked before anything uses it. Not the
   # image against the commit (#3898): both callers have refused a mismatch
@@ -1263,9 +1263,15 @@ back_to() {
   # replaces it.
   compose "${image}" stop instance backup > /dev/null 2>&1 || true
   if [ -n "${snapshot}" ]; then
-    compose "${image}" run --rm --no-deps --entrypoint node backup \
-      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force > /dev/null 2>&1 ||
+    report="$(compose "${image}" run --rm --no-deps --entrypoint node backup \
+      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force 2> /dev/null)" ||
       stop 'rollback -- the pre-deploy snapshot did not restore; the data is as the failed deploy left it (docs/operating-an-instance.md, "Restore")'
+    # Nothing of the report is printed but this (#5164): they are riders' files.
+    case "${report}" in
+      *'"oldFilesLeft":true'*)
+        pass 'rollback -- the files the snapshot replaced could not all be removed: remove blobs.replaced in the data volume by hand, or the next restore stops (docs/operating-an-instance.md, "Restore")'
+        ;;
+    esac
     # A restore ends by rotating the instance's encryption key (#1189, ADR
     # 0047 D-5), in the one service that holds the secrets.
     if compose "${image}" run --rm --no-deps -T instance node \

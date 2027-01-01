@@ -10,10 +10,12 @@
  * runs, as when a box loses its power or a container is stopped. A copy is
  * killed with half of its file written.
  *
- * - `OYL_TEST_STEPS`: a file each step's name is added to, one a line.
- * - `OYL_TEST_KILL_AT`: the number of the step to be killed at, from 1.
- * - `OYL_TEST_FAIL_AT`: the number of the step that fails with `EACCES`.
- * - `OYL_TEST_FAIL_FROM`: the number of the step from which all of them do,
+ * It is told by the query of its own address, so that no environment variable is:
+ *
+ * - `steps`: a file each step's name is added to, one a line.
+ * - `kill`: the number of the step to be killed at, from 1.
+ * - `fail`: the number of the step that fails with `EACCES`.
+ * - `fail-from`: the number of the step from which all of them do,
  *   for a rename, which the command tries again.
  */
 
@@ -22,16 +24,17 @@ import promises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 
-const killAt = Number(process.env.OYL_TEST_KILL_AT ?? 0);
-const failAt = Number(process.env.OYL_TEST_FAIL_AT ?? 0);
-const failFrom = Number(process.env.OYL_TEST_FAIL_FROM ?? Infinity);
-const steps = process.env.OYL_TEST_STEPS;
+const told = new URL(import.meta.url).searchParams;
+const killAt = Number(told.get('kill') ?? 0);
+const failAt = Number(told.get('fail') ?? 0);
+const failFrom = Number(told.get('fail-from') ?? Infinity);
+const steps = told.get('steps');
 let count = 0;
 
 /** Count a step, and end or fail here if it is the one. `half` is what a kill leaves done. */
 function step(name: string, half: () => void = () => undefined): void {
   count += 1;
-  if (steps !== undefined) appendFileSync(steps, `${name}\n`);
+  if (steps !== null) appendFileSync(steps, `${name}\n`);
   if (count === killAt) {
     half();
     process.kill(process.pid, 'SIGKILL');
@@ -63,7 +66,9 @@ promises.open = async (path, flags, mode) => {
   const file = await open(path, flags, mode);
   const sync = file.sync.bind(file);
   file.sync = async () => {
-    step(`sync ${basename(String(path))}`);
+    // A blob, and the folders of blobs, are named by a hash.
+    const name = basename(String(path));
+    step(`sync ${/^[0-9a-f]{2,}$/.test(name) ? 'blobs' : name}`);
     await sync();
   };
   return file;

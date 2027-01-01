@@ -1702,11 +1702,21 @@ puts the checked copy over the database in one rename. After copying it **checks
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
 
-**If a restore stops part way**, do the same restore again before you start the instance: it begins by
-clearing what the first one left. At every moment there is a whole database in place, the one that was there
-or the snapshot's ([#5164](https://github.com/openzigs/onyourleft/issues/5164)). The database goes first and
-the riders' files after it, so a restore that stopped between the two has the snapshot's database and not all
-its files. The files it replaces are moved to `blobs.replaced`, beside the new ones, and removed at the end.
+**If a restore stops part way**, do the same restore again before you start the instance: it begins
+by clearing what the first one left. At every moment there is a whole database in place, the one
+that was there or the snapshot's ([#5164](https://github.com/openzigs/onyourleft/issues/5164)),
+unless the one that was there could not be read to begin with. Changes still only in its `-wal` file
+are put into it first; if that cannot be done, because the disk is full, the file may not be written
+or another program has it open, the restore stops and nothing is lost. The database goes first and
+the riders' files after it, so a restore that stopped between the two has the snapshot's database
+and not all its files. Two restores cannot run into one place at once:
+`instance.sqlite.restore-lock`, an empty file, stays beside the database for that.
+
+**The files it replaces** are moved to `blobs.replaced`, beside the new ones, and removed at the
+end. If they cannot all be removed, the restore is complete all the same, says so, and has
+`"oldFilesLeft":true` in its report. Remove that folder by hand: it holds riders' files from before,
+and the next restore tries to clear it and stops if it cannot. A restore needs room for a second
+copy of the data, and for a third while `blobs.replaced` is still there.
 
 It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
 `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the

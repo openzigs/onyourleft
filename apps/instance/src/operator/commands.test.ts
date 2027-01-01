@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync } from 'node:fs';
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -20,6 +21,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -32,7 +34,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { createRooms } from '../rooms/rooms.ts';
 import { ROOM_GPX, roomBody } from '../rooms/rooms-testing.ts';
-import { openDatabase } from '../store/node-sqlite.ts';
+import { holdFile, openDatabase } from '../store/node-sqlite.ts';
 import { openServingStore } from '../store/serving.ts';
 import { ATHLETE_A, activityRecordFixture, seedWorld } from '../store/testing/index.ts';
 import { backupLoop } from './commands.ts';
@@ -520,14 +522,22 @@ describe('a restore that is cut short (#5164)', () => {
     'rm blobs.restoring',
     'cp to instance.sqlite.restoring',
     'cp to objects',
+    'sync instance.sqlite.restoring',
+    'sync blobs',
+    'sync blobs',
+    'sync blobs',
+    'sync blobs',
+    'sync objects',
+    'sync blobs.restoring',
+    'rm blobs.replaced',
     'rm instance.sqlite-journal',
     'rm instance.sqlite-shm',
     'rm instance.sqlite-wal',
-    'sync instance.sqlite.restoring',
     'rename instance.sqlite.restoring to instance.sqlite',
-    'rm blobs.replaced',
+    'sync killed',
     'rename blobs to blobs.replaced',
     'rename blobs.restoring to blobs',
+    'sync killed',
     'rm blobs.replaced',
   ] as const;
   /** The step from whose end on the database at the name is the snapshot's. */
@@ -600,17 +610,27 @@ describe('a restore that is cut short (#5164)', () => {
     snapshot: string,
     cut: Readonly<Record<string, string>>,
   ) {
-    return spawnSync(process.execPath, ['--import', CUT, CLI, 'restore', snapshot, '--force'], {
-      cwd: INSTANCE,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        OYL_INSTANCE_DATABASE: data.database,
-        OYL_INSTANCE_BLOBS: data.blobs,
-        ...cut,
+    return spawnSync(
+      process.execPath,
+      [
+        '--import',
+        `${CUT}?${new URLSearchParams(cut).toString()}`,
+        CLI,
+        'restore',
+        snapshot,
+        '--force',
+      ],
+      {
+        cwd: INSTANCE,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          OYL_INSTANCE_DATABASE: data.database,
+          OYL_INSTANCE_BLOBS: data.blobs,
+        },
+        timeout: CHILD_WAIT_MS,
       },
-      timeout: CHILD_WAIT_MS,
-    });
+    );
   }
 
   /** The same restore, done again by hand: it finishes, and leaves the snapshot's data and nothing else. */
@@ -631,7 +651,7 @@ describe('a restore that is cut short (#5164)', () => {
   it('makes these changes to files, in this order: a new one needs its own case here', async () => {
     const { root, data, snapshot } = await killedInstance();
     const steps = join(root, 'steps');
-    const done = cutRestore(data, snapshot, { OYL_TEST_STEPS: steps });
+    const done = cutRestore(data, snapshot, { steps: steps });
     expect(done.status, done.stderr).toBe(0);
     expect((await readFile(steps, 'utf8')).trim().split('\n')).toEqual(STEPS);
     expect(await rideAfter(data.database)).toBe(false);
@@ -641,7 +661,7 @@ describe('a restore that is cut short (#5164)', () => {
     'killed at step %i, %s: a whole database is at its name, and the same restore finishes',
     async (at, name) => {
       const { data, snapshot } = await killedInstance();
-      const cut = cutRestore(data, snapshot, { OYL_TEST_KILL_AT: String(at) });
+      const cut = cutRestore(data, snapshot, { kill: String(at) });
       expect(cut.signal, `${name}: ${cut.stderr}`).toBe('SIGKILL');
       expect(existsSync(data.database)).toBe(true);
       const old = at - 1 <= REPLACED;
@@ -657,7 +677,6 @@ describe('a restore that is cut short (#5164)', () => {
     ['rm instance.sqlite-shm', 'instance.sqlite-shm'],
     ['rm instance.sqlite-journal', 'instance.sqlite-journal'],
     ['rm instance.sqlite-wal', 'instance.sqlite-wal'],
-    ['sync instance.sqlite.restoring', 'checked copy'],
     ['rename instance.sqlite.restoring to instance.sqlite', 'checked copy'],
   ] as const)(
     'fails at %s: says so, and the database that was in place is there with all it held',
@@ -666,7 +685,7 @@ describe('a restore that is cut short (#5164)', () => {
       const at = STEPS.indexOf(name) + 1;
       // A rename refused with EACCES is tried five times, for Windows' sake.
       const cut = cutRestore(data, snapshot, {
-        [name.startsWith('rename') ? 'OYL_TEST_FAIL_FROM' : 'OYL_TEST_FAIL_AT']: String(at),
+        [name.startsWith('rename') ? 'fail-from' : 'fail']: String(at),
       });
       expect(cut.status).toBe(1);
       expect(cut.stderr).toContain(said);
@@ -690,7 +709,7 @@ describe('a restore that is cut short (#5164)', () => {
     async (name) => {
       const { data, snapshot } = await killedInstance();
       const cut = cutRestore(data, snapshot, {
-        OYL_TEST_FAIL_FROM: String(STEPS.indexOf(name) + 1),
+        'fail-from': String(STEPS.indexOf(name) + 1),
       });
       expect(cut.status).toBe(1);
       expect(cut.stderr).toContain('the database is the snapshot’s now');
@@ -702,11 +721,137 @@ describe('a restore that is cut short (#5164)', () => {
 
   it('says when the files it replaced could not all be removed: the restore is done, and they are riders’', async () => {
     const { data, snapshot } = await killedInstance();
-    const cut = cutRestore(data, snapshot, { OYL_TEST_FAIL_AT: String(STEPS.length) });
+    const cut = cutRestore(data, snapshot, { fail: String(STEPS.length) });
     expect(cut.status, cut.stderr).toBe(0);
     expect(cut.stderr).toContain('Remove blobs.replaced by hand');
+    // For `deploy.sh`, which hides the sentence.
+    expect(JSON.parse(cut.stdout.trim().split('\n').at(-1) ?? '{}')).toMatchObject({
+      oldFilesLeft: true,
+    });
     expect(await rideAfter(data.database)).toBe(false);
     expect((await inProcess(data, 'verify')).report).toMatchObject({ blobs: 2 });
+    await doneAgain(data, snapshot);
+  });
+
+  /** What a restore that stops leaves: no copy of the snapshot, whatever else. */
+  async function copiesLeft(data: { database: string }): Promise<string[]> {
+    return (await readdir(join(data.database, '..'))).filter((name) => name.includes('.restoring'));
+  }
+
+  /** The place as an unfinished restore found it: the old database with all it held, and every file. */
+  async function untouched(data: { database: string; blobs: string }): Promise<void> {
+    expect(await copiesLeft(data)).toEqual([]);
+    expect(await rideAfter(data.database)).toBe(true);
+    expect((await inProcess(data, 'verify')).report).toMatchObject({ integrity: true, blobs: 3 });
+  }
+
+  it.each(['cp to instance.sqlite.restoring', 'cp to objects', 'sync objects'] as const)(
+    'stopped by the disk at %s: says that nothing was changed, and leaves no copies to fill it',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, { fail: String(STEPS.indexOf(name) + 1) });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain('(EACCES). Nothing in place was changed.');
+      expect(cut.stderr).not.toContain('blobs.replaced');
+      await untouched(data);
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it('stops, before anything is replaced, when files an earlier restore left cannot be removed, and names them', async () => {
+    const { data, snapshot } = await killedInstance();
+    await mkdir(`${data.blobs}.replaced`);
+    await writeFile(join(`${data.blobs}.replaced`, 'old'), 'an old file');
+    const cut = cutRestore(data, snapshot, {
+      fail: String(STEPS.indexOf('rm blobs.replaced') + 1),
+    });
+    expect(cut.status).toBe(1);
+    expect(cut.stderr).toContain('blobs.replaced, which an earlier restore left');
+    expect(cut.stderr).toContain('Nothing in place was changed');
+    await untouched(data);
+    // And while the disk is full, it is said to take room.
+    const full = cutRestore(data, snapshot, { fail: String(STEPS.indexOf('cp to objects') + 1) });
+    expect(full.stderr).toContain('blobs.replaced, which an earlier restore left, takes room too');
+    await doneAgain(data, snapshot);
+  });
+
+  it('stops when the last changes cannot be put into the database in place, which may not be written: nothing is lost', async () => {
+    const { data, snapshot } = await killedInstance();
+    const wal = await readFile(`${data.database}-wal`);
+    await chmod(data.database, 0o444);
+    const refused = await inProcess(data, 'restore', snapshot, '--force');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('only in instance.sqlite-wal');
+    expect(refused.stderr).toMatch(/\(SQLite error code \d+\)/);
+    expect(refused.stderr).toContain('The database that was in place is still there');
+    expect(await readFile(`${data.database}-wal`)).toEqual(wal);
+    await chmod(data.database, 0o644);
+    await untouched(data);
+    await doneAgain(data, snapshot);
+  });
+
+  it('stops while another program reads the database in place, and takes nothing from either', async () => {
+    const { data, snapshot } = await killedInstance();
+    const reader = openDatabase(data.database);
+    try {
+      reader.exec('BEGIN');
+      reader.prepare('select count(*) from athlete').get();
+      const refused = await inProcess(data, 'restore', snapshot, '--force');
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('(another program has it open)');
+      expect(refused.stderr).toContain('Stop the instance and the backup service');
+      expect((await stat(`${data.database}-wal`)).size).toBeGreaterThan(0);
+    } finally {
+      reader.close();
+    }
+    await untouched(data);
+    await doneAgain(data, snapshot);
+  });
+
+  it('replaces a database that cannot be read, and never says that one is still there', async () => {
+    const { data, snapshot } = await killedInstance();
+    await writeFile(data.database, 'not a database at all, '.repeat(400));
+    await writeFile(`${data.database}-wal`, 'nor its log');
+    await rm(`${data.database}-shm`);
+    const at = STEPS.indexOf('rename instance.sqlite.restoring to instance.sqlite') + 1;
+    const cut = cutRestore(data, snapshot, { 'fail-from': String(at) });
+    expect(cut.stderr).toContain('checked copy could not take');
+    expect(cut.stderr).not.toContain('still there');
+    await doneAgain(data, snapshot);
+  });
+
+  it('leaves the database closed when a leftover journal cannot be removed: no log entry is written through it', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const journal = `${data.database}-journal`;
+    await cp(await leftoverJournal(root, snapshot), journal);
+    const before = await Promise.all(
+      ['', '-wal', '-journal'].map((s) => readFile(data.database + s)),
+    );
+    const cut = cutRestore(data, snapshot, {
+      fail: String(STEPS.indexOf('rm instance.sqlite-journal') + 1),
+    });
+    expect(cut.status).toBe(1);
+    expect(cut.stderr).toContain('instance.sqlite-journal could not be removed');
+    expect(
+      await Promise.all(['', '-wal', '-journal'].map((s) => readFile(data.database + s))),
+    ).toEqual(before);
+    await rm(journal);
+    await untouched(data);
+  });
+
+  it('refuses a second restore into the same place while one runs, and a link at its lock is not followed', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const lock = `${data.database}.restore-lock`;
+    const elsewhere = join(root, 'elsewhere');
+    await symlink(elsewhere, lock);
+    await doneAgain(data, snapshot);
+    expect(existsSync(elsewhere)).toBe(false);
+    const release = holdFile(lock);
+    expect(release).toBeDefined();
+    const second = cutRestore(data, snapshot, {});
+    expect(second.status).toBe(1);
+    expect(second.stderr).toContain('Another restore into the same place is still running');
+    release?.();
     await doneAgain(data, snapshot);
   });
 
@@ -716,7 +861,7 @@ describe('a restore that is cut short (#5164)', () => {
     const wanted = names();
     await cp(await leftoverJournal(root, snapshot), `${data.database}-journal`);
     const at = STEPS.indexOf('rm instance.sqlite-shm') + 1;
-    const cut = cutRestore(data, snapshot, { OYL_TEST_FAIL_AT: String(at) });
+    const cut = cutRestore(data, snapshot, { fail: String(at) });
     expect(cut.status).toBe(1);
     expect(names()).toEqual(wanted);
     expect(await rideAfter(data.database)).toBe(true);
