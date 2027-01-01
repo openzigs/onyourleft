@@ -162,6 +162,7 @@ describe('a change is drawn with the app’s button kinds; one hard to undo is d
       registrations: [
         { athleteId: 'a1', displayName: 'Sam', createdAt: 1_763_100_000, adultConfirmed: true },
       ],
+      waiting: { total: 1, page: 1 },
       strength: 'passkey',
       csrf,
       notice: null,
