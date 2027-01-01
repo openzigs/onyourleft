@@ -29,6 +29,7 @@ import { roomPortOver } from '../net/room-port';
 import { ManualClock, ScriptedRoom } from '../net/testing';
 import type { RecordingCheckpointStore } from '../recording/recorder';
 import { createRideController } from '../ride/controller';
+import { RideSession } from '../ride/RideSession';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
@@ -175,6 +176,10 @@ async function onTheBench() {
   return {
     controller,
     trainer: bench.device(deviceId('kickr')),
+    /** A second of the ride controller's own clock, which no timer here moves. */
+    secondPasses: () => {
+      bench.advance(seconds(1));
+    },
     /** Another app has the machine: it grants this one no control from here on. */
     refuseControl: () => {
       refuseControl = true;
@@ -384,6 +389,99 @@ describe('the HUD’s Pause on a climb eases the trainer to a flat road — #505
   });
 });
 
+describe('a ride that ends on a descent walks the trainer up to a flat road, then stops it', () => {
+  /**
+   * The rest of the walk after its first step to −4 %. The road's own grade is a
+   * few hundredths past 6 %, so the step before the flat road is those
+   * hundredths, which `said` rounds away.
+   */
+  const THE_REST = ['-2 %', '0 %', '0 %', 'stop'];
+
+  /** On the 6 % descent, with the app's own ride clock mounted above the screen, as `AppShell` mounts it. */
+  async function descending(): Promise<{ readonly bench: Bench; readonly clock: Mounted }> {
+    const bench = await onTheBench();
+    const clock = await mount(<RideSession controller={bench.controller} />);
+    await start(bench, DESCENT);
+    await rideFor(15);
+    expect(bench.told().at(-1)).toBe('-6 %');
+    bench.secondPasses();
+    return { bench, clock };
+  }
+  /** `count` seconds after the ride: the page's timers and the ride's clock. */
+  async function secondsAfter(bench: Bench, count: number): Promise<void> {
+    for (let each = 0; each < count; each += 1) {
+      bench.secondPasses();
+      await waitFor(1);
+      await settle();
+    }
+  }
+
+  it('ended by its button: the picker is back at once, and the walk goes on under it', async () => {
+    const { bench, clock } = await descending();
+    await press(button('End ride'));
+    await press(endRideAnswer(document, 'Discard ride'));
+    await press(endRideAnswer(document, 'Discard ride'));
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    expect(queryAll(root(), 'button').some((each) => each.textContent?.startsWith('Ride '))).toBe(
+      true,
+    );
+    await secondsAfter(bench, 6);
+    expect(bench.told()).toStrictEqual(THE_REST);
+    clock.unmount();
+  });
+
+  it('left by leaving the screen: the same, with the game gone', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    await secondsAfter(bench, 6);
+    expect(bench.told()).toStrictEqual(THE_REST);
+    clock.unmount();
+  });
+
+  it('cut off by a lost link: the next ride climbs from the grade the trainer was left on', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    bench.trainer.script({ kind: 'disconnect' });
+    await settle();
+    await bench.controller.unpair(deviceId('kickr'));
+    await bench.controller.pair('trainer');
+    for (let turn = 0; turn < 6; turn += 1) await settle();
+    // The recording goes on, so the Stop is owed until its end; and no grade goes out.
+    expect(bench.told()).toStrictEqual([]);
+
+    await start(bench, CLIMB);
+    await rideFor(8);
+    expect(bench.told().slice(0, 5)).toStrictEqual([
+      'ask for control',
+      '-2 %',
+      '0 %',
+      '2 %',
+      '4 %',
+    ]);
+    clock.unmount();
+  });
+
+  it('and the next ride, started during the walk, climbs from the flat road after the Stop', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    await start(bench, CLIMB);
+    await rideFor(3);
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    await secondsAfter(bench, 4);
+    await rideFor(6);
+    expect(bench.told().slice(0, 6)).toStrictEqual([...THE_REST, '2 %', '4 %']);
+    clock.unmount();
+  });
+});
+
 describe('a refusal is said once for each step refused — the review of #5061', () => {
   /** A trainer that answers each gradient half a second late, and refuses the ones it is told to. */
   function slowTrainer(bench: Bench, refuses: () => boolean): GameViewProps['trainer'] {
@@ -474,6 +572,11 @@ describe('a refusal is said once for each step refused — the review of #5061',
 
   describe('while *End ride* is asking, its question keeps the HUD’s region', () => {
     const asking = (): boolean => root().querySelector('[data-oyl-end-ride]') !== null;
+    /** Whether the refusal is on the screen: the trainer has refused, and no step is on its way. */
+    const standing = (): boolean =>
+      queryAll(root(), '.oyl-status').some((each) =>
+        (each.textContent ?? '').includes('The trainer refused that gradient'),
+      );
 
     /** Paused with one refusal said and the step after it on the trainer; the next is refused. */
     async function aSecondRefusalAhead(): Promise<void> {
@@ -526,16 +629,83 @@ describe('a refusal is said once for each step refused — the review of #5061',
       expect(await saidOver(6)).toStrictEqual([REFUSED]);
     });
 
+    it('a refusal that later steps have put right is never said', async () => {
+      const refusing = { now: false };
+      const bench = await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(true);
+      refusing.now = false;
+      expect(await saidOver(12)).toStrictEqual([]);
+      expect(bench.told()).toStrictEqual(['4 %', '2 %', '0 %']);
+      await press(endRideAnswer(document, 'Keep riding'));
+      const heard = [announced(), ...(await saidOver(6))];
+      await press(button('Resume'));
+      await rideFor(0.25);
+      expect([...heard, announced()]).not.toContain(REFUSED);
+    });
+
+    it('nor is one put right in the moment before the question is closed', async () => {
+      const refusing = { now: false };
+      const bench = await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      refusing.now = false;
+      let landed: string[] = [];
+      for (let quarter = 0; quarter < 20 && landed.length === 0; quarter += 1) {
+        await waitFor(0.25);
+        landed = bench.told();
+      }
+      expect(landed).toStrictEqual(['4 %']);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect([announced(), ...(await saidOver(6))]).not.toContain(REFUSED);
+    });
+
+    it('a refusal is not forgotten while the step after it is unanswered, and is said once', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      // The step is made again, and is on its way: nothing has landed.
+      for (let quarter = 0; quarter < 20 && standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(false);
+      await waitFor(0.25);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect([announced(), ...(await saidOver(8))].filter((each) => each === REFUSED)).toHaveLength(
+        1,
+      );
+    });
+
+    it('a refusal the rider has heard is not said again by the ride after *Resume*', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      expect(await saidOver(3)).toStrictEqual([REFUSED]);
+      await press(button('End ride'));
+      await press(endRideAnswer(document, 'Keep riding'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(true);
+      refusing.now = false;
+      const before = announced();
+      expect(before).not.toBe(REFUSED);
+      await press(button('Resume'));
+      await rideFor(0.25);
+      expect(announced()).toBe(before);
+    });
+
     it('and a refusal still standing is said by the first frame after *Resume*', async () => {
       const refusing = { now: false };
       await pausedOver(refusing);
       refusing.now = true;
       await press(button('Pause'));
       await press(button('End ride'));
-      const standing = (): boolean =>
-        queryAll(root(), '.oyl-status').some((each) =>
-          (each.textContent ?? '').includes('The trainer refused that gradient'),
-        );
       for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
       expect(standing()).toBe(true);
       // Every write from here on lands, so nothing else would say it.
@@ -817,4 +987,69 @@ it('keeps no timer once the ride goes on or has ended', async () => {
   mounted?.unmount();
   mounted = undefined;
   expect(vi.getTimerCount()).toBe(0);
+});
+
+/** Renders nothing until told to throw, which no boundary here catches. */
+function Crash({ now }: { readonly now: boolean }): null {
+  if (now) throw new Error('a render that throws');
+  return null;
+}
+
+describe('a crash that takes the whole page down on a descent lets the trainer go', () => {
+  it.each(['above the game', 'below the game'])(
+    'with the ride’s clock %s: the flat road and one Stop, in the same pass',
+    async (where) => {
+      const bench = await onTheBench();
+      const page = (crash: boolean) => {
+        const clock = <RideSession key="clock" controller={bench.controller} />;
+        const game = (
+          <GameView
+            key="game"
+            port={{
+              listRoutes: () => Promise.resolve([DESCENT]),
+              loadGhost: () => Promise.resolve(undefined),
+              readSensors: () => ({
+                rider: { power: watts(250), live: true, paired: true },
+                cadence: { value: 88, live: true, paired: true },
+                heartRate: { value: 142, live: true, paired: true },
+              }),
+            }}
+            trainer={trainer}
+            renderer={create}
+            now={clockNow}
+          />
+        );
+        return (
+          <>
+            {where === 'above the game' ? [clock, game] : [game, clock]}
+            <Crash now={crash} />
+          </>
+        );
+      };
+      const trainer = gameTrainerPortOver(bench.controller);
+      const create = () => Promise.resolve(renderer);
+      const clockNow = () => nowMs;
+      mounted = await mount(page(false));
+      await settle();
+      await press(
+        queryAll<HTMLButtonElement>(root(), 'button').find((each) =>
+          (each.textContent ?? '').startsWith('Ride '),
+        ),
+      );
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      await rideFor(15);
+      expect(bench.told().at(-1)).toBe('-6 %');
+
+      await expect(mounted.rerender(page(true))).rejects.toThrow('a render that throws');
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(mounted.container.textContent).toBe('');
+      const told = bench.told();
+      expect(told.slice(-2)).toStrictEqual(['0 %', 'stop']);
+      expect(told.filter((each) => each === 'stop')).toHaveLength(1);
+
+      // Nothing is left to send it, and nothing sends it twice.
+      await waitFor(10);
+      expect(bench.told()).toStrictEqual([]);
+    },
+  );
 });

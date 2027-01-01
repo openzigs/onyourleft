@@ -22,12 +22,12 @@
  * table, a column or an index behind fails step 3.
  */
 
-import { readdir } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { Kysely, SqliteDialect, sql } from 'kysely';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 import {
@@ -41,19 +41,39 @@ import {
 import { MIGRATIONS, type InstanceMigration } from './migrations/index.ts';
 import { kyselyDatabase, openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
-import { createSqlStore } from './sql-store.ts';
+import { createSqlStore, OPERATOR_ACTIONS } from './sql-store.ts';
 import { planFor } from '../room/room-plan.ts';
 
 const DIRECTORY = fileURLToPath(new URL('./migrations/', import.meta.url));
 const MIGRATION_FILE = /^(\d{4}-[a-z0-9-]+)\.ts$/;
 
+/** The entries that are about one rider (ADR 0130 D-6): this test's own copy. */
+const ACTIONS_ABOUT_A_RIDER = [
+  'rider_opened',
+  'rider_email_shown',
+  'rider_suspended',
+  'rider_unsuspended',
+  'rider_sessions_ended',
+  'rider_device_revoked',
+];
+
+/** The migration that runs just before the one of this name, whatever its number has come to be. */
+function migrationBefore(name: string): string {
+  const all = Object.keys(MIGRATIONS).sort();
+  const index = all.findIndex((each) => each.slice(5) === name);
+  if (index < 1) throw new Error(`no migration ${name}`);
+  return all[index - 1] ?? '';
+}
+
+/** Read as the file is collected, so that the walk below has its cases. */
+const NAMES_ON_DISK = readdirSync(DIRECTORY)
+  .map((file) => MIGRATION_FILE.exec(file)?.[1])
+  .filter((name): name is string => name !== undefined)
+  .sort();
+
 async function migrationsOnDisk(): Promise<[string, Partial<InstanceMigration>][]> {
-  const names = (await readdir(DIRECTORY))
-    .map((file) => MIGRATION_FILE.exec(file)?.[1])
-    .filter((name): name is string => name !== undefined)
-    .sort();
   return Promise.all(
-    names.map(
+    NAMES_ON_DISK.map(
       async (name) =>
         [name, (await import(join(DIRECTORY, `${name}.ts`))) as Partial<InstanceMigration>] as [
           string,
@@ -301,6 +321,42 @@ async function withKysely<T>(path: string, operation: (db: Kysely<unknown>) => P
   }
 }
 
+/** Steps 1 to 4 of this file's header, for migration `n` of `onDisk`, counted from one. */
+async function upDownAndUp(
+  path: string,
+  onDisk: readonly [string, Partial<InstanceMigration>][],
+  n: number,
+): Promise<void> {
+  const name = onDisk[n - 1]![0];
+  const through = Object.fromEntries(onDisk.slice(0, n)) as Record<string, InstanceMigration>;
+
+  // Migrated through n - 1 already: by the previous turn's up(n - 1).
+  seedEveryTable(path);
+  const before = snapshot(path);
+
+  await withKysely(path, (db) => migrateToLatest(db, through));
+  seedEveryTable(path, EMPTY_FOR_ITS_OWN_DOWN[name]);
+  const after = snapshot(path);
+  expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+
+  await withKysely(path, (db) => migrateDownOne(db, through));
+  const undone = snapshot(path);
+  expect(undone.schema, `down(${name}) restores the schema`).toEqual(before.schema);
+  expect(undone.rows, `down(${name}) keeps the earlier rows`).toEqual(before.rows);
+
+  await withKysely(path, (db) => migrateUpOne(db, through));
+  const redone = snapshot(path);
+  expect(redone.schema, `up(${name}) again`).toEqual(after.schema);
+  expect(redone.rows, `up(${name}) again keeps the earlier rows`).toEqual({
+    ...before.rows,
+    ...Object.fromEntries(
+      Object.keys(after.rows)
+        .filter((table) => !(table in before.rows))
+        .map((table) => [table, 0]),
+    ),
+  });
+}
+
 describe('the migrations (#769)', () => {
   it('are registered in migrations/index.ts exactly as they are on disk', async () => {
     const onDisk = await migrationsOnDisk();
@@ -340,40 +396,55 @@ describe('the migrations (#769)', () => {
    * 618 and 602 ms on the nightly coverage job (43207158376, 43008116660,
    * EPYC 9V74 both). #2550 took away the 35 s it had carried for the old
    * shape (#1688's ruling: make a slow case cheaper, never raise a timeout).
+   * #5220: the one case grew with every migration, and is now the walk taken
+   * in several cases of ten migrations each.
    */
-  it('each one, undone, leaves the schema and the rows exactly as they were before it', async () => {
-    const onDisk = await migrationsOnDisk();
-    const path = await freshPath();
-    for (let n = 1; n <= onDisk.length; n += 1) {
-      const name = onDisk[n - 1]![0];
-      const through = Object.fromEntries(onDisk.slice(0, n)) as Record<string, InstanceMigration>;
+  describe('each one, undone, leaves the schema and the rows exactly as they were before it', () => {
+    /** How many migrations one case takes: what bounds its time (#5220). */
+    const IN_ONE_CASE = 10;
+    const cases = Array.from(
+      { length: Math.ceil(NAMES_ON_DISK.length / IN_ONE_CASE) },
+      (_, each) => {
+        const names = NAMES_ON_DISK.slice(each * IN_ONE_CASE, (each + 1) * IN_ONE_CASE);
+        return [names[0]!, names.at(-1)!, each * IN_ONE_CASE + names.length] as const;
+      },
+    );
 
-      // Migrated through n - 1 already: by the previous turn's up(n - 1).
-      seedEveryTable(path);
-      const before = snapshot(path);
+    let directory: string | undefined;
+    /** How many migrations the one database has been through. */
+    let walked = 0;
+    let failed: { readonly error: unknown } | undefined;
 
-      await withKysely(path, (db) => migrateToLatest(db, through));
-      seedEveryTable(path, EMPTY_FOR_ITS_OWN_DOWN[name]);
-      const after = snapshot(path);
-      expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+    afterAll(async () => {
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+    });
 
-      await withKysely(path, (db) => migrateDownOne(db, through));
-      const undone = snapshot(path);
-      expect(undone.schema, `down(${name}) restores the schema`).toEqual(before.schema);
-      expect(undone.rows, `down(${name}) keeps the earlier rows`).toEqual(before.rows);
-
-      await withKysely(path, (db) => migrateUpOne(db, through));
-      const redone = snapshot(path);
-      expect(redone.schema, `up(${name}) again`).toEqual(after.schema);
-      expect(redone.rows, `up(${name}) again keeps the earlier rows`).toEqual({
-        ...before.rows,
-        ...Object.fromEntries(
-          Object.keys(after.rows)
-            .filter((table) => !(table in before.rows))
-            .map((table) => [table, 0]),
-        ),
-      });
+    /**
+     * Walks on from where the last case stopped; a case run alone walks there
+     * from the start. A check that fails stops the walk for every later case.
+     */
+    async function walkThrough(last: number): Promise<void> {
+      if (failed !== undefined) throw failed.error;
+      const onDisk = await migrationsOnDisk();
+      directory ??= await mkdtemp(join(tmpdir(), 'oyl-instance-migrations-'));
+      const path = join(directory, 'instance.sqlite');
+      try {
+        for (; walked < last; walked += 1) await upDownAndUp(path, onDisk, walked + 1);
+      } catch (error) {
+        failed = { error };
+        throw error;
+      }
     }
+
+    it.each(cases)('from %s through %s', async (_first, name, last) => {
+      await walkThrough(last);
+      expect(recorded(join(directory!, 'instance.sqlite')).at(-1)).toBe(name);
+    });
+
+    it('and every migration on disk was taken', async () => {
+      await walkThrough(NAMES_ON_DISK.length);
+      expect(recorded(join(directory!, 'instance.sqlite'))).toEqual(NAMES_ON_DISK);
+    });
   });
 
   it('takes a lap race’s columns away with 0037, and every room made before reads the same through the room plan, down and up again (#1910)', async () => {
@@ -813,6 +884,76 @@ describe('the migrations (#769)', () => {
     });
   });
 
+  it('lets 0076’s account-change log take what the operator did, with no key and no address, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0075-admin-read-account');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active')`);
+      seed.exec(
+        `INSERT INTO device_key (public_key, athlete_id, added_at) VALUES ('key-a', 'a', 2)`,
+      );
+      seed.exec(`INSERT INTO account_change (id, athlete_id, at, kind, actor_key, address)
+        VALUES (3, 'a', 21, 'address_added', 'key-a', 'a@example.org'), (9, 'a', 22, 'username_set', 'key-a', NULL)`);
+      seed.exec(`UPDATE sqlite_sequence SET seq = 12 WHERE name = 'account_change'`);
+    } finally {
+      seed.close();
+    }
+    const KEPT = [
+      { id: 3, kind: 'address_added', actor_key: 'key-a', address: 'a@example.org' },
+      { id: 9, kind: 'username_set', actor_key: 'key-a', address: null },
+    ];
+    const rows = 'SELECT id, kind, actor_key, address FROM account_change ORDER BY id';
+    await withKysely(path, (db) => migrateUpOne(db));
+    const widened = openDatabase(path);
+    try {
+      expect(widened.prepare(rows).all()).toEqual(KEPT);
+      for (const [kind, actor, address] of [
+        // A key's change has a key, and the operator's has none and names no address.
+        ['key_revoked', 'NULL', 'NULL'],
+        ['key_revoked_by_operator', `'key-a'`, 'NULL'],
+        ['address_cleared_by_operator', 'NULL', `'a@example.org'`],
+      ]) {
+        expect(() =>
+          widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key, address)
+            VALUES ('a', 23, '${String(kind)}', ${String(actor)}, ${String(address)})`),
+        ).toThrow(/CHECK constraint failed/);
+      }
+      widened.exec(`INSERT INTO account_change (athlete_id, at, kind, subject_key)
+        VALUES ('a', 23, 'key_revoked_by_operator', 'key-a')`);
+      expect(widened.prepare('SELECT max(id) AS id FROM account_change').get()).toEqual({ id: 13 });
+    } finally {
+      widened.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /holds a change the operator made/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    const cleared = openDatabase(path);
+    try {
+      // Only as a test may: the entry is history, which is why `down` refuses.
+      cleared.exec('DELETE FROM account_change WHERE actor_key IS NULL');
+    } finally {
+      cleared.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      expect(undone.prepare(rows).all()).toEqual(KEPT);
+      expect(
+        undone.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'account_change'`).get(),
+      ).toEqual({ seq: 13 });
+      expect(() =>
+        undone.exec(`INSERT INTO account_change (athlete_id, at, kind)
+          VALUES ('a', 25, 'key_revoked_by_operator')`),
+      ).toThrow(/constraint failed/);
+    } finally {
+      undone.close();
+    }
+  });
+
   it('widens 0063’s account-change log to take a username change, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#3931)', async () => {
     const path = await freshPath();
     await migratedThrough(path, '0062-hosted-ride-minutes');
@@ -1198,6 +1339,126 @@ describe('the migrations (#769)', () => {
       /name the passkey they used/,
     );
     expect(snapshot(path)).toEqual(held);
+  });
+
+  it('gives an entry about one rider the account it is about with the operator-log-account migration: for the actions about one rider alone, an id of any shape there is, append-only as before, and refuses to undo it while one names one (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('operator-log-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const naming = (id: number, action: string, account: string): string =>
+      `INSERT INTO operator_log (id, at, source, action, outcome, account_id) VALUES (${String(id)}, 60, 'admin_loopback', '${action}', 'done', ${account})`;
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT account_id FROM operator_log').all()).toEqual([
+        { account_id: null },
+      ]);
+      // A session open as it ran has shown nobody it counted (ADR 0132 D-2).
+      expect(database.prepare('SELECT DISTINCT riders_shown FROM admin_session').all()).toEqual([
+        { riders_shown: 0 },
+      ]);
+      expect(() => database.exec('UPDATE admin_session SET riders_shown = -1')).toThrow(
+        /CHECK constraint failed/,
+      );
+      for (const account of [
+        `''`,
+        `'${'a'.repeat(129)}'`,
+        `'Ada Rider'`,
+        `'a@example.org'`,
+        `'a' || char(0) || 'x'`,
+      ]) {
+        expect(() => database.exec(naming(50, 'rider_opened', account)), account).toThrow(
+          /CHECK constraint failed/,
+        );
+      }
+      // Every other action there is, the look-ups that show many riders among them.
+      for (const action of [...OPERATOR_ACTIONS, 'anything_else']) {
+        if (ACTIONS_ABOUT_A_RIDER.includes(action)) continue;
+        expect(() => database.exec(naming(50, action, `'a'`)), action).toThrow(
+          /CHECK constraint failed/,
+        );
+        database.exec(
+          naming(100 + database.prepare('SELECT 1 FROM operator_log').all().length, action, 'NULL'),
+        );
+      }
+      // The ids the instance makes, and any other an account may have.
+      for (const [index, action] of ACTIONS_ABOUT_A_RIDER.entries()) {
+        const id = [`'${'0a'.repeat(16)}'`, `'a'`, `'Some_id-9'`, `'${'a'.repeat(128)}'`][
+          index % 4
+        ];
+        database.exec(naming(50 + index, action, id ?? ''));
+      }
+      expect(() => database.exec('UPDATE operator_log SET account_id = NULL')).toThrow(
+        /append-only/,
+      );
+      expect(() => database.exec('DELETE FROM operator_log WHERE id = 50')).toThrow(/append-only/);
+    } finally {
+      database.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /name the account they are about/,
+    );
+    expect(snapshot(path)).toEqual(held);
+  });
+
+  it('keeps how an account joined with the athlete-joined-by migration, one of three words, and drops the word alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('athlete-joined-by'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT joined_by FROM athlete').all()).toEqual([
+        { joined_by: null },
+      ]);
+      expect(() => database.exec(`UPDATE athlete SET joined_by = 'a-code'`)).toThrow(
+        /CHECK constraint failed/,
+      );
+      for (const word of ['approval', 'open', 'invitation']) {
+        database.exec(`UPDATE athlete SET joined_by = '${word}'`);
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+  });
+
+  it('keeps which account a session’s passkey check is asked about with the admin-read-account migration, in the shape of an id, and drops that alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('admin-read-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT read_account FROM admin_session').all()).toEqual([
+        { read_account: null },
+      ]);
+      const keep = (value: string) =>
+        database.exec(`UPDATE admin_session SET read_account = ${value}`);
+      for (const bad of [
+        `''`,
+        `'a/b'`,
+        `'a b'`,
+        `'a?x'`,
+        `'${'a'.repeat(129)}'`,
+        `'a' || char(0)`,
+      ]) {
+        expect(() => keep(bad), bad).toThrow(/CHECK constraint failed/);
+      }
+      for (const good of [`'Some_id-9'`, `'${'a'.repeat(128)}'`]) keep(good);
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
   });
 
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {

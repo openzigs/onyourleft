@@ -6,6 +6,7 @@ import {
   isAdminPath,
   type Admin,
 } from './admin/admin.ts';
+import type { RiderCall } from './admin/rider-routes.ts';
 import type { HostedSettings } from './analysis/hosted-settings.ts';
 import type { AnalysisJobs } from './analysis/jobs.ts';
 import type { Tactics } from './analysis/tactics.ts';
@@ -604,7 +605,8 @@ export function createHandler(options: HandlerOptions): Handler {
    * in-process AS THE OWNER, for a fixed `(method, path)` the admin layer
    * names — never one from the browser. A `GET` reaches only a route marked
    * `admin: 'read'`, and since #2648 a `POST` or `DELETE` only one marked
-   * `'change'`; any other is `not_found` before it is called. One that is
+   * `'change'`, or, for the admin listener with the pages about riders on
+   * (#5119), `'rider-pages'`; any other is `not_found` before it is called. One that is
    * runs through {@link answer}, so its `reaches` check, its validation and
    * its log write run unchanged — the log's source the channel's, read from
    * the marker this sets (ADR 0069 D-8). `body` is the JSON the admin layer
@@ -621,12 +623,16 @@ export function createHandler(options: HandlerOptions): Handler {
     if (!servesAdmin(client)) return errorResponse('not_found');
     // The origin the Node listener builds every request URL on, never a host anybody typed.
     const url = new URL(`http://instance.invalid${path}`);
-    const admits = method === 'GET' ? 'read' : 'change';
+    const riderPages = options.admin?.riders !== undefined && client.listener === 'loopback';
+    const admitted = (route: Route): boolean =>
+      method === 'GET'
+        ? route.admin === 'read'
+        : route.admin === 'change' || (route.admin === 'rider-pages' && riderPages);
     const bytes = body === undefined ? null : new TextEncoder().encode(JSON.stringify(body));
     for (const candidate of innerRoutes) {
       const params = matchPath(candidate.path, url.pathname);
       if (params === undefined || candidate.method !== method) continue;
-      if (candidate.admin !== admits) break;
+      if (!admitted(candidate)) break;
       if (bytes !== null && bytes.byteLength > options.config.bodyLimitBytes) {
         return errorResponse('payload_too_large');
       }
@@ -651,6 +657,24 @@ export function createHandler(options: HandlerOptions): Handler {
   }
 
   /**
+   * The riders' seam (#5119, ADR 0130 D-3): a route of `rider-routes.ts`'s own
+   * table, which no request is ever matched to, called in-process for the
+   * admin LISTENER alone and only where the pages about riders are switched
+   * on. ⚠️ The listener is the adapter's word: a request that names none is
+   * the main one's. That it is the owner's is asked again there.
+   */
+  async function dispatchRiders(
+    method: string,
+    path: string,
+    client: ClientInfo,
+    call: RiderCall,
+  ): Promise<Response> {
+    const riders = options.admin?.riders;
+    if (riders === undefined || client.listener !== 'loopback') return errorResponse('not_found');
+    return riders.answer(method, path, call);
+  }
+
+  /**
    * An `/admin` request (#2641): answered by the admin layer BEFORE the table
    * is matched, and sent with the admin headers alone — never {@link ALWAYS}'s
    * CORS `*`. Logged and counted by the pattern, never the path.
@@ -667,6 +691,10 @@ export function createHandler(options: HandlerOptions): Handler {
         request.method === 'POST' ? await boundedBody(request, ADMIN_FORM_LIMIT_BYTES) : null;
       response = await admin.handle(request, body === TOO_LARGE ? 'too-large' : body, client, {
         dispatch: dispatchAsOwner,
+        riders: dispatchRiders,
+        failed: (error) => {
+          logUnhandled(options.log, ADMIN_ROUTE, error);
+        },
       });
     } catch (error) {
       logUnhandled(options.log, ADMIN_ROUTE, error);

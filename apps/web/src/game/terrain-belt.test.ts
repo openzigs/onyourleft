@@ -357,10 +357,10 @@ describe('the distant hills a view draws — #458', () => {
     crests.forEach((crest, segment) =>
       expect(crest - (relief.tops[segment] as number)).toBeCloseTo(250, 3),
     );
-    // A floor already under the ridge moves nothing, and a later frame with no
-    // floor puts the ridge back.
-    ring.update(relief, world, pose, HORIZON, lowest - 10);
-    expect(positions.getY(2)).toBeCloseTo(relief.tops[0] as number, 3);
+    // #5026: a floor under the ridge brings it down by as much, and a later
+    // frame with no floor puts the ridge back.
+    ring.update(relief, world, pose, HORIZON, lowest - 250);
+    expect(positions.getY(2)).toBeCloseTo((relief.tops[0] as number) - 250, 3);
     ring.update(relief, world, pose, HORIZON, floor);
     ring.update(relief, world, pose, HORIZON);
     expect(positions.getY(2)).toBeCloseTo(relief.tops[0] as number, 3);

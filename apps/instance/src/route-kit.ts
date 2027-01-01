@@ -330,9 +330,11 @@ export interface Route {
    * holds the table to that. A route that carries a secret in, or whose
    * answer is worth something only because the edge cannot write it, is
    * `never`. It is never read from a request: an HTTP client reaches the
-   * route as before, sealed.
+   * route as before, sealed. `rider-pages` (#5119, ADR 0130 D-7) is a change
+   * made from one rider's page: admitted for the admin listener alone, and
+   * only with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on.
    */
-  readonly admin?: 'read' | 'change' | 'never';
+  readonly admin?: 'read' | 'change' | 'rider-pages' | 'never';
   /**
    * An athlete awaiting approval (#775) may call this route. Every other
    * session route answers such a caller `registration_pending`.

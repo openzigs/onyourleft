@@ -291,9 +291,9 @@ does not happen.
 | Read the report queue | `GET /v1/moderation/reports` | Every report not yet decided, oldest first: who reported whom, why, and when, and `soleModerator`: whether this instance names one moderator only. |
 | Dismiss a report | `POST /v1/moderation/reports/{id}/dismiss` | Removes it from the queue. A report about you is logged as `dismiss_own_report` when you are the only moderator, and refused when a deputy is named (see "A report about the moderator"). |
 | Hide a display name | `POST /v1/moderation/athletes/{id}/hide-display-name` | Other riders see "Rider" instead of the name. The rider still sees their own name. The hide ends when the rider chooses a **different** name, because a new name is new content. Choosing the same name again keeps it hidden. |
-| Suspend an account | `POST /v1/moderation/athletes/{id}/suspend` | Every device key the rider holds is refused at sign-in, every session they had ends at once, and other riders stop seeing them. **Nothing they own is deleted.** |
+| Suspend an account | `POST /v1/moderation/athletes/{id}/suspend` | Every device key the rider holds is refused at sign-in, every session they had ends at once, and other riders stop seeing them. **Nothing they own is deleted.** You can also do this from **Riders** on the admin pages. It is the same action, with the same notice to the rider and the same entry in this log. |
 | Hide one item | `POST /v1/moderation/items/hide` | One room's listing (`room:<room id>`), the route shown in a room (`route:<room id>`), or one row of a race's result (`result:<room id>:<row>`), by the reference a notice names it by (#913). Needs a statement of reasons, which the item's owner is shown. **Nothing is deleted** and the rest is left alone. A hidden row is shown to everybody else as "a rider" with no figure, and to its own rider as before. A hidden route is shown to no member but the room's maker. A room whose listing is hidden takes nobody new by its code, and a public one is listed to nobody (#788). An appeal that reverses it shows the item again. |
-| Lift a suspension | `POST /v1/moderation/athletes/{id}/unsuspend` | The rider can sign in again and is visible again. |
+| Lift a suspension | `POST /v1/moderation/athletes/{id}/unsuspend` | The rider can sign in again and is visible again. This too can be done from **Riders**. |
 | List suspended accounts | `GET /v1/moderation/suspended` | Every suspended account, most recently suspended first, a page at a time (`?limit=`, `?cursor=` from the page before). So you can lift a suspension without finding the id in the log (#961). |
 | Read the log | `GET /v1/moderation/log` | Every action ever taken, **newest first**, a page at a time: `?limit=` (1–200, default 50) and `?cursor=` from the page before, which reaches further back. ⚠️ Until #961 it was every action in one answer, oldest first. |
 
@@ -379,7 +379,7 @@ Reports other riders made **about** them stay in your queue, so you can still de
 refuses to undo 0007 while the log holds a single entry, and changes nothing.
 
 The **operator log** (#2602, migration 0040) — what the owner did as the instance's operator, from
-the app's Operate area or the CLI — is kept the same way: append-only in the schema, **kept when an
+the app's Operate area, the admin pages or the CLI, and each time an admin page showed riders — is kept the same way: append-only in the schema, **kept when an
 account is erased**, and refused to `migrate … down` while it holds an entry
 ([`operating-an-instance.md`](operating-an-instance.md) §"The Operate area").
 

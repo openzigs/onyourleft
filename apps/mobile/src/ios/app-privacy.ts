@@ -38,8 +38,10 @@
  * Health (whether a hosted model the rider chose is a *third-party partner*,
  * research §8 item 13). The owner ruled to declare the uncertain rows rather
  * than under-declare. The label was entered with 0.9.0 (`RELEASE.md` §13).
- * ⚠️ **Except Email Address since #3754**: the recovery address of #3742
- * moved it to collected, and it waits for the owner's filing as `to confirm`.
+ * **Except Email Address**: the recovery address of #3742 moved it to
+ * collected after that day, and the owner's answer for it is the filing in App
+ * Store Connect itself, on 2026-12-31 (#3754). A reviewer who remembers that
+ * row as `to confirm` is reading the old file.
  *
  * Rulings this rests on, both the owner's on #15, 2026-10-27: **D-6**, no
  * HealthKit in release 1, so no row reads from or writes to HealthKit; and
@@ -158,7 +160,8 @@ export interface AppPrivacyRow {
 }
 
 /**
- * The owner's answer on every row: all 13 approved as recommended, the
+ * The owner's answer on every row but Email Address, which
+ * {@link EMAIL_FILED} answers: all 13 approved as recommended, the
  * uncertain rows declared collected rather than under-declared, and nothing
  * tracks (owner approval of 2026-11-29 on #3531).
  */
@@ -166,6 +169,16 @@ const OWNER_CONFIRMED: OwnerAnswer = {
   status: 'confirmed',
   date: '2026-11-29',
   where: 'https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110',
+};
+
+/**
+ * The owner's answer on Email Address, which changed after the day above: it is
+ * on the published label since 2026-12-31, as its row gives it (#3754).
+ */
+const EMAIL_FILED: OwnerAnswer = {
+  status: 'confirmed',
+  date: '2026-12-31',
+  where: 'https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813',
 };
 
 /**
@@ -278,8 +291,8 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
   {
     // ⚠️ **Re-read by #3754, and the answer CHANGED — collected.** A reviewer
     // who remembers "the app has no email field" is reading the old file. The
-    // owner's 2026-11-29 confirmation was of that old answer, so this row is
-    // back to `to confirm` until the owner files it in App Store Connect.
+    // owner's 2026-11-29 confirmation was of that old answer, so this row has
+    // one of its own.
     appleType: 'Email Address',
     play: {
       dataType: 'Personal info — Email address',
@@ -292,13 +305,7 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     linked: true,
     tracking: false,
     purposes: ['App Functionality'],
-    owner: {
-      status: 'to confirm',
-      question:
-        'The app now sends an email address a rider chooses to give — a recovery address (#3742) or a sign-up address an instance requires (#3509) — sealed to their instance, which keeps it with their account. Declare Email Address on the App Privacy label, and how?',
-      recommendation:
-        'Collected, Linked to You, for App Functionality, not used to track (#3754): the instance keeps it with the rider’s account past serving the request, which is Apple’s “collected”, and keeps it with the account, which is linked. Filing it in App Store Connect is the confirmation',
-    },
+    owner: EMAIL_FILED,
     why: 'only if the rider gives one: a recovery address on the Instance screen (#3742), or the address an instance that requires one asks for at sign-up (#3509), sealed to that instance (ADR 0047), which keeps it with the rider’s account and mails a code to it. Apple has no Account management purpose; its App Functionality includes *“to authenticate the user”*, as on the Name row',
   },
   {

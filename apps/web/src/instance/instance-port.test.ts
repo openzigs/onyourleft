@@ -34,6 +34,7 @@ import {
   type InstanceStorage,
 } from './instance-port';
 import type { InstanceSend } from './instance-transport';
+import { markReviewed } from './recovery-review';
 import { INSTANCE_ACCOUNT_STORAGE_KEY } from './sign-in';
 import { LOADED_LOCALLY } from './testing';
 
@@ -53,6 +54,8 @@ interface IdentityInstance {
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
   /** The listener's own `http://127.0.0.1:<port>`. */
   readonly url: string;
+  /** The database file. */
+  readonly path: string;
   call(
     method: string,
     path: string,
@@ -90,6 +93,7 @@ interface IdentityTesting {
 
 const INSTANCE_TESTING = new URL('../../../instance/src/auth/identity-testing.ts', import.meta.url)
   .href;
+const NODE_SQLITE = new URL('../../../instance/src/store/node-sqlite.ts', import.meta.url).href;
 const NAME = 'Lanes by the old quarry';
 const NOW = unixSeconds(1_790_000_000);
 
@@ -129,6 +133,10 @@ function deviceStorage(): InstanceStorage & { readonly map: Map<string, string> 
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => void map.set(key, value),
     removeItem: (key) => void map.delete(key),
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
   };
 }
 
@@ -494,6 +502,17 @@ describe('disconnecting — #777', () => {
     for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) expect(storage.map.has(key)).toBe(false);
   });
 
+  it('forgets every review it did, whose key names the instance and this device — #5219', async () => {
+    const world = await instance();
+    const { port, storage } = device(wire(world));
+    await port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
+    for (const origin of [testing.TEST_ORIGIN, 'https://before.example'])
+      for (const key of ['AAAA', 'BBBB']) markReviewed(storage, origin, key, 1);
+    storage.map.set('oyl.other', 'kept');
+    await port.disconnect();
+    expect([...storage.map.keys()]).toEqual(['oyl.other']);
+  });
+
   it('forgets the instance even when it does not answer', async () => {
     const world = await instance();
     let up = true;
@@ -681,6 +700,33 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     );
   });
 
+  it('asks for, reads and notices a device the operator revoked, and the address that went with it (#5119)', async () => {
+    const { world, first, other } = await twoDevices({ usernames: 'on' });
+    // As one rider's page on the admin listener does it: no key of the rider's is the actor.
+    await world.freshRead(async (store) => {
+      const athleteId = (await store.findDeviceKey(other))?.athleteId ?? '';
+      await store.setUsername(athleteId, 'anna', NOW, other);
+    });
+    const { openDatabase } = (await import(/* @vite-ignore */ NODE_SQLITE)) as {
+      openDatabase: (path: string) => { exec(statement: string): void; close(): void };
+    };
+    const file = openDatabase(world.path);
+    file.exec(`insert into account_change (athlete_id, at, kind, subject_key)
+      select athlete_id, ${String(NOW)}, 'key_revoked_by_operator', public_key from device_key where public_key = '${other}'`);
+    file.exec(`insert into account_change (athlete_id, at, kind)
+      select athlete_id, ${String(NOW)}, 'address_cleared_by_operator' from device_key where public_key = '${other}'`);
+    file.close();
+    const seen = await first.port.accountChanges();
+    expect(
+      seen.kind === 'read' ? seen.notices.map(({ kind, actorKey }) => [kind, actorKey]) : seen,
+    ).toEqual([
+      ['key_added', expect.any(String)],
+      ['username_set', other],
+      ['key_revoked_by_operator', null],
+      ['address_cleared_by_operator', null],
+    ]);
+  });
+
   it('moves only this device’s mark when it acknowledges, read back on both devices', async () => {
     const { first, second } = await twoDevices();
     // A change by the second key, so the FIRST device has a notice of it, after
@@ -780,6 +826,9 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
       // An unknown kind with any other field wrong is still the wrong shape.
       { kind: 'key_stolen', id: -1 },
       { kind: 'key_stolen', actorKey: 'not a key' },
+      // #5119: no key is the operator's two kinds' alone, and they have none.
+      { actorKey: null },
+      { kind: 'key_revoked_by_operator' },
       { kind: 'key_stolen', via: 'carrier_pigeon' },
       { id: -1 },
       { id: 1.5 },
@@ -794,6 +843,9 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     }
     expect(accountChangesFrom({ 0: good })).toBeUndefined();
     // #4149: a well-formed entry of a kind this app does not know is skipped, and the rest read.
+    const operators = { ...good, id: 6, kind: 'address_cleared_by_operator', actorKey: null };
+    expect(accountChangesFrom([good, operators])).toEqual([good, operators]);
+    expect(accountChangesFrom([good, { ...operators, kind: 'key_stolen' }])).toEqual([good]);
     const later = { ...good, id: 4, kind: 'key_stolen', address: null };
     expect(accountChangesFrom([good, later, { ...good, id: 5 }])).toEqual([
       good,

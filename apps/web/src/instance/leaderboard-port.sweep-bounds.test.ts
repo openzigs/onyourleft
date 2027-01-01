@@ -127,7 +127,13 @@ async function manyListed(count: number, takes: (before: number) => boolean) {
   };
 
   const boards = createLeaderboardPort({
-    storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    storage: {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+      length: 0,
+      key: () => null,
+    },
     loadedFrom: LOADED_LOCALLY,
     signingKey: () => Promise.reject(new Error('nothing is sealed here')),
     send: () => Promise.reject(new Error('nothing is sent here')),

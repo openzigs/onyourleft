@@ -392,7 +392,7 @@ describe('what a FIT copy lacks is what the ⓘ lists — #5068', () => {
     expect(await holds()).toStrictEqual([false, false, false]);
     const { key } = await extractableDeviceKey(ATHLETE_A);
     await save(said, {}, key);
-    expect((await holds()).slice(0, 2)).toStrictEqual([true, true]);
+    expect(await holds()).toStrictEqual([true, true, true]);
   });
 
   it('has no line that nothing here is behind', () => {

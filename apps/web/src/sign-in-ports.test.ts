@@ -7,11 +7,26 @@
  * copy that opens in a browser builds none of it; every other build does.
  */
 
+import {
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  unixSeconds,
+} from '@onyourleft/domain';
+import {
+  privacyZoneId,
+  type ActivityStore,
+  type AthleteId,
+  type PrivacyZoneRecord,
+} from '@onyourleft/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { INSTANCE_SESSION_STORAGE_KEY } from './instance/instance-port';
+import { ZONE_REFUSAL } from './instance/routing-port';
 import { writeInstanceAccount } from './instance/sign-in';
 import { LOCAL_ATHLETE } from './local-athlete';
+import { RIDING_DEFAULTS } from './routing/preferences';
 import { deviceReplanPort, deviceRoutingPort, signInStorage } from './sign-in-ports';
 
 const ORIGIN = 'https://ride.example';
@@ -52,11 +67,46 @@ describe('the ports over a stored sign-in — #5059', () => {
     expect(signInStorage()).toBeUndefined();
   });
 
-  it('control: any other build offers both over the same store', () => {
+  it.each([[''], ['play'], ['direct'], ['app-store'], ['testflight']])(
+    'control: the channel “%s” offers both over the same store',
+    (channel) => {
+      holdASignIn();
+      vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+      expect(deviceReplanPort(parts)?.replanConnected()).toBe(true);
+      expect(deviceRoutingPort(parts)?.offered()).toBe(true);
+      expect(signInStorage()).toBe(localStorage);
+    },
+  );
+
+  it('never sends a waypoint inside one of this athlete’s privacy zones — #5097', async () => {
     holdASignIn();
     vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', '');
-    expect(deviceReplanPort(parts)?.replanConnected()).toBe(true);
-    expect(deviceRoutingPort(parts)?.offered()).toBe(true);
-    expect(signInStorage()).toBe(localStorage);
+    const sent = vi.fn(() => Promise.reject(new Error('nothing here is sent')));
+    vi.stubGlobal('fetch', sent);
+    const home = geographicPosition(degreesLatitude(10), degreesLongitude(20));
+    const zone: PrivacyZoneRecord = {
+      id: privacyZoneId('zone-1'),
+      athleteId: LOCAL_ATHLETE,
+      centre: home,
+      radius: metres(200),
+      label: 'home',
+      createdAt: unixSeconds(1_760_000_000),
+    };
+    const roads = deviceRoutingPort({
+      ...parts,
+      store: () =>
+        ({
+          listPrivacyZones: (owner: AthleteId) =>
+            Promise.resolve(owner === LOCAL_ATHLETE ? [zone] : []),
+        }) as unknown as ActivityStore,
+    });
+    const away = geographicPosition(degreesLatitude(11), degreesLongitude(20));
+    await expect(
+      roads?.route({
+        waypoints: [{ position: home }, { position: away }],
+        preferences: RIDING_DEFAULTS,
+      }),
+    ).rejects.toMatchObject({ code: 'no-route', message: ZONE_REFUSAL });
+    expect(sent).not.toHaveBeenCalled();
   });
 });

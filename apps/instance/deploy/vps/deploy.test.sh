@@ -2274,7 +2274,7 @@ for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included"
   git -C "${BOX}" config ${setting}
   run_deploy hosted-v1.0.0
   if [ "${code}" -ne 0 ] && clean_output &&
-    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: do the checks of docs/self-hosting/vps.md section 6.3, step 2 first, then remove it (git --no-pager config --list --show-origin names it); nothing was changed" ] &&
     [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
     ok "a ${setting%% *} in the clone's config is refused before anything"
   else
@@ -2423,7 +2423,7 @@ fi
 # insteadOf to one or a remote's vcs=ext ran a program at the fetch, as did a
 # git:// origin through core.gitProxy with protocol.git.allow. Any protocol.*
 # key is refused in the preflight, and GIT_ALLOW_PROTOCOL overrides them all.
-PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: do the checks of docs/self-hosting/vps.md section 6.3, step 2 first, then remove it (git --no-pager config --list --show-origin names it); nothing was changed"
 marker transport 'cat > /dev/null 2>&1 < /dev/null; exit 0'
 for form in ext-origin ext-insteadof ext-vcs git-proxy; do
   new_box
@@ -2524,7 +2524,7 @@ fi
 # a file:: or ssh:: remote, an insteadOf to one, or a remote's vcs=file or
 # vcs=ssh, and both schemes are allowed. Any alias is refused in the
 # preflight, before the program runs.
-ALIAS_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+ALIAS_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: do the checks of docs/self-hosting/vps.md section 6.3, step 2 first, then remove it (git --no-pager config --list --show-origin names it); nothing was changed"
 for form in vcs-file file-origin file-insteadof vcs-ssh ssh-origin; do
   new_box
   rm -f "${MARKS}"/*

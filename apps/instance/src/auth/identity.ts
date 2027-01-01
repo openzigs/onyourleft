@@ -541,6 +541,11 @@ export interface IdentityOptions {
    * refuse every rider for good, and it is not applied.
    */
   readonly refuseWhileUnclaimed?: boolean;
+  /**
+   * Whether a new account keeps how it joined (#5119, ADR 0130 D-7): only
+   * with the admin pages about riders switched on.
+   */
+  readonly keepsHowJoined?: boolean;
 }
 
 export type Outcome<T> =
@@ -680,7 +685,12 @@ export interface AccountChanges {
  * without noticing it; every device with a current app is noticed of it, and
  * a username change is mailed to the established addresses besides.
  */
-export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = [
+  'username_set',
+  // #5119: with no key as its actor, which an app from before it reads as no entry at all.
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
+];
 
 /**
  * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):
@@ -1688,6 +1698,13 @@ export function createIdentity(options: IdentityOptions): Identity {
     const athleteId = randomHex(16);
     const at = seconds();
     const registrationState = !moderator && registration === 'approval' ? 'pending' : 'active';
+    // #5119 (ADR 0130 D-7): one word, and only where the owner's pages about riders show it.
+    const joined: { joinedBy?: 'invitation' | 'approval' | 'open' } =
+      options.keepsHowJoined !== true || moderator
+        ? {}
+        : invited
+          ? { joinedBy: 'invitation' }
+          : { joinedBy: registrationState === 'pending' ? 'approval' : 'open' };
     // Not bound: confirmed later, by whoever reads the mailbox (#865). So the
     // answer cannot depend on whether somebody already holds the address.
     const confirmation =
@@ -1716,6 +1733,7 @@ export function createIdentity(options: IdentityOptions): Identity {
             }
           : {}),
         ...(username === undefined ? {} : { username }),
+        ...joined,
         ...(invited
           ? { inviteCodeSha256: await sha256Hex(normalisedCode(fields.inviteCode as string)) }
           : {}),

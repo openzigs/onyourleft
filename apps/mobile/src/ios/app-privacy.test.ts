@@ -45,6 +45,13 @@ const appleRowFor = (dataType: string): AppPrivacyRow => {
 const replacing = (dataType: string, change: Partial<AppPrivacyRow>): AppPrivacyRow[] =>
   APP_PRIVACY_LABEL.map((row) => (row.play.dataType === dataType ? { ...row, ...change } : row));
 
+/** The Email Address row, filed in App Store Connect after the other rows (#3754). */
+const EMAIL_FILED = {
+  status: 'confirmed',
+  date: '2026-12-31',
+  where: 'https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813',
+};
+
 describe('the App Privacy label and Play’s Data Safety rows', () => {
   it('pair one to one, each Apple row read against its Play row as Play answers it now', () => {
     expect(labelFaults(DATA_SAFETY_DECLARATION, APP_PRIVACY_LABEL)).toEqual([]);
@@ -172,11 +179,8 @@ describe('the App Privacy label and Play’s Data Safety rows', () => {
     });
     expect(email.why).toContain('#3742');
     expect(email.why).not.toContain('no email field');
-    // Awaiting the owner's filing, with the question and the answer the issue asks for.
-    expect(email.owner).toMatchObject({ status: 'to confirm' });
-    expect(email.owner.status === 'to confirm' && email.owner.recommendation).toContain(
-      'Linked to You',
-    );
+    // Filed in App Store Connect as this row gives it, and read there that day.
+    expect(email.owner).toEqual(EMAIL_FILED);
     expect(appStoreLabel(APP_PRIVACY_LABEL).linkedToYou).toContain('Email Address');
   });
 
@@ -242,19 +246,22 @@ describe('the owner’s answers', () => {
     ).toEqual([`${name} is to confirm with no question or no recommendation`]);
   });
 
-  it('are confirmed on every row, on 2026-11-29 on #3531, and the two the research could not settle say how', () => {
+  it('are confirmed on every row, on 2026-11-29 on #3531 but for the email address, and the two the research could not settle say how', () => {
     // A row the owner has not answered is listed here, so a PR that adds or
     // re-opens one changes this list where a reviewer sees it.
     const pending = APP_PRIVACY_LABEL.filter((row) => row.owner.status !== 'confirmed');
-    // #3754 re-opened the Email Address row: the owner files it in App Store
-    // Connect, and that filing is the confirmation this row waits on.
-    expect(pending.map((row) => row.play.dataType)).toEqual(['Personal info — Email address']);
-    for (const { owner } of APP_PRIVACY_LABEL.filter((row) => row.owner.status === 'confirmed')) {
-      expect(owner).toEqual({
-        status: 'confirmed',
-        date: '2026-11-29',
-        where: 'https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110',
-      });
+    expect(pending.map((row) => row.play.dataType)).toEqual([]);
+    for (const { appleType, owner } of APP_PRIVACY_LABEL) {
+      // #3754 changed the Email Address row's answer after that day, so it was filed on its own.
+      expect(owner, appleType).toEqual(
+        appleType === 'Email Address'
+          ? EMAIL_FILED
+          : {
+              status: 'confirmed',
+              date: '2026-11-29',
+              where: 'https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110',
+            },
+      );
     }
     for (const dataType of [
       'Location — approximate location',
@@ -369,6 +376,24 @@ describe('the privacy policy, on an iPhone or iPad', () => {
 
   it('is the policy the header says covers the iOS app', () => {
     expect(POLICY).toContain('the iOS app for iPhone and iPad');
+  });
+});
+
+describe('RELEASE.md §13, which records what App Store Connect lists', () => {
+  it('names every type the label shows, and how many there are', () => {
+    const release = readFileSync(new URL('apps/mobile/RELEASE.md', ROOT), 'utf8').replace(
+      /\s+/g,
+      ' ',
+    );
+    const listed = /App Store Connect, read on 2026-12-31, lists (\d+) types: ([^.]*)\./.exec(
+      release,
+    );
+    expect(listed, 'the sentence that lists them').not.toBeNull();
+    const types = (listed?.[2] ?? '').split(/, | and /);
+    const { linkedToYou } = appStoreLabel(APP_PRIVACY_LABEL);
+    expect(types).toHaveLength(linkedToYou.length);
+    expect(new Set(types)).toEqual(new Set(linkedToYou));
+    expect(Number(listed?.[1])).toBe(linkedToYou.length);
   });
 });
 

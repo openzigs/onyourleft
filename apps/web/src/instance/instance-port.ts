@@ -125,6 +125,7 @@ import {
   EMPTY_CODE_TEXT,
   NOT_A_LINK_TEXT,
   RECOVERY_REFUSAL_TEXT,
+  reviewKeysIn,
   typedCode,
 } from './recovery-review';
 
@@ -583,6 +584,13 @@ export interface InstanceStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  /**
+   * How every key is found, for those that no list can name ({@link reviewKeysIn}).
+   * ⚠️ Asked of every storage: one without them would read as holding no review,
+   * and an erase would leave its key without a word.
+   */
+  readonly length: number;
+  key(index: number): string | null;
 }
 
 /**
@@ -1009,6 +1017,13 @@ const ACCOUNT_CHANGE_KINDS: readonly AccountChangeEntry['kind'][] = [
   'key_added',
   'key_revoked',
   'username_set',
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
+];
+/** What the instance's operator did (#5119): these entries have no key as their actor, and no others. */
+const BY_THE_OPERATOR: readonly AccountChangeEntry['kind'][] = [
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
 ];
 const ACCOUNT_CHANGE_VIA: readonly NonNullable<AccountChangeEntry['via']>[] = [
   'link_code',
@@ -1039,13 +1054,17 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | 'unknown-kind' 
     typeof field === 'string' && DEVICE_KEY.test(field);
   const kind = ACCOUNT_CHANGE_KINDS.find((each) => each === row.kind);
   const via = row.via === null ? null : ACCOUNT_CHANGE_VIA.find((each) => each === row.via);
+  const operators = kind !== undefined && BY_THE_OPERATOR.includes(kind);
+  // A kind this app does not know may be the operator's too.
+  const actor =
+    row.actorKey === null ? operators || kind === undefined : key(row.actorKey) && !operators;
   const nameable = typeof row.kind === 'string' && NAMEABLE_KIND.test(row.kind);
   if (
     !whole(row.id) ||
     !whole(row.at) ||
     (kind === undefined && !nameable) ||
     via === undefined ||
-    !key(row.actorKey) ||
+    !actor ||
     !(row.subjectKey === null || key(row.subjectKey)) ||
     !(row.subjectAddedAt === null || whole(row.subjectAddedAt)) ||
     !(row.address === null || typeof row.address === 'string')
@@ -1057,7 +1076,7 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | 'unknown-kind' 
     id: row.id,
     at: row.at,
     kind,
-    actorKey: row.actorKey,
+    actorKey: row.actorKey as string | null,
     subjectKey: row.subjectKey,
     subjectAddedAt: row.subjectAddedAt,
     via,
@@ -1097,16 +1116,27 @@ export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undef
  */
 let instanceErasures = 0;
 
-export function instanceEraser(storage: Pick<InstanceStorage, 'removeItem'> | undefined): {
+export function instanceEraser(storage: Omit<InstanceStorage, 'setItem'> | undefined): {
+  /** Whether any of what `forget` removes is there (#5097). */
+  held(): boolean;
   forget(): void;
 } {
+  const keys = [
+    INSTANCE_SESSION_STORAGE_KEY,
+    INSTANCE_ACCOUNT_STORAGE_KEY,
+    // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
+    ...INSTANCE_AGREEMENT_STORAGE_KEYS,
+    // #3913: and what this device knew of its post-quantum key, kept by its address.
+    HYBRID_STATE_STORAGE_KEY,
+  ];
   return {
+    held: () =>
+      reviewKeysIn(storage).length > 0 ||
+      keys.some((key) => (storage?.getItem(key) ?? null) !== null),
     forget: () => {
       instanceErasures += 1;
-      storage?.removeItem(INSTANCE_SESSION_STORAGE_KEY);
-      storage?.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
-      // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
-      for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) storage?.removeItem(key);
+      // #5219: read before any goes, because a key's place moves when one before it does.
+      for (const key of [...keys, ...reviewKeysIn(storage)]) storage?.removeItem(key);
     },
   };
 }
@@ -1991,6 +2021,10 @@ function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
     getItem: (key) => kept.get(key) ?? null,
     setItem: (key, value) => void kept.set(key, value),
     removeItem: (key) => void kept.delete(key),
+    get length() {
+      return kept.size;
+    },
+    key: (index) => [...kept.keys()][index] ?? null,
   };
 }
 
@@ -2805,11 +2839,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         // Sealed-only (#1193, #1208): a copy that may not seal sends nothing.
         const session = await sealedSessionOf(dependencies, kit);
         if (session.kind === 'closed') return { kind: 'unavailable', text: session.text };
-        // #3931: the instance hands a `username_set` entry only to an app
-        // that names it, so an app from before it is never handed one.
+        // #3931, #5119: the instance hands an entry of these kinds only to an
+        // app that names them, so an app from before one is never handed it.
         const answer = await session.sealed.call('GET', '/v1/auth/account-changes', {
           token: session.token,
-          query: { include: 'username_set' },
+          query: { include: ['username_set', ...BY_THE_OPERATOR] },
         });
         if (answer.status === 401) return { kind: 'unavailable', text: unavailable['signed-out'] };
         const body = answer.body as Record<string, unknown> | null;
@@ -2938,6 +2972,8 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       // comes back from the next card's flag, a verified hybrid statement, or
       // the probe (ADR 0109 D-5).
       storage.removeItem(HYBRID_STATE_STORAGE_KEY);
+      // #5219: a review's key names the instance and this device's key.
+      for (const key of reviewKeysIn(storage)) storage.removeItem(key);
       try {
         // #1210: signing out is sealed and device-signed, so the token alone
         // ends no session; a device with no pin signs out in plaintext.

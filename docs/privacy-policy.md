@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-29.** This is the policy for the On Your Left Android app
+**Last updated: 2027-01-01.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from, including the copy this project offers as a web page. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -161,6 +161,7 @@ your own action:
 | Health and fitness data — heart rate, power, cadence | a Bluetooth heart-rate strap, power meter or smart trainer |
 | Routes, segments, efforts and workouts | drawn in the app, or imported from a file you choose |
 | A threshold power and a unit preference | typed by you in Settings |
+| Your rider's kit colour and your bicycle's paint | chosen by you in Settings, kept with your rides on this device, and in the account export |
 | Your list of words to mask before anything is sent to a hosted model — a street, a town, a name | typed by you in Settings; kept with your rides on this device, not put in the account export, and *Erase everything* removes it |
 | The map blocks your open-world rides read whole, with the names of their streets and when you last rode through each, up to 256 for each rider | read from the map host as you ride an open-world ride (see *An open-world ride* under **What leaves the device**); kept on this device, not put in the account export, not synced, not sent to an instance, and *Erase everything* removes them |
 | Whether the app is shown light or dark, if you chose one | chosen by you in Settings, and kept in this device's browser storage; *Erase everything* removes it |
@@ -183,7 +184,8 @@ its data to your Google account and not to copy it to a new phone when you set o
 ([#1451](https://github.com/openzigs/onyourleft/issues/1451)). A phone maker's own transfer tool
 works outside the app, and the app cannot control what it copies. To move your rides to a new device,
 use **Files → Take everything with you** on this one, and import the ride files it gives you with
-**Files → Import** on the new one.
+**Files → Import** on the new one. In the Android and iOS apps this is one .zip file. Open it first,
+then import the ride files inside it.
 
 **Nothing here is linked to an identity unless you connect to an instance.** The app never asks for
 a phone number or a date of birth, and it has no field to put one in. It asks for an email address
@@ -238,7 +240,10 @@ own computer, which travels unencrypted when your computer's address starts with
 - **The app's own files, if you use it as a web page.** Your browser asks our host for them. See
   **The app as a web page** below. The Android and iOS apps hold theirs already and ask for none.
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
-  put it and it is then out of the app's hands.
+  put it and it is then out of the app's hands. One button on a ride saves its file and then opens
+  another site's upload page in your browser. If you have set privacy zones, the file is trimmed by
+  them; if you have none, it holds the whole ride. The app sends that site nothing. The site sees
+  what any site you visit sees, and what you give it.
 - **A route you choose to share.** A copy, trimmed by your privacy zones.
 - **Signing in to an instance you chose to connect to.** This device's public key, the name other
   riders will see if you type one, and — as with any server — your internet address and your device
@@ -389,7 +394,8 @@ little.
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
 browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
-with you**.
+with you**. In the Android and iOS apps this is one .zip file. Open it first, then import the ride
+files inside it.
 
 **This copy cannot connect to an instance**, and sends nothing to one. What this policy says about an
 instance does not apply to it.
@@ -441,10 +447,10 @@ already knows, your name there, and a room you make, join and ride in.
 
 | Data | What leaves the device, and to whom | When | How to delete it |
 | --- | --- | --- | --- |
-| This device's public key | sent to the instance you connected to, which keeps it on your account there, with when it was added and last used | when you press *Connect* | *Disconnect* makes this device forget the instance and ends this device's sign-in there, but the key stays on your account there. To remove another of your devices, press its *Revoke* button under **Your devices on this instance** on the Instance screen: its sign-ins end and it can never sign in again, and the instance keeps its key on your account, marked removed, with when it was removed. The app does not remove the device you are using, or the last device on your account. Every key is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
+| This device's public key | sent to the instance you connected to, which keeps it on your account there, with when it was added and last used. On a server where the owner has turned on the pages about riders, your account also keeps how it was made: by invitation, by approval or by open sign-up. The owner can see it. It is erased with your account. | when you press *Connect* | *Disconnect* makes this device forget the instance and ends this device's sign-in there, but the key stays on your account there. To remove another of your devices, press its *Revoke* button under **Your devices on this instance** on the Instance screen: its sign-ins end and it can never sign in again, and the instance keeps its key on your account, marked removed, with when it was removed. The app does not remove the device you are using, or the last device on your account. Every key is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | The name other riders see | sent to that instance each time you press *Connect* with a name typed, or *Sign in as the owner* with one typed after claiming your own server, and each time you press *Change my name* on the Instance screen. From *Connect* or *Sign in as the owner*, the instance keeps it with your account only the first time it sees this device, and ignores it after that. When your name there changes, the instance also keeps each earlier name, and when it changed, with your account, for moderation | when you press *Connect*, *Sign in as the owner* or *Change my name* | change it with *Change my name* on the Instance screen; the earlier names stay with your account. It and every earlier name are erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | Your internet address, and your device or browser type | seen by the instance, and by Cloudflare on the way to the project's own instance, as by any server you connect to. The project's own instance does not write your address to its log or its database: it holds it in memory only, for at most an hour, to limit how many requests one address can make. Cloudflare keeps a record of each request to the project's instance — your IP address, the time, and your device or browser type — that our Cloudflare account can see for up to 7 days, as it does for a map request; we do not use it or share it. The project's hosted instance holds your address the same way, in memory only and for at most an hour, and its server writes no access log; Cloudflare only answers the lookup of its name, and sees none of your requests to it. Anybody else's instance decides for itself | every time the app talks to the instance | the project's own instance keeps no copy of your address to delete, and Cloudflare's record ages out of what our Cloudflare account can see after 7 days — we cannot delete it on request. For anybody else's instance, ask its operator |
-| A recovery address | **only if you add one** on the Instance screen ([#3742](https://github.com/openzigs/onyourleft/issues/3742)): the email address, sealed, goes to your instance, which keeps it with your account, with when it was confirmed and which of your devices gave it, and mails a single-use code to it — when you give it, and when you ask to recover your account by mail — and, once it is past its first week, a notice when something about your account changes: it was recovered, a device key was added, your recovery codes were replaced, a recovery address was removed or your username was set or changed, with when, and never the name or a code. Whoever carries that mail can read it. An instance that sends no mail keeps no address | when you press *Mail me a code* | press its *Clear* button under **Recovery addresses** on the Instance screen (one past its first week also needs one of your recovery codes); a full reset of your recovery codes clears every address; and it is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
+| A recovery address | **only if you add one** on the Instance screen ([#3742](https://github.com/openzigs/onyourleft/issues/3742)): the email address, sealed, goes to your instance, which keeps it with your account, with when it was confirmed and which of your devices gave it, and mails a single-use code to it — when you give it, and when you ask to recover your account by mail — and, once it is past its first week, a notice when something about your account changes: it was recovered, a device key was added, your recovery codes were replaced, a recovery address was removed or your username was set or changed, with when, and never the name or a code. Whoever carries that mail can read it. The owner of the server can show this address on its admin pages, to answer you when you write. Each time it is shown is logged, and so is a try that was refused. An instance that sends no mail keeps no address | when you press *Mail me a code* | press its *Clear* button under **Recovery addresses** on the Instance screen (one past its first week also needs one of your recovery codes); a full reset of your recovery codes clears every address; and it is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | What you sync: your rides, and what goes with them | **only if you sync** with the instance, which needs its card: *Sync now* on the Instance screen, offered once you are connected with the card ([#1195](https://github.com/openzigs/onyourleft/issues/1195)). A sync sends each ride on this device that the instance does not hold, as a file this device writes from the ride (a ride imported from a GPX or TCX file is sent as a FIT file too, not as the original), with every sample, **its positions and heart rate included, not trimmed by your privacy zones**, because it is your own copy, and with a signed record that carries the ride's name, when it started and its time zone, its elapsed and moving time, its distance and its average power if it has one — signed with this device's key; each ride's write-up and side-camera report (sentences, and the summary of how your position changed — differences, never a picture); a short summary of each ride that this device writes from its numbers, with no position, date or name in it, so that a later analysis can look back at your history; your notes on your rides, your goals and the documents you added for the analysis; your saved workouts, each one's name, description and blocks, so that an analysis can look at them; your workout goals, the numbers you chose on the workout goals screen, so that another of your devices can use them; the record of each re-plan accepted or refused during a ride, kept with that ride, so that another of your devices has it; and your answer to *May be raced* for each ride. All of it is sealed for that instance alone, as described above. The instance keeps it with your account, and shows none of it to another rider, except a ride you said may be raced, as the next row says: no other rider is sent your rides, and none is sent a position. A sync also brings to this device what another of your devices synced there, your saved workouts included | when you press *Sync* | delete a ride, note, goal, document or saved workout on this device, or clear your workout goals, and then sync: the instance deletes it too, its original file with it, and keeps only a mark that it was deleted: a fingerprint of the file and when the instance received it, and nothing else of the ride. *Disconnect* and erasing this device do not reach what the instance holds; to have it all erased, press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | A searchable copy of what you synced, for the analysis | your instance cuts your synced write-ups, ride summaries, goals, notes and documents into short passages and works out a searchable copy of each with a model on its own machine or its own private network, never a service, so that an analysis can look back at your history. It is not in the instance's export, which says only that the copy exists, which model made it and how many passages it holds | when you sync | goes when its source goes: delete a ride, write-up, goal, note or document here and sync, and your instance deletes its passages in the same step. Erasing this device does not reach it; it is erased with your account on the instance: press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | A ride you said may be raced, as another rider's ghost | **only if you tick *May be raced* on a ride's page and then sync** ([#331](https://github.com/openzigs/onyourleft/issues/331)), and only for a ride on one of your saved routes that none of your privacy zones comes near. This device then tells the instance a fingerprint of that route (a SHA-256 of its points and heights, never the route itself). Another rider on the same instance who holds the same route, imported from the same file, and asks to race a ghost on it may be sent that ride: your display name and your speed, second by second. Never a position, a date, your heart rate or your power, and never a list of riders: one ghost at a time. A rider you blocked, or who blocked you, is not sent it. They race it on their own screen during their ride, and the app does not keep it | when you sync after ticking it | untick *May be raced* and sync: the instance stops sending it at once, and forgets the fingerprint. Add a privacy zone near the route and sync, and it stops too. To have everything erased, press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
@@ -531,12 +537,17 @@ rooms you made or joined, ending every room you made and deleting its route; and
 which the other riders in those races then see as "a rider". It keeps its moderation log, the record
 of what its moderators did and to whom, and, on an instance that offers free write-ups, the
 fingerprint of an email address described under **How long it keeps things** below, if your account
-used any of a new account's free write-ups. The app asks with a statement signed just then by this
-device's key, as well as its sign-in, so a sign-in taken from this device is not enough to erase
-your account. Erasing cannot reach a copy anybody already saved, or another instance. **Nothing on
-this device is deleted**: every ride stays here, and this device forgets the instance's address and
-its sign-in, as *Disconnect* does. If your account there was suspended, the same button is under
-**Decisions about your account**, on the same screen.
+used any of a new account's free write-ups. It also keeps its operator log. If the owner opened a
+page about you, asked to see your email address, suspended your account or lifted that, ended its
+sessions or revoked one of its devices on the admin pages, the entry holds your account id, and
+never your name, your address or anything the owner typed. An entry for a try that was refused can
+hold your account id too. For ended sessions and a revoked device, it also holds a reason from a
+short list, such as that a device was lost. These entries have no end date today. The app asks with
+a statement signed just then by this device's key, as well as its sign-in, so a sign-in taken from
+this device is not enough to erase your account. Erasing cannot reach a copy anybody already saved,
+or another instance. **Nothing on this device is deleted**: every ride stays here, and this device
+forgets the instance's address and its sign-in, as *Disconnect* does. If your account there was
+suspended, the same button is under **Decisions about your account**, on the same screen.
 
 **What only the operator can do.** On the Instance screen you can also revoke another of your
 devices, change your name there with *Change my name*, remove a hosted model key you stored there and
@@ -571,10 +582,17 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   or the admin pages, a change is kept only with its entry: if the entry cannot be written, neither
   is the change. Only the operator command's migrations, backups and restores still stand if their
   entry cannot be written, and the command says so where it ran. A moderation decision, such as a
-  suspension, is written to the server's moderation log and not to the operator log, except a
-  registration decision made from the admin pages, which is written to both logs. **Reading is not
-  logged**, and the owner, who signs in to the server itself, can also read its database and backup
-  files directly, which leaves no entry anywhere.
+  suspension, is written to the server's moderation log. One made from the admin pages is written to
+  both logs. **When the owner looks riders up on the server's admin pages, that is logged**: when,
+  which list or which rider's page, how many names it showed, whether a list was searched or
+  narrowed, and each time an email address was shown, but never the words that were looked for. An
+  entry about a list does not say who was on it. One about a rider's page or email address holds
+  that rider's account id, and it stays when the account is erased. So does an entry for a time the
+  address was asked for and not shown. A rider's page also names the accounts that reported the
+  rider or decided about them. Its entry counts them, and does not say whose they are. When many
+  riders have been shown in one day, the log notes that number too, and names no account. Other
+  reading is not logged, and the owner, who signs in to the server itself, can also read its
+  database and backup files directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.
@@ -1105,7 +1123,8 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   above.
 - **Backups.** The iOS app does not ask iOS to leave what it keeps out of your device's backups, so
   an iCloud or computer backup of your iPhone or iPad may include it. To move your rides to a new
-  device, use **Files → Take everything with you**, as above.
+  device, use **Files → Take everything with you**, as above. In the Android and iOS apps this is one
+  .zip file. Open it first, then import the ride files inside it.
 - **The App Store's privacy label.** Apple's label lists what an app collects in Apple's sense:
   data that leaves the device and is kept for longer than it takes to answer the request. It lists,
   as **Data Linked to You** and for **App Functionality**: Coarse Location, Precise Location,
@@ -1152,7 +1171,8 @@ deletes every ride, route, segment, effort, workout and setting, every picture y
 snapshots included — and the signing key with them, and makes this device forget any instance it
 was connected to, after you type a confirmation phrase. Deleting a ride deletes its snapshots with
 it. The account export (**Files → Export everything**) includes every picture you kept,
-snapshots included.
+snapshots included. In the Android and iOS apps this is one .zip file. Open it first, then import the
+ride files inside it.
 
 **Deleting one ride.** *Delete* on a ride, and *Discard this ride* on a ride the app was still
 holding after it closed, move the ride to **Recently deleted**, at the foot of the Activities screen.

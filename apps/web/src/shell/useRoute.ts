@@ -46,11 +46,19 @@
  * between that render and the subscription is applied rather than missed.
  */
 
-import { addTransitionType, startTransition, useEffect, useEffectEvent, useState } from 'react';
+import {
+  addTransitionType,
+  startTransition,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 import type { RideLeave } from './ride-leave';
 import { NAVIGATION_TRANSITION_TYPE, navigationKind } from './route-motion';
 import { matchHash, type RouteMatch } from './routes';
+import { endFadeIfStalled, endRunningFade } from './running-fade';
 
 function currentHash(): string {
   return globalThis.location.hash;
@@ -71,26 +79,6 @@ export type RouteUpdates = 'transition' | 'synchronous';
  * change of fragment, with the route on screen and the route asked for.
  */
 export type MayAnimate = (from: RouteMatch, to: RouteMatch) => boolean;
-
-/**
- * Ends a view transition that is still running — preparing or animating — so that a navigation which
- * must not animate is never drawn under one — #945's review.
- *
- * A synchronous update starts no transition, and does not end one either:
- * `react-dom` 19.3 skips a running one only for `flushSync`. Measured in
- * Chromium 153 (`motion.browser.spec.ts` §"a ride route asked for while a
- * menu fade is preparing"): without this, Ride asked for while a menu fade was
- * still preparing was committed only after the fade — hundreds of
- * milliseconds in which the rider still saw the menu, frozen or as its
- * snapshot, and no Ride control was there to press. React does not hand out the transition it
- * started, so the document's own handle is the one to skip. Skipping finishes
- * the transition at once, with the page as it now is. Where the engine has no
- * `activeViewTransition` (jsdom) there is nothing animating to end.
- */
-function endRunningFade(): void {
-  // Undefined where the engine has no such property (jsdom), null when idle.
-  globalThis.document.activeViewTransition?.skipTransition();
-}
 
 /**
  * The route the address bar currently selects, and what its parameter captured.
@@ -156,6 +144,14 @@ export function useRoute(
       });
     } else {
       if (next !== hash) {
+        // #945's review: a synchronous update starts no transition, and does
+        // not end one either — `react-dom` 19.3 skips a running one only for
+        // `flushSync`. Measured in Chromium 153 (`motion.browser.spec.ts` §"a
+        // ride route asked for while a menu fade is preparing"): without this,
+        // Ride asked for while a menu fade was still preparing was committed
+        // only after the fade — hundreds of milliseconds in which the rider
+        // still saw the menu, frozen or as its snapshot, and no Ride control
+        // was there to press.
         endRunningFade();
       }
       setHash(next);
@@ -173,6 +169,12 @@ export function useRoute(
       globalThis.removeEventListener('hashchange', onChange);
     };
   }, []);
+
+  // #4662. A layout effect, because React runs those inside the transition's
+  // update: the one that is running is this navigation's.
+  useLayoutEffect(() => {
+    endFadeIfStalled();
+  }, [hash]);
 
   return matchHash(hash);
 }

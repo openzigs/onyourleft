@@ -1164,6 +1164,38 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
       view.destroy();
     }
   });
+
+  it('in the bare ground’s on a July day above the tree line, and the snow’s in January — #5026', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, (along) => 3_250 + along / 20, { latitude: 39.66 });
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const road = [...frame.corridor.vertices];
+    const heights = [...route.elevations];
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const lit = (season: Season, groundColour: number): readonly (readonly number[])[] => {
+      view.setSeason(season);
+      view.render({ ...frame, world: { ...frame.world, groundColour } });
+      return lightOffTheGround();
+    };
+    const { groundColour, snow } = frame.world;
+    const on = (month: number): Season =>
+      seasonOn({ year: 2026, month, day: 15 }, 'north', 39.66, false);
+    try {
+      // With no season told, it is the snow the stylised world draws all year.
+      expect(groundColour).not.toBe(snow.bareColour);
+      expect(lit(on(7), groundColour)).toEqual(lit(NO_SEASON, snow.bareColour));
+      expect(lit(on(1), groundColour)).toEqual(lit(NO_SEASON, groundColour));
+      // The snow is a colour: the road a trainer's grade is read from is where it was.
+      expect([...frame.corridor.vertices]).toStrictEqual(road);
+      expect([...route.elevations]).toStrictEqual(heights);
+    } finally {
+      view.destroy();
+    }
+  });
 });
 
 describe('a view lets the sun through the leaves on a clear day alone — #4981', () => {

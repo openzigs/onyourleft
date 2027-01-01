@@ -216,11 +216,39 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     expect(asProse(PAGE)).toContain('Zylos Labs LLC operates it for the project');
   });
 
-  it('says reading is not logged, on the policy and the page (Fable finding 1)', () => {
+  it('says what the operator log keeps of a rider after their account is erased (#5119)', () => {
+    expect(POLICY).toContain(
+      'It also keeps its operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.',
+    );
+  });
+
+  it('says the same on the page about deleting an account, under what is kept (#5119)', () => {
+    const page = asProse(read('docs/delete-your-account.md'));
+    expect(page.slice(page.indexOf('Kept:'))).toContain(
+      "The instance's operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.",
+    );
+  });
+
+  it('says that the owner can be shown a recovery address, and that each try is logged (#5119)', () => {
+    expect(POLICY).toContain(
+      'The owner of the server can show this address on its admin pages, to answer you when you write. Each time it is shown is logged, and so is a try that was refused.',
+    );
+  });
+
+  it('says that a server with the pages about riders keeps how an account was made (#5119)', () => {
+    expect(POLICY).toContain(
+      'On a server where the owner has turned on the pages about riders, your account also keeps how it was made: by invitation, by approval or by open sign-up. The owner can see it. It is erased with your account.',
+    );
+  });
+
+  it('says what the log keeps when the owner looks riders up, on the policy and the page (#5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('every action taken there is written');
       expect(text).not.toContain('every action there is written');
-      expect(text).toContain('Reading is not logged');
+      expect(text).not.toContain('Reading is not logged');
+      expect(text).toContain(
+        `When the owner looks riders up on the server's admin pages, that is logged: when, which list or which rider's page, how many names it showed, whether a list was searched or narrowed, and each time an email address was shown, but never the words that were looked for. An entry about a list does not say who was on it. One about a rider's page or email address holds that rider's account id, and it stays when the account is erased. So does an entry for a time the address was asked for and not shown. A rider's page also names the accounts that reported the rider or decided about them. Its entry counts them, and does not say whose they are. When many riders have been shown in one day, the log notes that number too, and names no account. Other reading is not logged, and the owner, who signs in to the server itself, can also read its database and backup files directly, which leaves no entry anywhere.`,
+      );
     }
   });
 
@@ -244,7 +272,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     );
   });
 
-  it('says an app or admin change is kept only with its log entry, and a registration decision goes to both logs (delivery review findings 1 and 5)', () => {
+  it('says an app or admin change is kept only with its log entry, and a decision made from the admin pages goes to both logs (delivery review findings 1 and 5; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('If that entry cannot be written, the change still happens');
       expect(text).not.toContain('if that entry cannot be written, the change still happens');
@@ -254,9 +282,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
       expect(text).toContain(
         "Only the operator command's migrations, backups and restores still stand if their entry cannot be written",
       );
-      expect(text).toContain(
-        'a registration decision made from the admin pages, which is written to both logs',
-      );
+      expect(text).toContain('One made from the admin pages is written to both logs.');
     }
   });
 
@@ -286,11 +312,12 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('puts a moderation decision in the moderation log and not the operator log, but a registration decision in both (delivery review nit 4 of the third fix round)', () => {
+  it('puts a moderation decision in the moderation log, and one made from the admin pages in both (delivery review nit 4 of the third fix round; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain("written to the server's moderation log instead");
+      expect(text).not.toContain('and not to the operator log');
       expect(text).toContain(
-        "is written to the server's moderation log and not to the operator log, except a registration decision made from the admin pages, which is written to both logs.",
+        "A moderation decision, such as a suspension, is written to the server's moderation log. One made from the admin pages is written to both logs.",
       );
     }
   });

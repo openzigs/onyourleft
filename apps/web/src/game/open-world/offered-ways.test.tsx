@@ -121,11 +121,20 @@ function ridden(
   /** Ride time between frames, where it is not {@link OfferedWaysRide.rideTo}'s own. */
   frameMs?: number,
 ): void {
+  // Three hooks and not one (#3397), each with 10 s of its own: the first frame,
+  // which is half of the densest town's time, and then each half of the ride.
+  // In one hook they came near the 10 s under coverage on a slow runner.
   beforeAll(async () => {
     wayRoadsHanded.length = 0;
     stationsAsked.length = 0;
     ride = await startOfferedWaysRide(streets, column, START_ROW);
-    await ride.rideTo(metres, frameMs);
+    await ride.rideTo(1, frameMs);
+  });
+  beforeAll(async () => {
+    await ride?.rideTo(metres / 2, frameMs);
+  });
+  beforeAll(async () => {
+    await ride?.rideTo(metres, frameMs);
   });
   afterAll(() => {
     ride?.end();

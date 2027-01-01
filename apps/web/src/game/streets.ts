@@ -157,10 +157,10 @@
  * off it stays off until the far end has passed it, because read afresh each
  * frame a piece came and went on alternate frames. At the near end, behind
  * the rider, a piece is kept: taking it off would take the pavement beside
- * the rider with it. ⚠️ On a climb it is under the other pass's ground, which
- * hides it; DESCENDING stacked hairpins it is 5.5 to 14.2 m over it, in view
- * (`close-passes-ground.test.ts` pins that). Not fixed: its tail wants
- * cutting, without building the pavements' mesh again every frame.
+ * the rider with it. On a climb it is under the other pass's ground, which
+ * hides it. Descending stacked hairpins its tail stood 5.5 to 14.2 m over that
+ * ground, in view, so the tail is cut off it ({@link withoutTails}, #4560), in
+ * steps of {@link TAIL_CUT_METRES}, so that the mesh is not built every frame.
  *
  * Pure, and names no rendering library.
  */
@@ -673,6 +673,13 @@ export interface VillageStreet {
    * placed by all of its paths is placed by these, and stays where it was.
    */
   readonly whole?: VillageStreet;
+  /**
+   * #4560: where its tail was cut off behind the drawn road, on its own
+   * odometer: its {@link pavement}, {@link furniture}, {@link doorPaths} and
+   * {@link anchors} start there. {@link walks} are still the whole street's, so
+   * nobody walking it is moved. @see withoutTails, onCutTail
+   */
+  readonly cutAt?: number;
 }
 
 /** How near a plot's building an empty plot is the same one, in metres: a lap apart they differ by a rounding. */
@@ -759,7 +766,7 @@ export function withoutEmptyPlots(
                 path !== paths[index] && path.walk.at(-3) === x && path.walk.at(-1) === z,
             ),
         ),
-        whole: street,
+        whole: street.whole ?? street,
       };
       known.push(less);
     }
@@ -1083,13 +1090,225 @@ function reachesOffTheGround(
       const z = walk[point * 3 + 2] as number;
       if (off(x, y, z)) return true;
       // Out from the road, on the walk's own side of it.
-      const frame = drawnRoadFrame(profile, origin, distanceOnRoute(profile, along));
-      if (frame === undefined) continue;
-      const side = Math.sign((x - frame.x) * frame.normalX + (z - frame.z) * frame.normalZ);
-      if (off(x + frame.normalX * side * out, y, z + frame.normalZ * side * out)) return true;
+      const edge = outerEdge(profile, origin, along, x, z, out);
+      if (edge !== undefined && off(edge.x, y, edge.z)) return true;
     }
     return false;
   });
+}
+
+/**
+ * How far apart the places are where a street's tail may be cut, in metres:
+ * **12** — #4560. The pavements are one mesh, built again at every cut, so a
+ * cut is made once in this much riding and not once a metre. It takes as much
+ * again of the pavement beside the drawn road at most, whose near end is 60 m
+ * behind the rider. @see withoutTails
+ */
+export const TAIL_CUT_METRES = 12;
+
+/** Each street {@link withoutTails} has cut, as it was last cut. */
+const cutStreets = new WeakMap<VillageStreet, VillageStreet>();
+
+/**
+ * `streets` with the tail cut off each that reaches behind the near end of the
+ * road a frame draws, `fromMetres` on the odometer, over ground drawn for
+ * another pass — #4560: up to the last point of its walks there, or of the
+ * pavement's outer edge beside one, more than {@link PAVEMENT_OFF_GROUND_METRES}
+ * over `ground`, and on to the next {@link TAIL_CUT_METRES}. A tail UNDER that
+ * ground is hidden by it and is kept, as is one over no drawn ground at all.
+ * `streets` itself where none is cut.
+ *
+ * ⚠️ **Once cut, cut until the street is past the near end again** (a loop's
+ * next lap), and only ever further on: @see onTheDrawnRoad for why.
+ */
+export function withoutTails(
+  streets: readonly VillageStreet[],
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  fromMetres: number,
+  ground: TerrainMesh,
+): readonly VillageStreet[] {
+  const total: number = profile.totalDistance;
+  let changed = false;
+  const kept = streets.map((street) => {
+    // The copy of it the near end is in, or has passed: the last lap's that starts before it.
+    const lap =
+      profile.loop && total > 0 ? Math.floor((fromMetres - street.from) / total) * total : 0;
+    if (!(street.from + lap < fromMetres && street.to + lap >= fromMetres)) {
+      cutStreets.delete(street);
+      return street;
+    }
+    let cut = cutStreets.get(street);
+    const over = lastOverTheGround(
+      street,
+      profile,
+      origin,
+      cut?.cutAt ?? street.from,
+      fromMetres - lap,
+      ground,
+    );
+    if (over !== undefined) {
+      const steps = Math.floor((over - street.from) / TAIL_CUT_METRES) + 1;
+      cut = cutAtTail(street, street.from + steps * TAIL_CUT_METRES);
+      cutStreets.set(street, cut);
+    }
+    if (cut === undefined) return street;
+    changed = true;
+    return cut;
+  });
+  return changed ? kept : streets;
+}
+
+/**
+ * The furthest along of `street`'s walks' points from `from` to `to` that
+ * stands over `ground` by more than {@link PAVEMENT_OFF_GROUND_METRES}, or has
+ * the pavement's outer edge beside it do so.
+ */
+function lastOverTheGround(
+  street: VillageStreet,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  from: number,
+  to: number,
+  ground: TerrainMesh,
+): number | undefined {
+  const under = groundHeightReader(ground);
+  const over = (x: number, y: number, z: number): boolean =>
+    y - under(x, z) > PAVEMENT_OFF_GROUND_METRES;
+  let last: number | undefined;
+  street.walks.forEach((walk, index) => {
+    const alongs = street.walkAlongs[index] as Float64Array;
+    const out = (street.walkWidths[index] as number) - WALK_FROM_KERB_METRES;
+    // From the far end back, so the first found is this walk's last.
+    for (let point = alongs.length - 1; point >= 0; point -= 1) {
+      const along = alongs[point] as number;
+      if (along >= to) continue;
+      if (along < Math.max(from, last ?? from)) return;
+      const x = walk[point * 3] as number;
+      const y = walk[point * 3 + 1] as number;
+      const z = walk[point * 3 + 2] as number;
+      const edge = outerEdge(profile, origin, along, x, z, out);
+      if (over(x, y, z) || (edge !== undefined && over(edge.x, y, edge.z))) {
+        last = along;
+        return;
+      }
+    }
+  });
+  return last;
+}
+
+/** The place `out` metres further from the road than the walk's point `(x, z)` at `along`. */
+function outerEdge(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  along: number,
+  x: number,
+  z: number,
+  out: number,
+): { readonly x: number; readonly z: number } | undefined {
+  const frame = drawnRoadFrame(profile, origin, distanceOnRoute(profile, along));
+  if (frame === undefined) return undefined;
+  const side = Math.sign((x - frame.x) * frame.normalX + (z - frame.z) * frame.normalZ);
+  return { x: x + frame.normalX * side * out, z: z + frame.normalZ * side * out };
+}
+
+/** `street` from `cutAt` on. @see withoutTails */
+function cutAtTail(street: VillageStreet, cutAt: number): VillageStreet {
+  const cut = { ...street, whole: street.whole ?? street, cutAt };
+  const kept = ({ x, z }: { readonly x: number; readonly z: number }): boolean =>
+    !onCutTail(cut, x, z);
+  return {
+    ...cut,
+    pavement: pavementFrom(street, cutAt),
+    furniture: street.furniture.filter(kept),
+    doorPaths: street.doorPaths.filter(({ along }) => along >= cutAt),
+    anchors: street.anchors.filter(kept),
+  };
+}
+
+/**
+ * Whether `(x, z)` is on the tail cut off `street`, if any is: whether the
+ * nearest point of its walks is there, and no further off than `within`, in
+ * metres. @see withoutTails
+ */
+export function onCutTail(
+  street: VillageStreet,
+  x: number,
+  z: number,
+  within = Number.POSITIVE_INFINITY,
+): boolean {
+  const { cutAt } = street;
+  if (cutAt === undefined) return false;
+  let least = within * within;
+  let nearest = cutAt;
+  street.walks.forEach((walk, index) => {
+    const alongs = street.walkAlongs[index] as Float64Array;
+    for (let point = 0; point < alongs.length; point += 1) {
+      const dx = (walk[point * 3] as number) - x;
+      const dz = (walk[point * 3 + 2] as number) - z;
+      const gap = dx * dx + dz * dz;
+      if (gap >= least) continue;
+      least = gap;
+      nearest = alongs[point] as number;
+    }
+  });
+  return nearest < cutAt;
+}
+
+/**
+ * `street`'s pavement with no face of it short of `cutAt`, and the near end of
+ * a strip cut through closed as it was. The strips are {@link MeshBuilder.strip}'s,
+ * one a walk and in its order: three faces between every two sections, then the
+ * strip's two ends, four corners and six indices each.
+ */
+function pavementFrom(street: VillageStreet, cutAt: number): PavementMesh {
+  const { pavement } = street;
+  const faces: number[] = [];
+  /** Each near end to be closed: where its face is among `faces`, and the first face kept. */
+  const closed: { readonly at: number; readonly first: number }[] = [];
+  let face = 0;
+  for (const alongs of street.walkAlongs) {
+    const pieces = alongs.length - 1;
+    const first = alongs.findIndex((along) => along >= cutAt);
+    if (first >= 0 && first < pieces) {
+      for (let each = first * 3; each < pieces * 3 + 2; each += 1) faces.push(face + each);
+      if (first > 0) closed.push({ at: faces.length - 2, first: face + first * 3 });
+    }
+    face += pieces * 3 + 2;
+  }
+  const positions = new Float32Array(faces.length * 12);
+  const normals = new Float32Array(faces.length * 12);
+  const uvs = new Float32Array(faces.length * 8);
+  const indices = new Uint32Array(faces.length * 6);
+  faces.forEach((from, to) => {
+    positions.set(pavement.positions.subarray(from * 12, from * 12 + 12), to * 12);
+    normals.set(pavement.normals.subarray(from * 12, from * 12 + 12), to * 12);
+    uvs.set(pavement.uvs.subarray(from * 8, from * 8 + 8), to * 8);
+    for (let at = 0; at < 6; at += 1) {
+      indices[to * 6 + at] = (pavement.indices[from * 6 + at] as number) + (to - from) * 4;
+    }
+  });
+  for (const { at, first } of closed) {
+    // Its corners are the kerb's foot and top and the back's, which begin the
+    // first two faces of their kinds kept; the kerb's third corner is a section on.
+    const kerb = first * 12;
+    const back = (first + 2) * 12;
+    positions.set(pavement.positions.subarray(kerb, kerb + 6), at * 12);
+    positions.set(pavement.positions.subarray(back, back + 6), at * 12 + 6);
+    const [x, , z] = positions.subarray(at * 12) as unknown as [number, number, number];
+    const acrossX = (positions[at * 12 + 6] as number) - x;
+    const acrossZ = (positions[at * 12 + 8] as number) - z;
+    const onX = (pavement.positions[kerb + 6] as number) - x;
+    const onZ = (pavement.positions[kerb + 8] as number) - z;
+    // Square to the pavement's width, and away from the rest of the strip.
+    const width = Math.hypot(acrossX, acrossZ) || 1;
+    const away = acrossZ * onX - acrossX * onZ > 0 ? -1 : 1;
+    for (let corner = 0; corner < 4; corner += 1) {
+      normals[(at * 4 + corner) * 3] = (acrossZ / width) * away;
+      normals[(at * 4 + corner) * 3 + 2] = (-acrossX / width) * away;
+    }
+  }
+  return { positions, normals, uvs, indices };
 }
 
 /** Whether a city's pavement stands on `side` where the map says `here` — #1637. @see the header */

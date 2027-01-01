@@ -465,6 +465,7 @@ import {
 import { GroupPlanner, groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
+  groupPullOffWithin,
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
@@ -2402,6 +2403,11 @@ function GameScreen({
         setWithLapRace(false);
         setWithDelivery(false);
         changePacer({ on: false });
+      } else {
+        // The device can hold both on (#3369). The group's "off" keeps the pacer
+        // as it is shown too, or the next visit opens with one the rider last
+        // saw off (#5095).
+        changePacer({});
       }
     },
     [changeGroup, changePacer],
@@ -7219,6 +7225,14 @@ function GameScreen({
           groupRide: racing === undefined && grouping !== undefined,
           // #4363: and this ride's own memory of its cars, the same every frame.
           movingCarMemory: (movingCarMemoryRef.current ??= movingCarMemory()),
+          // #4374: and whether a member may soon pull off into the cars' lane, so
+          // none that would meet them there comes into view. Optional the
+          // unsafe way round (`scene.ts`), so `group-ride-wiring.test.tsx`
+          // reads it back off every frame's input.
+          pullOffWithin:
+            racing === undefined && grouping !== undefined
+              ? (seconds) => groupPullOffWithin(grouping, seconds)
+              : undefined,
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
@@ -7535,7 +7549,11 @@ function GameScreen({
               names,
               world,
               view.hasContext
-                ? nameTags(frame, { width: world.clientWidth, height: world.clientHeight })
+                ? nameTags(
+                    frame,
+                    { width: world.clientWidth, height: world.clientHeight },
+                    view.drawnWorld,
+                  )
                 : [],
             );
           }
@@ -7818,6 +7836,8 @@ function GameScreen({
     let heldWhenSaid = shown.asked;
     /** A refusal the rider has still to hear. */
     let owed: string | undefined;
+    /** The grade the trainer had confirmed when {@link owed} was: another one is a write landed since. */
+    let confirmedWhenOwed = shown.confirmed;
     // The HUD's region is one, and *End ride*'s question has it while it is
     // open (`askToEnd`), so a refusal waits for the answer. The region sets its
     // text in place, so a sentence it already holds is heard again only if it
@@ -7832,9 +7852,13 @@ function GameScreen({
       owed = undefined;
     };
     const ease = (): void => {
-      sayOwed();
       // Read BEFORE the next write is offered: offering one clears the fault.
       const now = gradient.state();
+      // #5083: a write has landed since and nothing is wrong now, so the refusal
+      // is no longer true. By the grade CONFIRMED: `fault` and `asked` both move
+      // while a write is only on its way, and that one may be refused too.
+      if (now.fault === undefined && now.confirmed !== confirmedWhenOwed) owed = undefined;
+      sayOwed();
       if (now.asked !== shown.asked || now.fault !== shown.fault) {
         shown = now;
         setPausedRoad(now);
@@ -7847,6 +7871,7 @@ function GameScreen({
           gradientFaultRef.current = now.fault;
           heldWhenSaid = now.asked;
           owed = `Trainer: ${now.fault}`;
+          confirmedWhenOwed = now.confirmed;
           sayOwed();
         }
       }

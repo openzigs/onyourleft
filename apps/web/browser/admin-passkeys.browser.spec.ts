@@ -36,7 +36,18 @@ interface AdminBrowserInstance {
 }
 
 interface AdminBrowserTesting {
-  startAdminInstance(options?: { readonly loopback?: boolean }): Promise<AdminBrowserInstance>;
+  startAdminInstance(options?: {
+    readonly loopback?: boolean;
+    readonly riders?: readonly {
+      readonly id: string;
+      readonly displayName: string;
+      readonly createdAt: number;
+      readonly registrationState: string;
+      readonly email?: string;
+      readonly ownService?: true;
+      readonly secondDevice?: true;
+    }[];
+  }): Promise<AdminBrowserInstance>;
 }
 
 const ADMIN_TESTING = new URL('../../instance/src/admin/admin-browser-testing.ts', import.meta.url)
@@ -281,5 +292,594 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(`${own.origin}/admin/rooms`);
     await expect(page.getByRole('heading', { level: 1, name: 'Rooms' })).toBeVisible();
+  });
+
+  test('200 waiting, ten at a time: a decision on the page that has used the passkey’s answer up is made, asks before it shows who waits, and leads back to that page (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: Array.from({ length: 200 }, (_, index) => ({
+        id: `example${String(index).padStart(3, '0')}`,
+        displayName: `Example Rider ${String(index).padStart(3, '0')}`,
+        createdAt: 1_790_000_000 + index * 60,
+        registrationState: 'pending',
+      })),
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+    await page.getByRole('link', { name: 'Accounts', exact: true }).click();
+    // The way through all of them is twenty pages, the 200 riders one answer shows.
+    const waiting = page.locator('.registrations h3');
+    for (let at = 2; at <= 20; at += 1) {
+      await page.getByRole('link', { name: 'Next riders' }).click();
+      await expect(page).toHaveURL(`${own.origin}/admin/accounts?page=${String(at)}`);
+      await expect(waiting).toHaveCount(10);
+    }
+    await expect(page.getByRole('link', { name: 'Next riders' })).toHaveCount(0);
+    for (const rider of ['Example Rider 190', 'Example Rider 191']) {
+      const form = page.getByRole('form', { name: `Approve ${rider}` });
+      await form.getByLabel(`Reason for approving ${rider}`).fill('Known to the club');
+      await form.getByRole('button', { name: 'Approve' }).click();
+      // In sight at once, above whatever list follows, and what a screen reader is put on.
+      const outcome = page.getByText('Approved.', { exact: true });
+      await expect(outcome).toBeInViewport({ ratio: 1 });
+      await expect(outcome).toBeFocused();
+      if (rider.endsWith('190')) {
+        await expect(page.getByText('Example Rider')).toHaveCount(0);
+        const use = page.getByRole('button', { name: 'Use your passkey' });
+        await expect(use).toBeInViewport({ ratio: 1 });
+        await use.click();
+        await expect(page).toHaveURL(`${own.origin}/admin/accounts?page=20`);
+        await expect(page.getByRole('heading', { name: rider })).toHaveCount(0);
+      }
+    }
+    await expect(waiting).toHaveText(
+      Array.from({ length: 8 }, (_, index) => `Example Rider ${String(192 + index)}`),
+    );
+  });
+
+  test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: Array.from({ length: 55 }, (_, index) => ({
+        id: `example${String(index).padStart(2, '0')}`,
+        // The newest two: a name with a mark that cannot be seen, and one with nowhere to break it.
+        displayName:
+          index === 54
+            ? 'Example \u202eMark'
+            : index === 53
+              ? `Example${'W'.repeat(57)}`
+              : `Example Rider ${String(index).padStart(2, '0')}`,
+        createdAt: 1_790_000_000 + index * 86_400,
+        registrationState: index === 0 ? 'refused' : 'active',
+        ...(index === 53
+          ? { email: `${'example'.repeat(9)}@${'example'.repeat(8)}.org`, ownService: true }
+          : {}),
+      })),
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders`);
+    await expect(page.getByText('56 riders. 50 on this page.')).toBeVisible();
+    // On a screen 1280 wide: every column in sight without scrolling its box, and a rider without scrolling the page.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const box = page.getByRole('region', { name: 'Riders' });
+    const beyond = () => box.evaluate((region) => region.scrollWidth - region.clientWidth);
+    expect(await beyond()).toBe(0);
+    await expect(page.getByRole('rowheader').first()).toBeInViewport({ ratio: 1 });
+    // On a phone each rider is a block, and still a row of a table under its columns.
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await beyond()).toBe(0);
+    await expect(page.getByRole('columnheader')).toHaveCount(8);
+    await expect(
+      page.getByRole('row').nth(1).getByRole('cell', { name: 'Active', exact: true }),
+    ).toHaveCount(1);
+    // The mark stands in the name's own line, and the account id under it.
+    const hidden = page.getByText('U+202E', { exact: true });
+    expect(await hidden.evaluate((mark) => getComputedStyle(mark).display)).toBe('inline');
+    // With the text at twice its size too, nothing is wider than the screen, the header included.
+    const wider = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, 0, 0]);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect(await beyond()).toBe(0);
+    const title = await page.title();
+    await page.getByLabel('Show', { exact: true }).selectOption('Refused');
+    await page.getByRole('button', { name: 'Show riders' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders?state=refused&sort=newest`);
+    await expect(page.getByText('1 rider matches. 1 on this page.')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await page.getByLabel('Name or account id').fill('Example');
+    await page.getByLabel('Show', { exact: true }).selectOption('Refused');
+    await page.getByLabel('Name or account id').press('Enter');
+    // The filter and the search go together, and stay in the form.
+    await expect(page.getByText('1 rider matches. 1 on this page.')).toBeVisible();
+    await expect(page.getByLabel('Name or account id')).toHaveValue('Example');
+    await page.getByLabel('Show', { exact: true }).selectOption('Every rider');
+    await page.getByRole('button', { name: 'Show riders' }).click();
+    await expect(page.getByText('55 riders match. 50 on this page.')).toBeVisible();
+    await page.getByRole('button', { name: 'Next riders' }).click();
+    await expect(page.getByText('55 riders match. 5 on this page.')).toBeVisible();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/search`);
+    expect(await page.title()).toBe(title);
+    // The table scrolls in its own box: the page is no wider than a phone.
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBe(0);
+
+    // One rider, by the name on the list that has nowhere to break. Nothing of them is in the title, and no part is cut off at either width.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    const longName = `Example${'W'.repeat(57)}`;
+    await page.getByRole('link', { name: longName }).click();
+    // Past 200 riders shown, the passkey is asked for, and leads back to this rider.
+    await page.getByRole('button', { name: 'Use your passkey' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example53`);
+    await expect(page.getByRole('heading', { name: longName })).toBeVisible();
+    expect(await page.title()).not.toContain('Example');
+    await expect(page.getByText('Hidden: 1 confirmed.')).toBeVisible();
+    const cutOff = () =>
+      page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('.scroll')].map(
+          (each) => each.scrollWidth - each.clientWidth,
+        ),
+      );
+    for (const [width, size] of [
+      [1280, ''],
+      [390, ''],
+      [390, '200%'],
+      [320, '200%'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate((each) => {
+        document.documentElement.style.fontSize = each;
+      }, size);
+      expect(await cutOff(), `${String(width)} ${size}`).toEqual([0, 0, 0]);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The running instance asks its own keys whether a consent is for what is in use now.
+    await expect(page.getByText(/^Given 2026-/)).toHaveCount(2);
+    // An address as long as one may be is not cut off either.
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    const address = page.getByText('.org (confirmed)');
+    await expect(address).toBeVisible();
+    for (const [width, size] of [
+      [1280, ''],
+      [390, ''],
+      [320, '200%'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate((each) => {
+        document.documentElement.style.fontSize = each;
+      }, size);
+      expect(await cutOff(), `${String(width)} ${size}, an address`).toEqual([0, 0, 0]);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Opened again, it is hidden; and its address, typed, opens nothing.
+    await page.getByRole('link', { name: 'Hide', exact: true }).click();
+    await expect(page.getByText('Hidden: 1 confirmed.')).toBeVisible();
+    await expect(address).toHaveCount(0);
+    await page.goto('about:blank');
+    await page.goto(`${own.origin}/admin/riders/example53`);
+    await expect(page.getByText('Open this page from the admin pages.')).toBeVisible();
+  });
+
+  test('one rider’s page hides an address after 2 minutes and leaves the reader there, says before it closes, stays for one press, and closes to a page that leads back (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: [
+        {
+          id: 'example',
+          displayName: 'Example Rider',
+          createdAt: 1_790_000_000,
+          registrationState: 'active',
+          email: 'example@example.org',
+        },
+      ],
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    // Each second the page's own clock is moved by the test; the header's is the browser's, and is
+    // made 5 seconds here, so that a page that leaves it running is gone while the test looks.
+    await page.clock.install();
+    let shortened = 0;
+    await cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: '*/admin/riders/example*', requestStage: 'Response' }],
+    });
+    cdp.on('Fetch.requestPaused', ({ requestId, responseStatusCode, responseHeaders = [] }) => {
+      const headers = responseHeaders.map(({ name, value }) => {
+        if (name.toLowerCase() !== 'refresh') return { name, value };
+        shortened += 1;
+        return { name, value: value.replace(/^[0-9]+/, '5') };
+      });
+      void cdp.send('Fetch.continueResponse', {
+        requestId,
+        responseCode: responseStatusCode ?? 200,
+        responseHeaders: headers,
+      });
+    });
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await page.getByRole('link', { name: 'Example Rider' }).click();
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+
+    const address = page.getByText('example@example.org');
+    await expect(address).toBeVisible();
+    await page.clock.runFor(1_000);
+    await page.getByRole('link', { name: 'Hide', exact: true }).focus();
+    const place = await page.evaluate(() => {
+      window.scrollTo(0, 400);
+      return window.scrollY;
+    });
+    expect(place).toBeGreaterThan(0);
+    await page.clock.runFor(105_000);
+    await expect(address).toBeVisible();
+    await page.clock.runFor(16_000);
+    await expect(address).toHaveCount(0);
+    const note = page.getByText('Hidden again, because 2 minutes are over.');
+    await expect(note).toHaveRole('status');
+    // What had the focus went with the address.
+    await expect(note).toBeFocused();
+    // Past the header's own time: nothing else of the page has gone.
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect(shortened).toBe(2);
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example/email#email`);
+    expect(await page.evaluate(() => window.scrollY)).toBe(place);
+    await expect(page.getByRole('heading', { name: 'Example Rider' })).toBeVisible();
+
+    const stay = page.getByRole('link', { name: 'Stay on this page' });
+    await page.clock.runFor(440_000);
+    await expect(stay).toBeHidden();
+    // It appears over nothing that has the focus: here a link at the very top of what is seen.
+    const back = page.getByRole('link', { name: 'Back to Riders' });
+    await back.focus();
+    await back.evaluate((node) => {
+      node.scrollIntoView({ block: 'start' });
+    });
+    await page.clock.runFor(40_000);
+    const clear = (): Promise<boolean> =>
+      back.evaluate((node) => {
+        const { top, bottom } = node.getBoundingClientRect();
+        const note = document.querySelector('.closing')?.getBoundingClientRect();
+        // The ring round it is 5 pixels wide.
+        return note !== undefined && top - 5 >= note.bottom && bottom <= window.innerHeight;
+      });
+    expect(await clear()).toBe(true);
+    // Where large text makes it most of a small screen, it covers nothing that has the focus.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await page.clock.runFor(1_000);
+    const warning = page.locator('.closing');
+    const heightOf = (): Promise<number> =>
+      warning.evaluate((node) => node.getBoundingClientRect().height);
+    expect(await heightOf()).toBeGreaterThan(640 / 2);
+    await back.focus();
+    expect(
+      await back.evaluate((node) => {
+        node.scrollIntoView({ block: 'start' });
+        const { left, top, height } = node.getBoundingClientRect();
+        return {
+          // 3rem, at twice the text.
+          height,
+          seen: document.elementFromPoint(left + 5, top + height / 2) === node,
+        };
+      }),
+    ).toEqual({ height: 96, seen: true });
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await expect(warning).not.toBeInViewport();
+    // Up to half of the screen it stays in sight, and what takes the focus from below stops under
+    // it. The screen is made from the note's own height: how many lines it takes is the font's, and
+    // that is not one font on every system.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const tall = await warning.evaluate((node) => (node as HTMLElement).offsetHeight);
+    await back.blur();
+    const atTheEnd = async (height: number): Promise<void> => {
+      await page.setViewportSize({ width: 390, height });
+      await page.clock.runFor(1_000);
+      await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      });
+    };
+    await atTheEnd(tall * 2 - 1);
+    await expect(warning).not.toBeInViewport();
+    await atTheEnd(tall * 2);
+    await expect(stay).toBeInViewport({ ratio: 1 });
+    await back.focus();
+    expect(await clear()).toBe(true);
+    // Also at the very edge, where a browser puts what is only just out of sight.
+    await back.evaluate((node) => {
+      node.scrollIntoView({ block: 'start' });
+    });
+    expect(await clear()).toBe(true);
+    if (size !== null) await page.setViewportSize(size);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '';
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await page.clock.runFor(1_000);
+    // Wherever the reader is on the page, and said to a screen reader.
+    await expect(stay).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.getByRole('status').filter({ hasText: 'This page closes in less than 2 minutes.' }),
+    ).toHaveCount(1);
+    await stay.click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example`);
+    await expect(page.getByRole('heading', { name: 'Example Rider' })).toBeVisible();
+    await expect(stay).toBeHidden();
+
+    // A computer that slept: its timers stood still, and the clock on its wall went on.
+    await page.clock.runFor(1_000);
+    await page.clock.fastForward(13 * 60_000);
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example/closed`);
+    await expect(page.getByText('Example Rider')).toHaveCount(0);
+    // The passkey answered moments ago by the server's clock, and still has to again.
+    await page.getByRole('link', { name: 'Open that rider’s page again' }).click();
+    await expect(page.getByText('This page shows information about riders.')).toBeVisible();
+    await expect(page.getByText('Example Rider')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Use your passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Example Rider' })).toBeVisible();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example`);
+  });
+
+  test('suspends a rider and lifts it, signs their devices out and revokes one; and what is typed outlasts every check that sends nothing (#5119)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: [
+        {
+          id: 'example',
+          displayName: 'Example Rider',
+          createdAt: 1_790_000_000,
+          registrationState: 'active',
+          secondDevice: true,
+        },
+      ],
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    const authenticatorId = await virtualAuthenticator(cdp);
+    await page.clock.install();
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    const [kept] = await instance.passkeys();
+    await instance.confirm(kept?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+    await page.getByRole('link', { name: 'Riders', exact: true }).click();
+    await page.getByRole('link', { name: 'Example Rider' }).click();
+
+    // The result of each change is at the top, and has the focus.
+    const result = async (text: string): Promise<void> => {
+      const said = page.getByText(text);
+      await expect(said).toBeVisible();
+      await expect(said).toBeFocused();
+      await expect(page.getByRole('heading', { name: 'Example Rider' })).toBeVisible();
+    };
+    const ending = page.getByRole('form', { name: 'Sign every device out' });
+    await ending.getByLabel('Why').selectOption('The rider asked');
+    await ending.getByRole('button', { name: 'End sessions' }).click();
+    await result('Every device is signed out. No session was open.');
+    const revoking = page.getByRole('form', { name: 'Revoke the device 5ec0dde1' });
+    await revoking.getByLabel('Why').selectOption('The device was lost');
+    await revoking.getByRole('button', { name: 'Revoke' }).click();
+    await result('The device is revoked. No session was open.');
+    await expect(page.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+    await expect(page.getByText('This is the account’s last working device')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Suspend this account' }).click();
+    const address = `${own.origin}/admin/riders/example/suspend`;
+    await expect(page).toHaveURL(address);
+    const typed = [
+      ['Reason for the log', 'The third time'],
+      [
+        'What they did: the facts you relied on',
+        'They shouted at others.\n\nIn two rooms, & “twice”.',
+      ],
+      ['The terms it breaks, and why (if it breaks them)', 'The rule about other riders'],
+    ] as const;
+    const fillIn = async (): Promise<void> => {
+      for (const [label, text] of typed) await page.getByLabel(label).fill(text);
+      await page.getByLabel('A notice').check();
+      await page.getByLabel('This involves me: declare a conflict of interest').check();
+    };
+    const still = async (): Promise<void> => {
+      for (const [label, text] of typed) await expect(page.getByLabel(label)).toHaveValue(text);
+      await expect(page.getByLabel('A notice')).toBeChecked();
+      await expect(
+        page.getByLabel('This involves me: declare a conflict of interest'),
+      ).toBeChecked();
+      await expect(page).toHaveURL(address);
+    };
+    await fillIn();
+    const send = page.getByRole('button', { name: 'Suspend this account' });
+    const status = page.locator('form[data-step-up] [data-passkey-status]');
+    // Presses it with nothing said of the press before.
+    const press = async (): Promise<void> => {
+      await status.evaluate((node) => {
+        node.textContent = '';
+      });
+      await send.click();
+    };
+    // Cancelled: what a browser answers the page with when somebody closes its passkey window.
+    await page.evaluate(() => {
+      const { credentials } = navigator;
+      const get = credentials.get.bind(credentials);
+      credentials.get = () => {
+        credentials.get = get;
+        return Promise.reject(new DOMException('Cancelled', 'NotAllowedError'));
+      };
+    });
+    await press();
+    await expect(status).toHaveText(
+      'Nothing was changed: the passkey check did not finish. Try again.',
+    );
+    await still();
+    // Failed: the authenticator does not know its user.
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
+    await press();
+    await expect(status).toHaveText(
+      'Nothing was changed: the passkey check did not finish. Try again.',
+    );
+    await still();
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
+    // The server not reached, and the server's own sentence about the form.
+    await page.route('**/admin/step-up', (route) => route.abort());
+    await press();
+    await expect(status).toHaveText(
+      'Nothing was changed: the passkey check did not finish. Try again.',
+    );
+    await page.unroute('**/admin/step-up');
+    await still();
+    const terms = page.getByLabel(typed[2][0]);
+    await terms.fill('');
+    await press();
+    await expect(status).toHaveText('Nothing was changed. Give the law, the terms or both.');
+    await terms.fill(typed[2][1]);
+    await still();
+    // As long as every field takes, in a script whose letters are three bytes each: too long to send.
+    await page.getByLabel(typed[1][0]).fill('例'.repeat(800));
+    await press();
+    await expect(status).toHaveText(
+      'Nothing was changed: the text is too long to send from this page. Make it shorter.',
+    );
+    await page.getByLabel(typed[1][0]).fill(typed[1][1]);
+    await still();
+    // Nothing of it is kept by the browser either: what it holds for this address is nothing.
+    expect(
+      await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]),
+    ).toEqual([0, 0, '']);
+
+    // Before it closes it says to send the text or to copy it; then it takes it away.
+    const note = page.getByRole('status').filter({ hasText: 'This page closes in less than' });
+    await page.clock.runFor(590_000);
+    await expect(note).toBeHidden();
+    await page.clock.runFor(20_000);
+    await expect(note).toHaveText(
+      'This page closes in less than 2 minutes. Send it now, or copy what you have typed. Start again What you have typed is lost then.',
+    );
+    await still();
+    await page.getByRole('link', { name: 'Start again' }).click();
+    await expect(page.getByLabel(typed[0][0])).toHaveValue('');
+    // Nor does the browser bring it back to somebody who left the page and returns.
+    await fillIn();
+    await page.getByRole('link', { name: 'Go back to that rider’s page' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example`);
+    await page.goBack();
+    await expect(page).toHaveURL(address);
+    await expect(page.getByLabel(typed[0][0])).toHaveValue('');
+    await fillIn();
+    await page.clock.runFor(1_000);
+    await page.clock.fastForward(13 * 60_000);
+    await expect(page).toHaveURL(`${own.origin}/admin/riders/example/closed`);
+    await expect(page.locator('body')).not.toContainText(/shouted|third time/);
+
+    // Sent just before it closes: the page is cleared, and what came of it still arrives.
+    await page.goto(`${own.origin}/admin/riders`);
+    await page.getByRole('button', { name: 'Use your passkey' }).click();
+    await page.getByRole('link', { name: 'Example Rider' }).click();
+    await page.getByRole('link', { name: 'Suspend this account' }).click();
+    await fillIn();
+    // As its form is on its way, 13 minutes are over and the page looks at the time.
+    const cleared = page.waitForEvent('console', (message) => message.text() === 'left: ""');
+    await page.evaluate(() => {
+      const form = document.querySelector<HTMLFormElement>('form[data-step-up]');
+      if (form === null) throw new Error('the page has no form');
+      form.submit = () => {
+        HTMLFormElement.prototype.submit.call(form);
+        const late = Date.now() + 13 * 60_000;
+        Date.now = () => late;
+        document.dispatchEvent(new Event('visibilitychange'));
+        console.log(`left: ${JSON.stringify(document.querySelector('main')?.textContent)}`);
+      };
+    });
+    await page.clock.runFor(1_000);
+    await send.click();
+    await cleared;
+    await result('The account is suspended.');
+    await expect(page.getByText('The rider is signed out everywhere')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Lift the suspension' }).click();
+    await expect(page.getByRole('heading', { name: 'Lift a suspension' })).toBeVisible();
+    await page.getByLabel(typed[0][0]).fill('It is over');
+    await page.getByRole('button', { name: 'Lift the suspension' }).click();
+    await result('The suspension is lifted. The rider can sign in again.');
   });
 });

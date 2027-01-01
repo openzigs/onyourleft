@@ -4287,7 +4287,7 @@
     "/v1/auth/account-changes": {
       "get": {
         "operationId": "listAccountChanges",
-        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.",
+        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; since #5119, a key revoked by the instance’s operator (`key_revoked_by_operator`) and a recovery address that went with it (`address_cleared_by_operator`, the address itself in no field), each with no key; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry, and each of the operator’s two kinds, is in `changes` and `notices` only when the path’s query names it, `?include=username_set&include=key_revoked_by_operator`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.",
         "parameters": [
           {
             "name": "include",
@@ -4335,11 +4335,16 @@
                               "link_code_minted",
                               "key_added",
                               "key_revoked",
-                              "username_set"
+                              "username_set",
+                              "key_revoked_by_operator",
+                              "address_cleared_by_operator"
                             ]
                           },
                           "actorKey": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "subjectKey": {
                             "type": [
@@ -4402,11 +4407,16 @@
                               "link_code_minted",
                               "key_added",
                               "key_revoked",
-                              "username_set"
+                              "username_set",
+                              "key_revoked_by_operator",
+                              "address_cleared_by_operator"
                             ]
                           },
                           "actorKey": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "subjectKey": {
                             "type": [
@@ -7692,7 +7702,7 @@
     "/v1/moderation/athletes/{athleteId}/suspend": {
       "post": {
         "operationId": "suspendAthlete",
-        "summary": "Suspend an account: every one of its keys is refused, its sessions end, and other riders stop seeing it. Nothing it owns is deleted. Written to the moderation log.",
+        "summary": "Suspend an account: every one of its keys is refused, its sessions end, and other riders stop seeing it. Nothing it owns is deleted. Written to the moderation log — and, from the instance’s own admin listener (ADR 0130 D-6), with a `rider_suspended` operator log entry in the same transaction.",
         "parameters": [
           {
             "name": "athleteId",
@@ -7836,7 +7846,7 @@
     "/v1/moderation/athletes/{athleteId}/unsuspend": {
       "post": {
         "operationId": "unsuspendAthlete",
-        "summary": "Lift a suspension. Written to the moderation log.",
+        "summary": "Lift a suspension. Written to the moderation log — and, from the instance’s own admin listener (ADR 0130 D-6), with a `rider_unsuspended` operator log entry in the same transaction.",
         "parameters": [
           {
             "name": "athleteId",
@@ -11109,7 +11119,7 @@
     "/v1/operate/log": {
       "get": {
         "operationId": "getOperatorLog",
-        "summary": "The operator log (#2602): every action taken as the instance’s operator, from the app or the CLI on the host, NEWEST first, a page at a time — `?limit=` (1–200, default 50) and `?cursor=` from the page before. Append-only. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "summary": "The operator log (#2602): every action taken as the instance’s operator, from the app, the admin pages or the CLI on the host, and each time an admin page showed riders, NEWEST first, a page at a time — `?limit=` (1–200, default 50) and `?cursor=` from the page before. Append-only. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
         "parameters": [
           {
             "name": "limit",
@@ -11206,7 +11216,17 @@
                               "invite_minted",
                               "setup_done",
                               "analysis_model_pull",
-                              "rider_tokens_revoked"
+                              "rider_tokens_revoked",
+                              "accounts_listed",
+                              "rooms_listed",
+                              "riders_listed",
+                              "riders_shown",
+                              "rider_opened",
+                              "rider_email_shown",
+                              "rider_suspended",
+                              "rider_unsuspended",
+                              "rider_sessions_ended",
+                              "rider_device_revoked"
                             ]
                           },
                           "detail": {

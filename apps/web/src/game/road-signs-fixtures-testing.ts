@@ -157,6 +157,35 @@ export function climbLoop(): RouteProfile {
 }
 
 /**
+ * A loop that falls through a tight hairpin: 500 m north, falling 8 % from
+ * 250 m, a half-circle of 12 m radius, 500 m back south falling to 750 m and
+ * climbing again from 800 m, and a half-circle home. Out of the first hairpin
+ * the leg just ridden is over the rider, on every lap (#4560).
+ */
+export function fallLoop(): RouteProfile {
+  const path: [number, number][] = [];
+  for (let north = 0; north < 500; north += 10) path.push([0, north]);
+  for (let k = 0; k <= 6; k += 1) {
+    const angle = (k / 6) * Math.PI;
+    path.push([12 - 12 * Math.cos(angle), 500 + 12 * Math.sin(angle)]);
+  }
+  for (let north = 490; north >= 0; north -= 10) path.push([24, north]);
+  for (let k = 1; k < 6; k += 1) {
+    const angle = (k / 6) * Math.PI;
+    path.push([12 + 12 * Math.cos(angle), -12 * Math.sin(angle)]);
+  }
+  path.push([0, 0]);
+  return localRoute(
+    path,
+    (along) =>
+      40 -
+      0.08 * Math.min(500, Math.max(0, along - 250)) +
+      (40 * Math.max(0, along - 800)) / (1_000 + 24 * Math.PI - 800),
+    true,
+  );
+}
+
+/**
  * An out-and-back up a hill: 800 m north, climbing 8 % from 300 m, a hairpin
  * of 4 m radius to the right, and back down the other way 8 m east of the
  * way up — so the verge on the right of the way up is the other leg's

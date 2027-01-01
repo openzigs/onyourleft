@@ -11,8 +11,8 @@
  * renderer draws no text: a name drawn into the scene would be a texture and
  * a draw call (the stylised world's budget is draw calls, held at
  * `SCENE_DRAW_CALLS`) or triangles (the realistic world's), and as DOM it is
- * neither — and it is the same in both worlds, because both are seen through
- * the same camera.
+ * neither. Both worlds are seen through the same camera, and only how tall a
+ * rider is drawn differs (#5018): a name is over the head of the world drawn.
  *
  * ## Whose name
  *
@@ -50,8 +50,13 @@
  */
 
 import { cameraRig, projectToFrame } from './camera';
-import { RIDER_HEIGHT_METRES, RIDER_HELMET_AHEAD_METRES } from './bicycle';
+import {
+  REALISTIC_RIDER_HEIGHT_METRES,
+  RIDER_HEIGHT_METRES,
+  RIDER_HELMET_AHEAD_METRES,
+} from './bicycle';
 import type { RiderMarker, SceneFrame } from './port';
+import type { QualitySettings } from './quality';
 import { REALISTIC_REMOTE_RIDERS, REALISTIC_REMOTE_STYLISED_RIDERS } from './realistic-budget';
 import { emptyRiderFadeLine, riderFadeLine, riderFaded } from './rider-fade';
 
@@ -94,12 +99,17 @@ export interface NameTag {
  * own roll on top of it, applied to the whole height — a little more than the
  * body really moves, which is too small to see on a name.
  */
-function hangsFrom(marker: RiderMarker): {
+function hangsFrom(
+  marker: RiderMarker,
+  world: QualitySettings['world'],
+): {
   readonly x: number;
   readonly y: number;
   readonly z: number;
 } {
-  const height = RIDER_HEIGHT_METRES + NAME_TAG_ABOVE_METRES;
+  const height =
+    (world === 'realistic' ? REALISTIC_RIDER_HEIGHT_METRES : RIDER_HEIGHT_METRES) +
+    NAME_TAG_ABOVE_METRES;
   const roll = marker.lean + marker.bodyLean;
   // The road's normal, the rider's right: positive lean tips the top toward it.
   const normalX = -marker.headingZ;
@@ -143,8 +153,15 @@ export interface FrameSize {
  * Nearest first, a name that would cover one already kept is left out — the
  * nearer rider keeps theirs — so riders drawn close together on the screen,
  * one behind another up the road, are not a pile of labels.
+ *
+ * `world` is the world the view draws NOW (`port.ts` §`GameView.drawnWorld`),
+ * not the one the rider chose: the riders are taller in the realistic one.
  */
-export function nameTags(frame: SceneFrame, size: FrameSize): readonly NameTag[] {
+export function nameTags(
+  frame: SceneFrame,
+  size: FrameSize,
+  world: QualitySettings['world'] = 'stylised',
+): readonly NameTag[] {
   if (!(size.width > 0 && size.height > 0)) return [];
   const aspect = size.width / size.height;
   const remote = frame.markers.filter((marker) => marker.kind === 'remote');
@@ -165,7 +182,7 @@ export function nameTags(frame: SceneFrame, size: FrameSize): readonly NameTag[]
     const label = marker.label;
     if (label === undefined || label === '') continue;
     if (riderFaded(marker, fade) > 0) continue;
-    const at = projectToFrame(rig, aspect, hangsFrom(marker));
+    const at = projectToFrame(rig, aspect, hangsFrom(marker, world));
     if (at === undefined || at.depth > NAME_TAG_METRES) continue;
     if (at.left < 0 || at.left > 1 || at.top < 0 || at.top > 1) continue;
     seen.push({

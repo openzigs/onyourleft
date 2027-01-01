@@ -23,9 +23,17 @@
  * bicycle: each texel of the side view is a segment `±reach` wide, which is
  * right for a wheel, a tube and a torso seen from the side and slightly
  * generous for the bars. The legs are drawn at one pose (the cranks level) and
- * do not turn in the shadow — #626 accepted that for this option. And like the
- * round blob it lies level with the bicycle on a road that climbs
- * (`contact-shadow.ts` §"What it gets wrong").
+ * do not turn in the shadow — #626 accepted that for this option. Like the
+ * round blob it lies on a road that climbs (`contact-shadow.ts`
+ * §`onTheSlope`), and is as long as on a level one.
+ *
+ * ## ⚠️ The wheels are not hoops — #5026
+ *
+ * A texel is some 7 mm by 13 and a spoke's blade 3, so the few spokes that
+ * covered a texel's middle left specks, the softening took those, and each
+ * wheel cast a ring with nothing in it. Its disc casts what the eye has of it
+ * instead: `aero-bike.ts` §`wheelHaze`, the share of the light the spokes of a
+ * turning wheel hide. At a standstill too: the picture is made once.
  *
  * ## Where the arithmetic runs
  *
@@ -40,7 +48,8 @@
  * `contact-shadow.ts` §`sunThrowPerMetre`. Pure: no `three`, no clock.
  */
 
-import { combinedLean } from './bicycle';
+import { WHEEL_HAZE_RADIUS_METRES, wheelHaze } from './aero-bike';
+import { combinedLean, WHEEL_RADIUS } from './bicycle';
 import { CASTS_CONTACT_SHADOW, sunThrowPerMetre, type SunThrow } from './contact-shadow';
 import type { RiderMarker } from './port';
 import type { SunStyle } from './world';
@@ -187,6 +196,9 @@ export const DUSK_RIM: SilhouetteRim = Object.freeze({
   tapered: true,
 });
 
+/** How far across the bicycle a wheel's spokes reach, either side: about the rim's own half width. */
+const SPOKE_REACH_METRES = 0.012;
+
 /** How far past a shape's edge its rim reaches, for a softness of one. */
 function rimReach(rim: SilhouetteRim): number {
   return 2 * rim.outside;
@@ -318,11 +330,15 @@ export function rasteriseSilhouette(positions: Float32Array, room = 0): RiderSil
  * height. The softness ACROSS the bicycle is the shader's, since the picture
  * has no texels across.
  *
+ * `hubs` is where along the bicycle each wheel stands, a wheel's radius up:
+ * inside it the picture is at least as covered as its spokes cover it (#5026).
+ *
  * Done once, when the picture is made: the shader takes the taps it took.
  */
 export function softenedSilhouette(
   positions: Float32Array,
   rim: SilhouetteRim = DAY_RIM,
+  hubs: readonly number[] = [],
 ): RiderSilhouette {
   let top = 0;
   for (let at = 1; at < positions.length; at += 3) top = Math.max(top, positions[at] as number);
@@ -338,6 +354,22 @@ export function softenedSilhouette(
   for (let index = 0; index < across * up; index += 1) {
     covered[index] = (crisp.texels[index * 2] as number) / 255;
     reached[index] = (covered[index] as number) * (crisp.texels[index * 2 + 1] as number);
+  }
+  const blade = (SPOKE_REACH_METRES / crisp.bounds.reach) * 255;
+  for (const hub of hubs) {
+    const first = Math.max(0, Math.floor((hub - WHEEL_HAZE_RADIUS_METRES - zMin) / texelZ));
+    const last = Math.min(across - 1, Math.ceil((hub + WHEEL_HAZE_RADIUS_METRES - zMin) / texelZ));
+    for (let row = 0; row < up; row += 1) {
+      for (let column = first; column <= last; column += 1) {
+        const index = row * across + column;
+        const haze = wheelHaze(
+          Math.hypot(zMin + (column + 0.5) * texelZ - hub, (row + 0.5) * texelY - WHEEL_RADIUS),
+        );
+        if (haze <= (covered[index] as number)) continue;
+        covered[index] = haze;
+        reached[index] = haze * blade;
+      }
+    }
   }
   // Two box passes each way: a tent, whose edge has no corner in it.
   const radius = (row: number): number => ((row + 0.5) * texelY * rim.perMetre) / 2;

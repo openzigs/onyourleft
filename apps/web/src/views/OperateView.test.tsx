@@ -382,6 +382,17 @@ describe('the Operate area over a scripted instance — #2603', () => {
     ['admin_passkey_revoked', 'Admin passkey revoked'],
     ['admin_passkey_confirmed', 'Admin passkey confirmed on the host'],
     ['admin_address_changed', 'Admin address changed on the host'],
+    // #5119.
+    ['accounts_listed', 'Accounts page opened'],
+    ['rooms_listed', 'Rooms page opened'],
+    ['riders_listed', 'Riders looked up'],
+    ['riders_shown', 'Many riders shown in a day'],
+    ['rider_opened', 'One rider’s page opened'],
+    ['rider_email_shown', 'Email address shown'],
+    ['rider_suspended', 'Account suspended'],
+    ['rider_unsuspended', 'Suspension lifted'],
+    ['rider_sessions_ended', 'Rider signed out everywhere'],
+    ['rider_device_revoked', 'Rider’s device revoked'],
   ])('names the admin passkeys’ action %s in words (#2642)', (action, label) => {
     expect(operatorActionLabel(action)).toBe(label);
   });

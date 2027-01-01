@@ -567,6 +567,10 @@ services() {
 
 # --- 6. the tailnet --------------------------------------------------------
 
+# ipv6_off: the kernel lists no IPv6 address, not even loopback's. The list is
+# read and not measured: a file under /proc/net has a size of 0 whatever it holds.
+ipv6_off() { ! grep -q . "${R}/proc/net/if_inet6" 2> /dev/null; }
+
 tailnet() {
   ensure_enabled tailscaled || stop "tailnet signed in" "tailscaled is not running"
   TS4="$(tailscale ip -4 2> /dev/null | head -n 1)"
@@ -576,6 +580,10 @@ tailnet() {
     stop "tailnet signed in"
   fi
   if [ -n "${TS6}" ] && ! vps_in_tailnet "${TS6}"; then TS6=""; fi
+  # With IPv6 off the box does not have that address, and `tailscale ip -6`
+  # prints it all the same: it is the one the tailnet gave the box. sshd could
+  # not answer there, and public 22 would never close.
+  if ipv6_off; then TS6=""; fi
   say_step "tailnet signed in"
   # Tailscale SSH is off: SSH is OpenSSH, keys only, on the tailnet.
   if grep -qE '"RunSSH": *true' <<< "$(tailscale debug prefs 2> /dev/null)"; then
@@ -701,16 +709,52 @@ sshd_free_port() {
   return 1
 }
 
-# sshd_answers: sshd gives its host key, at the first address the drop-in names
-# or else on loopback. A key means a whole key exchange: an sshd that accepts a
-# connection and drops it (#5069) gives none. A line that starts with # is no
-# key: a newer ssh-keyscan prints sshd's greeting that way, on stdout. Asked ten
-# times, because sshd turns some connections away while scanners hold many open.
-sshd_answers() {
+# sshd_addresses: the addresses to ask sshd at on port 22, one a line. When the
+# drop-in names the tailnet's, those alone: an answer anywhere else does not
+# prove the one way in that is left once public 22 closes. Otherwise every
+# address that sshd reads from its whole configuration, because another file's
+# ListenAddress can take it off loopback (#5090), with loopback for a wildcard.
+# Loopback too when sshd -T says nothing. It needs /run/sshd, as sshd -t does.
+# On a box with IPv6 off, sshd still lists the IPv6 wildcard and there is no
+# ::1 to ask, so that one is left out when another address is there.
+sshd_addresses() {
   local at
-  at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null | head -n 1)"
+  at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null)"
+  if [ -z "${at}" ]; then
+    mkdir -p "${R}/run/sshd"
+    at="$(sshd -T 2> /dev/null | awk '
+      tolower($1) == "listenaddress" && sub(/:22$/, "", $2) {
+        gsub(/[][]/, "", $2)
+        if ($2 == "0.0.0.0") $2 = "127.0.0.1"
+        if ($2 == "::") $2 = "::1"
+        print $2
+      }')"
+    if ipv6_off && grep -qvx '::1' <<< "${at}"; then at="$(grep -vx '::1' <<< "${at}")"; fi
+  fi
+  printf '%s\n' "${at:-127.0.0.1}"
+}
+
+# sshd_answers: sshd gives its host key at every one of sshd_addresses: an
+# answer at one says nothing of another, which can be the one the owner logs in
+# at. A key means a whole key exchange: an sshd that accepts a connection and
+# drops it (#5069) gives none. A line that starts with # is no key: a newer
+# ssh-keyscan prints sshd's greeting that way, on stdout. Each is asked ten
+# times, because sshd turns some connections away while scanners hold many open.
+# An sshd that accepts and then says nothing takes ssh-keyscan's 5 seconds a
+# try, so no address is asked again once 30 seconds are over: nobody can log in
+# meanwhile, and the run ignores Ctrl-C.
+sshd_answers() {
+  local at silent left began
+  silent="$(sshd_addresses)"
+  began="$(date +%s)"
   for _ in $(seq 10); do
-    grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at:-127.0.0.1}" 2> /dev/null)" && return 0
+    [ "$(($(date +%s) - began))" -lt 30 ] || return 1
+    left=''
+    for at in ${silent}; do
+      grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at}" 2> /dev/null)" || left="${left} ${at}"
+    done
+    silent="${left}"
+    [ -n "${silent}" ] || return 0
     sleep 1
   done
   return 1
@@ -735,9 +779,14 @@ sshd_put_back() {
     unit=ssh.socket
     systemctl enable ssh.socket > /dev/null 2>&1
   fi
+  # A first run has no settings of an earlier one to fall back on. A port that
+  # scanners keep busy can be the only reason it ends here (#5090).
+  if [ -z "${was_dropin}" ]; then
+    printf 'bootstrap: SSH is not hardened: this run took its new settings out again, and did not reach the firewall step. Run it again once a new SSH login works\n' >&2
+  fi
   sshd_start "${unit}" && stop "sshd hardened" "$1; the previous arrangement is back, and sshd answers"
-  printf 'bootstrap: no new SSH login works. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
-  stop "sshd hardened" "$1, and the previous arrangement does not answer either"
+  printf 'bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
+  stop "sshd hardened" "$1, and the previous arrangement does not answer at every address"
 }
 
 restart_sshd() {

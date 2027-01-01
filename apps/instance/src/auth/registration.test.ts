@@ -207,6 +207,39 @@ describe('the four registration modes (#775)', () => {
     expect(codeOf(refused.body)).toBe('registration_closed');
   });
 
+  /** How the last account made here joined, as a second store on the file has it, and as its rider's export says it. */
+  const joinedBy = async (w: ModerationWorld, session: { body: Record<string, unknown> }) => {
+    const id = session.body.athleteId as string;
+    const { joinedBy: kept } = await w.freshRead((store) => store.accountDetails(id));
+    const exported = await w.call('GET', '/v1/account/export', {
+      token: session.body.sessionToken as string,
+    });
+    expect((exported.body as { athlete: { joinedBy: unknown } }).athlete.joinedBy).toBe(kept);
+    return kept;
+  };
+
+  it.each(['open', 'approval', 'invite'] as const)(
+    'in mode %s an account keeps how it joined with the pages about riders on, and nothing with them off (#5119, ADR 0130 D-7)',
+    async (mode) => {
+      for (const keepsHowJoined of [true, false]) {
+        const w = await start(mode, { keepsHowJoined });
+        const { inviteCode } = (
+          await w.as(w.owner, 'POST', '/v1/moderation/invites', { reason: 'Tuesday group' })
+        ).body as { inviteCode: string };
+        const extra = mode === 'invite' ? { inviteCode } : {};
+        const session = await w.signIn(await testDevice(), extra);
+        expect(session.status).toBe(200);
+        const word = { open: 'open', approval: 'approval', invite: 'invitation' }[mode];
+        expect(await joinedBy(w, session)).toBe(keepsHowJoined ? word : null);
+        // The operator's own keys joined by no door.
+        const owner = await w.freshRead((store) => store.accountDetails(w.owner.athleteId));
+        expect(owner.joinedBy).toBeNull();
+        await w.close();
+        world = undefined;
+      }
+    },
+  );
+
   it('registers the named owner and deputy active in every mode, or nobody could approve anybody', async () => {
     for (const mode of ['approval', 'invite', 'closed'] as const) {
       const w = await start(mode);

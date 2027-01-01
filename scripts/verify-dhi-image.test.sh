@@ -22,6 +22,14 @@
 # case writes one. A case that writes ${tmp}/fake/statement-<hex>.json serves
 # that file as the statement of the attestation with that digest instead
 # (#3860's second VEX document).
+# A case that writes ${tmp}/fake/says-<hex> makes cosign end as it does when a
+# signature cannot be fetched or is not good (#5156): one word a line, one line
+# a call, each a case of cosign_says below; with no line left it answers as
+# above. `sleep` is faked too, so a wait is a line in the calls and no time.
+# A case that writes two digests' hex to ${tmp}/fake/meet has the calls for them
+# overlap: each has its answer ready before either gives it, and has given it
+# before either ends (#5279). they_met then says whether they did, and the
+# first call that waits 10 s in vain ends the waiting for the whole case.
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -97,7 +105,45 @@ new_fixture() {
 fake="${OYL_FAKE_DIR}"
 printf 'cosign %s\n' "$*" >> "${fake}/calls"
 [ "$1" = verify ] || { printf 'fake cosign: unexpected %s\n' "$*" >&2; exit 99; }
-grep -qxF -- "${@: -1}" "${fake}/signed" || { printf 'error: no matching signatures\n' >&2; exit 1; }
+hex="${*: -1}"
+hex="${hex##*@sha256:}"
+# meet <what>: says that this call is so far, waits for the others to be, and
+# writes that they were; or that one never came, and then no call waits again.
+meet() {
+  local other i
+  grep -qxF -- "${hex}" "${fake}/meet" 2>/dev/null || return 0
+  : > "${fake}/$1-${hex}"
+  while read -r other; do
+    for ((i = 0; i < 100; i++)); do
+      [ ! -e "${fake}/$1-${other}" ] || continue 2
+      [ ! -e "${fake}/alone" ] || return 0
+      /bin/sleep 0.1
+    done
+    : > "${fake}/alone"
+    return 0
+  done < "${fake}/meet"
+  printf '%s %s\n' "$1" "${hex}" >> "${fake}/met"
+}
+if [ -s "${fake}/says-${hex}" ]; then
+  kind="$(head -n 1 "${fake}/says-${hex}")"
+  tail -n +2 "${fake}/says-${hex}" > "${fake}/left-${hex}"
+  mv "${fake}/left-${hex}" "${fake}/says-${hex}"
+  # shellcheck disable=SC1091
+  . "${fake}/cosign-says.sh"
+  if [ "${kind}" != good ]; then
+    # A file of this call's own: the attestations are verified side by side (#5279).
+    said="${fake}/said-$$"
+    cosign_says "${kind}" "${hex}" > "${said}"
+    ends="${cosign_exit:-10}"
+    meet ready
+    # The registry's answers are in the log only when it is asked for with -d.
+    case " $* " in *' -d '*) cat "${said}" >&2 ;; *) grep -v ' <-- ' "${said}" >&2 ;; esac
+    meet gave
+  fi
+fi
+# An end that is not 0 comes with the payload of a good signature on stdout, so
+# that only cosign's own status keeps the image from passing.
+[ -n "${ends:-}" ] || grep -qxF -- "${@: -1}" "${fake}/signed" || { printf 'error: no matching signatures\n' >&2; exit 1; }
 if [ -f "${fake}/payload" ]; then cat "${fake}/payload"; exit 0; fi
 reference="${@: -1}"
 reference="${reference%@*}"
@@ -106,6 +152,7 @@ tag=''
 case "${name}" in *:*) tag="${name#*:}"; name="${name%%:*}" ;; esac
 printf '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/%s"},"type":"cosign container image signature"},"optional":{"tags":"dhi/%s:26, dhi/%s:%s"}}]\n' \
   "${name}" "${name}" "${name}" "${tag:-latest}"
+exit "${ends:-0}"
 FAKE
   cat > "${tmp}/bin/regctl" <<'FAKE'
 #!/usr/bin/env bash
@@ -129,7 +176,82 @@ case "$1 $2" in
   *) printf 'fake regctl: unexpected %s\n' "$*" >&2; exit 99 ;;
 esac
 FAKE
-  chmod +x "${tmp}/bin/cosign" "${tmp}/bin/regctl"
+  cat > "${tmp}/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >> "${OYL_FAKE_DIR}/calls"
+FAKE
+  chmod +x "${tmp}/bin/cosign" "${tmp}/bin/regctl" "${tmp}/bin/sleep"
+  # What cosign 2.6.6 wrote with -d, recorded on 2026-12-31: the wrong key and
+  # the 401, 404 and 307 from ghcr.io, and the failures from a local registry
+  # made to answer so, their addresses changed to ghcr.io's. The lines between
+  # the answers (the requests and the headers) are left out, but for the one
+  # case that is about them, and `SECRET` stands for a signed address's value.
+  cat > "${tmp}/fake/cosign-says.sh" <<'FAKE'
+cosign_says() {
+  local hex="$2" at='2026/12/31 21:27:45' v2='https://ghcr.io/v2/openzigs/dhi/node' none='Error: no signatures found' sig='3a07b3a8f837ca60ac81e711e5daf9cad7a7d1db0b4daeaae55f23dc1387c9cf' blob='8aa95c3e7f09c1ad208b56bcfcc09cd9dec9ec046271a43b1bb6730778b353e5'
+  printf 'WARNING: Skipping tlog verification is an insecure practice that lacks transparency and auditability verification for the signature.\n'
+  answer() { printf '%s <-- %s %s (70.891041ms)%s\n' "${at}" "$1" "$2" "${3:-}"; }
+  lost() { printf '%s <-- %s GET %s (1.026708ms)\n' "${at}" "$1" "$2"; }
+  login() { answer 401 https://ghcr.io/v2/; answer 200 'https://ghcr.io/token?scope=repository%3Aopenzigs%2Fdhi%2Fnode%3Apull&service=ghcr.io' ' [body redacted: basic token response contains credentials]'; }
+  list() { answer "${1:-200}" "${v2}/referrers/sha256:${hex}"; }
+  manifest() { answer "${1:-200}" "${v2}/manifests/sha256:${sig}"; }
+  payload() { answer 307 "${v2}/blobs/sha256:${blob}" ' [body redacted: omitting binary blobs from logs]'; answer "${1:-200}" "https://pkg-containers.githubusercontent.com/ghcrblobs12/blobs/sha256:${blob}?se=2027-01-01T02%3A35%3A00Z&sig=SECRET%3D" ' [body redacted: omitting binary blobs from logs]'; }
+  old_tag() { answer 404 "${v2}/manifests/sha256-${hex}.sig"; }
+  case "$1" in
+    another-key) login; list; manifest; payload; old_tag ;;
+    no-signature) login; list; old_tag ;;
+    list-429) login; list 429; old_tag ;;
+    list-500) login; list 500; list 500; list 500; old_tag ;;
+    list-503) login; list 503; list 503; list 503; old_tag ;;
+    list-403) login; list 403; old_tag ;;
+    manifest-503) login; list; manifest 503; old_tag ;;
+    manifest-reset) login; list; lost 'read tcp 127.0.0.1:52810->127.0.0.1:5599: read: connection reset by peer' "${v2}/manifests/sha256:${sig}"; old_tag ;;
+    payload-429) login; list; manifest; payload 429; old_tag ;;
+    payload-404) login; list; manifest; payload 404; old_tag ;;
+    unreachable) none='Error: Get "https://ghcr.io/v2/": dial tcp 127.0.0.1:443: connect: connection refused'; cosign_exit=1; lost 'dial tcp 127.0.0.1:443: connect: connection refused' https://ghcr.io/v2/ ;;
+    token-429) none='Error: GET https://ghcr.io/token?scope=repository%3Aopenzigs&sig=SECRET: TOOMANYREQUESTS: retry later'; cosign_exit=1; answer 401 https://ghcr.io/v2/; answer 429 'https://ghcr.io/token?scope=repository%3Aopenzigs&sig=SECRET' ;;
+    # Judged, and something else failed beside it.
+    another-key-and-503) login; list; manifest 503; payload; old_tag ;;
+    # cosign's own second request was answered.
+    another-key-after-503) login; list 503; list; manifest; payload; old_tag ;;
+    no-signature-after-503) login; list 503; list; old_tag ;;
+    # Words of the registry's own, which are not answers.
+    no-signature-told-503) login; list; printf '{"errors":[{"message":"503 https://ghcr.io/v2/ <-- 429"}]}\nAuthorization: Bearer SECRET\n\033[31m'; old_tag ;;
+    # An error with a value to take out for each of cosign_said's rules.
+    told-secrets) none=$'Error: GET https://USERNAME:PASS@ghcr.io/v2/: DENIED: Bearer BEARER-VALUE, Basic BASIC-VALUE, a\001b, ##[error]told'; cosign_exit=1; answer 403 https://ghcr.io/v2/ ;;
+    no-log) ;;
+  esac
+  printf '%s\n' "${none}"
+  printf 'error during command execution: %s\n' "${none#Error: }"
+}
+FAKE
+}
+
+# says <digest> <word...>: what cosign says of that digest, one word a call.
+says() {
+  local hex="${1#sha256:}"
+  shift
+  printf '%s\n' "$@" > "${tmp}/fake/says-${hex}"
+}
+# asked_times <n> <digest> <description>
+asked_times() {
+  local n
+  n="$(grep -c -- "^cosign verify .*@$2\$" "${tmp}/fake/calls")"
+  if [ "${n}" -eq "$1" ]; then ok "$3"; else bad "$3 (asked ${n} times, wanted $1)"; fi
+}
+# they_met <description>: every call named in ${tmp}/fake/meet found the others
+# at both places, before its answer and after it (#5279).
+they_met() {
+  local hex what missing=''
+  while read -r hex; do
+    for what in ready gave; do
+      grep -qxF -- "${what} ${hex}" "${tmp}/fake/met" 2> /dev/null || missing="${missing} ${what} ${hex:0:8}"
+    done
+  done < "${tmp}/fake/meet"
+  if [ -z "${missing}" ]; then ok "$1"; else bad "$1 (not met:${missing})"; fi
+}
+assert_silent() {
+  if grep -qF -- "$2" <<< "${out}"; then bad "$1 (says '$2')"; else ok "$1"; fi
 }
 
 run_verify() {
@@ -156,6 +278,7 @@ run_verify "${IMAGE}"
 assert_exit 'a signed image with its three attestations passes' 0
 assert_says 'and says PASS with the image' "PASS ${IMAGE}"
 assert_asked 'verifies against the COMMITTED key' "cosign verify --key ${tmp}/repo/scripts/dhi/dhi-2.pub"
+assert_asked 'for a minute at most, and with the log that tells why it failed' ' -d --timeout 60s '
 assert_asked 'as an OCI 1.1 referrer, with no transparency-log entry required' \
   "--experimental-oci11 --insecure-ignore-tlog=true ${IMAGE}"
 assert_asked 'verifies the provenance attestation'"'"'s own signature' "--insecure-ignore-tlog=true dhi.io/node@${PROV}"
@@ -569,6 +692,105 @@ run_verify "${IMAGE}"
 assert_exit 'a changed trust anchor fails everything' 1
 assert_says 'as DHI005' 'DHI005 scripts/dhi/dhi-2.pub is not the DHI key read on 2026-12-05'
 assert_not_asked 'before anything is verified with it' 'cosign'
+
+# --- A signature that could not be fetched (#5156) ----------------------------------
+
+for kind in list-429 list-500 list-503 manifest-503 manifest-reset payload-429 unreachable token-429; do
+  new_fixture
+  says "${D1}" "${kind}" "${kind}" "${kind}"
+  run_verify "${IMAGE}"
+  assert_exit "${kind}: a signature that is never fetched fails" 1
+  assert_says "${kind}: as DHI009, not as a bad signature" \
+    "FAIL ${IMAGE}: DHI009 the signature could not be fetched in 3 tries, so it was not checked"
+  assert_silent "${kind}: and not as DHI002" 'DHI002'
+  asked_times 3 "${D1}" "${kind}: after three tries"
+  if [ "$(grep '^sleep' "${tmp}/fake/calls" | tr '\n' ' ')" = 'sleep 5 sleep 10 ' ]; then
+    ok "${kind}: with a wait of 5 and then 10 seconds"
+  else
+    bad "${kind}: with a wait of 5 and then 10 seconds"
+  fi
+
+  new_fixture
+  says "${D1}" "${kind}" good
+  run_verify "${IMAGE}"
+  assert_exit "${kind}: one that is fetched the second time and verifies passes" 0
+  asked_times 2 "${D1}" "${kind}: after two tries"
+
+  new_fixture
+  says "${D1}" "${kind}" another-key good
+  run_verify "${IMAGE}"
+  assert_exit "${kind}: one that is fetched the second time and is by another key fails" 1
+  assert_says "${kind}: as DHI002" "FAIL ${IMAGE}: DHI002"
+  asked_times 2 "${D1}" "${kind}: and is not asked for again"
+done
+
+# Each of these would pass if it were tried again: the next answer is good.
+for kind in another-key no-signature list-403 payload-404 another-key-and-503 another-key-after-503 \
+  no-signature-after-503 no-signature-told-503 no-log; do
+  new_fixture
+  says "${D1}" "${kind}" good
+  run_verify "${IMAGE}"
+  assert_exit "${kind}: a signature that does not verify fails" 1
+  assert_says "${kind}: as DHI002" "FAIL ${IMAGE}: DHI002 the signature does not verify"
+  asked_times 1 "${D1}" "${kind}: and is never tried again"
+done
+
+new_fixture
+says "${PROV#sha256:}" list-503 list-503 list-503
+run_verify "${IMAGE}"
+assert_exit 'an attestation whose signature is never fetched fails' 1
+assert_says 'as DHI009, naming it' \
+  "DHI009 the signature of the SLSA provenance attestation ${PROV} could not be fetched in 3 tries"
+assert_silent 'and does not call it unsigned' 'is not signed with the DHI key'
+
+new_fixture
+says "${PROV#sha256:}" list-503 good
+run_verify "${IMAGE}"
+assert_exit 'and one that is fetched the second time passes' 0
+
+new_fixture
+says "${VEX#sha256:}" another-key good
+run_verify "${IMAGE}"
+assert_exit 'an attestation by another key fails' 1
+assert_says 'as DHI003' "DHI003 the VEX attestation ${VEX} is not signed with the DHI key"
+asked_times 1 "${VEX}" 'and is never tried again'
+
+new_fixture
+says "${PROV#sha256:}" list-503 list-503 list-503
+says "${VEX#sha256:}" another-key
+printf '%s\n' "${PROV#sha256:}" "${VEX#sha256:}" > "${tmp}/fake/meet"
+run_verify "${IMAGE}"
+assert_exit 'one attestation not fetched and one by another key fail' 1
+they_met 'and the two calls overlapped'
+assert_says 'naming the one by another key' "FAIL ${IMAGE}: DHI003 the VEX attestation ${VEX} is not signed"
+asked_times 3 "${PROV}" 'though both are answered at once: the one not fetched is tried again'
+asked_times 1 "${VEX}" 'and the one by another key is not'
+
+# cosign's own error is in the log, and nothing secret is.
+new_fixture
+says "${D1}" token-429 payload-429 another-key
+run_verify "${IMAGE}"
+assert_says 'cosign'"'"'s own error is said' "verify-dhi-image: cosign, ${IMAGE}: Error: no signatures found"
+assert_says 'with the registry'"'"'s answer' "verify-dhi-image: cosign, ${IMAGE}: 429 https://pkg-containers.githubusercontent.com/ghcrblobs12/blobs/sha256:"
+assert_says 'and an error that names an address' "Error: GET https://ghcr.io/token?... TOOMANYREQUESTS: retry later"
+assert_silent 'and no signed address' 'SECRET'
+
+new_fixture
+says "${D1}" no-signature-told-503
+run_verify "${IMAGE}"
+assert_silent 'nothing of a header is said' 'Bearer'
+assert_silent 'nor a control character' $'\033'
+
+# A registry's own words, in the error that is said.
+new_fixture
+says "${D1}" told-secrets
+run_verify "${IMAGE}"
+assert_says 'an error with a registry'"'"'s words in it is said' 'Error: GET https://ghcr.io/v2/: DENIED: '
+assert_silent 'without the user name of an address' 'USERNAME'
+assert_silent 'without a Bearer value' 'BEARER-VALUE'
+assert_silent 'without a Basic value' 'BASIC-VALUE'
+assert_silent 'without a control character' $'\001'
+assert_silent 'and with nothing a workflow reads as a command' '##['
 
 new_fixture
 run_verify

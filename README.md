@@ -1,10 +1,10 @@
 # On Your Left
 
 Free, open-source indoor and outdoor cycling. Bring your outdoor rides indoors: import any route
-you have ridden as a GPX file and ride it on your smart trainer. The trainer follows every climb
-and descent, and a 3D world is built from the map around it, so it looks and feels like the road
-you know. Ride tracking, workouts and live Bluetooth Low Energy sensors are in the same app. On
-Android, iPhone and iPad, and in Chrome or Edge on your computer.
+you have ridden as a GPX, TCX or FIT file and ride it on your smart trainer. The trainer follows
+every climb and descent, and a 3D world is built from the map around it, so it looks and feels like
+the road you know. Ride tracking, workouts and live Bluetooth Low Energy sensors are in the same
+app. On Android, iPhone and iPad, and in Chrome or Edge on your computer.
 
 **Website: [openzigs.com/on-your-left](https://openzigs.com/on-your-left/)**
 
@@ -66,8 +66,8 @@ The app's About page says which copy you have. Why, and how each is built:
 
 ### Planning a route
 
-The **Routes** page imports a route from a GPX file, and **Draw a route** builds one here: place
-waypoints in order and the roads between them are worked out for you. A leg you would rather draw
+The **Routes** page imports a route from a GPX, TCX or FIT file, and **Draw a route** builds one
+here: place waypoints in order and the roads between them are worked out for you. A leg you would rather draw
 yourself stays a straight line, and the page says which legs are which — a freehand leg's distance
 is a lower bound and nothing knows what surface it is.
 
@@ -98,11 +98,13 @@ What to expect from a bulk import:
 
 - **Every file is reported by name**, as imported, already here, or not imported with the reason.
   One file that cannot be read never stops the rest of the batch.
-- **An archive contains things that are not rides** — a summary spreadsheet, compressed copies,
-  media — and each of those is listed as not imported rather than silently skipped. Compressed
-  rides (`.fit.gz`) are not read; unpack them first.
+- **An archive contains things that are not rides** — a summary spreadsheet, media — and each of
+  those is listed as not imported rather than silently skipped.
+- **Compressed rides are opened for you** (`.fit.gz`, `.gpx.gz` and `.tcx.gz`). A `.zip` is not:
+  unzip it first, then choose the files or the folder from it.
 - **The same file imported twice does not become two rides.** A ride is recognised by the SHA-256 of
-  the file's bytes, so re-importing an archive you have already brought in is safe.
+  the file's bytes — of the file inside, for a compressed one — so re-importing an archive you have
+  already brought in is safe.
 - **Cancelling stops the import; it does not undo it.** Whatever had already been imported stays.
 - Importing needs `crypto.subtle`, which browsers only provide over `https` or on `localhost`. Open
   the app from a file and the page will say so rather than offering a control that cannot work.

@@ -20,6 +20,13 @@
 
 import { sha256Hex } from '../auth/crypto.ts';
 
+/**
+ * The largest form an `/admin` `POST` may send, in bytes: a code or a token,
+ * or a passkey ceremony's response: a credential id of the longest WebAuthn
+ * allows, its key and its client data come to about 2.2 KiB as base64url.
+ */
+export const ADMIN_FORM_LIMIT_BYTES = 4096;
+
 /** How long a step-up's challenge, or a sign-in's or an enrolment's, may be answered, in seconds. */
 export const ADMIN_CHALLENGE_SECONDS = 2 * 60;
 
@@ -39,6 +46,25 @@ export const ADMIN_CHANGES = {
   // #2646 (ADR 0069 D-9): a registration decided, for one rider and with the reason typed.
   registration_approve: { fields: ['athleteId', 'reason'] },
   registration_refuse: { fields: ['athleteId', 'reason'] },
+  // #5119 (ADR 0130 D-7): one rider's email addresses shown. It changes nothing, and binds whose.
+  rider_email: { fields: ['athleteId'] },
+  // #5119 (ADR 0130 D-6): one rider's account suspended or that lifted, with all that is written
+  // about it, its sessions ended, or one device of it revoked.
+  rider_suspend: {
+    fields: [
+      'athleteId',
+      'reportId',
+      'reason',
+      'facts',
+      'decidedOn',
+      'legalGround',
+      'termsGround',
+      'conflict',
+    ],
+  },
+  rider_unsuspend: { fields: ['athleteId', 'reason'] },
+  rider_end_sessions: { fields: ['athleteId', 'why'] },
+  rider_revoke_device: { fields: ['athleteId', 'deviceKey', 'why'] },
   // #2647: "back up now", which takes no field.
   backup_now: { fields: [] },
   // #2649: one room, why, and its short code as the owner typed it.
@@ -61,6 +87,9 @@ export const PROOF_FIELDS: readonly string[] = [
   'signature',
 ];
 
+/** The fields that are a tick box: a browser sends nothing for one that is not ticked. */
+const TICK_BOXES: readonly string[] = ['conflict'];
+
 /** Whether `name` is a change the admin pages make. */
 export function isAdminChange(name: string): name is AdminChange {
   return Object.hasOwn(ADMIN_CHANGES, name);
@@ -68,7 +97,10 @@ export function isAdminChange(name: string): name is AdminChange {
 
 /**
  * The fields of `form` that `declared` names, each exactly once, and no
- * other field but the proof's — or `undefined`.
+ * other field but the proof's — or `undefined`. A line ends with `\n`: a
+ * browser sends `\r\n` in a form and `\n` in what the script asks the
+ * challenge with, and the two are the same text. A tick box that was left out is
+ * bound as `no`, so that ticking it after the passkey's answer is another change.
  */
 export function boundFields(
   declared: readonly string[],
@@ -82,7 +114,10 @@ export function boundFields(
       continue;
     }
     if (!declared.includes(name) || values.length !== 1) return undefined;
-    fields[name] = values[0] as string;
+    fields[name] = (values[0] as string).replace(/\r\n?/g, '\n');
+  }
+  for (const name of TICK_BOXES) {
+    if (declared.includes(name) && !Object.hasOwn(fields, name)) fields[name] = 'no';
   }
   return declared.every((name) => Object.hasOwn(fields, name)) ? fields : undefined;
 }
