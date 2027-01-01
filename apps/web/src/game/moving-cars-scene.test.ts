@@ -820,6 +820,24 @@ function groupedCars(
   ).cars.filter((car) => car.kind === 'oncoming').length;
 }
 
+/** The cars a group in single file is drawn with at `along`, as it first comes there, its rules answering `out`. */
+function carsBesideGroup(along: number, out: boolean | undefined): readonly MovingCar[] {
+  return placedAt(
+    freeRide(ROAD, along, {
+      movingCarMemory: movingCarMemory(),
+      groupRide: true,
+      steeredLateral: 0,
+      raceBots: SINGLE_FILE.map((bot) => ({
+        distanceMetres: along + bot.gap,
+        speedMetresPerSecond: 8,
+        lateralMetres: bot.lateral,
+        laidOut: true,
+      })),
+      ...(out === undefined ? {} : { pullOffWithin: () => out }),
+    }),
+  ).cars;
+}
+
 /**
  * A frame with the pacer 40 m up the road and an oncoming car drawn: the
  * input, its corridor and riders, and the car, which the pacer is not in the
@@ -1083,6 +1101,37 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(drawn(held, false)).toBe(0);
     // With no memory there is no knowing which car is new, so none is held back.
     expect(drawn(undefined, true)).toBe(cars);
+  });
+
+  it('asks the group’s rules about no crossing car, and holds none back — #4374', () => {
+    // A group at a crossroads, its rules saying somebody is always about to
+    // pull off: that takes an oncoming car's lane, never the cross street.
+    const along = Array.from({ length: 300 }, (_, index) => 300 + index * 10).find((each) =>
+      carsBesideGroup(each, undefined).some((car) => car.kind === 'crossing'),
+    );
+    if (along === undefined) throw new Error('no frame with a crossing car');
+    const crossing = (always: boolean): readonly MovingCar[] =>
+      carsBesideGroup(along, always).filter((car) => car.kind === 'crossing');
+    expect(crossing(false).length).toBeGreaterThan(0);
+    expect(crossing(true)).toEqual(crossing(false));
+  });
+
+  it('forgets an oncoming car the rider has met once it is out of reach, and no other — #4374', () => {
+    const memory = movingCarMemory();
+    const seen = new Set<string>();
+    let most = 0;
+    for (let along = 300; along < 3_300; along += 5) {
+      groupedCars(memory, along, false, []);
+      const met = memory.held?.met ?? new Map<string, number>();
+      for (const id of met.keys()) seen.add(id);
+      most = Math.max(most, met.size);
+      for (const [id, meeting] of met) {
+        // Still ahead, or only just behind: a car drives away from there.
+        expect(meeting, id).toBeGreaterThan(along - 100);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(8);
+    expect(most).toBeLessThan(seen.size / 2);
   });
 
   it('hides, as the last resort, a car anybody drawn is over, and keeps it hidden', () => {

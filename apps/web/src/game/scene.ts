@@ -2715,8 +2715,11 @@ interface HeldMovingCars {
    * the road once whoever it was hidden for is out of its way.
    */
   readonly hidden: Set<string>;
-  /** Every oncoming car that has come into reach: any other is only now coming into view (#4374). */
-  readonly met: Set<string>;
+  /**
+   * Every oncoming car that has come into reach, and where on the route it
+   * meets the rider, metres: any other is only now coming into view (#4374).
+   */
+  readonly met: Map<string, number>;
   /** The crossing cars on their path last frame, and how each was placed. @see crossingCarsHeld */
   crossing: ReadonlyMap<string, HeldCrossing>;
   /** The crossing cars that have left their path, or are held off it, by their junction. @see crossingCarsHeld */
@@ -2746,7 +2749,7 @@ function heldFor(memory: MovingCarMemory, profile: RouteProfile): HeldMovingCars
     memory.held = {
       profile,
       hidden: new Set(),
-      met: new Set(),
+      met: new Map(),
       crossing: new Map(),
       gone: new Map(),
       last: undefined,
@@ -3070,9 +3073,11 @@ export function placedMovingCars(
   // is held back from the start. Already in view, it has only the rule below.
   if (held !== undefined) {
     const { met } = held;
+    // One the rider has met and that has gone out of reach never comes back.
+    for (const [id, meeting] of met) if (meeting < rider && !inReach.has(id)) met.delete(id);
     for (const { id, oncoming } of placed) {
       if (oncoming === undefined || met.has(id)) continue;
-      met.add(id);
+      met.set(id, oncoming.meeting);
       if (input.pullOffWithin?.(secondsToPassOncoming(oncoming, rider, speed)) === true) {
         hidden.add(id);
       }
