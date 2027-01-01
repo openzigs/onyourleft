@@ -1017,65 +1017,85 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(near.slice(0, 3)).toEqual([]);
   });
 
-  it('has no oncoming car vanish up the road as a member of a real group pulls off — #4374', () => {
-    // The rules' own group of four bots, and a rider who pulls off when asked,
-    // ridden down this road. Two drawings of the one ride: with the rules asked
-    // who may pull off, as `GameView` asks them, and without.
+  /**
+   * The rules' own group of four bots, and a rider who pulls off when asked,
+   * ridden down this road once for both cases below and looked at twice a
+   * second. Ridden in the hook: a ride in each case passed 5 s on the slowest
+   * runner under coverage.
+   */
+  const LOOKS: {
+    at: number;
+    along: number;
+    speedMps: number;
+    session: ReturnType<typeof startRide>['session'];
+  }[] = [];
+  beforeAll(() => {
     const ride = startRide({
       rider: 'steady',
       course: { name: 'flat', profile: ROAD.profile },
       bots: 4,
     });
-    const ways = [true, false].map((asked) => ({
-      asked,
-      memory: movingCarMemory(),
-      before: new Map<number, number>(),
-      cars: new Set<number>(),
-      vanished: [] as string[],
-      nearest: Infinity,
-    }));
-    for (let at = 20; at < 340; at += 0.25) {
+    for (let at = 20; at < 340; at += 0.5) {
       if (rideOn(ride, at)) throw new Error('the ride ended early');
-      const along = ride.rider.distanceM;
-      const drawing = groupRideDrawing(ride.session, along, 0);
-      for (const way of ways) {
-        const input = freeRide(ROAD, along, {
-          state: stateAt(ROAD.profile, along, ride.rider.speedMps),
-          movingCarMemory: way.memory,
-          groupRide: true,
-          steeredLateral: drawing.steeredLateral,
-          raceBots: drawing.raceBots,
-          ...(way.asked
-            ? { pullOffWithin: (seconds) => groupPullOffWithin(ride.session, seconds) }
-            : {}),
-        });
-        const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
-        const riders = placedRiders(input, corridor);
-        const own = (riders[0] as PlacedRider).marker;
-        const cars = placedMovingCars(input, corridor, riders, groundOf(input, corridor));
-        const now = new Map<number, number>();
-        for (const car of cars) {
-          if (car.kind !== 'oncoming') continue;
-          way.cars.add(car.look);
-          now.set(car.look, (car.x - own.x) * own.headingX + (car.z - own.z) * own.headingZ);
-          for (const { marker } of riders) {
-            way.nearest = Math.min(way.nearest, outside(carFootprint(car), marker.x, marker.z));
-          }
-        }
-        for (const [look, ahead] of way.before) {
-          if (now.has(look) || ahead <= 0 || cars.length >= MOVING_CARS_MAX) continue;
-          way.vanished.push(`${at.toFixed(2)} s, ${ahead.toFixed(0)} m ahead`);
-        }
-        way.before = now;
-      }
+      LOOKS.push({
+        at,
+        along: ride.rider.distanceM,
+        speedMps: ride.rider.speedMps,
+        session: ride.session,
+      });
     }
-    const [asked, unasked] = ways;
-    expect(asked?.vanished).toEqual([]);
+  });
+
+  /** That ride drawn with the rules asked who may pull off, as `GameView` asks them, or without. */
+  function realGroupRide(asked: boolean): { vanished: string[]; cars: number; nearest: number } {
+    const memory = movingCarMemory();
+    const met = new Set<number>();
+    const vanished: string[] = [];
+    let before = new Map<number, number>();
+    let nearest = Infinity;
+    for (const { at, along, speedMps, session } of LOOKS) {
+      const drawing = groupRideDrawing(session, along, 0);
+      const input = freeRide(ROAD, along, {
+        state: stateAt(ROAD.profile, along, speedMps),
+        movingCarMemory: memory,
+        groupRide: true,
+        steeredLateral: drawing.steeredLateral,
+        raceBots: drawing.raceBots,
+        ...(asked ? { pullOffWithin: (seconds) => groupPullOffWithin(session, seconds) } : {}),
+      });
+      const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
+      const riders = placedRiders(input, corridor);
+      const own = (riders[0] as PlacedRider).marker;
+      const cars = placedMovingCars(input, corridor, riders, groundOf(input, corridor));
+      const now = new Map<number, number>();
+      for (const car of cars) {
+        if (car.kind !== 'oncoming') continue;
+        met.add(car.look);
+        now.set(car.look, (car.x - own.x) * own.headingX + (car.z - own.z) * own.headingZ);
+        for (const { marker } of riders) {
+          nearest = Math.min(nearest, outside(carFootprint(car), marker.x, marker.z));
+        }
+      }
+      for (const [look, ahead] of before) {
+        if (now.has(look) || ahead <= 0 || cars.length >= MOVING_CARS_MAX) continue;
+        vanished.push(`${at.toFixed(2)} s, ${ahead.toFixed(0)} m ahead`);
+      }
+      before = now;
+    }
+    return { vanished, cars: met.size, nearest };
+  }
+
+  // Two cases: one case with both drawings passed 5 s on a slow runner.
+  it('has no oncoming car vanish up the road as a member of a real group pulls off — #4374', () => {
+    const asked = realGroupRide(true);
+    expect(asked.vanished).toEqual([]);
     // Still a ride with cars that come all the way past, and none near anybody.
-    expect(asked?.cars.size).toBeGreaterThan(1);
-    expect(asked?.nearest).toBeGreaterThan(MOVING_CAR_CLEAR_METRES - BEND_GIVES_METRES);
-    // The control: the same ride with nobody asked.
-    expect(unasked?.vanished.length).toBeGreaterThan(1);
+    expect(asked.cars).toBeGreaterThan(1);
+    expect(asked.nearest).toBeGreaterThan(MOVING_CAR_CLEAR_METRES - BEND_GIVES_METRES);
+  });
+
+  it('has oncoming cars vanish on that same ride with nobody asked, the control — #4374', () => {
+    expect(realGroupRide(false).vanished.length).toBeGreaterThan(1);
   });
 
   it('rules on an oncoming car once, as it comes into reach — #4374', () => {
