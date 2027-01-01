@@ -948,12 +948,14 @@ test.describe('Report’s reasons open, and a race on its start line, with sound
         roomWithSoundsFailures(await measure(page), viewport).filter(
           (each) => !givesWayIn1407(query, viewport).some((name) => each.startsWith(`${name} [`)),
         );
-      // #5029: how far the undone layout runs over depends on where its words
-      // wrap, and the body's face is the machine's own: 7 px in CI, none on a
-      // Mac. So the HUD is set in the face the app ships, spaced as wide as CI's.
+      // #5029: how far the undone layout runs over depends on where the words
+      // of the controls wrap, and their face is the machine's own: 7 px in CI,
+      // none on a Mac. So those words are set in the face the app ships, spaced
+      // as wide as CI's. ⚠️ The controls' panel only: a large reading is in that
+      // face already, and spaced out on Linux it wraps and moves every panel down.
       await page.evaluate(() => document.fonts.load('16px Barlow'));
       await page.addStyleTag({
-        content: `.oyl-hud, .oyl-hud * {
+        content: `.oyl-hud__actions, .oyl-hud__actions * {
           font-family: Barlow !important; letter-spacing: 0.06em !important;
         }`,
       });
