@@ -161,7 +161,7 @@ async function open(
     drafts: forget,
     theme: forget,
     retiredHostedKey: forget,
-    instance: forget,
+    instance: { ...forget, held: () => false },
     instanceAnalysis: forget,
     trainerTargets: forget,
     rememberedSensors: forget,

@@ -459,7 +459,7 @@ function transferPort(store: ActivityStore): TransferPort {
     digest: webCryptoDigest,
     save: () => Promise.resolve('downloads'),
     drafts: { forget: () => undefined },
-    instance: { forget: () => undefined },
+    instance: { held: () => false, forget: () => undefined },
     instanceAnalysis: { forget: () => undefined },
     trainerTargets: { forget: () => undefined },
     rememberedSensors: { forget: () => undefined },
