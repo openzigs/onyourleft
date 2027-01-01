@@ -266,7 +266,8 @@ describe('an instance with no place for its room (#5131, D-1.8)', () => {
   });
 
   it('is over, and says it could not start until its length has passed', async () => {
-    const w = await start(20);
+    let full = false;
+    const w = await start(20, { eventRoomsFull: () => full });
     const { token } = await riderIn(w);
     const startsAt = WORLD_STARTS + 1_200;
     const never = (at: number, startedBy: number) =>
@@ -281,6 +282,8 @@ describe('an instance with no place for its room (#5131, D-1.8)', () => {
     expect(await w.freshRead((store) => store.endEventNeverOpened(ID))).toBe(true);
     expect(await w.freshRead((store) => store.endEventNeverOpened(ID))).toBe(false);
     expect(await pageOf(w, token)).toMatchObject({ state: 'over', opening: 'could-not-start' });
+    // Not that the instance is full, and to try again.
+    full = true;
     expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('event_not_open');
     w.clock.ms = (startsAt + 3_600) * 1000;
     expect((await w.call('GET', `/v1/events/${ID}`, { token })).status).toBe(404);

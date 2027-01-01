@@ -327,6 +327,34 @@ describe('an event’s room on the running instance', () => {
     expect(await elsewhere.closed).toEqual({ code: 4006, reason: 'replaced' });
   });
 
+  it('has its place kept from when it was planned, and is left open where nobody came (#5131)', async () => {
+    await planned(600);
+    const url = await serve({ maxRoomsRunning: '4' });
+    for (const roomId of ['one', 'two', 'three']) await openRide(roomId);
+    const ann = await signIn(url);
+    await take(url, ann, 'one');
+    await take(url, await signIn(url), 'two');
+    // An operator plans another from a process of its own, and the instance reads it on its round.
+    const startsAt = Math.floor(Date.now() / 1000) + 600;
+    await asOperator(async (store) => {
+      await store.putEvent(eventFixture({ id: OTHER, startsAt, endsAt: startsAt + 3_600 }));
+    });
+    const database = openDatabase(databasePath());
+    database.exec(
+      `INSERT INTO event_removal VALUES ('${ann.athleteId}', '${'e9'.repeat(16)}', 1, 2)`,
+    );
+    database.close();
+    await new Promise((done) => setTimeout(done, 300));
+    const refused = await firstSaid(url, await signIn(url), 'three');
+    expect(refused.messages[0]).toEqual({ type: 'refuse', reason: 'instance-full' });
+    expect(await asOperator((store) => store.listEventRemovals(ann.athleteId))).toEqual([]);
+    // Half an hour after the start: there was a place all along, so it is not over.
+    ahead = 40 * 60_000;
+    await new Promise((done) => setTimeout(done, 300));
+    ahead = 0;
+    await joinEvent(url, ann, OTHER);
+  });
+
   it('is left by a rider a moderator removes for what they did in its room before (#5131)', async () => {
     await planned(600);
     const owner = await testDevice();

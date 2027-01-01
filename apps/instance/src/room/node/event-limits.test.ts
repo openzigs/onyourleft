@@ -72,6 +72,24 @@ describe('places kept back for an event', () => {
     expect(router.noPlaceForEvent()).toBe(true);
   });
 
+  it('keeps nothing more for one whose room runs and is full', async () => {
+    const event: ReservedEvent = { roomId: 'event', seats: 2 };
+    await start({ ceilings: { seated: 8, rooms: 4 }, reserved: () => [event] });
+    for (const athlete of ['ann', 'bob']) expect(await said('event', athlete)).toBe('welcome');
+    // All six other seats, and all three other rooms.
+    for (const [roomId, athlete] of [
+      ['one', 'cat'],
+      ['one', 'dee'],
+      ['two', 'eve'],
+      ['two', 'fay'],
+      ['three', 'gus'],
+      ['three', 'hal'],
+    ] as const) {
+      expect(await said(roomId, athlete), athlete).toBe('welcome');
+    }
+    expect(await said('three', 'ivy')).toBe('instance-full');
+  });
+
   it('keeps a socket for each seat, or sockets alone would shut the event out', async () => {
     await start({ ceilings: { sockets: 4 }, reserved: () => [{ roomId: 'event', seats: 2 }] });
     expect(await said('other', 'ann')).toBe('welcome');
