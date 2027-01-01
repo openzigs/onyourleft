@@ -80,6 +80,8 @@ export function openDatabase(path: string, options: OpenOptions = {}): DatabaseS
 export function holdFile(path: string): (() => void) | undefined {
   const database = new DatabaseSync(path);
   try {
+    // Its journal in memory: a full disk does not stop the lock, and no file is left beside.
+    database.exec('PRAGMA journal_mode = MEMORY');
     database.exec('BEGIN EXCLUSIVE');
   } catch (error) {
     database.close();

@@ -17,6 +17,7 @@
  * - `fail`: the number of the step that fails with `EACCES`.
  * - `fail-from`: the number of the step from which all of them do,
  *   for a rename, which the command tries again.
+ * - `mount`: a path that the system's list of mounts then holds.
  */
 
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -44,7 +45,17 @@ function step(name: string, half: () => void = () => undefined): void {
   }
 }
 
-const { cp, open, rename, rm } = promises;
+const { cp, open, readFile, rename, rm } = promises;
+
+const mount = told.get('mount');
+if (mount !== null) {
+  promises.readFile = ((path: string, options: BufferEncoding) =>
+    path === '/proc/self/mountinfo'
+      ? Promise.resolve(
+          `1 0 8:1 / / rw - ext4 a rw\n2 1 8:1 /v ${mount.replaceAll(' ', String.raw`\040`)} rw - ext4 a rw\n`,
+        )
+      : readFile(path, options)) as typeof promises.readFile;
+}
 
 promises.rm = async (path, options) => {
   step(`rm ${basename(String(path))}`);

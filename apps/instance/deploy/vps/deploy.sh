@@ -1269,7 +1269,7 @@ back_to() {
     # Nothing of the report is printed but this (#5164): they are riders' files.
     case "${report}" in
       *'"oldFilesLeft":true'*)
-        pass 'rollback -- the files the snapshot replaced could not all be removed: remove blobs.replaced in the data volume by hand, or the next restore stops (docs/operating-an-instance.md, "Restore")'
+        pass 'rollback -- the files the snapshot replaced could not all be removed: remove blobs.replaced in the data volume by hand; the next restore tries that first, and stops if it cannot (docs/operating-an-instance.md, "Restore")'
         ;;
     esac
     # A restore ends by rotating the instance's encryption key (#1189, ADR

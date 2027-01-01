@@ -332,7 +332,7 @@ sudo sed -i "s|^OYL_INSTANCE_IMAGE=.*|OYL_INSTANCE_IMAGE=$(sed -n 's/^image=//p'
    **If the restore stops part way**, do this step again from its first command.
 
    **If the snapshot is no longer in the backup folder**, restore from the copy step 5 made. The container is
-   given that one folder, to read only:
+   given that one folder, to read only. `<snapshot>` is the name alone here, without `pre-deploy/`:
 
    ```bash
    sudo docker compose run --rm --no-deps -v "/root/incident/<snapshot>:/held:ro" --entrypoint node backup \
