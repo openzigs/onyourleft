@@ -2545,6 +2545,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         frame `clearReach` also takes a sheared far road's
                         verge where it really stands (§`vergeShare`) and ends
                         the corridor's last stretch square
+                        ⚠️ **Since #4594 a seam lies between two legs, never
+                        past the END of a drawn one** (§`pastRunEnd`), nor on
+                        the side leading away from a road drawn on top of the
+                        row's own (§`awaySide`). Taken for a seam, such a line
+                        held a whole hillside to the road's height on some
+                        frames and not the next: 9 m, up and down, on the way
+                        to a turnaround. Past its road's edge the far pass's
+                        ground lies 3 cm under its own height, so two passes
+                        level with each other do not depth-fight
+                        (§`FAR_PASS_UNDER_METRES`). `turnaround-hills.test.ts`
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

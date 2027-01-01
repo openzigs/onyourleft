@@ -1047,6 +1047,8 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
       reversalRoute(151, 'left'),
       reversalRoute(168, 'right'),
       reversalRoute(168, 'left'),
+      // #4594: the one of these with a first row before its anchor.
+      reversalRoute(172, 'right'),
       twiceBackRoute(40).profile,
     ]) {
       const turn = profile.totalDistance / 2;
@@ -1141,6 +1143,28 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
       'last row, after its anchor',
       'last row, before its anchor',
     ]);
+  });
+});
+
+describe('the far pass’s ground lies under the rider’s own — #4703', () => {
+  // Both passes drawn whole: what is counted is every two sheets in view too
+  // near each other for the depth buffer to tell which is in front, over the
+  // 73 frames. `main` read 110, 95 and 68.
+  it.each([
+    ['156° to the left', { profile: reversalRoute(156, 'left') }, 40],
+    ['160° to the left', { profile: reversalRoute(160, 'left') }, 45],
+    ['163° to the right', { profile: reversalRoute(163, 'right') }, 27],
+  ] as const)('a turn of %s', (_name, fixture, bound) => {
+    const turn = turnOf(fixture);
+    let points = 0;
+    let fought = 0;
+    for (const from of RIDER) {
+      const seen = depthFights(frameAt(fixture, turn + from), () => true);
+      points += seen.points;
+      fought += seen.any;
+    }
+    expect(points).toBeGreaterThan(100_000);
+    expect(fought).toBeLessThan(bound);
   });
 });
 

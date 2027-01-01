@@ -836,7 +836,10 @@ export function terrainCorridor(
   const mappedRoute = mapped && anchor === undefined;
   surfaces.fill(0);
 
+  // #4703: 0 until the undrawn rows between two passes are behind us.
+  let farPassUnder = 0;
   for (let row = 0; row < rows; row += 1) {
+    if (corridor.retraced[row] === 1) farPassUnder = FAR_PASS_UNDER_METRES;
     if (retraced[row] !== KEPT) continue;
     const point = centre[row] as CorridorPoint;
     const normalX = normals2d[row * 2] as number;
@@ -958,7 +961,7 @@ export function terrainCorridor(
               (column === 0 ? VERGE_DROP_METRES : 0)) *
             letIn
           : 0;
-        vertices[at * 3 + 1] = height - under;
+        vertices[at * 3 + 1] = height - under - (column === 0 ? 0 : farPassUnder);
         vertices[at * 3 + 2] = z;
         // #501: the wet margin. Column 0 is the road's own edge and is never
         // wet, so the road's verge stays the road's. And only on the shore:
@@ -1220,6 +1223,19 @@ const CAP = TURNED_ROW;
  * from the road.
  */
 export const RETRACE_SINK_METRES = 200;
+
+/**
+ * How far under its own height the far pass's ground is laid beyond its road's
+ * edge, metres, in a frame that holds two passes of one road — #4703: **3 cm**.
+ *
+ * Where no seam is claimed between the two roads, each pass's ground reaches
+ * across to the other's verge foot, both 0.25 m under their roads, and the two
+ * lie at one height: on a level out-and-back, to the bit. Which is seen is
+ * then the depth buffer's rounding, and changes with every frame. 3 cm is more
+ * than that rounding out to about 350 m (2·d²/(0.5 m · 2²⁴)), and too little
+ * to see as a step. The road's own edge is not moved.
+ */
+const FAR_PASS_UNDER_METRES = 0.03;
 
 /**
  * How far under its own heights the ground of a pass lying ALONGSIDE a nearer
@@ -6372,6 +6388,12 @@ function vergeShare(
 /** {@link seamReach}'s: how far each row faces the way the row asked about does. Lent, #469. */
 let lentFacing = new Float64Array(0);
 
+/**
+ * {@link seamReach}'s: the two ends of the run of drawn road each row is in, two numbers a
+ * row, −1 where nothing is refused for lying past that end. Lent, #469. @see runEndsOf
+ */
+let lentRunEnds = new Int32Array(0);
+
 /** {@link seamReach}'s: each stretch's first point, heading and length, five numbers a stretch. Lent, #469. */
 let lentStretches = new Float64Array(0);
 
@@ -6459,6 +6481,10 @@ function seamReach(
   // whole corridor turns, and that is a sum along it. Without this a build on
   // a straight road took 40 % longer, measured.
   if (!(turned > SEAM_TURN_RADIANS)) return out;
+  // #4594: whether the frame holds two passes of one road, one of them not
+  // drawn. Nothing that asks it is done in any other frame.
+  const holdsTwoPasses = pass.includes(1);
+  const ends = runEndsOf(retraced, pass, holdsTwoPasses);
   if (lentFacing.length < centre.length) lentFacing = new Float64Array(centre.length);
   const facing = lentFacing;
   // #4970: each stretch's own numbers once, and not once a row.
@@ -6490,6 +6516,8 @@ function seamReach(
     for (let k = 0; k <= last; k += 1) {
       facing[k] = (normals[k * 2] as number) * nx + (normals[k * 2 + 1] as number) * nz;
     }
+    // #4594: and a side that leads away from a road this row stands on. @see awaySide
+    const away = holdsTwoPasses ? awaySide(centre, normals, row, retraced, pass) : -1;
     // Every point but the row's own and the corridor's two ends.
     for (let k = 1; k < last; k += 1) {
       if ((facing[k] as number) > 0) continue;
@@ -6502,7 +6530,8 @@ function seamReach(
       const t = (dx * dx + dz * dz) / (2 * Math.abs(outward));
       if (!(t >= ROAD_CLEARANCE_METRES)) continue;
       const side = outward > 0 ? 0 : 1;
-      claim(centre, normals, reach, out, shallow, meets, row, side, k, 0, t);
+      if (side === away) continue;
+      claim(centre, normals, reach, out, shallow, meets, ends, row, side, k, 0, t);
     }
     // Every stretch but the row's own two, either side of it.
     for (let segment = 0; segment < last; segment += 1) {
@@ -6525,6 +6554,7 @@ function seamReach(
       const foot0 = (point.x - fromX) * ux + (point.z - fromZ) * uz;
       const drift = nx * ux + nz * uz;
       for (let side = 0; side < 2; side += 1) {
+        if (side === away) continue;
         const sign = side === 0 ? 1 : -1;
         const rate = offset >= 0 ? 1 - closing * sign : 1 + closing * sign;
         if (!(rate > SEAM_EPSILON)) continue;
@@ -6532,11 +6562,95 @@ function seamReach(
         if (!(t >= ROAD_CLEARANCE_METRES)) continue;
         const foot = foot0 + t * drift * sign;
         if (!(foot >= 0 && foot <= length)) continue;
-        claim(centre, normals, reach, out, shallow, meets, row, side, segment, foot / length, t);
+        claim(
+          centre,
+          normals,
+          reach,
+          out,
+          shallow,
+          meets,
+          ends,
+          row,
+          side,
+          segment,
+          foot / length,
+          t,
+        );
       }
     }
   }
   return out;
+}
+
+/**
+ * The two ends of the run of drawn road each row is in, into
+ * {@link lentRunEnds} — #4594: a run is rows one after another that are all
+ * ground of their own and all of one pass. −1 at the corridor's own two ends
+ * unless the frame holds two passes of one road, so every other frame's
+ * seams are as they were.
+ */
+function runEndsOf(roles: Uint8Array, pass: Uint8Array, holdsTwoPasses: boolean): Int32Array {
+  const rows = roles.length;
+  if (lentRunEnds.length < rows * 2) lentRunEnds = new Int32Array(rows * 2);
+  const ends = lentRunEnds;
+  const joined = (row: number, next: number): boolean =>
+    roles[next] === roles[row] && pass[next] === pass[row];
+  for (let row = 0; row < rows; row += 1) {
+    const from = row === 0 ? (holdsTwoPasses ? 0 : -1) : row;
+    ends[row * 2] = row > 0 && joined(row, row - 1) ? (ends[row * 2 - 2] as number) : from;
+  }
+  for (let row = rows - 1; row >= 0; row -= 1) {
+    const to = row === rows - 1 ? (holdsTwoPasses ? row : -1) : row;
+    ends[row * 2 + 1] = row + 1 < rows && joined(row, row + 1) ? (ends[row * 2 + 3] as number) : to;
+  }
+  return ends;
+}
+
+/**
+ * The side of `row` that leads away from a stretch of road running the other
+ * way that the row stands on, or −1 where it stands on none — #4594.
+ *
+ * ⚠️ **Two passes laid on one place are one road, not two legs.** Coming up
+ * to a turnaround the far pass's drawn points are moved onto the rider's pass
+ * (`terrain.ts` §`towardTheRidersPass`) and laid across their own normals, a
+ * few degrees off the rider's. Walking out from such a point, away from the
+ * road beside it, that road's line comes to be as near as the point itself
+ * only because of those few degrees: 18 m out at 165°, 1 m from the pass
+ * change, where the whole hillside past the turn was then held to the road's
+ * height for some frames, and stood 10 m higher on the next.
+ */
+function awaySide(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  row: number,
+  roles: Uint8Array,
+  pass: Uint8Array,
+): number {
+  const point = centre[row] as CorridorPoint;
+  const nx = normals[row * 2] as number;
+  const nz = normals[row * 2 + 1] as number;
+  for (let segment = 0; segment + 1 < centre.length; segment += 1) {
+    if (
+      !((lentFacing[segment] as number) < SEAM_TURN_COSINE) ||
+      !((lentFacing[segment + 1] as number) < SEAM_TURN_COSINE) ||
+      roles[segment] !== KEPT ||
+      roles[segment + 1] !== KEPT ||
+      pass[segment] !== pass[row] ||
+      pass[segment + 1] !== pass[row]
+    ) {
+      continue;
+    }
+    const ux = lentStretches[segment * 5 + 2] as number;
+    const uz = lentStretches[segment * 5 + 3] as number;
+    const fromX = point.x - (lentStretches[segment * 5] as number);
+    const fromZ = point.z - (lentStretches[segment * 5 + 1] as number);
+    const foot = fromX * ux + fromZ * uz;
+    if (!(foot >= 0 && foot <= (lentStretches[segment * 5 + 4] as number))) continue;
+    const offset = fromZ * ux - fromX * uz;
+    if (!(Math.abs(offset) < ROAD_CLEARANCE_METRES)) continue;
+    return offset * (nz * ux - nx * uz) > 0 ? 0 : 1;
+  }
+  return -1;
 }
 
 /**
@@ -6572,6 +6686,7 @@ function claim(
   seams: Float64Array,
   shallow: Float64Array,
   meets: Float64Array,
+  ends: Int32Array,
   row: number,
   side: number,
   k: number,
@@ -6583,6 +6698,7 @@ function claim(
   // nearer than both answers so far changes neither.
   if (!(t < (reach[at] as number))) return;
   if (!(t < (shallow[at] as number)) && !(t < (seams[at] as number))) return;
+  if (pastRunEnd(centre, normals, ends, row, side, k, t)) return;
   const grade = takesOver(centre, normals, reach, row, side, k, share, t);
   if (grade === OVER && t < (seams[at] as number)) seams[at] = t;
   if (grade !== NOT_OVER && t < (shallow[at] as number)) {
@@ -6592,6 +6708,52 @@ function claim(
     meets[at] = from.y + (to.y - from.y) * share;
   }
 }
+
+/**
+ * Whether the seam `t` out on `row`'s `side`, claimed by a point of the run of
+ * drawn road that row `k` is in, lies past an end of that run — #4594: whether
+ * an end of the run is as near it as the point that claims it.
+ *
+ * ⚠️ **What made the hills jump up and down coming up to a turnaround.** The
+ * far pass's road is drawn from where the corridor's start stops hiding it, or
+ * from where the two passes part. Its first drawn row is beside the rider's own
+ * pass or behind it, on the same road, not across any ground from it: the line
+ * between the two runs ACROSS the road and out over the fields, tens or
+ * hundreds of metres from it. Taken as the line between two legs it held the
+ * relief of that whole side to the road's height, for
+ * {@link SEAM_CREST_FADE_METRES} along the road; and which rows it reached
+ * turned on where the rows fell, so it came and went every metre or two. A
+ * hillside 60 m ahead fell 9.3 m in one frame and stood up again in another.
+ *
+ * The line between two legs is drawn by points that face each other. One that
+ * is nearest the END of a run faces nothing: past it there is no road, and no
+ * ground of that leg to give way to.
+ */
+function pastRunEnd(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  ends: Int32Array,
+  row: number,
+  side: number,
+  k: number,
+  t: number,
+): boolean {
+  const point = centre[row] as CorridorPoint;
+  const out = side === 0 ? t : -t;
+  const x = point.x + (normals[row * 2] as number) * out;
+  const z = point.z + (normals[row * 2 + 1] as number) * out;
+  for (let each = 0; each < 2; each += 1) {
+    const end = ends[k * 2 + each] as number;
+    if (end < 0) continue;
+    const dx = (centre[end] as CorridorPoint).x - x;
+    const dz = (centre[end] as CorridorPoint).z - z;
+    if (dx * dx + dz * dz <= t * t * (1 + RUN_END_ROUNDING)) return true;
+  }
+  return false;
+}
+
+/** How much of a square {@link pastRunEnd} gives to rounding: an end is as near as itself. */
+const RUN_END_ROUNDING = 1e-9;
 
 /**
  * Whether the point `share` of the way from point `k` of the road to the next
