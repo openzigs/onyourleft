@@ -304,7 +304,13 @@ import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { somethingJoinsAt, wallGaps } from './parapet-mouths';
-import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
+import { inNorthAmerica } from './field-boundaries';
+import {
+  roadsideInView,
+  wallsClearOfRails,
+  wallsOutside,
+  type ParapetSpan,
+} from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
   houseFloors,
@@ -1761,7 +1767,10 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           standingOnGround(asked, ground, footingWith(among), onItsOwn),
         );
   const scatter = standingOnGround(
-    items,
+    // #5242: no field wall behind a guard rail, where the walls are its own.
+    inNorthAmerica(input.origin.latitude, input.origin.longitude)
+      ? wallsClearOfRails(items, corridor, roadside)
+      : items,
     ground,
     footingWith(crowded),
     onItsOwn,
