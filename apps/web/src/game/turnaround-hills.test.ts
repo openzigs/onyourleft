@@ -9,7 +9,7 @@
  * road 86 m before the turn stood 9.3 m higher in one frame than in the one
  * half a metre of riding before it, and fell again. `landform.ts`
  * §`seamReach` took the line between a point and the END of the far pass's
- * drawn road for the line between two legs (§`pastRunEnd`), and §`awaySide` a
+ * drawn road for the line between two legs (§`runEndHold`), and §`awaySide` a
  * road drawn on top of another for a leg beside it.
  *
  * Read by `groundHeightsUnder`, off the triangles the renderer is handed, at
@@ -126,6 +126,20 @@ describe('the hills beside the road stand still on the way to a turnaround — #
     const { jump, at, asked } = furthestJump(outAndBackRoute({ offset: 8 }), 0, 20);
     expect(asked).toBeGreaterThan(5_000);
     expect(jump, `at ${String(at)} m`).toBeLessThan(0.6);
+  });
+});
+
+describe('and past a sharp turn — #4594', () => {
+  // The corridor starts on the pass just ridden, beside the rider, and its
+  // start goes along with them: the last seam with that pass is let go of a
+  // little at a time (`landform.ts` §`END_HOLD_FADE_METRES`).
+  it.each([
+    ['167° to the right, was 8.9', reversalRoute(167, 'right')],
+    ['168° to the right, was 9.3', reversalRoute(168, 'right')],
+  ])('no hill stands up in one frame, 5 m to 30 m past a turn of %s', (_name, profile) => {
+    const { jump, at, asked } = furthestJump(profile, 5, 30);
+    expect(asked).toBeGreaterThan(5_000);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(2);
   });
 });
 

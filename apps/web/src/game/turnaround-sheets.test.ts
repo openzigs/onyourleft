@@ -1197,6 +1197,30 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
     },
   );
 
+  // Every 2 m from 6 m to 40 m past the turn: rays in all, on `main` and the
+  // most there may be now. The corridor starts on the pass just ridden, beside
+  // the rider, and its ground ended there on an edge with nothing behind it
+  // (`landform.ts` §`runOnBehind`, #4594).
+  it.each([
+    ['165° to the right', { profile: reversalRoute(165, 'right') }, 515, 300],
+    ['167° to the right', { profile: reversalRoute(167, 'right') }, 667, 253],
+    ['168° to the right', { profile: reversalRoute(168, 'right') }, 567, 117],
+    ['170° to the right', { profile: reversalRoute(170, 'right') }, 96, 39],
+  ] as const)(
+    'closes the ground beside a rider past a turn of %s',
+    (_name, fixture, onMain, most) => {
+      const turn = turnOf(fixture);
+      let through = 0;
+      for (let from = 6; from <= 40; from += 2) {
+        const frame = throughTheGround(frameAt(fixture, turn + from));
+        expect(frame.met).toBeGreaterThan((CELLS_ACROSS * CELLS_DOWN) / 3);
+        through += frame.through;
+      }
+      expect(through).toBeLessThanOrEqual(most);
+      expect(most).toBeLessThan(onMain);
+    },
+  );
+
   // `[rays in all, most in one frame]` over the 51 frames, on `origin/main`
   // and now. What is left is the cut END of the far pass's road, which has no
   // ground under it and is no one's yet: seen from in front, a slot the
