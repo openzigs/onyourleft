@@ -809,10 +809,12 @@ export interface TrainerControl {
    * `@onyourleft/domain` §`limitGradeChange`, with two exceptions. One is
    * `rideFlat`. The other is the release at a ride's end
    * (`apps/web/src/ride/controller.ts` §`beginRelease`, #4424): one flat road
-   * from whatever the trainer was last asked to hold, a grade or an ERG
-   * target, then the Stop queued straight
+   * from a climb or an ERG target, then the Stop queued straight
    * behind it, because walking down from 25 % at 2 % a second would hold the
-   * Stop back about twelve seconds. A flat road is also what the next ride's
+   * Stop back about twelve seconds, and going down is the easier way. From a
+   * DESCENT a flat road is the heavier one, so there the release walks up to
+   * it by the same `limitGradeChange` first, and steps only when the walk
+   * cannot go on. A flat road is also what the next ride's
    * first walked write starts from. `check:wiring` holds the seam so that no
    * other production module reaches this method unseen.
    *

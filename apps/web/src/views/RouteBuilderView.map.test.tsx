@@ -45,6 +45,7 @@ import {
   FIND_PLACE_LABEL,
   GO_WHERE_YOU_RIDE_LABEL,
   NO_PLACES_FOUND_TEXT,
+  NO_PLACES_WITHOUT_MAP_TEXT,
   NO_RIDING_PLACE_TEXT,
   PLANNER_MAP_FAILED_TEXT,
   PLANNER_MAP_TEXT,
@@ -374,6 +375,29 @@ describe('never on an empty map, and somewhere else to look — #4014', () => {
     expect(said(planner.view)).toBe(NO_PLACES_FOUND_TEXT);
     expect(queryAll(planner.view.container, '.oyl-planner__places button')).toHaveLength(0);
     expect(planner.map().shown).toEqual([]);
+  });
+
+  it('does not say to move a map that could not be loaded, and says it again once it is — #5079', async () => {
+    const planner = await open({ basemap: PUBLISHED });
+    const say = async (failed: boolean): Promise<void> => {
+      await act(async () => {
+        planner.map().basemapFailed?.(failed);
+        await Promise.resolve();
+      });
+      await search(planner.view, 'Boulder');
+    };
+    // As a host that answers 429, or none that answers, reaches the planner.
+    await say(true);
+    expect(said(planner.view)).toBe(NO_PLACES_WITHOUT_MAP_TEXT);
+    expect(NO_PLACES_WITHOUT_MAP_TEXT).toContain('The map could not be loaded');
+    expect(NO_PLACES_WITHOUT_MAP_TEXT).not.toMatch(/move/i);
+    // A place it did load before is still found.
+    planner.map().loadedPlaces = [{ name: 'Boulder', position: at(40.01, -105.27) }];
+    await search(planner.view, 'Boulder');
+    expect(said(planner.view)).toBe(placesFoundText(1));
+    planner.map().loadedPlaces = [];
+    await say(false);
+    expect(said(planner.view)).toBe(NO_PLACES_FOUND_TEXT);
   });
 
   it('has no place search with map tiles off, where the map has no place names', async () => {

@@ -404,6 +404,13 @@ async function rideWith(
   await press(endRideAnswer(document, 'Discard ride'));
   if (mode === 'erg') own.endWorkout();
   await flush();
+  // The app's own clock goes on after a ride (`RideSession`), and a release from
+  // a descent walks up on it before its Stop.
+  for (let second = 0; mode === 'simulation' && second < 15; second += 1) {
+    bench.advance(seconds(1));
+    await own.tick(bench.now);
+  }
+  await flush();
   stamp();
 
   const wire = written.map((bytes, index) => ({ bytes, frame: frames[index] ?? Number.NaN }));
@@ -493,6 +500,29 @@ function expectDrafted(alone: Run, drafted: Run): void {
   expect(drafted.distance).toBeGreaterThan(alone.distance + 10);
 }
 
+/**
+ * A release sends a flat road and then its Stop, and after a descent it walks up
+ * to that road first, by the limit every ride's grade is walked by. A drafted
+ * ride has gone further by then, so it may end on another grade and walk another
+ * number of steps: what must not differ is the rule, checked from the grade each
+ * ride itself was last sent, and the two writes it ends in.
+ */
+function expectReleased(name: 'alone' | 'drafted', run: Run): void {
+  const last = run.riding.filter((write) => write.bytes[0] === SET_SIMULATION_PARAMETERS).at(-1);
+  let held = last === undefined ? Number.NaN : gradeOf(last.bytes);
+  const steps = run.release.slice(0, -1);
+  expect(steps.length, name).toBe(held < 0 ? Math.max(1, Math.ceil((-held - 0.01) / 2)) : 1);
+  for (const { bytes } of steps) {
+    expect(bytes[0], name).toBe(SET_SIMULATION_PARAMETERS);
+    expect(notTheGrade(bytes), name).toEqual(DEFAULTS);
+    expect(gradeOf(bytes), name).toBeLessThanOrEqual(0);
+    expect(gradeOf(bytes) - held, name).toBeLessThanOrEqual(2 + GRADE_QUANTUM_PERCENT);
+    held = gradeOf(bytes);
+  }
+  expect(held, name).toBe(0);
+  expect(run.release.at(-1)?.bytes[0], name).toBe(STOP);
+}
+
 /** The gate's simulation-mode and release assertions, for one pair. */
 function expectGradesOnly(alone: Run, drafted: Run): void {
   const notGrades = (run: Run): readonly (readonly number[])[] =>
@@ -538,9 +568,10 @@ function expectGradesOnly(alone: Run, drafted: Run): void {
     });
   }
 
-  expect(alone.release.some((write) => write.bytes[0] === STOP)).toBe(true);
-  expect(drafted.release.map((write) => write.bytes)).toEqual(
-    alone.release.map((write) => write.bytes),
+  expectReleased('alone', alone);
+  expectReleased('drafted', drafted);
+  expect(drafted.release.slice(-2).map((write) => write.bytes)).toEqual(
+    alone.release.slice(-2).map((write) => write.bytes),
   );
 }
 

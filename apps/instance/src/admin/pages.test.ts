@@ -44,7 +44,9 @@ const PORT = 8788;
 const ON_LOOPBACK = { address: '172.30.87.1', listener: 'loopback' } as const;
 
 async function world(): Promise<ModerationWorld> {
-  const made = await startModerationWorld({ admin: { loopbackPort: PORT } });
+  const made = await startModerationWorld({
+    admin: { loopbackPort: PORT, riderPages: true },
+  });
   worlds.push(made);
   return made;
 }
@@ -116,9 +118,20 @@ const LOOPBACK_ONLY: ReadonlySet<string> = new Set(
 const POSTS = ADMIN_ROUTES.filter((route) => route.methods.includes('POST'));
 /** Every GET that shows the instance's state: everything but the sign-in page and the stylesheet. */
 const SIGNED_IN = GETS.filter((route) => route.kind === 'page' || route.kind === 'redirect');
+/** Those of them the tunnel has, too. */
+const SHOWN_HERE = SIGNED_IN.filter((route) => route.loopbackOnly !== true);
 
 /** The headers an answer may carry besides the admin set. */
-const OWN = ['content-type', 'location', 'set-cookie', 'allow', 'retry-after'];
+const OWN = [
+  'content-type',
+  'location',
+  'set-cookie',
+  'allow',
+  'retry-after',
+  // The sign-out's, and one rider's page, which closes by itself (#5119).
+  'clear-site-data',
+  'refresh',
+];
 
 function heldToAdminHeaders(answer: Response, what: string): void {
   for (const [name, value] of Object.entries(ADMIN_HEADERS)) {
@@ -145,6 +158,9 @@ describe('the admin route table (#2645)', () => {
       '/admin',
       '/admin/status',
       '/admin/accounts',
+      '/admin/riders',
+      '/admin/riders/{id}',
+      '/admin/riders/{id}/closed',
       '/admin/backups',
       '/admin/analysis',
       '/admin/rooms',
@@ -160,6 +176,8 @@ describe('the admin route table (#2645)', () => {
       '/admin/sign-out',
       '/admin/accounts/approve',
       '/admin/accounts/refuse',
+      '/admin/riders/search',
+      '/admin/riders/{id}/email',
       '/admin/backups',
       '/admin/rooms/end',
       '/admin/keys/rotate',
@@ -211,7 +229,7 @@ describe('every /admin route carries the admin headers, signed in or not (#2645,
     expect(answers.length).toBe(GETS.length * 2 + POSTS.length);
     for (const [what, answer] of answers) heldToAdminHeaders(answer, what);
     // Each signed-in page was served, as a page, to the session.
-    for (const route of SIGNED_IN.filter((each) => each.kind === 'page')) {
+    for (const route of SHOWN_HERE.filter((each) => each.kind === 'page')) {
       const answer = answers.find(([what]) => what === `GET ${route.path} (session)`)?.[1];
       expect(answer?.status, route.path).toBe(200);
       expect(answer?.headers.get('content-type'), route.path).toBe('text/html; charset=utf-8');
@@ -221,7 +239,14 @@ describe('every /admin route carries the admin headers, signed in or not (#2645,
 
 describe('a route served on the loopback listener only is, through the tunnel, a path with no route (#2781, ADR 0080 D-4)', () => {
   it('answers every one exactly as an admin path that does not exist, for every method, with and without a session and its token', async () => {
-    expect([...LOOPBACK_ONLY]).toEqual(['/admin/keys/emergency-kit']);
+    expect([...LOOPBACK_ONLY]).toEqual([
+      '/admin/riders',
+      '/admin/riders/search',
+      '/admin/riders/{id}',
+      '/admin/riders/{id}/email',
+      '/admin/riders/{id}/closed',
+      '/admin/keys/emergency-kit',
+    ]);
     const made = await world();
     const handler = made.instance.handler;
     const token = await signedIn(made);

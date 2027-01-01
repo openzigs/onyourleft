@@ -1091,7 +1091,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           level={2}
           action={
             <ButtonLink href={hrefFor(routeById('routes'))}>
-              Import a GPX file on the Routes screen
+              Import a route file on the Routes screen
             </ButtonLink>
           }
           note="— a course from a route planner, read on this device."
@@ -2158,7 +2158,8 @@ export const BUILT_IN_CIRCUITS_TEXT = {
   lead:
     'Short loops on real roads, each one a lap race against bots. They are in the app, so ' +
     'they need no account and no connection.',
-  noRoutes: 'You have no routes of your own yet. Import a GPX file on the Routes screen.',
+  noRoutes:
+    'You have no routes of your own yet. Import a GPX, TCX or FIT file on the Routes screen.',
   licence: 'Map data licence',
 } as const;
 
