@@ -40004,7 +40004,12 @@ class ThreeGameView implements GameView {
     horizonColour: UNSET_COLOUR,
     fogDensity: 0,
     sun: { x: 0, y: 1, z: 0, ambient: 0, direct: 0 },
-    snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
+    snow: {
+      bareColour: UNSET_COLOUR,
+      aboveSnowMetres: 0,
+      winterLoweringMetres: 0,
+      summerRaisingMetres: 0,
+    },
   };
   #widthCssPixels = 1;
   /** #4728: the frame the drawing buffer was last sized for, as {@link #applySize} left it. */
@@ -40300,7 +40305,14 @@ class ThreeGameView implements GameView {
     // #4865, #4886: the ground under its autumn and its bare trees as well.
     const now =
       this.#drawing === 'realistic'
-        ? groundNowIn(frame.world, this.#season.nature.autumn, winter, this.#leaves.bare)
+        ? groundNowIn(
+            frame.world,
+            this.#season.nature.autumn,
+            winter,
+            this.#leaves.bare,
+            // #5026: and with what a summer has melted of the snow above the tree line.
+            this.#season.nature.snowMelted,
+          )
         : groundNowIn(frame.world, 0, 0, 0);
     const { snowCover, drawn: ground } = now;
     // #4710: and the ground's photograph under that snow. @see snowedTexel
