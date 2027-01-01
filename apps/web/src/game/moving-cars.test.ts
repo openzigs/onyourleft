@@ -40,6 +40,7 @@ import {
   oncomingCarKept,
   oncomingCarOf,
   oncomingCarsInReach,
+  secondsToPassOncoming,
   trafficSettingAt,
   type CrossingCar,
   type OncomingCar,
@@ -695,6 +696,28 @@ describe('an oncoming car yet to pass another rider — #4363', () => {
     expect(oncomingCarWillMeet(car, 1_000, { along: 1_040, lateral: 1.75 }, drawnAt)).toBe(false);
     // Where they are drawn then, not where they are now.
     expect(oncomingCarWillMeet(car, 900, { ...pacer, lateral: -2 }, () => 1.75)).toBe(false);
+  });
+});
+
+describe('how long an oncoming car takes to come by — #4374', () => {
+  const car: OncomingCar = { meeting: 1_000, pace: 1.5, key: 1 };
+
+  it('is over once the car is past the rider, one who eases off by a tenth too, and not seconds after', () => {
+    for (const speed of [3, 8, 14]) {
+      const seconds = secondsToPassOncoming(car, 940, speed);
+      const clear = PARKED_CAR_BOX.halfLength + BICYCLE_LENGTH_METRES / 2;
+      const gapAfter = (share: number): number => {
+        const rider = 940 + share * speed * seconds;
+        return rider - oncomingCarAlong(car, rider);
+      };
+      expect(gapAfter(0.9), String(speed)).toBeGreaterThan(clear);
+      expect(gapAfter(0.8), String(speed)).toBeLessThan(0);
+    }
+  });
+
+  it('is for ever for a rider who stands, and nothing once it has passed', () => {
+    expect(secondsToPassOncoming(car, 940, 0)).toBe(Infinity);
+    expect(secondsToPassOncoming(car, 1_010, 8)).toBe(0);
   });
 });
 

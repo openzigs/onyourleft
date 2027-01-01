@@ -202,6 +202,7 @@ import {
   groupFrontOdometer,
   groupWheelGapM,
   isLineRole,
+  lineClimbAheadM,
   metresPerSecond,
   nextUnit,
   noDropPacedToRider,
@@ -210,6 +211,7 @@ import {
   raceRandom,
   retargetGroupRide,
   riderTurnAhead,
+  ROTATION_CLIMB_HOLD_METRES,
   ROTATION_RIDER_PULL_MS,
   startCues,
   startGroupRide,
@@ -1497,6 +1499,47 @@ export function groupRideStrip(
     ...(quiet === undefined ? {} : { quiet }),
     mark: groupRideMarkShowing(session.mark, atMs / 1_000),
   };
+}
+
+/**
+ * How far apart the road is read for a climb that holds a bot's pull-off,
+ * metres: **20**, two of a profile's samples. @see groupPullOffWithin
+ */
+const PULL_OFF_LOOK_METRES = 20;
+
+/**
+ * Whether a member of the group may move out into {@link GROUP_PULL_OFF_LANE},
+ * the oncoming cars' own, within `seconds` — #4374, for the scenery's cars
+ * alone (`scene.ts` §`SceneInput.pullOffWithin`): one is aside already, or the
+ * pull running ends in that time. Not while a climb holds a bot's change
+ * (`rotation.ts` §`ROTATION_CLIMB_HOLD_METRES`) for all of it, which over
+ * rolling road is most of the ride; a rider's own is held by nothing. No pull
+ * runs in a line still forming. Read, never written: the ride is the same
+ * ride with and without it.
+ *
+ * ⚠️ A rider who presses *pull off* early is not foreseen, nor one who shortens
+ * their pull, nor a tired bot that comes round before its time.
+ */
+export function groupPullOffWithin(session: GroupRideSession, seconds: number): boolean {
+  const { rotation, atMs, bots } = session.state;
+  const { pull } = rotation;
+  if (rotation.aside !== null) return true;
+  if (pull === null) return false;
+  const due = Math.max(0, (pull.endsAtMs - atMs) / 1_000);
+  if (due >= seconds) return false;
+  const front = bots[pull.by];
+  if (front === undefined || !Number.isFinite(seconds)) return true;
+  // The road the front is on from when its pull ends to the end of the time.
+  const last = front.distanceM + front.speedMps * seconds;
+  for (
+    let at = front.distanceM + front.speedMps * due;
+    at < last + PULL_OFF_LOOK_METRES;
+    at += PULL_OFF_LOOK_METRES
+  ) {
+    const climb = lineClimbAheadM(session.road.course, Math.min(at, last));
+    if (climb === null || climb > ROTATION_CLIMB_HOLD_METRES) return true;
+  }
+  return false;
 }
 
 /**

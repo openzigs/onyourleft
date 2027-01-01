@@ -109,6 +109,11 @@
  *   ({@link movingCarTouches}). Once hidden, a car stays hidden while it is in
  *   reach, so none comes back into view in the middle of the road — on every
  *   frame of the ride, one with nobody else on the road too.
+ * - **And one that a group's next pull-off would meet never comes into view**
+ *   (#4374): the pull-off lane is the cars' own, so a car in view as a member
+ *   moved out vanished in the middle of the road. As each car comes into
+ *   reach, the group's rules are asked whether anybody may pull off before it
+ *   has passed the rider ({@link secondsToPassOncoming}).
  * - **A crossing under way ends as it began.** A ride that gains a lead or
  *   loses one would move every crossing car's `front` at a stroke;
  *   `scene.ts` §`crossingCarsHeld` keeps each car on its path placed by what
@@ -675,6 +680,25 @@ export function oncomingCarWillMeet(
     if (lateralAt(since + gap + ((until - since) * step) / 8) < RIDER_LEAST_LATERAL) return true;
   }
   return false;
+}
+
+/**
+ * How much of their speed a rider may keep while an oncoming car comes by, for
+ * {@link secondsToPassOncoming} still to hold: **0.9**. Chosen (#4374): a car's
+ * place goes by the rider's distance, so one who eases off holds it up, and it
+ * would still be coming when the next pull ends.
+ */
+const PASSING_SPEED_SHARE = 0.9;
+
+/**
+ * How long until an oncoming car has passed the rider, seconds, at `speed`
+ * metres a second less what {@link PASSING_SPEED_SHARE} allows — #4374: how
+ * far ahead `scene.ts` §`placedMovingCars` has to know that nobody in a group
+ * pulls off into its lane. For ever for a rider who stands.
+ */
+export function secondsToPassOncoming(car: OncomingCar, rider: number, speed: number): number {
+  const left = Math.max(0, car.meeting + LEVEL_METRES / (1 + car.pace) - rider);
+  return speed > 0 ? left / (speed * PASSING_SPEED_SHARE) : Infinity;
 }
 
 /** A bicycle as a frame draws it: where it stands and which way it faces. */
