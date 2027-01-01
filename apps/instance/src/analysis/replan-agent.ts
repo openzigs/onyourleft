@@ -93,6 +93,7 @@ import {
 import {
   CLOSED_LIST_TURN,
   createRunBill,
+  reachedReservation,
   type AgentMessage,
   type ModelConnection,
   type RunBill,
@@ -301,6 +302,7 @@ async function replanLoop(options: ReplanOptions, bill: RunBill): Promise<Replan
       fixedCharacters + messages.reduce((sum, message) => sum + messageCharacters(message), 0),
     );
     if (tokens + sent + allowance > budgets.tokens) return failed('out-of-tokens');
+    if (reachedReservation(model, bill, budgets.tokens)) return failed('out-of-tokens');
 
     modelCalls += 1;
     emit({ type: 'progress', step: modelCalls });

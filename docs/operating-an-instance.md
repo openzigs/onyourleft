@@ -721,17 +721,29 @@ the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
 **What is estimated** ([#5167](https://github.com/openzigs/onyourleft/issues/5167)). The model service
 may bill a call it never answered. So a call that was sent and gave no figure for what it read and
-wrote (it timed out, the connection dropped, the service answered an error other than `402`, or the
-answer left the figures out) is never settled at nothing. The job it belongs to, and every re-plan,
-every job a restart interrupted and every job the rider cancelled after it started, is settled at the
-whole worst case it reserved, or at the most its calls can have been billed where that is more: a
-token for every byte sent, and the whole of the answer's limit. Only a call that never left the
-instance, or that the service refused for want of credit, is settled at zero.
-`oyl_hosted_ai_estimated_dollars` on `/metrics` is how much of `oyl_hosted_ai_spent_dollars` is such an
-estimate (migration 0073); it counts from the day you update to this version. An estimate is high
-rather than low, so the month may read more than your bill, and hosted jobs may stop a little before
-the ceiling. **Set a monthly spending limit at the model service as well**: this instance counts what
-it was told and what it estimates, and only the service knows what it billed.
+wrote (it timed out, the connection dropped, the service answered with an error not named below, or
+the answer left the figures out) is never settled at nothing. The job it belongs to, and every
+re-plan, every job a restart interrupted and every job the rider cancelled after it started, is
+settled at the whole worst case it reserved, or at the most its calls can have been billed where
+that is more: a token for every byte sent, and the whole of the answer's limit. Only a call the
+service did no work for is settled at zero: one that never left the instance, one whose connection
+was never made (refused, or a name that does not resolve), and one the service refused with `401`
+(the key), `402` (no credit), `403` (not allowed) or `429` (too many requests). So a wrong key does
+not use up the month. The rider's own count is kept for these, so a rider who has calls refused on
+purpose runs out of them; of the calls that were sent, only a first one refused for want of credit
+on the shared key gives its write-up back. `oyl_hosted_ai_estimated_dollars` on `/metrics` is how
+much of `oyl_hosted_ai_spent_dollars` is such an estimate (migration 0073); it counts from the day
+you update to this version. An estimate is high rather than low, so the month may read more than
+your bill, and hosted jobs may stop a little before the ceiling.
+
+**How far the ceiling can be passed.** A job whose calls all give their figures stays within what it
+reserved, or passes it by a little where its last call reads more tokens than expected. If your
+model service leaves the figures out, a job stops once what it may have cost reaches its
+reservation, so each job open when the month is nearly full can be recorded above its reservation by
+one call at most. On such a service a write-up that looks several things up may end with no text:
+choose one that reports what each call read and wrote. **Set a monthly spending limit at the model
+service as well**: this instance counts what it was told and what it estimates, and only the service
+knows what it billed.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the

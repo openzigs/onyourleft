@@ -23,6 +23,7 @@ function allowanceOn(
   how: 'reserved' | 'quota' | 'throws' | ((jobId: string) => Promise<'reserved' | 'quota'>),
   onProjectKey: (athleteId: string) => boolean = () => true,
   settled: (...asked: unknown[]) => void = () => undefined,
+  log?: (line: string) => void,
 ) {
   return createHostedAllowance({
     settings: {
@@ -52,6 +53,7 @@ function allowanceOn(
     },
     onProjectKey: (athleteId) => Promise.resolve(onProjectKey(athleteId)),
     credit,
+    ...(log === undefined ? {} : { log }),
     now: () => clock.ms,
   });
 }
@@ -168,6 +170,27 @@ describe('the pause after a call refused for no credit (#4002)', () => {
     expect(credit.mayUse('b')).toBe(true);
     expect(credit.mayUse('c')).toBe(false);
     expect(settled).toEqual([['other', 'c', 'released']]);
+  });
+
+  it('says so, and nothing of the rider’s, when a reservation cannot be given back (#5167)', async () => {
+    const { clock, credit } = paused();
+    clock.ms += NO_CREDIT_PAUSE_MS;
+    const lines: string[] = [];
+    const allowance = allowanceOn(
+      clock,
+      credit,
+      'reserved',
+      undefined,
+      () => {
+        throw new Error('no settle for rider b');
+      },
+      (line) => lines.push(line),
+    );
+    const ask = (athleteId: string, jobId: string) =>
+      allowance.admit(athleteId, jobId, 'instance-hosted', 'ride-ai');
+    const both = await Promise.all([ask('other', 'a'), ask('rider', 'b')]);
+    expect(both).toEqual([undefined, 'hosted_unavailable']);
+    expect(lines).toEqual([JSON.stringify({ event: 'hosted-ai-release-failed' })]);
   });
 
   it('refuses no rider on a key of their own, and passes the trial on once a call is settled', async () => {

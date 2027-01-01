@@ -31,8 +31,16 @@
  * the most its calls can have been billed where that is more
  * (`model-turn.ts` §`createRunBill`). The month counts those sums apart too
  * (`hosted_ai_month.estimated`), so the operator can see how much of the spend
- * is one. The ceiling is then a bound, not a count kept
- * afterwards. The provider's prepaid balance stays a second, hard cap.
+ * is one. A call the service did no work for (`model.ts` §`didNoWork`: 401,
+ * 402, 403, 429, or never connected) costs nothing, and the rider's count is
+ * kept, so refusals made on purpose are bounded by it.
+ *
+ * The ceiling is then a bound, not a count kept afterwards, **for every job
+ * whose calls gave their figures**. Where a service leaves them out, a run
+ * stops once what it may have been billed reaches its wall (`model-turn.ts`
+ * §`reachedReservation`), so each job open at the ceiling can be recorded
+ * above its reservation by one call at most. The provider's prepaid balance
+ * stays a second, hard cap.
  *
  * ## Who may use what
  *
@@ -300,7 +308,12 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
           // reservation never holds the kind. One that another call beat to
           // it, or that the pause began under, gives its reservation back.
           if (options.credit?.admit(kind, jobId) === false) {
-            await store.settleHostedAi(athleteId, jobId, 'released').catch(() => undefined);
+            try {
+              await store.settleHostedAi(athleteId, jobId, 'released');
+            } catch {
+              // Left open, it keeps its worst case until the next start.
+              logEvent(log, 'hosted-ai-release-failed');
+            }
             return 'hosted_unavailable';
           }
           return undefined;

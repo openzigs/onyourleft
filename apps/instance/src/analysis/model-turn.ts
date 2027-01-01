@@ -137,11 +137,17 @@ export type ModelTurn =
       readonly failure: ModelFailure;
       /** Said only where the request certainly never left the instance (#5167). */
       readonly sent?: false;
+      /**
+       * Said of a hosted call the service did no work for (#5167): refused with
+       * 401, 402, 403 or 429, or never reached (`model.ts` §`didNoWork`). Every
+       * other failure may have been billed.
+       */
+      readonly unbilled?: true;
     };
 
 /** What a service can have billed for one turn (#5167). */
 export type TurnBill =
-  /** Nothing: never sent, or refused because the shared key had no credit left. */
+  /** Nothing: never sent, or refused with no work done. */
   | 'nothing'
   /** Sent, and no figure for it: a timeout, a dropped connection, an error, or an answer that gave none. */
   | 'not-said'
@@ -154,7 +160,9 @@ export type TurnBill =
  */
 export function turnBill(turn: ModelTurn): TurnBill {
   if (!turn.ok) {
-    return turn.failure === 'no-credit' || turn.sent === false ? 'nothing' : 'not-said';
+    return turn.failure === 'no-credit' || turn.sent === false || turn.unbilled === true
+      ? 'nothing'
+      : 'not-said';
   }
   const { inputTokens, outputTokens } = turn.usage;
   return isCounted(inputTokens) && isCounted(outputTokens)
@@ -164,6 +172,17 @@ export function turnBill(turn: ModelTurn): TurnBill {
 
 const isCounted = (tokens: number | undefined): tokens is number =>
   tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 1;
+
+/** Whether what a run may have been billed has reached `wall`, on a connection its reservation pays for. */
+export function reachedReservation(
+  model: Pick<ModelConnection, 'metered'>,
+  bill: Pick<RunBill, 'most'>,
+  wall: number,
+): boolean {
+  if (model.metered !== true) return false;
+  const { tokensIn, tokensOut } = bill.most();
+  return tokensIn + tokensOut >= wall;
+}
 
 /** Tokens read and written. */
 export interface TokenCount {
@@ -254,6 +273,14 @@ export const CLOSED_LIST_TURN = { temperature: 0.2, thinking: 'off' } as const;
 
 /** A model, one turn at a time. */
 export interface ModelConnection {
+  /**
+   * The job's reservation pays for this connection (#3513): a run stops once
+   * what it may have been billed reaches its token wall, which is what was
+   * reserved (#5167). So a service that leaves its figures out is recorded
+   * above a job's reservation by one call at most. Absent: nothing is
+   * reserved, and a run is held to its own count alone.
+   */
+  readonly metered?: true;
   /**
    * What a turn may spend reasoning, beside the answer's own bound, when the
    * rider (for their hosted key) or the operator (for the local model) said

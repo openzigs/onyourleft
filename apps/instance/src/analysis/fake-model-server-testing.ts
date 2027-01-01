@@ -42,7 +42,12 @@ export type ScriptedReply =
         readonly tokens?: number;
       };
     }
-  | { readonly kind: 'tool-calls'; readonly calls: readonly ScriptedCall[] }
+  | {
+      readonly kind: 'tool-calls';
+      readonly calls: readonly ScriptedCall[];
+      /** As on a text reply (#5167). */
+      readonly usage?: 'none';
+    }
   /** An HTTP error with this body, as a server would send it. */
   | { readonly kind: 'status'; readonly status: number; readonly body: string }
   /** Read the request, then drop the connection with no answer (#5167). */
@@ -116,7 +121,7 @@ function completion(reply: Extract<ScriptedReply, { kind: 'text' | 'tool-calls' 
               : 'stop',
       },
     ],
-    ...(reply.kind === 'text' && reply.usage === 'none'
+    ...(reply.usage === 'none'
       ? {}
       : {
           usage: {

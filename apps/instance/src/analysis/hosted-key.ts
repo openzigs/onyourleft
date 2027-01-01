@@ -211,6 +211,12 @@ export type HostedKeyState =
        * operator's own included, with that job's id. Absent on every other key.
        */
       readonly shared?: { readonly jobId: string };
+      /**
+       * The project's key on an instance that meters it (#3513), in Share mode
+       * or not: the job holds a reservation that pays for its calls. Set by
+       * {@link jobHostedKeyState} alone.
+       */
+      readonly metered?: true;
     };
 
 /** The held key, opened with `secret` if it can be. Never throws for a key it cannot read. */
@@ -413,10 +419,15 @@ export async function jobHostedKeyState(
       return { kind: 'unadmitted' };
     }
   }
-  if (holder.on !== 'project' || !shared) return opened(holder.row, secret);
+  if (holder.on !== 'project') return opened(holder.row, secret);
+  const metered = reservations === undefined ? {} : ({ metered: true } as const);
+  if (!shared) {
+    const state = await opened(holder.row, secret);
+    return state.kind === 'held' ? { ...state, ...metered } : state;
+  }
   // #4002: the last thing asked before the shared key is opened, so a job
   // admitted before the key ran out of credit sends nothing after it.
   if (jobId === undefined || mayUse?.(jobId) === false) return { kind: 'unadmitted' };
   const state = await opened(holder.row, secret);
-  return state.kind === 'held' ? { ...state, shared: { jobId } } : state;
+  return state.kind === 'held' ? { ...state, ...metered, shared: { jobId } } : state;
 }

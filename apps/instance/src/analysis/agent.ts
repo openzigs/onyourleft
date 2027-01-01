@@ -59,6 +59,7 @@ import {
 
 import {
   createRunBill,
+  reachedReservation,
   type AgentMessage,
   type ModelConnection,
   type ModelFailure,
@@ -526,6 +527,7 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
     );
     const allowance = AGENT_TURN_OUTPUT_TOKENS + (reasoningModel ? reasoningAllowance : 0);
     if (tokens + sent + allowance > budgets.tokens) return failed('out-of-tokens');
+    if (reachedReservation(model, count.bill, budgets.tokens)) return failed('out-of-tokens');
     if (!fitsContext(sent, allowance, model.contextTokens)) return failed('out-of-context');
 
     modelCalls += 1;

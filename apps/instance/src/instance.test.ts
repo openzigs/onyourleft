@@ -3026,6 +3026,44 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     reasoning: { another_option: false },
   };
 
+  it('spends nothing on the operator’s own job when the service has no credit, with Share mode off, and keeps its count (#5167)', async () => {
+    const { events, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: ALLOWANCE,
+      script: [NO_CREDIT],
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+    expect(requests).toHaveLength(1);
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+  });
+
+  it.each([
+    ['off', { athleteId: OPERATOR }],
+    ['on', { athleteId: RIDER, share: true }],
+  ])(
+    'stops a job whose service gives no figures once it may have cost its reservation, with Share mode %s (#5167)',
+    async (_, who) => {
+      const lookup: ScriptedReply = {
+        kind: 'tool-calls',
+        calls: [{ name: 'goals', arguments: '{}' }],
+        usage: 'none',
+      };
+      const { events, requests, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        allowance: ALLOWANCE,
+        script: Array.from({ length: 12 }, () => lookup),
+        ...who,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'out-of-tokens' });
+      // Stopped early, and at its whole reservation: what it may have cost at these prices is less.
+      expect(requests.length).toBeLessThan(8);
+      expect(metered.month).toEqual({ reserved: 0, spent: 160_000 });
+    },
+  );
+
   describe('Share mode on the hosted instance (#3512, ADR 0105 D-6)', () => {
     const rider = {
       consent: true,
@@ -3838,6 +3876,83 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           await ride.model.close();
         }
       });
+    });
+
+    describe.each([401, 403, 429])('a call the service refused with %i (#5167)', (status) => {
+      it.each([
+        ['a write-up', 'freeWriteUps'],
+        ['a re-plan', 'rePlans'],
+        ['a bot’s call', 'rideMinutes'],
+        ['a pacer’s call', 'rideMinutes'],
+      ] as const)('spends nothing on %s, and keeps the rider’s count', async (which, counter) => {
+        const ride = await hostedRide({
+          allowance: { ...MINUTES, replansPerMonth: 1 },
+          share: true,
+          script: [{ kind: 'status', status, body: '{}' }],
+        });
+        try {
+          const { tactics, caller, instance } = ride;
+          const jobs = instance.analysisJobs();
+          if (jobs === undefined) throw new Error('no analysis jobs');
+          await tactics.recordConsent(caller, {
+            instance: TEST_ORIGIN,
+            modelAddress: HOSTED.origin,
+          });
+          if (which === 'a write-up') {
+            const body = { ...jobBody(), source: 'instance-hosted', endpoint: HOSTED.origin };
+            expect(await jobs.start(caller, body)).toMatchObject({ ok: true });
+          } else if (which === 'a re-plan') {
+            const body = { ...replanBody(), source: 'instance-hosted' };
+            expect(await jobs.startReplan(caller, body)).toMatchObject({ ok: true });
+          } else if (which === 'a bot’s call') {
+            expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(false);
+          } else {
+            expect((await tactics.pace(caller, { input: PACER_INPUT })).ok).toBe(false);
+          }
+          await jobs.idle();
+          expect(ride.bodies).toHaveLength(1);
+          const { month, usage } = await ride.metered();
+          expect(month).toEqual({ reserved: 0, spent: 0 });
+          expect(usage).toMatchObject({ [counter]: 1 });
+        } finally {
+          await ride.model.close();
+        }
+      });
+    });
+
+    it('bounds a rider who has calls refused on purpose by their own count, though each costs nothing (#5167)', async () => {
+      const ride = await hostedRide({
+        allowance: MINUTES,
+        share: true,
+        script: Array.from({ length: 9 }, () => ({ kind: 'status', status: 403, body: '{}' })),
+      });
+      try {
+        const { tactics, caller, instance } = ride;
+        const jobs = instance.analysisJobs();
+        if (jobs === undefined) throw new Error('no analysis jobs');
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        const write = { ...jobBody(), source: 'instance-hosted', endpoint: HOSTED.origin };
+        for (let asked = 0; asked < MINUTES.freeWriteUps; asked += 1) {
+          expect(await jobs.start(caller, write)).toMatchObject({ ok: true });
+          await jobs.idle();
+        }
+        for (let asked = 0; asked < MINUTES.rideMinutesPerMonth; asked += 1) {
+          expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toMatchObject({
+            code: 'tactics_failed',
+          });
+          ride.clock.ms += 60_000;
+        }
+        const sent = ride.bodies.length;
+        expect(sent).toBe(MINUTES.freeWriteUps + MINUTES.rideMinutesPerMonth);
+        const used = { ok: false, code: 'hosted_quota_used' };
+        expect(await jobs.start(caller, write)).toEqual(used);
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual(used);
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toEqual(used);
+        expect(ride.bodies).toHaveLength(sent);
+        expect((await ride.metered()).month).toEqual({ reserved: 0, spent: 0 });
+      } finally {
+        await ride.model.close();
+      }
     });
 
     it('pauses write-ups alone after one is refused for no credit: a queued one is not sent, then one trial at a time (#4002)', async () => {

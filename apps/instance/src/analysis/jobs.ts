@@ -95,7 +95,7 @@ import type { Proposal } from '@onyourleft/domain';
 import type { Caller, Outcome } from '../auth/identity.ts';
 import { RIDE_ID, rideStarts } from '../history/history.ts';
 import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
-import type { FieldProblem } from '../errors.ts';
+import { HOSTED_TURNED_OFF, type FieldProblem } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
 import type {
   AnalysisEvent,
@@ -621,6 +621,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     const most = usage?.most ?? usage ?? replanMost;
     if (most === undefined) return 'unknown';
     const { tokensIn, tokensOut } = most;
+    // #5167: no call of it was billed (each was refused with no work done), so
+    // nought is its figure and no estimate. Its count is kept.
+    if (usage === undefined && !cancelled && tokensIn === 0 && tokensOut === 0) return most;
     return usage === undefined || usage.most !== undefined || cancelled
       ? { tokensIn, tokensOut, estimated: true }
       : { tokensIn, tokensOut };
@@ -901,7 +904,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     }
     return {
       ok: false,
-      code: source === 'instance-local' ? 'local_unavailable' : 'hosted_unavailable',
+      ...(source === 'instance-local'
+        ? { code: 'local_unavailable' }
+        : { code: 'hosted_unavailable', message: HOSTED_TURNED_OFF }),
     };
   }
 
@@ -911,7 +916,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     source: AnalysisSource,
   ): Promise<Outcome<never> | undefined> {
     if (source === 'instance-hosted' && options.refuseHostedReplans === true) {
-      return { ok: false, code: 'hosted_unavailable' };
+      return { ok: false, code: 'hosted_unavailable', message: HOSTED_TURNED_OFF };
     }
     return refusedSource(athleteId, source);
   }

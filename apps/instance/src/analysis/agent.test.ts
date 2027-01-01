@@ -1036,10 +1036,40 @@ describe('the most a run can have been billed, when a turn gave no figure (#5167
   it.each([
     ['a request that never left', { ok: false, failure: 'unreachable', sent: false }],
     ['one refused for no credit', { ok: false, failure: 'no-credit' }],
+    ['one the service did no work for', { ok: false, failure: 'refused', unbilled: true }],
   ] as const)('says nothing of %s, which was not billed', async (_, ending) => {
     expect((await most(ending)).most).toBeUndefined();
     // Nor after a turn that was: that one gave its own figures.
     expect((await most(calls(['goals', {}]), ending)).most).toBeUndefined();
+  });
+});
+
+describe('a run its reservation pays for, on a service that gives no figures (#5167)', () => {
+  const lookups = { ...calls(['goals', {}]), usage: {} };
+  async function usageOf(metered: boolean) {
+    const reports: AgentUsage[] = [];
+    const scripted = scriptedModel(lookups, lookups, lookups, lookups, lookups, lookups);
+    const model = metered ? { ...scripted, metered: true as const } : scripted;
+    const { outcome } = await run(model, { report: (usage) => reports.push(usage) });
+    const sent = scripted.requests.map(
+      (request) =>
+        new TextEncoder().encode(JSON.stringify([request.system, request.messages, request.tools]))
+          .length + request.maxOutputTokens,
+    );
+    return { outcome, most: reports[0]?.most, sent };
+  }
+  const sum = (figures: readonly number[]): number => figures.reduce((a, b) => a + b, 0);
+
+  it('stops once what it may have been billed reaches the reservation: over it by one call at most', async () => {
+    const { outcome, most, sent } = await usageOf(true);
+    expect(outcome).toEqual({ kind: 'failed', why: 'out-of-tokens' });
+    expect((most?.tokensIn ?? 0) + (most?.tokensOut ?? 0)).toBe(sum(sent));
+    expect(sum(sent)).toBeGreaterThanOrEqual(AGENT_TOKEN_BUDGET);
+    expect(sum(sent.slice(0, -1))).toBeLessThan(AGENT_TOKEN_BUDGET);
+  });
+
+  it('is not stopped on a key nothing is reserved for', async () => {
+    expect((await usageOf(false)).sent.length).toBeGreaterThan((await usageOf(true)).sent.length);
   });
 });
 

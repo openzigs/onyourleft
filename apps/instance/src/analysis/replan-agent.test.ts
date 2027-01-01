@@ -530,6 +530,29 @@ describe('the most a re-plan can have been billed (#5167)', () => {
     });
     expect(billed).toEqual({ tokensIn: 700, tokensOut: 60 });
   });
+
+  it('stops, where its reservation pays, once that reaches its wall', async () => {
+    const reports: { tokensIn: number; tokensOut: number }[] = [];
+    const lookup = { ...calls(['ride_so_far', {}]), usage: {} };
+    const scripted = scriptedModel(lookup);
+    const { outcome } = await run(
+      { ...scripted, metered: true as const },
+      // No wall but the tokens'.
+      {
+        budgets: { modelCalls: 50, toolCalls: 50, tokens: 8_000 },
+        report: (billed) => reports.push(billed),
+      },
+    );
+    expect(outcome).toStrictEqual({ kind: 'failed', why: 'out-of-tokens' });
+    const [billed] = reports;
+    const last = scripted.requests.at(-1);
+    const lastCall =
+      new TextEncoder().encode(JSON.stringify([last?.system, last?.messages, last?.tools])).length +
+      (last?.maxOutputTokens ?? 0);
+    const total = (billed?.tokensIn ?? 0) + (billed?.tokensOut ?? 0);
+    expect(total).toBeGreaterThanOrEqual(8_000);
+    expect(total - lastCall).toBeLessThan(8_000);
+  });
 });
 
 describe('prompt injection in goals or notes', () => {

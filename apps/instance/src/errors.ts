@@ -152,6 +152,14 @@ export interface ErrorBody {
 }
 
 /**
+ * `hosted_unavailable`'s sentence where the operator's own setting is why
+ * (#5167). The code's own sentence says no more than that the service is not
+ * available: a pause for want of credit, or a job the allowance does not admit.
+ */
+export const HOSTED_TURNED_OFF =
+  'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.';
+
+/**
  * The sentence each code carries. Fixed, and containing nothing from the
  * request — see "What a message may say" above.
  */
