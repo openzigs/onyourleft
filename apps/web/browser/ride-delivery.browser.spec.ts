@@ -267,12 +267,12 @@ async function holdTheStage(
     // #2514: the game strip draws power, speed and the round's own, and no more.
     if (!everything) {
       expect(seen.secondary, at).toEqual(['Speed', 'Houses', 'Next house', 'Score']);
-      // #5027: and on a phone its panels are the size of what they hold.
-      if (!tablet) {
+      // #5027: and its panels are the size of what they hold, on a tablet too (#5270).
+      {
         const strip = panelNamed(seen, 'oyl-hud__fields--primary');
         const secondary = panelNamed(seen, 'oyl-hud__fields--secondary');
         const power = named(seen.items, 'reading: Power (3 s)');
-        expect(strip.box.width, `${at}: the power’s panel`).toBeLessThan(160);
+        expect(strip.box.width, `${at}: the power’s panel`).toBeLessThan(tablet ? 170 : 160);
         expect(strip.box.bottom - power.box.bottom, `${at}: under the power`).toBeLessThanOrEqual(
           PANEL_INSET_PIXELS,
         );
@@ -515,4 +515,120 @@ test.describe('a Delivery round’s game strip keeps the roadsides clear — #25
     console.log(`#2514 control, drawn as Everything at ${owners.name}: ${JSON.stringify(over)}`);
     expect(over.length).toBeGreaterThan(0);
   });
+});
+
+/** #5270's sizes: each way the readings panel is laid out off a phone. */
+const STRIP_VIEWPORTS: readonly Viewport[] = [
+  ...TABLET_VIEWPORTS,
+  ...(
+    [
+      [1180, 820],
+      [1366, 1024],
+      [820, 1180],
+      [1032, 1376],
+      [960, 1300],
+      [900, 900],
+      [840, 780],
+      [1100, 850],
+      [1280, 720],
+    ] as const
+  ).map(([width, height]) => ({
+    name: `off a phone — ${String(width)}×${String(height)}`,
+    width,
+    height,
+    unstagedFails: false,
+  })),
+];
+
+/** The strip's readings at their widest in a round. */
+const WIDEST: Readonly<Record<string, string>> = {
+  'Power (3 s)': '1999',
+  Speed: '99.9',
+  Houses: '12',
+  'Next house': '999',
+  Score: '9999',
+};
+
+interface StripReading {
+  readonly name: string;
+  readonly left: number;
+  readonly right: number;
+  /** The words' own edges, which may run out of the cell. */
+  readonly inkRight: number;
+  readonly panelRight: number;
+}
+
+/** Writes {@link WIDEST} into the strip, and reads where each reading's words end. */
+async function widestStrip(page: Page): Promise<readonly StripReading[]> {
+  return page.evaluate((widest) => {
+    const fields = [
+      ...document.querySelectorAll<HTMLElement>(
+        ':is(.oyl-hud__fields--primary, .oyl-hud__fields--secondary) > .oyl-hud__field',
+      ),
+    ];
+    return fields.map((field) => {
+      const name = (field.querySelector('.oyl-hud__label')?.textContent ?? '').trim();
+      const digits = [...(field.querySelector('.oyl-hud__value')?.childNodes ?? [])].find(
+        (each): each is Text => each instanceof Text && each.data.trim() !== '',
+      );
+      const value = widest[name];
+      if (digits === undefined || value === undefined) throw new Error(`no digits in “${name}”`);
+      digits.data = value;
+      const words = document.createRange();
+      words.selectNodeContents(field);
+      const cell = field.getBoundingClientRect();
+      const panel = field.parentElement as HTMLElement;
+      return {
+        name,
+        left: cell.left,
+        right: cell.right,
+        inkRight: Math.max(...[...words.getClientRects()].map((each) => each.right)),
+        panelRight: panel.getBoundingClientRect().right,
+      };
+    });
+  }, WIDEST);
+}
+
+test.describe('a Delivery round’s strip is the size of what it holds off a phone — #5270', () => {
+  for (const viewport of STRIP_VIEWPORTS) {
+    for (const text of ['normal', 'large', 'extra-large'] as const) {
+      test(`no reading runs out of its cell, and no cell is empty — ${text} text — ${viewport.name}`, async ({
+        page,
+      }) => {
+        await openRide(
+          page,
+          viewport,
+          `${DELIVERY_ROUND}${text === 'normal' ? '' : `&text=${text}`}`,
+        );
+        const threeDigits = panelNamed(await measure(page), 'oyl-hud__fields--primary').box.width;
+        const strip = await widestStrip(page);
+        expect(strip.map((each) => each.name)).toEqual(Object.keys(WIDEST));
+        for (const each of strip) {
+          expect
+            .soft(each.inkRight, `${each.name} out of its cell`)
+            .toBeLessThanOrEqual(each.right + 1);
+        }
+        const seen = await measure(page);
+        const primary = panelNamed(seen, 'oyl-hud__fields--primary');
+        const secondary = panelNamed(seen, 'oyl-hud__fields--secondary');
+        expect.soft(primary.box.width, 'as the watts change').toBe(threeDigits);
+        const power = named(seen.items, 'reading: Power (3 s)');
+        expect
+          .soft(primary.box.right - power.box.right, 'beside the power')
+          .toBeLessThanOrEqual(10);
+        expect
+          .soft(primary.box.bottom - power.box.bottom, 'under the power')
+          .toBeLessThanOrEqual(PANEL_INSET_PIXELS);
+        const speed = strip[1] as StripReading;
+        const score = strip[4] as StripReading;
+        expect.soft(speed.left - secondary.box.left, 'before the speed').toBeLessThanOrEqual(10);
+        expect.soft(score.panelRight - score.right, 'after the score').toBeLessThanOrEqual(10);
+        expect.soft(overRoadside(seen, viewport)).toEqual([]);
+        // The panel that stops and eases the trainer is hung from the bottom end corner.
+        const actions = panelNamed(seen, 'oyl-hud__actions');
+        expect.soft(viewport.width - actions.box.right, 'the actions').toBe(8);
+        expect.soft(viewport.height - actions.box.bottom, 'the actions').toBe(8);
+      });
+    }
+  }
 });

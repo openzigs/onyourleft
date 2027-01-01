@@ -19266,3 +19266,66 @@ html:has(.oyl-open-world__go) {
     grid-area: aside;
   }
 }
+
+/*
+ * A DELIVERY ROUND'S STRIP OFF A PHONE — #5270, as §"A DELIVERY ROUND'S STRIP
+ * ON A PHONE" has it on one. Here at the file's end, to outrank the tracks a
+ * tablet's readings panel is given above at each size.
+ *
+ * The round's default view draws one primary reading and four others. The
+ * power stood alone in a panel for four, with a line under it held for a
+ * clock that is not there; the four stood in the tracks of a ride's sixteen,
+ * the last of them 66 px where *Next house* ran over *Score* (1180×820), or
+ * after an empty cell held for a gradient that is not there (1024×768). So:
+ *
+ * - the power's panel is as wide as a power of four digits, at each text size;
+ * - the four share the readings panel's width in one row, or, where that is
+ *   too narrow, in two rows of two.
+ *
+ * *Everything* in Settings is a ride's whole set and is not touched. Nothing
+ * here is in the actions panel, which is hung from the bottom of the screen.
+ */
+@media (min-width: 46rem) and (height > 30rem) {
+  .oyl-game--riding
+    .oyl-hud--delivery-game
+    > .oyl-hud__fields--primary:not(.oyl-hud__panel--collapsed) {
+    align-self: start;
+    justify-self: start;
+    grid-template-columns: minmax(8.75rem, max-content);
+    padding-block-end: var(--oyl-space-sm);
+  }
+
+  .oyl-game--riding
+    .oyl-hud--delivery-game.oyl-hud--text-large
+    > .oyl-hud__fields--primary:not(.oyl-hud__panel--collapsed) {
+    grid-template-columns: minmax(10rem, max-content);
+  }
+
+  .oyl-game--riding
+    .oyl-hud--delivery-game.oyl-hud--text-extra-large
+    > .oyl-hud__fields--primary:not(.oyl-hud__panel--collapsed) {
+    grid-template-columns: minmax(11.5rem, max-content);
+  }
+
+  .oyl-game--riding
+    .oyl-hud--delivery-game
+    > .oyl-hud__fields--secondary.oyl-hud__panel:not(.oyl-hud__panel--collapsed) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .oyl-game--riding .oyl-hud--delivery-game > .oyl-hud__fields--secondary::before {
+    content: none;
+  }
+}
+
+/* Two by two, where the readings stand beside a primary column and a quarter
+   of what it leaves them is narrower than *Speed*: a window nearer square than
+   an upright tablet, and a narrow one under 50 rem tall. */
+@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (min-aspect-ratio: 4/5),
+  (min-width: 46rem) and (width < 56rem) and (min-height: 47rem) and (height < 50rem) {
+  .oyl-game--riding
+    .oyl-hud--delivery-game
+    > .oyl-hud__fields--secondary.oyl-hud__panel:not(.oyl-hud__panel--collapsed) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
