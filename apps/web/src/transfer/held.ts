@@ -105,18 +105,23 @@ export async function marksOf(held: AthleteHoldings): Promise<readonly string[]>
  * erase forgets the snapshots before it waits for anything.
  */
 export async function heldInCopy(
-  {
-    store,
-    athleteId,
-    heldSnapshots,
-  }: {
+  port: {
     readonly store: Pick<AccountStore, 'readHoldings'>;
   } & Pick<TransferPort, 'athleteId' | 'heldSnapshots'>,
   carried: ReadonlySet<string>,
 ): Promise<AthleteHoldings | undefined> {
-  const held = await store.readHoldings(athleteId);
+  const held = await port.store.readHoldings(port.athleteId);
+  return (await isInCopy(held, port, carried)) ? held : undefined;
+}
+
+/** {@link heldInCopy} of what has been read already. */
+export async function isInCopy(
+  held: AthleteHoldings,
+  { heldSnapshots }: Pick<TransferPort, 'heldSnapshots'>,
+  carried: ReadonlySet<string>,
+): Promise<boolean> {
   const whole = (await marksOf(held)).every((mark) => carried.has(mark));
-  return whole && (heldSnapshots?.snapshotsWaiting() ?? 0) === 0 ? held : undefined;
+  return whole && (heldSnapshots?.snapshotsWaiting() ?? 0) === 0;
 }
 
 /**

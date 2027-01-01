@@ -586,10 +586,11 @@ export interface InstanceStorage {
   removeItem(key: string): void;
   /**
    * How every key is found, for those that no list can name ({@link reviewKeysIn}).
-   * `localStorage` has both, and a test's own map need not.
+   * ⚠️ Asked of every storage: one without them would read as holding no review,
+   * and an erase would leave its key without a word.
    */
-  readonly length?: number;
-  key?(index: number): string | null;
+  readonly length: number;
+  key(index: number): string | null;
 }
 
 /**
@@ -2020,6 +2021,10 @@ function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
     getItem: (key) => kept.get(key) ?? null,
     setItem: (key, value) => void kept.set(key, value),
     removeItem: (key) => void kept.delete(key),
+    get length() {
+      return kept.size;
+    },
+    key: (index) => [...kept.keys()][index] ?? null,
   };
 }
 

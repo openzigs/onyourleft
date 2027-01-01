@@ -720,8 +720,11 @@ describe('erase, in an app — #5068', () => {
   it('says that an unsaved recording is in no export, and where to save or discard it — #5189', async () => {
     const { port, go } = await open(scriptedAppFiles(), 'everything');
     await startRecording();
+    const asked = vi.spyOn(port.store, 'readHoldings');
     await press('Export everything');
     await until(() => screen().includes('was saved'), 'the end');
+    // One walk over the library says both that it is not whole and why.
+    expect(asked).toHaveBeenCalledTimes(1);
     const one =
       'This device holds a recording that is not saved as a ride, and no export carries it. ' +
       'Save or discard it on the Ride screen, then export again.';
@@ -751,10 +754,16 @@ describe('erase, in an app — #5068', () => {
     await open(scriptedAppFiles(), 'everything');
     await startRecording();
     await spoil('recordingSessions', 'riding', change);
-    // Something else that no copy holds, so today's sentence is said of both.
-    const note = riderTextFor(ATHLETE_A, 'document');
-    await harness?.write(async (store) => store.putRiderText(note));
-    await spoil('riderTexts', [ATHLETE_A, note.kind, note.key], { text: 5 });
+    // Something else that no copy holds and no list names, so today's sentence
+    // is said of both. A row that the export does name is told of instead (#5208).
+    const ride = rideFor(ATHLETE_A, { name: 'With a lap', hasPosition: true });
+    const lap = lapFor(ride, 1);
+    await harness?.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 30 }));
+      await store.putLap(lap);
+    });
+    await spoil('laps', lap.id, { ordinal: null });
     await press('Export everything');
     await until(() => screen().includes('was saved'), 'the end');
     expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
