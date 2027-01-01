@@ -62,6 +62,7 @@ import {
   ATHLETE_C,
   ATHLETES,
   createStoreHarness,
+  lapFor,
   resetFixtureIds,
   rideFor,
   seedAthletes,
@@ -379,6 +380,20 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
     });
     for (const rows of [listed, routes, workouts, pictures, recordings.sessions])
       expect(rows.length).toBeGreaterThan(0);
+  });
+
+  it('does not take the laps of a ride in Recently deleted for lost ones — #5098', async () => {
+    const ride = rideFor(ATHLETE_A, { name: 'Deleted' });
+    await harness.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putLap(lapFor(ride, 1));
+      expect(await store.moveActivityToRecentlyDeleted(ATHLETE_A, ride.id, ride.startedAt)).toBe(
+        true,
+      );
+    });
+    const { rides, unlisted } = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    expect(rides.map((each) => each.id)).not.toContain(ride.id);
+    expect(unlisted).toStrictEqual([]);
   });
 
   it('is idempotent — a retry after a crash is not an error', async () => {

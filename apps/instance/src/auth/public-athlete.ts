@@ -51,6 +51,8 @@ export const ATHLETE_COLUMNS: Readonly<Record<string, ColumnClass>> = {
   health_data_consented_at: 'private',
   // #3515: which wording of that consent, beside its time.
   health_data_consent_version: 'private',
+  // #5119: how the account joined, for the instance's owner and the rider's own export.
+  joined_by: 'private',
 };
 
 /** What another rider may see of an athlete. */

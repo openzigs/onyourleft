@@ -123,6 +123,7 @@ import {
   type RouteId,
   type RouteLayout,
 } from '../src/shell/routes';
+import { reportRecovered } from '../src/shell/running-fade';
 import { readRoutingGraphConfig } from '../src/routing/browser-graph';
 import { readTerrainConfig } from '../src/terrain/config';
 import { webCryptoDigest } from '../src/transfer/browser';
@@ -2054,7 +2055,10 @@ async function main(): Promise<void> {
     await fillTransferStore(transferStore, transfer);
   }
   flushSync(() => {
-    createRoot(host).render(<StrictMode>{shell(data === 'populated', transfer)}</StrictMode>);
+    // The product's own handler (`shell/launch.tsx`), so `errors` is what a rider's page would raise.
+    createRoot(host, { onRecoverableError: reportRecovered }).render(
+      <StrictMode>{shell(data === 'populated', transfer)}</StrictMode>,
+    );
   });
   window.__oylReflow = {
     ready: true,
@@ -2070,7 +2074,14 @@ async function main(): Promise<void> {
 }
 
 window.addEventListener('error', (event) => {
-  errors.push(event.message);
+  // Chromium's message for a `DOMException` is a bare "Uncaught " (#4662), so
+  // the exception's own name and message follow it.
+  const error: unknown = event.error;
+  errors.push(
+    error instanceof DOMException
+      ? `${event.message}${error.name}: ${error.message}`
+      : event.message,
+  );
 });
 // A rejected promise nothing awaits raises no `error` event, and is the more
 // likely failure in a view that reads a port.

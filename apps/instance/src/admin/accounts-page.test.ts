@@ -289,7 +289,9 @@ describe('a decision through the page, with a fresh passkey, is the moderation r
     });
     expect(approved.status).toBe(200);
     const approvedPage = await approved.text();
-    expect(approvedPage).toContain('<p class="notice" role="status">Approved.</p>');
+    expect(approvedPage).toContain(
+      '<h1>Accounts</h1>\n<p class="notice" role="status" tabindex="-1" autofocus>Approved.</p>',
+    );
     expect(queuedOf(approvedPage)).toEqual([second.athleteId]);
 
     const refused = await decide(browser, session, 'refuse', {
@@ -297,7 +299,9 @@ describe('a decision through the page, with a fresh passkey, is the moderation r
       reason: 'Unknown to the club',
     });
     expect(refused.status).toBe(200);
-    expect(await refused.text()).toContain('<p class="notice" role="status">Refused.</p>');
+    expect(await refused.text()).toContain(
+      '<h1>Accounts</h1>\n<p class="notice" role="status" tabindex="-1" autofocus>Refused.</p>',
+    );
 
     // Read back the way the app's Moderation screen and the owner's log read it.
     expect(await queue(made)).toEqual([]);

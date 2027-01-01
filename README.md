@@ -1,10 +1,10 @@
 # On Your Left
 
 Free, open-source indoor and outdoor cycling. Bring your outdoor rides indoors: import any route
-you have ridden as a GPX file and ride it on your smart trainer. The trainer follows every climb
-and descent, and a 3D world is built from the map around it, so it looks and feels like the road
-you know. Ride tracking, workouts and live Bluetooth Low Energy sensors are in the same app. On
-Android, iPhone and iPad, and in Chrome or Edge on your computer.
+you have ridden as a GPX, TCX or FIT file and ride it on your smart trainer. The trainer follows
+every climb and descent, and a 3D world is built from the map around it, so it looks and feels like
+the road you know. Ride tracking, workouts and live Bluetooth Low Energy sensors are in the same
+app. On Android, iPhone and iPad, and in Chrome or Edge on your computer.
 
 **Website: [openzigs.com/on-your-left](https://openzigs.com/on-your-left/)**
 
@@ -66,8 +66,8 @@ The app's About page says which copy you have. Why, and how each is built:
 
 ### Planning a route
 
-The **Routes** page imports a route from a GPX file, and **Draw a route** builds one here: place
-waypoints in order and the roads between them are worked out for you. A leg you would rather draw
+The **Routes** page imports a route from a GPX, TCX or FIT file, and **Draw a route** builds one
+here: place waypoints in order and the roads between them are worked out for you. A leg you would rather draw
 yourself stays a straight line, and the page says which legs are which — a freehand leg's distance
 is a lower bound and nothing knows what surface it is.
 
