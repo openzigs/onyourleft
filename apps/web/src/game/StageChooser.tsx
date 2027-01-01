@@ -535,8 +535,8 @@ export const AI_BOTS_TEXT = {
   problem: 'Your instance could not be reached. Try again when it is.',
   /**
    * #4004: on the project's hosted instance, where the model is an AI service
-   * on the instance's own key. Approved by the owner on 2026-12-09, except
-   * the clause on a request the safety checks flag (#4002), which waits.
+   * on the instance's own key. Approved by the owner on 2026-12-09, and
+   * the clause on a request the safety checks flag (#4002) on 2027-01-01.
    */
   hostedHint:
     'An AI service your instance reaches on its own key picks the bots’ moves as the race ' +
@@ -3792,8 +3792,8 @@ function aiPacerConsentText(instance: string, modelAddress: string): string {
 /**
  * {@link aiPacerConsentText} on the project's hosted instance (#4004): the
  * same list of what is sent, to the AI service it reaches on its own key, and
- * what the monthly minutes mean. Approved by the owner on 2026-12-09, except
- * the clause on a request the safety checks flag (#4002), which waits.
+ * what the monthly minutes mean. Approved by the owner on 2026-12-09, and
+ * the clause on a request the safety checks flag (#4002) on 2027-01-01.
  */
 function aiPacerHostedConsentText(instance: string, service: string): string {
   return (
