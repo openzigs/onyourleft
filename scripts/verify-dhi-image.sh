@@ -192,6 +192,9 @@ timed() {
 
 # How often cosign is asked for one signature, when it cannot be fetched.
 TRIES=3
+# How long one of them may take, where cosign's own limit is three minutes: a
+# registry that never answers costs three of these and the two waits, 195 s.
+TRY_FOR=60s
 # What verify_signature returns for a signature that could not be fetched.
 UNFETCHED=2
 
@@ -225,12 +228,13 @@ fetch_failed() {
 
 # cosign_said <reference> <cosign's -d log>: its error, and each answer that was
 # not a success, on stderr. An address loses its query and its user, a
-# credential its value, and a line its control characters.
+# credential its value, and a line its control characters. `##[` is broken up: a
+# registry's words are in these lines, and a workflow's log reads `##[...]` as a command.
 # shellcheck disable=SC2329 # called from verify_signature
 cosign_said() {
   grep -E '^Error: |^[^ ]+ [^ ]+ <-- ([^23]|[23][^0-9]|[23][0-9][^0-9])' "$2" | LC_ALL=C tr -d '\000-\011\013-\037\177' |
     LC_ALL=C sed -E -e 's/^[^ ]+ [^ ]+ <-- //' -e 's/\?[^ ]*/?.../g' -e 's#//[^/ ]*@#//#g' \
-      -e 's/([Bb]earer|[Bb]asic) +[^ ]+/\1 .../g' -e 's/ \[body redacted.*//' |
+      -e 's/([Bb]earer|[Bb]asic) +[^ ]+/\1 .../g' -e 's/ \[body redacted.*//' -e 's/##\[/# [/g' |
     LC_ALL=C cut -c1-400 | uniq | head -n 20 |
     while IFS= read -r line; do printf 'verify-dhi-image: cosign, %s: %s\n' "$1" "${line}" >&2; done
 }
@@ -242,7 +246,7 @@ cosign_said() {
 verify_signature() {
   local log="${work}/cosign-${1##*@}.err" try=1
   while :; do
-    cosign verify --key "${KEY}" -d --experimental-oci11 --insecure-ignore-tlog=true "$1" \
+    cosign verify --key "${KEY}" -d --timeout "${TRY_FOR}" --experimental-oci11 --insecure-ignore-tlog=true "$1" \
       >"${2:-/dev/null}" 2>"${log}" && return 0
     cosign_said "$1" "${log}"
     fetch_failed "${log}" || return 1

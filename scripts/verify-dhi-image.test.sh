@@ -109,7 +109,12 @@ if [ -s "${fake}/says-${hex}" ]; then
   mv "${fake}/left-${hex}" "${fake}/says-${hex}"
   # shellcheck disable=SC1091
   . "${fake}/cosign-says.sh"
-  [ "${kind}" = good ] || { cosign_says "${kind}" "${hex}" >&2; ends="${cosign_exit:-10}"; }
+  if [ "${kind}" != good ]; then
+    cosign_says "${kind}" "${hex}" > "${fake}/said"
+    ends="${cosign_exit:-10}"
+    # The registry's answers are in the log only when it is asked for with -d.
+    case " $* " in *' -d '*) cat "${fake}/said" >&2 ;; *) grep -v ' <-- ' "${fake}/said" >&2 ;; esac
+  fi
 fi
 # An end that is not 0 comes with the payload of a good signature on stdout, so
 # that only cosign's own status keeps the image from passing.
@@ -187,6 +192,8 @@ cosign_says() {
     no-signature-after-503) login; list 503; list; old_tag ;;
     # Words of the registry's own, which are not answers.
     no-signature-told-503) login; list; printf '{"errors":[{"message":"503 https://ghcr.io/v2/ <-- 429"}]}\nAuthorization: Bearer SECRET\n\033[31m'; old_tag ;;
+    # An error with a value to take out for each of cosign_said's rules.
+    told-secrets) none=$'Error: GET https://USERNAME:PASS@ghcr.io/v2/: DENIED: Bearer BEARER-VALUE, Basic BASIC-VALUE, a\001b, ##[error]told'; cosign_exit=1; answer 403 https://ghcr.io/v2/ ;;
     no-log) ;;
   esac
   printf '%s\n' "${none}"
@@ -235,6 +242,7 @@ run_verify "${IMAGE}"
 assert_exit 'a signed image with its three attestations passes' 0
 assert_says 'and says PASS with the image' "PASS ${IMAGE}"
 assert_asked 'verifies against the COMMITTED key' "cosign verify --key ${tmp}/repo/scripts/dhi/dhi-2.pub"
+assert_asked 'for a minute at most, and with the log that tells why it failed' ' -d --timeout 60s '
 assert_asked 'as an OCI 1.1 referrer, with no transparency-log entry required' \
   "--experimental-oci11 --insecure-ignore-tlog=true ${IMAGE}"
 assert_asked 'verifies the provenance attestation'"'"'s own signature' "--insecure-ignore-tlog=true dhi.io/node@${PROV}"
@@ -732,6 +740,17 @@ says "${D1}" no-signature-told-503
 run_verify "${IMAGE}"
 assert_silent 'nothing of a header is said' 'Bearer'
 assert_silent 'nor a control character' $'\033'
+
+# A registry's own words, in the error that is said.
+new_fixture
+says "${D1}" told-secrets
+run_verify "${IMAGE}"
+assert_says 'an error with a registry'"'"'s words in it is said' 'Error: GET https://ghcr.io/v2/: DENIED: '
+assert_silent 'without the user name of an address' 'USERNAME'
+assert_silent 'without a Bearer value' 'BEARER-VALUE'
+assert_silent 'without a Basic value' 'BASIC-VALUE'
+assert_silent 'without a control character' $'\001'
+assert_silent 'and with nothing a workflow reads as a command' '##['
 
 new_fixture
 run_verify
