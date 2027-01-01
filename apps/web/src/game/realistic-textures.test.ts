@@ -4758,6 +4758,16 @@ describe('the generated trees, loaded and drawn through the product’s own path
         );
       });
 
+      // #4709: uploaded before a ride, both of its layers' pictures: three sees
+      // the first layer's on the material, and the second's are the merge's own.
+      const uploaded = new Set<unknown>();
+      await renderer.texturesInTasks(
+        { initTexture: (texture) => uploaded.add(texture) },
+        { traverse: (visit: (each: unknown) => void) => visit(levels.full[0]?.[0]) } as never,
+        () => false,
+      );
+      expect(uploaded.size).toBe(2 * 2);
+
       // #5002: one far mesh for the kind, whatever number of trees it has.
       expect(new Set(levels.impostor.filter((mesh) => mesh !== undefined)).size).toBe(1);
 
