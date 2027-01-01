@@ -25,7 +25,7 @@ import { FILE_JOB_IDS } from '../transfer/file-jobs';
 import type { InstanceSectionId } from '../views/instance-sections';
 import { settingsGroups } from '../views/settings/groups';
 
-import { mount, settle, type Mounted } from './mount';
+import { mount, settle, settledWhen, type Mounted } from './mount';
 import {
   PARAMETERS,
   POPULATED,
@@ -57,6 +57,9 @@ async function settled(): Promise<void> {
   }
 }
 
+/** #5132: how many courses each page of planned rides draws over the populated fixture. */
+const PLANNED_RIDES_DRAWN = { upcoming: 3, 'upcoming-event': 1 } as const;
+
 /** Open `route` in the real shell over the empty or the populated fixture. */
 export async function openRoute(
   route: RouteDefinition,
@@ -83,6 +86,22 @@ export async function openRoute(
     />,
   );
   await settled();
+  // #5132: the planned rides' courses are read by `import()`, and one is
+  // checked by its digest, off the event loop: a walk would otherwise read the
+  // page with them or without them as the machine was quick or slow.
+  // Not where the platform hides the page (#1780), which then draws none.
+  const drawn = Object.entries(PLANNED_RIDES_DRAWN).find(([id]) => id === route.id)?.[1];
+  if (
+    populated &&
+    drawn !== undefined &&
+    !('events' in extras) &&
+    document.querySelector('.oyl-upcoming') !== null
+  ) {
+    await settledWhen(
+      () => document.querySelectorAll('.oyl-course__outline').length === drawn,
+      'the planned rides’ courses',
+    );
+  }
   // #864: the populated fixture writes the route builder's draft into
   // `localStorage` as it renders (`seedRouteDraft`), and nothing took it away,
   // so a later test in the same file — one that mounts the route builder

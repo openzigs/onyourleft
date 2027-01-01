@@ -387,6 +387,9 @@ const KEPT: Record<RouteId, Kept> = {
     populated: OPERATE_AI_KEPT_VISIBLE,
     reason: 'the empty walk is an account that owns nothing, so the page has no section on it',
   },
+  // #5132: a list of planned rides, and one of them.
+  upcoming: { sentences: [], reason: NOTHING_TUCKED },
+  'upcoming-event': { sentences: [], reason: NOTHING_TUCKED },
   'route-builder': { sentences: [], reason: NOTHING_TUCKED },
   'route-editor': { sentences: [], reason: NOTHING_TUCKED },
   // #2889: three ways to choose a start, and the press.

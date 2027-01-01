@@ -556,6 +556,17 @@ function readRecord(): Record_ {
 }
 
 /**
+ * A time of day in the machine's own clock style (#5132), as the 24-hour clock
+ * says it, so that the record is the same on every machine: `7:00 PM` is
+ * `19:00`, whatever space stands before the `PM`.
+ */
+function onOneClock(sentence: string): string {
+  return sentence.replace(/\b(\d{1,2})(:\d{2})\s([AP])M\b/gu, (_all, hour, minutes, half) =>
+    String((Number(hour) % 12) + (half === 'P' ? 12 : 0)).concat(String(minutes)),
+  );
+}
+
+/**
  * Every sentence one route says over one fixture — the ONE collection the
  * recorder writes and the reader checks against (#746).
  *
@@ -574,7 +585,7 @@ async function sentencesFor(
   data: 'empty' | 'populated',
 ): Promise<string[]> {
   const main = await open(route, data === 'populated');
-  const sentences = sentencesIn(main);
+  const sentences = sentencesIn(main).map(onOneClock);
   // #3642, #3648: a route whose list is its own parts — Settings' groups,
   // Files' jobs — has every part walked by `selectionSentences`, each under its
   // own key, so the fixture's one selection is not added here.

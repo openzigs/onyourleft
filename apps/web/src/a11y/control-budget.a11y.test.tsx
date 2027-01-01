@@ -184,6 +184,9 @@ const BUDGET: Record<RouteId, RouteBudget> = {
   moderation: { empty: 0, populated: 34 },
   operate: { empty: 0, populated: 16 },
   more: { empty: 0, populated: 0 },
+  // #5132: links only. *Join* is the one control the event's page is to gain.
+  upcoming: { empty: 0, populated: 0 },
+  'upcoming-event': { empty: 0, populated: 0 },
   'delivery-courses': { empty: 0, populated: 0 },
   'lap-race-courses': { empty: 0, populated: 0 },
   'side-camera': { empty: 2, populated: 2 },

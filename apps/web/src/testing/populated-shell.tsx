@@ -81,13 +81,14 @@ import { addWaypoint, emptyDraft, type RouteDraft } from '../routing/draft';
 import { DRAFT_STORAGE_KEY, serialiseDraft } from '../routing/draft-storage';
 import { stubMatchPort } from '../segments/match-testing';
 import { stubSegments } from '../segments/testing';
+import { SCRIPTED_EVENTS, scriptedEvents, upcomingEvent } from '../instance/events-testing';
 import { scriptedInstance, scriptedModeration, scriptedOperate } from '../instance/testing';
 import {
   SCRIPTED_HOSTED_KEY,
   scriptedHostedSettings,
 } from '../ride-analysis/hosted-settings-testing';
 import { AppShell, type AppShellProps } from '../shell/AppShell';
-import type { RouteId } from '../shell/routes';
+import { UPCOMING_EVENT_ROUTE, type RouteId } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import type { UnitsPort } from '../units/store-port';
 import type { MaskedWordsPort } from '../athlete/masked-words-port';
@@ -140,6 +141,8 @@ export const PARAMETERS: Partial<Record<RouteId, string>> = {
   'segment-detail': SEGMENT_ID,
   // #2007: the populated fixture's saved route, opened in the editor.
   'route-editor': 'route-1',
+  // #5132: the scripted server's first planned ride.
+  'upcoming-event': 'a'.repeat(32),
 };
 
 /**
@@ -265,6 +268,9 @@ export const POPULATED: Record<RouteId, PopulatedExpectation> = {
   moderation: { kind: 'fixture', marker: '.oyl-main .oyl-moderation__pending li' },
   // #2603: the owner's operator log; empty, an account that owns nothing.
   operate: { kind: 'fixture', marker: '.oyl-main .oyl-operate__log li' },
+  // #5132: the empty walk has no instance, so each asks the rider to sign in.
+  upcoming: { kind: 'fixture', marker: '.oyl-main li.oyl-upcoming__row' },
+  'upcoming-event': { kind: 'fixture', marker: '.oyl-main .oyl-upcoming__facts' },
   more: { kind: 'none', reason: 'static: a list of the More pages (#1429)' },
   // #3683: the questions come from no fixture; the "From your rides" card
   // does, but only from rides in the six weeks before the clock, so it is
@@ -345,6 +351,11 @@ export const EMPTY_STATES: Record<RouteId, EmptyStateExpectation> = {
   instance: { kind: 'none', reason: 'a form to connect, the same with nothing connected' },
   moderation: { kind: 'none', reason: 'the queues of a moderator, not in the list #943 names' },
   operate: { kind: 'none', reason: 'the owner’s operator log, not in the list #943 names' },
+  upcoming: {
+    kind: 'none',
+    reason: 'with no instance it asks for one; an empty list has nothing to press (ADR 0128 D-13)',
+  },
+  'upcoming-event': { kind: 'none', reason: 'one planned ride, opened by its id' },
   'side-camera': { kind: 'none', reason: 'a pairing flow, not a list' },
   'activity-detail': { kind: 'none', reason: 'one ride, opened by its id' },
   'segment-detail': { kind: 'none', reason: 'one segment, opened by its id' },
@@ -971,7 +982,8 @@ function gamePort(populated: boolean): GamePort {
  * since #1133 `gameTrainer`: the fixture hands the game no trainer, so the
  * chooser's *Not released* notice is in no walk unless a caller supplies one
  * whose last release was refused. And since #3238 `shellKind`, for the walk of
- * every route as the iOS app (`shell/ios-no-back.test.tsx`).
+ * every route as the iOS app (`shell/ios-no-back.test.tsx`). And since #5132
+ * `events` and `upcomingShown`, for every state of the planned group rides.
  */
 export type PopulatedShellExtras = Pick<
   AppShellProps,
@@ -980,7 +992,14 @@ export type PopulatedShellExtras = Pick<
   Partial<
     Pick<
       AppShellProps,
-      'capabilities' | 'routeUpdates' | 'gameTrainer' | 'nativeShell' | 'shellKind' | 'openWorld'
+      | 'capabilities'
+      | 'routeUpdates'
+      | 'gameTrainer'
+      | 'nativeShell'
+      | 'shellKind'
+      | 'openWorld'
+      | 'events'
+      | 'upcomingShown'
     >
   >;
 
@@ -993,6 +1012,20 @@ export const STALE_SET_BY: ThresholdPowerSetBy = {
   how: 'twenty-minute-test',
   at: unixSeconds(NOW - 70 * 86_400),
 };
+
+/**
+ * #5132: a server that plans rides. Built once: a new port is a new question.
+ * The first ride has the route's own title for its name, because a ride's name
+ * is its page's `h1` and every walk here asks for the route's title there;
+ * `UpcomingView.a11y.test.tsx` reads a ride with a name of its own.
+ */
+const PLANNED_RIDES = {
+  events: scriptedEvents([
+    upcomingEvent({ name: UPCOMING_EVENT_ROUTE.title }),
+    ...SCRIPTED_EVENTS.slice(1),
+  ]),
+  upcomingShown: () => Promise.resolve(true),
+} as const;
 
 /** The real `AppShell` over the empty or the populated fixture. */
 export function PopulatedShell({
@@ -1061,6 +1094,7 @@ export function PopulatedShell({
       // #2603: the owner, whose log holds a detail as long as the instance
       // admits, a page of two so *Show older entries* is laid out; empty, an
       // account that owns nothing.
+      {...(populated ? PLANNED_RIDES : {})}
       operate={scriptedOperate({ standing: populated ? 'owner' : 'not-owner', pageSize: 2 }).port}
       library={stubLibrary(ATHLETE, rides)}
       detail={detailPort(populated, failedRead, rideWorkout)}

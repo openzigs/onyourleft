@@ -76,7 +76,7 @@ const servers = (sentences: readonly string[]): string[] =>
     SERVER.test(NOT_A_SERVER.reduce((left, words) => left.replaceAll(words, ''), sentence)),
   );
 
-const HIDDEN = ['instance', 'moderation', 'operate'] as const;
+const HIDDEN = ['instance', 'moderation', 'operate', 'upcoming', 'upcoming-event'] as const;
 
 let mounted: Mounted | undefined;
 let harness: StoreHarness | undefined;

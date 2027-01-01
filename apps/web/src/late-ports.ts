@@ -66,6 +66,7 @@ import { raceRouteOf } from './detail/race-consent';
 import { createModelTacticsPort, type ModelTacticsPort } from './game/lap-race/model-tactics-port';
 import { browserScreenLockSource, platformWakeLock } from './game/hud/wake-lock';
 import { createBlocksPort, type BlocksPort } from './instance/blocks-port';
+import { createEventsPort, type EventsPort } from './instance/events-port';
 import { createGhostPort, type GhostPort } from './instance/ghost-port';
 import { hostedKeyServiceReader } from './instance/hosted-service';
 import type { LoadedFrom } from './instance/instance-pin';
@@ -133,6 +134,7 @@ export interface SealedPorts {
   readonly ghosts: GhostPort;
   readonly pacers: PacerPort;
   readonly tactics: ModelTacticsPort;
+  readonly events: EventsPort;
 }
 
 /** The room ports: built where there is `localStorage`. */
@@ -193,6 +195,8 @@ export function buildLatePorts(shared: LateShared, parts: LateParts): LatePorts 
             pacers: buildPacerPort(context),
             // #2710: AI bots, built once, for the same reason.
             tactics: buildTacticsPort(context),
+            // #5132: built once, so the navigation's answer stands for its five minutes.
+            events: buildEventsPort(context),
           },
     stored:
       roomContext === undefined
@@ -471,6 +475,19 @@ function buildRoomPort(c: LateContext): RoomPort {
     signingKey: () => ensureDeviceSigningKey(c.store(), LOCAL_ATHLETE),
     foreground: documentForegroundPort({ document, window }),
     ...(rideController === undefined ? {} : { keepAlive: () => rideController.keepAliveForRoom() }),
+  });
+}
+
+/**
+ * The group rides planned on the rider's instance (#5132, ADR 0128): the ONE
+ * production place the port is built. Sealed only, through the one instance
+ * module, and a device signed in to nothing sends nothing.
+ */
+function buildEventsPort(c: LateContext): EventsPort {
+  return createEventsPort({
+    storage: c.storage,
+    loadedFrom: c.loadedFrom,
+    signingKey: () => ensureDeviceSigningKey(c.store(), LOCAL_ATHLETE),
   });
 }
 

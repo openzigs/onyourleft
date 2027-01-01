@@ -75,6 +75,9 @@ const ROUTE_FEATURE: Partial<Record<RouteId, keyof Offered>> = {
   instance: 'instance',
   moderation: 'instance',
   operate: 'instance',
+  // #5132: a planned ride is on an instance, so neither shows where none is offered.
+  upcoming: 'instance',
+  'upcoming-event': 'instance',
 };
 
 /** Whether a route is offered: every route but a hidden feature's. */

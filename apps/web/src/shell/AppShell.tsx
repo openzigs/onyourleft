@@ -114,6 +114,7 @@ import type { SideCameraLinkPort } from '../camera/side-camera-link-port';
 import type { RoomPort } from '../net/room-port';
 import type { RoomsPort } from '../net/rooms-port';
 import type { ModelTacticsPort } from '../game/lap-race/model-tactics-port';
+import type { EventsPort } from '../instance/events-port';
 import type { SideInstancePicturesPort } from '../camera/side-instance-port';
 import type { SidePairingPort } from '../camera/side-pairing-port';
 import type { SignalStrengthPort } from '../ride/signal-port';
@@ -141,6 +142,7 @@ import {
   type NavGroupId,
   type RouteDefinition,
   type RouteMatch,
+  UPCOMING_ROUTE,
 } from './routes';
 import { HeaderMute } from './HeaderMute';
 import { workoutRunning, type MenuMusic } from './menu-music';
@@ -191,6 +193,8 @@ export const VIEW_GROUPS: readonly ViewGroup<unknown>[] = [
 const RideView = lazyView(RIDE_GROUP, (group) => group.RideView);
 const GameView = lazyView(RIDE_GROUP, (group) => group.GameView);
 const WorkoutsView = lazyView(RIDE_GROUP, (group) => group.WorkoutsView);
+const UpcomingView = lazyView(RIDE_GROUP, (group) => group.UpcomingView);
+const UpcomingEventView = lazyView(RIDE_GROUP, (group) => group.UpcomingEventView);
 const FindThresholdView = lazyView(RIDE_GROUP, (group) => group.FindThresholdView);
 const GamesView = lazyView(GAMES_GROUP, (group) => group.GamesView);
 const GameCoursesView = lazyView(GAMES_GROUP, (group) => group.GameCoursesView);
@@ -383,6 +387,18 @@ export interface AppShellProps {
    * and joins rooms through it.
    */
   readonly rooms?: RoomsPort | undefined;
+  /**
+   * The group rides planned on the rider's server — #5132, ADR 0128. ⚠️ Read
+   * by the two Upcoming screens and never by the shell, which may not read a
+   * port before `late-ports.ts` fills it: it asks {@link upcomingShown}.
+   */
+  readonly events?: EventsPort | undefined;
+  /**
+   * Whether the navigation shows *Upcoming* — #5132: `instance/events-port.ts`
+   * §`shown`, once the port is there. Asked when a page of the Ride group
+   * opens. Absent, or answering no, there is no sign of it.
+   */
+  readonly upcomingShown?: (() => Promise<boolean>) | undefined;
   /** AI bots in a lap race — #2710: `main.tsx` builds it over the instance's sealed session. */
   readonly tactics?: ModelTacticsPort | undefined;
   /**
@@ -779,6 +795,7 @@ function viewFor(
   },
   onLevelChosen: (chosen: boolean) => void,
   onDeliverySetup: (focused: boolean) => void,
+  onEventName: (name: string | undefined) => void,
 ): JSX.Element {
   switch (match.route.id) {
     case 'home':
@@ -1118,6 +1135,16 @@ function viewFor(
       // view in the shell that needs nothing passed down. `CreditsView.tsx`
       // says why it is a build-time import rather than a port.
       return <CreditsView />;
+    case 'upcoming':
+      return <UpcomingView port={props.events} />;
+    case 'upcoming-event':
+      return (
+        <UpcomingEventView
+          port={props.events}
+          eventId={match.parameter ?? ''}
+          onName={onEventName}
+        />
+      );
     case 'not-found':
       return <NotFoundView />;
   }
@@ -1147,6 +1174,8 @@ const FEATURE_PORTS: Readonly<Record<keyof Offered, readonly (keyof AppShellProp
     'roomId',
     'madeTheRoom',
     'rooms',
+    'events',
+    'upcomingShown',
     'tactics',
     'sidePictures',
   ],
@@ -1205,6 +1234,8 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
    * ({@link DELIVERY_SETUP_TITLE}). Told by `GameViewProps.onDeliverySetup`.
    */
   const [deliverySetup, setDeliverySetup] = useState(false);
+  /** The planned ride on the page, by the name the instance gives it (#5132): the page's title. */
+  const [eventName, setEventName] = useState<string | undefined>(undefined);
   // #2349's review, B2: a browser Back or a typed address under a ride on the
   // game's stage is asked about first (`ride-leave.ts`).
   const [rideLeaves] = useState(rideLeave);
@@ -1290,6 +1321,12 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
   // #2073: the header asks whether the rider's own player is playing only
   // where its controls may show, so never on a ride route or while a ride has
   // the screen, where the ride's own cues would read as the rider's music.
+  const upcoming = useUpcomingShown(
+    props.upcomingShown,
+    navGroupOf(match) === 'ride' && !immersive,
+    route.id,
+  );
+
   const otherPlayer = props.otherPlayer;
   const otherPlayerMayShow = !immersive && !isRideRoute(route.id);
   useEffect(() => {
@@ -1429,6 +1466,7 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
                     },
                     setLevelChosen,
                     setDeliverySetup,
+                    setEventName,
                   )
                 )}
               </Suspense>
@@ -1536,7 +1574,12 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
         )}
 
         {immersive ? null : (
-          <SectionNav route={route} group={navGroupOf(match)} offered={offered} />
+          <SectionNav
+            route={route}
+            group={navGroupOf(match)}
+            offered={offered}
+            upcoming={upcoming}
+          />
         )}
 
         <main
@@ -1560,7 +1603,11 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
           */}
           <div className={immersive ? undefined : 'oyl-view-head'}>
             <h1 id={VIEW_TITLE_ID} className={immersive ? 'oyl-visually-hidden' : undefined}>
-              {route.id === 'game' && deliverySetup ? DELIVERY_SETUP_TITLE : route.title}
+              {route.id === 'game' && deliverySetup
+                ? DELIVERY_SETUP_TITLE
+                : route.id === 'upcoming-event' && eventName !== undefined
+                  ? eventName
+                  : route.title}
             </h1>
             {immersive ? null : (
               <p className="oyl-muted">
@@ -1737,6 +1784,39 @@ function PrimaryNav({
 }
 
 /**
+ * Whether the Ride group's row has *Upcoming* in it — #5132, ADR 0128 D-2.5.
+ *
+ * ⚠️ **No is where it starts and where it goes back to.** A rider with no
+ * instance, one whose instance plans no rides, and one who signed out since
+ * are shown nothing. Asked again as the rider moves between the group's pages;
+ * the port answers from memory for five minutes, so that is not a request
+ * each time.
+ */
+function useUpcomingShown(
+  ask: (() => Promise<boolean>) | undefined,
+  inRide: boolean,
+  page: string,
+): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (ask === undefined || !inRide) return undefined;
+    let here = true;
+    ask().then(
+      (answer) => {
+        if (here) setShown(answer);
+      },
+      () => {
+        if (here) setShown(false);
+      },
+    );
+    return () => {
+      here = false;
+    };
+  }, [ask, inRide, page]);
+  return shown;
+}
+
+/**
  * The current group's pages, when it has more than one — #427's secondary
  * layer. Outside `main` and before it, so the skip link passes it and the `h1`
  * is still the first thing in the landmark; named for its group, so a landmark
@@ -1747,8 +1827,11 @@ function SectionNav({
   route,
   group: under,
   offered,
+  upcoming,
 }: {
   readonly route: RouteDefinition;
+  /** #5132: whether this rider's server plans group rides ({@link useUpcomingShown}). */
+  readonly upcoming: boolean;
   /**
    * The group the rider is under ({@link navGroupOf}). #2292: a setup opened
    * from Games is under Games, a group of one page, so it has no Ride row.
@@ -1761,7 +1844,10 @@ function SectionNav({
     return null;
   }
   const group = NAV_GROUPS.find((each) => each.id === under);
-  const pages = routesInGroup(under, offered);
+  const pages =
+    upcoming && under === UPCOMING_ROUTE.group
+      ? [...routesInGroup(under, offered), UPCOMING_ROUTE]
+      : routesInGroup(under, offered);
   // #1429: the group's menu page lists the same pages itself, with a line
   // each, so a row of them above it would be the list twice.
   const menu = route.id === groupDestination(under).id && !pages.includes(route);
@@ -1776,7 +1862,14 @@ function SectionNav({
             <a
               className="oyl-subnav-link"
               href={hrefFor(page)}
-              aria-current={page.id === route.id ? 'page' : undefined}
+              aria-current={
+                page.id === route.id
+                  ? 'page'
+                  : // #5132: a planned ride's own page is one of Upcoming's.
+                    page.id === 'upcoming' && route.id === 'upcoming-event'
+                    ? 'true'
+                    : undefined
+              }
             >
               {page.navLabel}
             </a>
