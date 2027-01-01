@@ -776,18 +776,47 @@ check_sshd() {
   fi
 }
 
+# ops_user: the ops user, the one name bootstrap.sh gives sshd's AllowUsers.
+# False when it does not name exactly one.
+ops_user() {
+  local user
+  user="$(sshd -T 2> /dev/null | sed -n 's/^allowusers //p')"
+  case "${user}" in '' | *[!a-z0-9_-]*) return 1 ;; esac
+  printf '%s' "${user}"
+}
+
+# #5084: a member of docker or lxd is root without a password, as one container
+# that mounts `/` shows. bootstrap.sh refuses such an ops user; this notices a
+# group added later. lxd counts with no LXD on the box (bootstrap.sh's header).
+check_ops_groups() {
+  local name="inside: the ops user is in neither the docker nor the lxd group" user groups group why=''
+  if ! user="$(ops_user)"; then
+    vps_fail "${name}" "sshd's AllowUsers does not name one user: run bootstrap.sh"
+    return
+  fi
+  # Everybody is in a group of their own at least, so an empty list is no answer.
+  if ! groups="$(id -nG "${user}" 2> /dev/null)" || [ -z "${groups}" ]; then
+    vps_fail "${name}" "the groups of the user in sshd's AllowUsers could not be read"
+    return
+  fi
+  for group in docker lxd; do
+    case " ${groups} " in *" ${group} "*) why="${why:+${why} && }sudo gpasswd -d <ops user> ${group}" ;; esac
+  done
+  if [ -z "${why}" ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "that is root without a password: take it out, then reboot, because an open session keeps its groups: ${why}"
+  fi
+}
+
 # #5067: a cloud image's own sudoers rule lets its first user be root without
-# a password, so a stolen SSH key alone is root. The ops user is the one name
-# bootstrap.sh gives sshd's AllowUsers.
+# a password, so a stolen SSH key alone is root.
 check_sudo_password() {
   local name="inside: sudo asks the ops user for a password" user
-  user="$(sshd -T 2> /dev/null | sed -n 's/^allowusers //p')"
-  case "${user}" in
-    '' | *[!a-z0-9_-]*)
-      vps_fail "${name}" "sshd's AllowUsers does not name one user: run bootstrap.sh"
-      return
-      ;;
-  esac
+  if ! user="$(ops_user)"; then
+    vps_fail "${name}" "sshd's AllowUsers does not name one user: run bootstrap.sh"
+    return
+  fi
   if vps_sudo_asks_password "${user}"; then
     vps_pass "${name}"
   else
@@ -1720,6 +1749,7 @@ inside() {
   fi
   check_ufw
   check_sshd
+  check_ops_groups
   check_sudo_password
   check_listeners
   check_unattended

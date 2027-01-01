@@ -1151,7 +1151,9 @@ jobs:
           ${steps:-(the steps could not be read; open the run)}
 
           These checks are not required and cannot block a merge (docs/agents/ci.md section 4c, #866), so this issue is how a break in them is seen. Close it once a nightly run is green again."
-          existing=$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
+          # Only an issue this workflow's own account opened: anybody may open one
+          # with the same title.
+          existing=$(gh issue list --state open --author 'app/github-actions' --search "\"${title}\" in:title" --json number,title \
             --jq ".[] | select(.title == \"${title}\") | .number" | head -n 1)
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" --body "${body}"

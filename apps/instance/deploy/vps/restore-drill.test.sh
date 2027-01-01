@@ -330,6 +330,11 @@ if grep -qxF "url = \"${PING_URL}\"" "${F}/pinged" 2> /dev/null && ! grep -qF --
 else
   bad "the drill pings its check, the URL on curl's stdin"
 fi
+if grep -qE '^curl .*--retry-max-time (1?[0-9]|20) .*--config -$' "${F}/calls"; then
+  ok "the drill's ping is not held up by a Retry-After of hours (#5082)"
+else
+  bad "the drill's ping is not held up by a Retry-After of hours (#5082)"
+fi
 if grep -qE '^docker compose -p onyourleft-drill .* run --rm --no-deps -T -v .*drill-athlete\.pem:/run/drill/key:ro --entrypoint node backup src/operator/drill\.ts read-back --url http://instance:8787 --origin https://drill\.example\.invalid --key /run/drill/key$' "${F}/calls"; then
   ok "the read-back runs the drill client in the instance image, against the restored instance, key read-only"
 else
