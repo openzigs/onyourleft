@@ -535,7 +535,8 @@ export const AI_BOTS_TEXT = {
   problem: 'Your instance could not be reached. Try again when it is.',
   /**
    * #4004: on the project's hosted instance, where the model is an AI service
-   * on the instance's own key. Approved by the owner on 2026-12-09.
+   * on the instance's own key. Approved by the owner on 2026-12-09, except
+   * the clause on a request the safety checks flag (#4002), which waits.
    */
   hostedHint:
     'An AI service your instance reaches on its own key picks the bots’ moves as the race ' +
@@ -548,10 +549,10 @@ export const AI_BOTS_TEXT = {
     `own key, for the bots’ moves. What is sent: each bot’s place, gaps, energy and move, and ` +
     `your place in the race, who is just ahead of you, your gaps, whether you are drafting, and ` +
     `your watts per kilogram. No location, no names and no dates. That service is not yours ` +
-    `and not ours, and is asked to keep none of it. Your instance keeps none of it either, but ` +
-    `counts each minute of the race with a call against your monthly AI minutes; when they are ` +
-    `used, or the instance’s AI budget for the month is, the bots race on their own. You can ` +
-    `withdraw this at any time.`,
+    `and not ours, and is asked to keep none of it, but may keep a request its safety checks ` +
+    `flag. Your instance keeps none of it, but counts each minute of the race with a call ` +
+    `against your monthly AI minutes; when they are used, or the instance’s AI budget for the ` +
+    `month is, the bots race on their own. You can withdraw this at any time.`,
   hostedConsented: (instance: string, service: string): string =>
     `You agreed to your instance at ${instance} asking the AI service at ${service}.`,
 } as const;
@@ -3791,7 +3792,8 @@ function aiPacerConsentText(instance: string, modelAddress: string): string {
 /**
  * {@link aiPacerConsentText} on the project's hosted instance (#4004): the
  * same list of what is sent, to the AI service it reaches on its own key, and
- * what the monthly minutes mean. Approved by the owner on 2026-12-09.
+ * what the monthly minutes mean. Approved by the owner on 2026-12-09, except
+ * the clause on a request the safety checks flag (#4002), which waits.
  */
 function aiPacerHostedConsentText(instance: string, service: string): string {
   return (
@@ -3800,8 +3802,8 @@ function aiPacerHostedConsentText(instance: string, service: string): string {
     `lines and, from the sensors you have paired, your power per kilogram, cadence and heart ` +
     `rate, with how they are trending and their zones if you set thresholds, to your ` +
     `instance ${instance}, which asks the AI service at ${service} on its own key. That ` +
-    `service is not yours and not ours, and is asked to keep none of it. No place, no name ` +
-    `and nothing of your trainer is sent. ` +
+    `service is not yours and not ours, and is asked to keep none of it, but may keep a request ` +
+    `its safety checks flag. No place, no name and nothing of your trainer is sent. ` +
     `The app picks how the pacer rides; the AI writes a short line for you and never sets your ` +
     `trainer. Each minute of the ride in which the pacer asks the AI a question counts against ` +
     `your monthly AI minutes; when they are used, or the instance's AI budget for the month ` +

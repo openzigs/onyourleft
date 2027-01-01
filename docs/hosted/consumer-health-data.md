@@ -119,7 +119,7 @@ only to run the service:
 | --- | --- | --- |
 | **OVHcloud** (US) | the server the hosted instance runs on, in the United States, and the automatic backup of that server it keeps | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of our backups | an **encrypted** copy of everything the hosted instance holds, which it cannot read |
-| **The AI model service** the hosted instance names when you agree to it | write-ups, and the AI pacer and the AI bots during a ride: never a picture or a re-plan | only what a write-up you asked for sends, or a ride with the AI pacer or AI bots you switched on and agreed to, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, or your power per kilogram, cadence and heart rate against the pacer, at the start of the ride and then about once every 30 to 60 seconds, or the race as it stands and your place in it, about once a second during the race, masked. It is called with **zero data retention** |
+| **The AI model service: OpenRouter**, which the hosted instance names when you agree to it | write-ups, and the AI pacer and the AI bots during a ride: never a picture or a re-plan | only what a write-up you asked for sends, or a ride with the AI pacer or AI bots you switched on and agreed to, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, or your power per kilogram, cadence and heart rate against the pacer, at the start of the ride and then about once every 30 to 60 seconds, or the race as it stands and your place in it, about once a second during the race, masked. It is called with **zero data retention**: the service, and the company it picks to run the model, are to delete what they are sent once they have answered. The exception is a request that automatic safety checks flag, or that the law says must be kept: that may be kept, and people may read it. OpenRouter also sorts a small sample of requests by topic, for its own public figures, and says it keeps nothing with that which shows whose request it was |
 
 Two more companies serve the hosted instance and receive **none** of your consumer health data:
 **Resend**, which sends its mail (your email address, the codes it mails you, and notices that
@@ -193,12 +193,15 @@ about you:
   deletes your consumer health data at once. What moderation leaves stays, as the privacy policy
   says: reports about you, decisions about you and your appeals. One of them can hold a health
   figure if somebody wrote it there, and when a race's check on power marked you, its report holds
-  the limit you went over and for how many seconds. The only copies our processors still hold are
-  in whole-server backups, which cannot be edited one account at a time, so they age out: an erased
-  account is gone from every backup we keep within 30 days, and the server host's own automatic
-  backup within the time its plan keeps it, and never more than six months after your request. We
-  also tell each processor we shared it with (OVHcloud, Backblaze and the AI model service) that a
-  deletion was asked for, in a notice that names no rider, and record that we did and when.
+  the limit you went over and for how many seconds. The only copies our processors still hold are in
+  whole-server backups, and any AI request the AI model service kept because its safety checks
+  flagged it or the law requires it. The backups cannot be edited one account at a time, so they age
+  out: an erased account is gone from every backup we keep within 30 days, and the server host's own
+  automatic backup within the time its plan keeps it, and never more than six months after your
+  request. How long the AI model service keeps a request like that is its decision, or the law's,
+  and can be longer. We also tell each processor we shared it with (OVHcloud, Backblaze and the AI
+  model service) that a deletion was asked for, in a notice that names no rider, and record that we
+  did and when.
 - **Not to be treated worse for using them.** Using any of these rights changes nothing else about
   how we treat you.
 
