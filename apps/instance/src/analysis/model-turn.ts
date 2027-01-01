@@ -132,7 +132,112 @@ export type ModelTurn =
        */
       readonly reasoning?: { readonly tokens?: number };
     }
-  | { readonly ok: false; readonly failure: ModelFailure };
+  | {
+      readonly ok: false;
+      readonly failure: ModelFailure;
+      /** Said only where the request certainly never left the instance (#5167). */
+      readonly sent?: false;
+      /**
+       * Said of a hosted call the service did no work for (#5167): refused with
+       * 401, 402, 403 or 429, or never reached (`model.ts` §`didNoWork`). Every
+       * other failure may have been billed.
+       */
+      readonly unbilled?: true;
+    };
+
+/** What a service can have billed for one turn (#5167). */
+export type TurnBill =
+  /** Nothing: never sent, or refused with no work done. */
+  | 'nothing'
+  /** Sent, and no figure for it: a timeout, a dropped connection, an error, or an answer that gave none. */
+  | 'not-said'
+  | { readonly tokensIn: number; readonly tokensOut: number };
+
+/**
+ * What `turn` can have been billed. ⚠️ **A figure of nought is no figure**: the
+ * SDK reads a usage object with a missing count as 0, and every request holds
+ * a system prompt and every billed answer a token.
+ */
+export function turnBill(turn: ModelTurn): TurnBill {
+  if (!turn.ok) {
+    return turn.failure === 'no-credit' || turn.sent === false || turn.unbilled === true
+      ? 'nothing'
+      : 'not-said';
+  }
+  const { inputTokens, outputTokens } = turn.usage;
+  return isCounted(inputTokens) && isCounted(outputTokens)
+    ? { tokensIn: inputTokens, tokensOut: outputTokens }
+    : 'not-said';
+}
+
+const isCounted = (tokens: number | undefined): tokens is number =>
+  tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 1;
+
+/** Whether what a run may have been billed has reached `wall`, on a connection its reservation pays for. */
+export function reachedReservation(
+  model: Pick<ModelConnection, 'metered'>,
+  bill: Pick<RunBill, 'most'>,
+  wall: number,
+): boolean {
+  if (model.metered !== true) return false;
+  const { tokensIn, tokensOut } = bill.most();
+  return tokensIn + tokensOut >= wall;
+}
+
+/** Tokens read and written. */
+export interface TokenCount {
+  readonly tokensIn: number;
+  readonly tokensOut: number;
+}
+
+/** The most a run of several turns can have been billed (#5167). */
+export interface RunBill {
+  /**
+   * Count a turn BEFORE it is sent, at the most it can read and write; the
+   * function answered replaces that with what the turn's own answer says. A
+   * turn that never answers, or throws, so keeps the most.
+   */
+  readonly sending: (
+    request: Pick<ModelTurnRequest, 'system' | 'messages' | 'tools' | 'maxOutputTokens'>,
+  ) => (turn: ModelTurn) => void;
+  /** Every turn so far: at its own figures where it gave them, at the most it can have been where not. */
+  readonly most: () => TokenCount;
+  /** Whether some turn gave no figure, so that {@link most} is an estimate. */
+  readonly estimated: () => boolean;
+}
+
+/**
+ * ⚠️ **The most a turn can read is its UTF-8 bytes**, not `agent.ts`
+ * §`estimatedTokens`, which counts three characters a token and is under the
+ * truth for text dense with figures or in another script. A token is at least
+ * one byte of text, and the JSON the bytes are counted over is longer than the
+ * text by more than a chat template adds.
+ */
+export function createRunBill(): RunBill {
+  let tokensIn = 0;
+  let tokensOut = 0;
+  let notSaid = 0;
+  return {
+    sending(request) {
+      const read = new TextEncoder().encode(
+        JSON.stringify([request.system, request.messages, request.tools]),
+      ).length;
+      const written = request.maxOutputTokens;
+      tokensIn += read;
+      tokensOut += written;
+      notSaid += 1;
+      return (turn) => {
+        const bill = turnBill(turn);
+        if (bill === 'not-said') return;
+        notSaid -= 1;
+        tokensIn += (bill === 'nothing' ? 0 : bill.tokensIn) - read;
+        tokensOut += (bill === 'nothing' ? 0 : bill.tokensOut) - written;
+      };
+    },
+    most: () => ({ tokensIn, tokensOut }),
+    estimated: () => notSaid > 0,
+  };
+}
 
 /**
  * The most a rider or an operator may say a model needs to reason in one turn
@@ -168,6 +273,14 @@ export const CLOSED_LIST_TURN = { temperature: 0.2, thinking: 'off' } as const;
 
 /** A model, one turn at a time. */
 export interface ModelConnection {
+  /**
+   * The job's reservation pays for this connection (#3513): a run stops once
+   * what it may have been billed reaches its token wall, which is what was
+   * reserved (#5167). So a service that leaves its figures out is recorded
+   * above a job's reservation by one call at most. Absent: nothing is
+   * reserved, and a run is held to its own count alone.
+   */
+  readonly metered?: true;
   /**
    * What a turn may spend reasoning, beside the answer's own bound, when the
    * rider (for their hosted key) or the operator (for the local model) said

@@ -90,6 +90,20 @@ describe('a re-plan’s model source (ADR 0048 D-11)', () => {
     ).toStrictEqual({ kind: 'proposed', proposal: null });
   });
 
+  it('hands on what the run can have been billed (#5167)', async () => {
+    const report = vi.fn();
+    const model = scriptedModel({
+      ...text(ANSWER),
+      usage: { inputTokens: 700, outputTokens: 60 },
+    });
+    await replanEngine({
+      reads: READS,
+      sources: { local: model, hostedKey: () => Promise.resolve(held('rider')) },
+      clock: movableClock(),
+    }).run(job('instance-local'), new AbortController().signal, () => undefined, report);
+    expect(report.mock.calls).toEqual([[{ tokensIn: 700, tokensOut: 60 }]]);
+  });
+
   it('counts what the job waited against its budget', async () => {
     const local = scriptedModel(text(ANSWER));
     expect(

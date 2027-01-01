@@ -22,7 +22,7 @@
  * table, a column or an index behind fails step 3.
  */
 
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,7 +41,7 @@ import {
 import { MIGRATIONS, type InstanceMigration } from './migrations/index.ts';
 import { kyselyDatabase, openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
-import { createSqlStore, OPERATOR_ACTIONS } from './sql-store.ts';
+import { createSqlStore, FLAG_REASON_WITHOUT_FIGURES, OPERATOR_ACTIONS } from './sql-store.ts';
 import { planFor } from '../room/room-plan.ts';
 
 const DIRECTORY = fileURLToPath(new URL('./migrations/', import.meta.url));
@@ -186,7 +186,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
-  hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
+  hosted_ai_month: `INSERT INTO hosted_ai_month (month, reserved, spent) VALUES ('2026-12', 4000, 1200)`,
   // The columns named, so migration 0065's `free_write_up_raised` is NULL (#3987).
   hosted_ai_reservation: `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
@@ -323,6 +323,9 @@ async function withKysely<T>(path: string, operation: (db: Kysely<unknown>) => P
   }
 }
 
+/** The migrations that change rows and no table: each has a case of its own below, which reads the rows. */
+const CHANGES_ROWS_ONLY: ReadonlySet<string> = new Set(['0078-erased-report-figures']);
+
 /** Steps 1 to 4 of this file's header, for migration `n` of `onDisk`, counted from one. */
 async function upDownAndUp(
   path: string,
@@ -339,7 +342,11 @@ async function upDownAndUp(
   await withKysely(path, (db) => migrateToLatest(db, through));
   seedEveryTable(path, EMPTY_FOR_ITS_OWN_DOWN[name]);
   const after = snapshot(path);
-  expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+  if (CHANGES_ROWS_ONLY.has(name)) {
+    expect(after.schema, `${name} leaves the schema`).toEqual(before.schema);
+  } else {
+    expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+  }
 
   await withKysely(path, (db) => migrateDownOne(db, through));
   const undone = snapshot(path);
@@ -886,6 +893,48 @@ describe('the migrations (#769)', () => {
     });
   });
 
+  it('empties with 0078 the two figures in a room’s report about an account erased before it, and in no other report (#5309)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0077-hosted-ai-estimated');
+    const words = 'In a room: a plausibility flag, over 18.25 W/kg for 5 s';
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('live', 'A', 1, 'active'), ('waiting', 'B', 1, 'pending')`);
+      // As the version before this one left them: 'gone' has no athlete row.
+      seed.exec(`INSERT INTO report (id, athlete_id, target_athlete_id, reason, created_at, closed_at, closed_by_athlete_id, outcome, room_id, room_tick, flag_duration_seconds, flag_ceiling_watts_per_kilogram)
+        VALUES (1, NULL, 'gone', '${words}', 11, NULL, NULL, NULL, 'room-1', 42, 5, 18.25),
+               (2, NULL, 'gone', '${words}', 12, 13, 'live', 'dismiss_report', 'room-2', 43, 5, 18.25),
+               (3, NULL, 'live', '${words}', 14, NULL, NULL, NULL, 'room-1', 44, 5, 18.25),
+               (4, NULL, 'waiting', '${words}', 15, NULL, NULL, NULL, 'room-1', 45, 5, 18.25),
+               (5, 'live', 'gone', '18.25 W/kg, I saw it', 16, NULL, NULL, NULL, 'room-1', 46, NULL, NULL)`);
+    } finally {
+      seed.close();
+    }
+    const all = async () => {
+      const store = createSqlStore(openKysely(path));
+      try {
+        return await Promise.all([1, 2, 3, 4, 5].map((id) => store.getReport(id)));
+      } finally {
+        await store.close();
+      }
+    };
+    const before = await all();
+    await withKysely(path, (db) => migrateUpOne(db));
+    const emptied = before.map((report, index) =>
+      index < 2 ? { ...report, flag: null, reason: 'In a room: a plausibility flag' } : report,
+    );
+    expect(emptied[0]?.reason).toBe(FLAG_REASON_WITHOUT_FIGURES);
+    expect(await all()).toEqual(emptied);
+    expect(before[2]?.flag).toEqual({ durationSeconds: 5, ceilingWattsPerKilogram: 18.25 });
+    // Three reports still say the figure: the old words of the other two are in no free page.
+    const found = readFileSync(path).toString('latin1').split('18.25 W/kg').length - 1;
+    expect(found).toBe(3);
+    // Undone, what was erased stays erased.
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(await all()).toEqual(emptied);
+  });
+
   it('lets 0076’s account-change log take what the operator did, with no key and no address, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#5119)', async () => {
     const path = await freshPath();
     await migratedThrough(path, '0075-admin-read-account');
@@ -1406,6 +1455,28 @@ describe('the migrations (#769)', () => {
       /name the passkey they used/,
     );
     expect(snapshot(path)).toEqual(held);
+  });
+
+  it('counts the month’s estimates from nought with the hosted-ai-estimated migration, and its down leaves what was spent (#5167)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('hosted-ai-estimated'));
+    const read = (columns: string) => {
+      const database = openDatabase(path);
+      try {
+        return database.prepare(`SELECT ${columns} FROM hosted_ai_month`).all();
+      } finally {
+        database.close();
+      }
+    };
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    expect(read('reserved, spent, estimated')).toEqual([
+      { reserved: 4000, spent: 1200, estimated: 0 },
+    ]);
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+    expect(read('*')).toEqual([{ month: '2026-12', reserved: 4000, spent: 1200 }]);
   });
 
   it('gives an entry about one rider the account it is about with the operator-log-account migration: for the actions about one rider alone, an id of any shape there is, append-only as before, and refuses to undo it while one names one (#5119)', async () => {

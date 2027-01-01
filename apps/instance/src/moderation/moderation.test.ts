@@ -6,12 +6,18 @@
  * back through a SECOND store on the same file.
  */
 
+import { ROOM_REPORTER } from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { appliedMigrations, migrateDownOne, migrateToLatest } from '../store/migrate.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import { openKysely } from '../store/open-sql-store.ts';
-import { createModeration, DEFAULT_MODERATION_LIMITS, MAXIMUM_BLOCKS } from './moderation.ts';
+import {
+  createModeration,
+  DEFAULT_MODERATION_LIMITS,
+  flagReason,
+  MAXIMUM_BLOCKS,
+} from './moderation.ts';
 import {
   codeOf,
   startModerationWorld,
@@ -303,6 +309,154 @@ describe('reports (#83)', () => {
       });
     }
     expect((await w.as(anna, 'GET', '/v1/moderation/reports')).status).toBe(404);
+  });
+});
+
+/**
+ * **v0.11.0's row check for the queue of reports**: every condition of that
+ * tag's `apps/web/src/instance/moderation-port.ts` (§`reportFrom`, §`roomOf`,
+ * §`flagOf` and what they call), its small helpers gathered here. v0.9.0 and
+ * v0.10.0 have the same. It is a
+ * fixture of a release: never change it to follow the app. One `undefined` row
+ * left that release's whole Moderation screen with nothing to show.
+ */
+function reportFromV0110(value: unknown): Record<string, unknown> | undefined {
+  const record = (each: unknown): Record<string, unknown> | undefined =>
+    typeof each === 'object' && each !== null && !Array.isArray(each)
+      ? (each as Record<string, unknown>)
+      : undefined;
+  const whole = (each: unknown, least: number): each is number =>
+    typeof each === 'number' && Number.isSafeInteger(each) && each >= least;
+  const isId = (each: unknown): each is string =>
+    typeof each === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(each);
+  const roomOf = ({ roomId, roomTick }: Record<string, unknown>) => {
+    if (roomId === undefined || roomId === null) {
+      return roomTick === undefined || roomTick === null ? null : undefined;
+    }
+    return isId(roomId) && whole(roomTick, 0) ? { roomId, tick: roomTick } : undefined;
+  };
+  const flagOf = (each: unknown) => {
+    if (each === undefined || each === null) return null;
+    const flag = record(each);
+    const ceiling = flag?.ceilingWattsPerKilogram;
+    return whole(flag?.durationSeconds, 1) &&
+      typeof ceiling === 'number' &&
+      Number.isFinite(ceiling) &&
+      ceiling > 0
+      ? { durationSeconds: flag.durationSeconds, ceilingWattsPerKilogram: ceiling }
+      : undefined;
+  };
+  const row = record(value);
+  if (
+    row === undefined ||
+    !whole(row.reportId, 1) ||
+    !(row.reporterAthleteId === null || isId(row.reporterAthleteId)) ||
+    !isId(row.targetAthleteId) ||
+    typeof row.reason !== 'string' ||
+    [...row.reason.trim()].length > 1000 ||
+    !whole(row.createdAt, 0)
+  ) {
+    return undefined;
+  }
+  const room = roomOf(row);
+  const flag = flagOf(row.flag);
+  if (room === undefined || flag === undefined) return undefined;
+  if (row.reporterAthleteId === null && (flag === null || room === null)) return undefined;
+  return {
+    reporterAthleteId: row.reporterAthleteId,
+    targetAthleteId: row.targetAthleteId,
+    reason: row.reason.trim(),
+    ...(room === null ? {} : { room }),
+    ...(flag === null ? {} : { flag }),
+  };
+}
+
+describe('the queues as the released apps read them (#5309)', () => {
+  it('answers a room’s report about an erased account in a shape v0.11.0 accepts, beside the rest of the queues', async () => {
+    const w = await startModerationWorld({ registration: 'approval' });
+    world = w;
+    const joined = async (name: string) => {
+      const rider = await w.rider(name);
+      const path = `/v1/moderation/registrations/${rider.athleteId}/approve`;
+      expect((await w.as(w.owner, 'POST', path, { reason: 'Known' })).status).toBe(200);
+      return rider;
+    };
+    const anna = await joined('Anna');
+    const bea = await joined('Bea');
+    const waiting = await w.rider('Waiting');
+    await w.as(anna, 'POST', '/v1/reports', { athleteId: bea.athleteId, reason: 'Spam' });
+    const flag = { durationSeconds: 5, ceilingWattsPerKilogram: 18 };
+    const gone = await joined('Gone');
+    await w.freshRead(async (store) => {
+      for (const { athleteId } of [bea, gone]) {
+        await store.putReport({
+          athleteId: null,
+          targetAthleteId: athleteId,
+          reason: flagReason(flag),
+          createdAt: seconds(w),
+          roomId: 'room-1',
+          roomTick: 12,
+          flag,
+        });
+      }
+      await store.eraseAthlete(gone.athleteId);
+      await store.putNotice({
+        receivedAt: seconds(w),
+        kind: 'illegal_content',
+        explanation: 'Seen',
+        items: [],
+        location: 'Seen',
+        notifierName: null,
+        notifierEmail: null,
+        bonaFide: false,
+      });
+    });
+    const hidden = await w.as(
+      w.owner,
+      'POST',
+      `/v1/moderation/athletes/${bea.athleteId}/hide-display-name`,
+      { reason: 'Seen', statement: TEST_STATEMENT },
+    );
+    expect(hidden.status).toBe(200);
+    const [statement] = await w.freshRead((store) => store.listStatements(bea.athleteId));
+    const appeal = `/v1/statements/${String(statement?.logId)}/appeal`;
+    expect((await w.as(bea, 'POST', appeal, { grounds: 'It is my name' })).status).toBe(200);
+
+    const queue = async (name: string): Promise<unknown[]> => {
+      const answer = await w.as(w.owner, 'GET', `/v1/moderation/${name}`);
+      expect(answer.status, name).toBe(200);
+      return (answer.body as Record<string, unknown[]>)[name] ?? [];
+    };
+    const room = { roomId: 'room-1', tick: 12 };
+    expect((await queue('reports')).map(reportFromV0110)).toEqual([
+      { reporterAthleteId: anna.athleteId, targetAthleteId: bea.athleteId, reason: 'Spam' },
+      {
+        reporterAthleteId: null,
+        targetAthleteId: bea.athleteId,
+        reason: flagReason(flag),
+        room,
+        flag,
+      },
+      {
+        reporterAthleteId: 'a-room',
+        targetAthleteId: gone.athleteId,
+        reason: 'In a room: a plausibility flag',
+        room,
+      },
+    ]);
+    expect(await queue('registrations')).toEqual([
+      expect.objectContaining({ athleteId: waiting.athleteId }),
+    ]);
+    expect(await queue('notices')).toHaveLength(1);
+    expect(await queue('appeals')).toHaveLength(1);
+  });
+
+  it('names as the room no account there can be', async () => {
+    const w = await start();
+    for (const { athleteId } of [w.owner, w.deputy, await w.rider()]) {
+      expect(athleteId).toMatch(/^[0-9a-f]{32}$/);
+    }
+    expect(ROOM_REPORTER).not.toMatch(/^[0-9a-f]{32}$/);
   });
 });
 

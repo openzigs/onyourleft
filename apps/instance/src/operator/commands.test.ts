@@ -9,6 +9,7 @@
  * every row count and every blob.
  */
 
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync } from 'node:fs';
 import {
@@ -931,8 +932,14 @@ describe('a restore that is cut short (#5164)', () => {
     expect(existsSync(elsewhere)).toBe(false);
   });
 
+  /** What each file holds, by its length and its hash: `toEqual` over whole files took most of a case. */
   const bytesOf = (database: string, ...suffixes: string[]) =>
-    Promise.all(['', ...suffixes].map((suffix) => readFile(`${database}${suffix}`)));
+    Promise.all(
+      ['', ...suffixes].map(async (suffix) => {
+        const bytes = await readFile(`${database}${suffix}`);
+        return [suffix, bytes.length, createHash('sha256').update(bytes).digest('hex')] as const;
+      }),
+    );
 
   it.each(STEPS.slice(0, -1).map((name, index) => [index + 1, name] as const))(
     'plays no leftover journal into the database, whichever step fails: step %i, %s',

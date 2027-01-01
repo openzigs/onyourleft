@@ -19,7 +19,7 @@
  * | `oyl_phone_alerts_sent_total`, `oyl_phone_alerts_failed_total` | none — pushes to the owner's phone (#5124, `alerts/phone-alerts.ts`), only on an instance with a secrets folder |
  * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`). ⚠️ A `v: 1` request is counted before its signature is checked, so anyone can fill the day's 64 versions (#3935) |
  * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
- * | `oyl_hosted_ai_spend_ceiling_dollars`, `oyl_hosted_ai_hosting_bill_dollars`, `oyl_hosted_ai_spent_dollars`, `oyl_hosted_ai_reserved_dollars`, `oyl_hosted_ai_ceiling_reached` | none — this UTC month's hosted-AI ceiling, hosting bill, settled spend and open reservations (#3513, `analysis/allowance.ts`), only where the operator set a ceiling. The alert rules divide the bill, spend and reservations by the ceiling |
+ * | `oyl_hosted_ai_spend_ceiling_dollars`, `oyl_hosted_ai_hosting_bill_dollars`, `oyl_hosted_ai_spent_dollars`, `oyl_hosted_ai_estimated_dollars`, `oyl_hosted_ai_reserved_dollars`, `oyl_hosted_ai_ceiling_reached` | none — this UTC month's hosted-AI ceiling, hosting bill, settled spend and open reservations (#3513, `analysis/allowance.ts`), only where the operator set a ceiling. The alert rules divide the bill, spend and reservations by the ceiling |
  * | `oyl_hosted_ai_no_credit_total` | none — calls on the project's key the service answered 402, no credit left, since the instance started (#4002, `analysis/shared-credit.ts`), only in Share mode |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
@@ -275,6 +275,11 @@ export function renderMetrics(
         'oyl_hosted_ai_spent_dollars',
         'What jobs on the project’s key settled to this UTC month, in dollars.',
         spend.spent,
+      ],
+      [
+        'oyl_hosted_ai_estimated_dollars',
+        'How much of that is an estimate, for jobs whose cost the model service did not say, in dollars.',
+        spend.estimated,
       ],
       [
         'oyl_hosted_ai_reserved_dollars',

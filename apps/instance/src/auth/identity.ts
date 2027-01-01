@@ -565,7 +565,13 @@ export interface IdentityOptions {
 
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: ErrorCode; readonly fields?: readonly FieldProblem[] };
+  | {
+      readonly ok: false;
+      readonly code: ErrorCode;
+      readonly fields?: readonly FieldProblem[];
+      /** A fixed sentence in place of the code's own (`errors.ts` §`ErrorOptions.message`). */
+      readonly message?: string;
+    };
 
 /** Who a request is, once its session has been checked. */
 export interface Caller {
