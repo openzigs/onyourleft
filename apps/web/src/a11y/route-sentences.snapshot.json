@@ -4021,7 +4021,7 @@
     "2026-11-14 19:10 UTC: An analysis job failed (model-unreachable).",
     "{\"event\":\"analysis-job\",\"state\":\"failed\",\"code\":\"model-unreachable\"}",
     "Operator log",
-    "Every operator action, from this app or the host’s command line, newest first.",
+    "Every action as the instance’s operator, and each time an admin page showed riders, newest first.",
     "Restored from a backup, 2026-11-14 10:00 UTC, from the command line on the host: failed (keys_not_rotated,blobs=999999999).",
     "Room opened, 2026-11-14 09:30 UTC, from the app: done (ride).",
     "Show older entries"

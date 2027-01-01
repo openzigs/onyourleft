@@ -143,6 +143,13 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['analysis_model_pull', 'Model download asked for'],
   // #3886: every rider session and unused invite ended from the host, after a restore.
   ['rider_tokens_revoked', 'Rider sessions and invites revoked on the host'],
+  // #5119: the owner looked riders up on the instance's admin pages.
+  ['accounts_listed', 'Accounts page opened'],
+  ['rooms_listed', 'Rooms page opened'],
+  ['riders_listed', 'Riders looked up'],
+  ['riders_shown', 'Many riders shown in a day'],
+  ['rider_opened', 'One rider’s page opened'],
+  ['rider_email_shown', 'Email address shown'],
 ]);
 
 /** An action in words; one this build does not know — a newer instance's — is shown by its own name. */
@@ -245,7 +252,10 @@ function OperatorLog({
   return (
     <section className="oyl-panel" aria-labelledby="oyl-operate-log">
       <h2 id="oyl-operate-log">Operator log</h2>
-      <p>Every operator action, from this app or the host’s command line, newest first.</p>
+      <p>
+        Every action as the instance’s operator, and each time an admin page showed riders, newest
+        first.
+      </p>
       {log.kind !== 'page' ? (
         <StatusMessage tone="warning" label="Not read" live>
           {OPERATOR_LOG_UNREADABLE_TEXT}

@@ -45,7 +45,7 @@ export type AdminRouteKind =
   | 'action';
 
 interface AdminRow {
-  /** The path; `{id}` stands for a passkey's id, as `admin.ts` matches it. */
+  /** The path; `{id}` stands for a passkey's or an account's id, as `admin.ts` matches it. */
   readonly path: string;
   readonly methods: readonly ('GET' | 'POST')[];
   readonly kind: AdminRouteKind;
@@ -54,6 +54,14 @@ interface AdminRow {
    * goes back to. A page goes back to itself.
    */
   readonly page?: string;
+  /**
+   * For a form whose change carries an answer of the passkey made for it
+   * alone (`gatedChange`): the answer that reading needs is not asked for
+   * before it (ADR 0132 D-2), or a page that used the session's 200 riders
+   * up would keep its own form from ever being sent. The page it is
+   * answered with still needs that answer to show a rider.
+   */
+  readonly ownAnswer?: true;
   /** A `page`'s link in the shell: one of {@link ADMIN_SECTIONS}. */
   readonly section?: AdminSection;
   /**
@@ -62,6 +70,17 @@ interface AdminRow {
    * even that it is there.
    */
   readonly loopbackOnly?: true;
+  /**
+   * A page opened from one of the pages alone, and not by a typed address or
+   * a bookmark (#5119, ADR 0132 D-7), as every other page can be.
+   */
+  readonly fromPagesOnly?: true;
+  /**
+   * A page a browser goes to by itself, when another has been open too long
+   * (ADR 0132 D-7): opening it is no use of the session, whose idle clock
+   * goes on.
+   */
+  readonly byItself?: true;
 }
 
 /**
@@ -106,6 +125,8 @@ export function isServed(route: AdminRoute, { listener, riderPages }: AdminPlace
 export const ADMIN_SECTIONS = [
   'Status',
   'Accounts',
+  // #5119 (ADR 0130 D-7): linked on the admin listener only, and only with its switch on.
+  'Riders',
   'Backups',
   'AI backend',
   'Rooms',
@@ -147,6 +168,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     names: 'riders',
     evenSwitchedOff: true,
     page: '/admin/accounts',
+    ownAnswer: true,
   },
   {
     path: '/admin/accounts/refuse',
@@ -155,6 +177,56 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     names: 'riders',
     evenSwitchedOff: true,
     page: '/admin/accounts',
+    ownAnswer: true,
+  },
+  // #5119 (ADR 0130 D-7): the list, and a search in it, whose words are in the form and never in an address.
+  {
+    path: '/admin/riders',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    section: 'Riders',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  {
+    path: '/admin/riders/search',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  // #5119: one rider, and their email address, which is in the answer to its form alone.
+  {
+    path: '/admin/riders/{id}',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    loopbackOnly: true,
+    riderPages: true,
+    fromPagesOnly: true,
+  },
+  {
+    path: '/admin/riders/{id}/email',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders/{id}',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  // #5119: where one rider's page goes when it closes by itself. It reads nobody.
+  {
+    path: '/admin/riders/{id}/closed',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'nobody',
+    loopbackOnly: true,
+    riderPages: true,
+    fromPagesOnly: true,
+    byItself: true,
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
   {
@@ -187,6 +259,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     names: 'riders',
     evenSwitchedOff: true,
     page: '/admin/rooms',
+    ownAnswer: true,
   },
   // #2650: the page — the card on the loopback listener only — and rotating the encryption key.
   { path: '/admin/keys', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Keys' },

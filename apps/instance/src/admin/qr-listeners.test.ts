@@ -86,7 +86,9 @@ describe('a card-and-code QR never crosses the tunnel listener (#2783)', () => {
     const shown = await made.instanceKeys.show();
     const fingerprint = shown.fingerprintBase32;
     expect(fingerprint).toMatch(/^[A-Z2-7]{52}$/);
-    const pages = ADMIN_ROUTES.filter((route) => route.kind === 'page').map((route) => route.path);
+    const pages = ADMIN_ROUTES.filter(
+      (route) => route.kind === 'page' && route.loopbackOnly !== true,
+    ).map((route) => route.path);
     expect(pages).toContain('/admin/keys');
 
     const through = adminBrowser(made.instance.handler);

@@ -39,6 +39,8 @@ export const ADMIN_CHANGES = {
   // #2646 (ADR 0069 D-9): a registration decided, for one rider and with the reason typed.
   registration_approve: { fields: ['athleteId', 'reason'] },
   registration_refuse: { fields: ['athleteId', 'reason'] },
+  // #5119 (ADR 0130 D-7): one rider's email addresses shown. It changes nothing, and binds whose.
+  rider_email: { fields: ['athleteId'] },
   // #2647: "back up now", which takes no field.
   backup_now: { fields: [] },
   // #2649: one room, why, and its short code as the owner typed it.
