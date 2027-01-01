@@ -231,9 +231,7 @@ describe('visibility — #73 criterion 4', () => {
     // Absence is a pre-field row. A bad value is corruption, and coercing it
     // would hide the bad write that produced it.
     const row = toPersistedRoute(routeFor(ATHLETE_A));
-    expect(() => fromPersistedRoute({ ...row, visibility: 'everyone' })).toThrow(
-      StoreValidationError,
-    );
+    expect(() => fromPersistedRoute({ ...row, visibility: 'everyone' })).toThrow(StoreDecodeError);
   });
 });
 
