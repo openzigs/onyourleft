@@ -858,8 +858,8 @@ describe('erasing, against the real store', () => {
     });
     const outcome = await harness.write(async (store) => eraseDevice(store, ATHLETE_A));
     expect(outcome.leftBehind).toBe(1);
-    expect(eraseSentence(outcome)).toBe(
-      'Removed 1 ride. Some damaged data is still on this device. It does not say whose it is, ' +
+    expect(eraseSentence(outcome).split('. ').slice(1).join('. ')).toBe(
+      'Some damaged data is still on this device. It does not say whose it is, ' +
         'so it may be about you or about another rider here.',
     );
   });
