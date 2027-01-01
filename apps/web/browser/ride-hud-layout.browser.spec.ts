@@ -58,12 +58,16 @@ import {
   OVERLAY_VIEWPORTS,
   TABLET_VIEWPORTS,
   bothWays,
+  describeItem,
   layoutFaults,
   measure,
+  named,
+  openRide,
   roomGivesWay,
   sharedRide,
   type Viewport,
 } from './ride-stage';
+import type { StageItem } from './ride-harness';
 import { attachSharedPageOnFailure, releaseSharedPage } from './shared-load';
 
 test.afterAll(releaseSharedPage);
@@ -278,6 +282,58 @@ for (const viewport of OVERLAY_VIEWPORTS) {
       expect(names, how).toContain('control: Pause');
       // The secondary tier keeps only the ride's times.
       expect(seen.secondary, how).toEqual(['Moving', 'Elapsed', 'Clock']);
+    }
+  });
+}
+
+/**
+ * #5027: an upright phone with the readings, the route, or both turned off
+ * draws no panel with nothing in it, and the gradient is whole inside a panel.
+ * The graph is left on, as a rider who never touched it has it: no phone draws
+ * it, so with the route off it used to hold an empty panel open. 2 px is a
+ * panel that is not painted: its two transparent borders and nothing between.
+ */
+const PHONES: readonly Viewport[] = [
+  ...OVERLAY_VIEWPORTS.filter((each) => !TABLET_VIEWPORTS.includes(each)),
+  // The gradient is in the primary panel here (`theme.css` §"THE GRADIENT,
+  // PRIMARY"), so with the readings off the secondary one holds nothing.
+  { name: 'a tall phone upright — 412×915', width: 412, height: 915, unstagedFails: false },
+];
+
+for (const viewport of PHONES) {
+  const upright = viewport.width < viewport.height;
+  test(`#5027 turning panels off leaves no empty panel — ${viewport.name}`, async ({ page }) => {
+    for (const hidden of ['readings', 'route', 'readings,route']) {
+      await openRide(page, viewport, `?hide=${hidden}`);
+      for (const [how, seen] of await bothWays(page)) {
+        const at = `${hidden} off, ${how}`;
+        const drawn = seen.panels.filter((each) => each.box.height > 2 && each.box.width > 2);
+        expect(layoutFaults({ ...seen, panels: drawn }, viewport), at).toEqual([]);
+        const held = (panel: StageItem): readonly StageItem[] =>
+          seen.items.filter(
+            (each) =>
+              each.box.width * each.box.height > 1 &&
+              each.box.left >= panel.box.left &&
+              each.box.right <= panel.box.right &&
+              each.box.top >= panel.box.top &&
+              each.box.bottom <= panel.box.bottom,
+          );
+        expect(
+          drawn.filter((each) => held(each).length === 0).map(describeItem),
+          `${at}: panels with nothing in them`,
+        ).toEqual([]);
+        const gradient = named(seen.items, 'reading: Gradient');
+        expect(
+          drawn.filter((each) => held(each).includes(gradient)),
+          `${at}: ${describeItem(gradient)} whole in one panel`,
+        ).toHaveLength(1);
+        // And the panel that holds it alone is the size of it, not a bar.
+        const secondary = drawn.find((each) => each.name.includes('oyl-hud__fields--secondary'));
+        if (upright && hidden.startsWith('readings') && secondary !== undefined) {
+          expect(held(secondary), at).toEqual([gradient]);
+          expect(secondary.box.width, at).toBeLessThan(viewport.width / 2);
+        }
+      }
     }
   });
 }
