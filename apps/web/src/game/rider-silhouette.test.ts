@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { WHEEL_HAZE_RADIUS_METRES, wheelHaze } from './aero-bike';
 import { GlslProgram } from './glsl-program-testing';
 import type { RiderMarker } from './port';
+import { WHEEL_RADIUS } from './bicycle';
 import { emptyRiderFadeLine, riderFadeLine } from './rider-fade';
 import { isConstructedMaterial, RiderSilhouetteBelt, STYLISED_RIDER_SLOTS } from './three-renderer';
 import type { SunStyle } from './world';
@@ -250,6 +251,42 @@ describe('dusk’s rim — #4877', () => {
     };
     expect(rim(0.2)).toBeLessThan(0.02);
     expect(rim(1.4)).toBeGreaterThan(rim(0.2) + 0.015);
+  });
+});
+
+describe('a wheel’s shadow is a disc and not a hoop — #5026', () => {
+  const side = new Float32Array(panel(-0.02, 0.02, 1.6, 0.2));
+  const hub = 0.5;
+  // Long enough behind and ahead for the wheel to be in the picture.
+  const body = new Float32Array([...side, ...panel(-1, -0.98, 0.1), ...panel(0.98, 1, 0.1)]);
+  /** What a sun 45° up on the bicycle's side casts of the wheel `up` and `along` from its hub. */
+  const castAt = (of: RiderSilhouette, along: number, up: number): number =>
+    silhouetteCoverage(of, { x: 1, z: 0 }, WHEEL_RADIUS + up, hub + along, 200);
+
+  it.each([
+    ['the day’s', DAY_RIM],
+    ['dusk’s', DUSK_RIM],
+  ] as const)('covered inside as its spokes cover it, in %s picture', (_, rim) => {
+    const hoop = softenedSilhouette(body, rim);
+    const disc = softenedSilhouette(body, rim, [hub]);
+    for (const [along, up] of [
+      [0.1, 0],
+      [0, 0.15],
+      [-0.12, -0.12],
+    ] as const) {
+      expect(castAt(hoop, along, up)).toBe(0);
+      const haze = wheelHaze(Math.hypot(along, up));
+      expect(castAt(disc, along, up)).toBeGreaterThan(0.6 * haze);
+      expect(castAt(disc, along, up)).toBeLessThan(2 * rim.outside * 1.3 * haze);
+    }
+    // Nothing past the rim's bore but what the softening spreads, nor at a
+    // place no hub was given, and what was covered already is as it was.
+    expect(castAt(disc, 0, WHEEL_HAZE_RADIUS_METRES + 0.1)).toBeLessThan(0.01);
+    expect(silhouetteCoverage(disc, { x: 1, z: 0 }, WHEEL_RADIUS, -hub, 200)).toBe(0);
+    expect(silhouetteCoverage(disc, { x: 1, z: 0 }, 0.8, 0, 200)).toBe(
+      silhouetteCoverage(hoop, { x: 1, z: 0 }, 0.8, 0, 200),
+    );
+    expect(disc.bounds).toEqual(hoop.bounds);
   });
 });
 

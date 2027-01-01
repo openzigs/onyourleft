@@ -6270,6 +6270,20 @@ function facingAt(
 }
 
 /**
+ * How much the drawn road rises for each metre ridden under a bicycle at
+ * `atDistance` — #5026: over the chord {@link facingAt} faces it by, so it
+ * slides past a corridor point with no step either. Nought past the corridor's
+ * end and on a one-point corridor. @see RiderMarker.roadRise
+ */
+function roadRiseAt(corridor: RoadCorridor, atDistance: number): number {
+  const half = BICYCLE_LENGTH_METRES / 2;
+  const rear = placeOnCorridor(corridor, atDistance - half);
+  const front = placeOnCorridor(corridor, atDistance + half);
+  const chord = Math.hypot(front.x - rear.x, front.z - rear.z);
+  return chord < 1e-9 ? 0 : (front.y - rear.y) / chord;
+}
+
+/**
  * A marker on the road at a distance.
  *
  * ⚠️ Clamped to the corridor rather than extrapolated. A bot or ghost far enough
@@ -6313,6 +6327,7 @@ function markerAt(
       z,
       headingX: facing.headingX,
       headingZ: facing.headingZ,
+      roadRise: roadRiseAt(corridor, atDistance),
       lean: roll.bicycle,
       bodyLean: roll.body,
       pedalling: motion.pedalling,
@@ -6357,6 +6372,7 @@ function markerAt(
     z: at.z + road.headingX * lateral,
     headingX: facing.headingX,
     headingZ: facing.headingZ,
+    roadRise: roadRiseAt(corridor, atDistance),
     lean: roll.bicycle,
     bodyLean: roll.body,
     pedalling: motion.pedalling,
