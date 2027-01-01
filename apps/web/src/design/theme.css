@@ -16140,7 +16140,8 @@ html:has(.oyl-open-world__go) {
  *
  * Where the gradient is drawn there, the panel is that one cell, whole: a
  * label's line and a value's, no wider than the steepest gradient needs.
- * Everywhere else upright it is not painted at all. A mode's readings are
+ * Everywhere else upright it has no size, so nothing is
+ * painted. A mode's readings are
  * kept with the readings off, so a ride with a mode is not touched.
  */
 @media (min-width: 25.5rem) and (width < 46rem) and (min-height: 53rem) {
@@ -16154,9 +16155,9 @@ html:has(.oyl-open-world__go) {
           )
       )
     ) {
-    padding-block: 0;
-    border-color: transparent;
-    background: none;
+    width: 0;
+    padding: 0;
+    border: 0;
   }
 }
 

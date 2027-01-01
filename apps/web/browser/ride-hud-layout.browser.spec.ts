@@ -290,8 +290,8 @@ for (const viewport of OVERLAY_VIEWPORTS) {
  * #5027: an upright phone with the readings, the route, or both turned off
  * draws no panel with nothing in it, and the gradient is whole inside a panel.
  * The graph is left on, as a rider who never touched it has it: no phone draws
- * it, so with the route off it used to hold an empty panel open. 2 px is a
- * panel that is not painted: its two transparent borders and nothing between.
+ * it, so with the route off it used to hold an empty panel open. A
+ * panel of no size is not drawn.
  */
 const PHONES: readonly Viewport[] = [
   ...OVERLAY_VIEWPORTS.filter((each) => !TABLET_VIEWPORTS.includes(each)),
