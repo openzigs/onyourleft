@@ -74,11 +74,12 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
       // a time, and on none of the seven odometers this read before.
       for (const offset of [-200, -60, ...NEAR_THE_TURN]) {
         // Before #2205: nine rows a frame, the turning point's cap and the
-        // sunk rows beside it.
-        expect(
-          flaggedIn(fannedPairs(frameAt(route, turn + offset))),
-          `${String(offset)} m`,
-        ).toEqual([]);
+        // sunk rows beside it. But the first pair, where its first row was
+        // run on behind (#4594), which is no fan and is said not to be.
+        const mesh = frameAt(route, turn + offset);
+        expect(flaggedIn(fannedPairs(mesh)), `${String(offset)} m`).toEqual(
+          mesh.ranOn === true ? [0] : [],
+        );
       }
     },
   );
@@ -98,8 +99,8 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
       // goes red without it on the 1 and 2 m returns.
       const route = outAndBackRoute({ offset: lane });
       const turn = route.totalDistance / 2;
-      const unflagged = NEAR_THE_TURN.filter(
-        (offset) => flaggedIn(fannedPairs(frameAt(route, turn + offset))).length === 0,
+      const unflagged = NEAR_THE_TURN.filter((offset) =>
+        flaggedIn(fannedPairs(frameAt(route, turn + offset))).every((pair) => pair === 0),
       );
       expect(unflagged).toEqual([]);
     },
