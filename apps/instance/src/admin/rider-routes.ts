@@ -21,7 +21,7 @@
  * searched for, a name or an id in an error.
  */
 
-import type { Caller } from '../auth/identity.ts';
+import { RECOVERY_ADDRESS_HOLD_SECONDS, type Caller } from '../auth/identity.ts';
 import { errorResponse } from '../errors.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { json } from '../route-kit.ts';
@@ -35,6 +35,7 @@ import {
   type RiderSort,
   type RiderState,
 } from '../store/rider-admin.ts';
+import { CHANGE_REASONS, type RiderChangeOutcome } from '../store/rider-changes.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 
 /** The list of riders, and a search in it. */
@@ -43,6 +44,11 @@ export const RIDERS_DATA_ROUTE = '/admin-data/riders';
 /** One rider, and the same with their email addresses. The id is in the call, never in this path. */
 export const RIDER_DATA_ROUTE = '/admin-data/riders/{id}';
 export const RIDER_EMAIL_DATA_ROUTE = '/admin-data/riders/{id}/email';
+
+/** The rider the page to suspend an account is about, and the two changes that are no moderation route's (ADR 0130 D-6). */
+export const RIDER_DECIDE_DATA_ROUTE = '/admin-data/riders/{id}/decide';
+export const RIDER_SESSIONS_DATA_ROUTE = '/admin-data/riders/{id}/end-sessions';
+export const RIDER_REVOKE_DATA_ROUTE = '/admin-data/riders/{id}/revoke-device';
 
 /** The longest search, in characters. */
 export const MAXIMUM_SEARCH_LENGTH = 100;
@@ -90,6 +96,9 @@ const PATHS: ReadonlySet<string> = new Set([
   RIDERS_DATA_ROUTE,
   RIDER_DATA_ROUTE,
   RIDER_EMAIL_DATA_ROUTE,
+  RIDER_DECIDE_DATA_ROUTE,
+  RIDER_SESSIONS_DATA_ROUTE,
+  RIDER_REVOKE_DATA_ROUTE,
 ]);
 
 /** What the list is asked for, or `undefined` when the call is not one of it. */
@@ -113,6 +122,9 @@ function riderQueryOf({ list, before }: RiderCall['body']): RiderQuery | undefin
   if (!Number.isSafeInteger(before) || before < 1) return undefined;
   return { list: known, before };
 }
+
+/** A device's key, whole, as the instance keeps one. */
+const DEVICE_KEY = /^[0-9a-f]{64}$/;
 
 export function createRiderData(options: RiderDataOptions): RiderData {
   const { store } = options;
@@ -141,6 +153,21 @@ export function createRiderData(options: RiderDataOptions): RiderData {
       (await options.roleOf(caller.athleteId)) === 'owner'
     );
   }
+
+  /** What is not of the rider's record and the page about them needs: which consents hold, and that nobody moderates them. */
+  const beside = async (
+    id: string,
+  ): Promise<{ readonly inForce: ConsentsInForce; readonly moderator: boolean }> => ({
+    inForce: await options.consentsInForce(id),
+    moderator: (await options.roleOf(id)) !== undefined,
+  });
+
+  /** A change's answer. An 'ask' is not_found, as for a page. */
+  const changed = (outcome: RiderChangeOutcome): Response => {
+    if (outcome === 'ask') return errorResponse('not_found');
+    if (outcome === 'unknown') return json({ gone: true }, 410);
+    return typeof outcome === 'string' ? json({ refused: outcome }, 409) : json(outcome);
+  };
 
   return {
     async answer(method, path, { caller, outside, body }) {
@@ -174,7 +201,31 @@ export function createRiderData(options: RiderDataOptions): RiderData {
           if (shown === 'many') return json({ many: true }, 409);
           return 'wait' in shown
             ? json(shown, 429)
-            : json({ readAt: at, inForce: await options.consentsInForce(id), ...shown });
+            : json({ readAt: at, ...(await beside(id)), ...shown });
+        }
+        if (path === RIDER_DECIDE_DATA_ROUTE) {
+          const { reportId } = body;
+          if (reportId !== null && !(Number.isSafeInteger(reportId) && (reportId as number) > 0)) {
+            return errorResponse('validation_failed');
+          }
+          const rider = await store.readRiderToDecide(lookUp, id, reportId as number | null);
+          // Its own answer: the passkey is asked for here while the session's still holds.
+          if (rider === 'ask') return json({ ask: true }, 409);
+          if (typeof rider === 'string') return json({ gone: rider }, 410);
+          return json({ rider, moderator: (await options.roleOf(id)) !== undefined });
+        }
+        if (path !== RIDER_DATA_ROUTE) {
+          const why = CHANGE_REASONS.find((each) => each === body.why);
+          if (why === undefined) return errorResponse('validation_failed');
+          if (path === RIDER_SESSIONS_DATA_ROUTE) {
+            return changed(await store.endRiderSessionsAsOwner(lookUp, id, why));
+          }
+          const { deviceKey } = body;
+          if (typeof deviceKey !== 'string' || !DEVICE_KEY.test(deviceKey)) {
+            return errorResponse('validation_failed');
+          }
+          const device = { publicKey: deviceKey, heldSince: at - RECOVERY_ADDRESS_HOLD_SECONDS };
+          return changed(await store.revokeRiderDeviceAsOwner(lookUp, id, device, why));
         }
         const query = riderQueryOf(body);
         if (query === undefined) return errorResponse('validation_failed');
@@ -182,7 +233,7 @@ export function createRiderData(options: RiderDataOptions): RiderData {
         if (record === 'ask') return errorResponse('not_found');
         return record === 'unknown'
           ? json({ gone: true }, 410)
-          : json({ readAt: at, inForce: await options.consentsInForce(id), record });
+          : json({ readAt: at, ...(await beside(id)), record });
       } catch (error) {
         if (error instanceof NotTheOwnerError) return errorResponse('not_found');
         throw error;

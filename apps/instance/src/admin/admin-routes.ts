@@ -217,6 +217,44 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     loopbackOnly: true,
     riderPages: true,
   },
+  // #5119: the page of its own that suspends one rider's account, or lifts that, and its form.
+  {
+    path: '/admin/riders/{id}/suspend',
+    methods: ['GET', 'POST'],
+    kind: 'page',
+    names: 'riders',
+    loopbackOnly: true,
+    riderPages: true,
+    fromPagesOnly: true,
+  },
+  {
+    path: '/admin/riders/{id}/unsuspend',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders/{id}/suspend',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  // #5119: the two changes made from the rider's own page.
+  {
+    path: '/admin/riders/{id}/end-sessions',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders/{id}',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  {
+    path: '/admin/riders/{id}/revoke-device',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/riders/{id}',
+    loopbackOnly: true,
+    riderPages: true,
+  },
   // #5119: where one rider's page goes when it closes by itself. It reads nobody.
   {
     path: '/admin/riders/{id}/closed',

@@ -109,7 +109,20 @@ const RIDER_PAGES: readonly string[] = [
   'POST /admin/riders/search',
   'GET /admin/riders/{id}',
   'POST /admin/riders/{id}/email',
+  'GET /admin/riders/{id}/suspend',
+  'POST /admin/riders/{id}/suspend',
+  'POST /admin/riders/{id}/unsuspend',
+  'POST /admin/riders/{id}/end-sessions',
+  'POST /admin/riders/{id}/revoke-device',
   'GET /admin/riders/{id}/closed',
+];
+/** The changes those of them make, by name. */
+const RIDER_CHANGES: readonly AdminChange[] = [
+  'rider_email',
+  'rider_suspend',
+  'rider_unsuspend',
+  'rider_end_sessions',
+  'rider_revoke_device',
 ];
 /** The one of them that reads nobody: where one rider's page goes when it closes by itself (ADR 0132 D-7). */
 const CLOSED = 'GET /admin/riders/{id}/closed';
@@ -117,8 +130,12 @@ const CLOSED = 'GET /admin/riders/{id}/closed';
 /** The pages a typed address or a bookmark does not open (ADR 0132 D-7): this test's own copy. */
 const FROM_PAGES_ONLY: readonly string[] = [
   'GET /admin/riders/{id}',
+  'GET /admin/riders/{id}/suspend',
   'GET /admin/riders/{id}/closed',
 ];
+
+/** The key of a rider's second device, which nobody has. */
+const SECOND_DEVICE = 'b'.repeat(64);
 
 /**
  * What names riders and is served with the switch off, on both listeners, and
@@ -168,6 +185,19 @@ const SAMPLES: Samples = {
   registration_approve: { athleteId: 'waiting', reason: 'Known to the club' },
   registration_refuse: { athleteId: 'waiting', reason: 'Not known to the club' },
   rider_email: { athleteId: 'nobody' },
+  rider_suspend: {
+    athleteId: 'nobody',
+    reportId: '',
+    reason: 'Abuse',
+    facts: 'Shouted at other riders',
+    decidedOn: 'own_initiative',
+    legalGround: '',
+    termsGround: 'The rule about other riders',
+    conflict: 'no',
+  },
+  rider_unsuspend: { athleteId: 'nobody', reason: 'It is over' },
+  rider_end_sessions: { athleteId: 'nobody', why: 'rider_asked' },
+  rider_revoke_device: { athleteId: 'nobody', deviceKey: 'a'.repeat(64), why: 'device_lost' },
   backup_now: {},
   room_end: { roomId: 'room', reason: 'stuck', confirm: 'code' },
   key_rotate: { confirm: 'rotate' },
@@ -203,6 +233,23 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   'POST /admin/riders/search': { is: 'search' },
   'GET /admin/riders/{id}': { is: 'page', namesARider: true },
   'POST /admin/riders/{id}/email': { is: 'change', action: 'rider_email', namesARider: true },
+  'GET /admin/riders/{id}/suspend': { is: 'page', namesARider: true },
+  'POST /admin/riders/{id}/suspend': { is: 'change', action: 'rider_suspend', namesARider: true },
+  'POST /admin/riders/{id}/unsuspend': {
+    is: 'change',
+    action: 'rider_unsuspend',
+    namesARider: true,
+  },
+  'POST /admin/riders/{id}/end-sessions': {
+    is: 'change',
+    action: 'rider_end_sessions',
+    namesARider: true,
+  },
+  'POST /admin/riders/{id}/revoke-device': {
+    is: 'change',
+    action: 'rider_revoke_device',
+    namesARider: true,
+  },
   [CLOSED]: { is: 'page', namesARider: false },
   'GET /admin/backups': { is: 'page', namesARider: false },
   'POST /admin/backups': { is: 'change', action: 'backup_now', namesARider: false },
@@ -292,7 +339,7 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
       expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
     }
-    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(10);
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(15);
   });
 
   it('those behind OYL_INSTANCE_ADMIN_RIDER_PAGES are the ones named, each on the admin listener only (ADR 0130 D-2.1, D-2.10)', () => {
@@ -337,7 +384,7 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
     for (const route of ROUTES) {
       expect(isAdminPath(route.path) || isSetupPath(route.path), route.path).toBe(false);
       // Nothing the admin pages reach is a route anybody else is answered by.
-      if (route.admin === 'read' || route.admin === 'change') {
+      if (route.admin !== undefined && route.admin !== 'never') {
         expect(['owner', 'moderation'], route.operationId).toContain(route.reaches);
         expect(route.sealed, route.operationId).toBe('only');
       }
@@ -358,7 +405,7 @@ const PREFIXES: readonly string[] = [
 /** The patterns that match an admin or a setup path. */
 const PATTERNS: readonly string[] = [
   String.raw`admin/admin.ts: /^\/admin\/passkeys\/([^/]+)\/revoke$/`,
-  String.raw`admin/admin.ts: /^\/admin\/riders\/([^/]+)(?:\/(email|closed))?$/`,
+  String.raw`admin/admin.ts: /^\/admin\/riders\/([^/]+)(?:\/(email|suspend|unsuspend|end-sessions|revoke-device|closed))?$/`,
   // What a log line may say the setup's address is: the log matches no request.
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
   String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
@@ -447,6 +494,8 @@ interface Population {
   readonly rider: Rider;
   readonly pending: Rider;
   readonly suspended: Rider;
+  /** Who is suspended, let back in, signed out and has a device revoked, by the last tests alone. */
+  readonly changed: Rider;
   /** The suspended rider's own session, which reaches their export and nothing here. */
   readonly wayOut: string;
   readonly browser: Readonly<Record<Where, AdminBrowser>>;
@@ -466,7 +515,7 @@ beforeAll(async () => {
     admin: {
       loopbackPort: PORT,
       riderPages: RIDER_PAGES_ON,
-      limits: { perAddress: MANY, overall: MANY, stepUpPerSession: MANY },
+      limits: { perAddress: MANY, overall: MANY, stepUpPerSession: MANY, readsPerSession: MANY },
       kitSecrets: [
         { variable: 'OYL_INSTANCE_SECRET_KEY', file: 'secret-key', text: 'k', generated: false },
       ],
@@ -501,6 +550,8 @@ beforeAll(async () => {
       )
     ).status,
   ).toBe(200);
+  const changed = await world.rider('Changed Marked-Rider');
+  await approve(changed);
   const pending = await world.rider(PENDING_NAME);
   const room = await madeRoom(world, rider.token, { kind: 'group' });
   router.held.push({ roomId: room.roomId, phase: 'running', athleteIds: [rider.athleteId] });
@@ -613,6 +664,7 @@ beforeAll(async () => {
     rider,
     pending,
     suspended,
+    changed,
     wayOut: (leave.body as { sessionToken: string }).sessionToken,
     browser,
     sessions: { loopback: of('loopback'), tunnel: of('tunnel') },
@@ -694,10 +746,10 @@ function namesNobody(text: string, what: string): void {
 
 /**
  * A page's text, without the one link back to the rider in the address it was itself asked at:
- * from the page a rider's page closes to, and from a *Show* that is refused.
+ * from the page a rider's page closes to, and from a form of it that is refused.
  */
 const beyondItsAddress = (key: string, text: string): string =>
-  key === CLOSED || key === 'POST /admin/riders/{id}/email'
+  key === CLOSED || (key.startsWith('POST /admin/riders/{id}/') && RIDER_PAGES.includes(key))
     ? text.replace(
         new RegExp(
           `<a (class="action" )?href="/admin/riders/${everybody.rider.athleteId}"( class="action")?>(Open|Go back to) that rider’s page( again)?</a>`,
@@ -1315,7 +1367,8 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
   });
 
   /** An admin layer that calls `route` in-process for `as`, whatever client the request came from. */
-  const dispatching = (route: Route, as: ClientInfo): Admin => ({
+  const dispatching = (route: Route, as: ClientInfo, riders?: riderRoutes.RiderData): Admin => ({
+    ...(riders === undefined ? {} : { riders }),
     handle: (_request, _body, _client, seam: AdminSeam) => {
       const caller: Caller = {
         athleteId: everybody.world.owner.athleteId,
@@ -1353,21 +1406,54 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
     }
   });
 
-  it('and it reaches three moderation routes, and refuses to suspend, to lift a suspension and to read what the Moderation screen reads (ADR 0069 D-9, ADR 0130 D-2.10)', async () => {
+  /** Asks `route` in-process, of a handler whose pages about riders are on where `riders` is given. */
+  const inProcess = async (
+    route: Route,
+    as: ClientInfo,
+    riders?: riderRoutes.RiderData,
+  ): Promise<Whole> =>
+    whole(
+      await adminBrowser(hosted(dispatching(route, as, riders)), { loopback: PORT }).send(
+        'GET',
+        '/admin',
+      ),
+    );
+
+  it('suspends and lifts a suspension for the admin listener alone, and only with the pages about riders on (#5119, ADR 0130 D-2.10)', async () => {
+    const riders: riderRoutes.RiderData = { answer: () => Promise.reject(new Error('not asked')) };
+    const both = ROUTES.filter((route) => route.admin === 'rider-pages');
+    expect(both.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'POST /v1/moderation/athletes/{athleteId}/suspend',
+      'POST /v1/moderation/athletes/{athleteId}/unsuspend',
+    ]);
+    const admin: ClientInfo = { address: null, listener: 'loopback' };
+    for (const route of both) {
+      const refusals = [
+        await inProcess(route, admin),
+        await inProcess(route, { address: null }, riders),
+        await inProcess(route, { address: '127.0.0.1', listener: undefined }, riders),
+      ];
+      for (const refused of refusals) {
+        expect([refused.status, codeOf(JSON.parse(refused.body))]).toEqual([404, 'not_found']);
+      }
+      // The control: on the admin listener, with the pages on, the route itself answers.
+      const answered = await inProcess(route, admin, riders);
+      expect(codeOf(JSON.parse(answered.body)), route.operationId).toBe('validation_failed');
+    }
+  });
+
+  it('and it reaches five moderation routes, and refuses to read what the Moderation screen reads (ADR 0069 D-9, ADR 0130 D-10)', async () => {
     const moderation = ROUTES.filter(({ path }) => path.startsWith('/v1/moderation/'));
     const reached = moderation.filter((route) => route.admin !== undefined);
     expect(reached.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
       'GET /v1/moderation/registrations',
+      'POST /v1/moderation/athletes/{athleteId}/suspend',
+      'POST /v1/moderation/athletes/{athleteId}/unsuspend',
       'POST /v1/moderation/registrations/{athleteId}/approve',
       'POST /v1/moderation/registrations/{athleteId}/refuse',
     ]);
     const others = moderation.filter((route) => route.admin === undefined);
-    expect(others.map(({ method, path }) => `${method} ${path}`)).toEqual(
-      expect.arrayContaining([
-        'POST /v1/moderation/athletes/{athleteId}/suspend',
-        'POST /v1/moderation/athletes/{athleteId}/unsuspend',
-      ]),
-    );
+    expect(others.length).toBeGreaterThan(10);
     for (const route of others) {
       const refused = await adminBrowser(
         hosted(dispatching(route, { address: null, listener: 'loopback' })),
@@ -1410,7 +1496,7 @@ describe('inside a sealed request (#5122, ADR 0130 D-2.3)', () => {
       ['a suspended rider', wayOut, suspended.device],
     ] as const;
     for (const route of ROUTES) {
-      if (route.admin !== 'read' && route.admin !== 'change') continue;
+      if (route.admin === undefined || route.admin === 'never') continue;
       for (const [who, token, signer] of callers) {
         if (who === 'the deputy' && route.reaches !== 'owner') continue;
         const { reply, body } = await sealedCall(world, {
@@ -1448,10 +1534,11 @@ async function entriesBy(where: Where): Promise<readonly OperatorLogEntry[]> {
  * two riders who wait, a room that is open and a passkey to revoke. The one
  * that cannot succeed here is the check of a model, which needs a server to
  * ask: it says that there is none, and changes nothing else.
- * *Show* changes nothing of a rider's: what is new is its entries.
+ * *Show* changes nothing of a rider's: what is new is its entries. The rider
+ * suspended is back again before the two changes after it, in the table's order.
  */
 async function realSamples(where: Where): Promise<Samples> {
-  const { world, rider } = everybody;
+  const { world, rider, changed } = everybody;
   const paths = { database: world.path, blobs: `${world.path}.blobs` };
   const now = (): Date => new Date(world.clock.ms);
   const [approved, refused] = [await world.rider('To approve'), await world.rider('To refuse')];
@@ -1469,11 +1556,22 @@ async function realSamples(where: Where): Promise<Samples> {
         `insert or ignore into recovery_email (athlete_id, address, confirmed_at) values (?, 'marked@example.org', 1)`,
       )
       .run(rider.athleteId);
+    // A second device, which may be revoked; the first is the rider's own.
+    database
+      .prepare(
+        'insert or ignore into device_key (public_key, athlete_id, added_at) values (?, ?, 1)',
+      )
+      .run(SECOND_DEVICE, changed.athleteId);
   } finally {
     database.close();
   }
+  const about = { athleteId: changed.athleteId };
   return {
     ...SAMPLES,
+    rider_suspend: { ...SAMPLES.rider_suspend, ...about },
+    rider_unsuspend: { ...SAMPLES.rider_unsuspend, ...about },
+    rider_end_sessions: { ...SAMPLES.rider_end_sessions, ...about },
+    rider_revoke_device: { ...SAMPLES.rider_revoke_device, ...about, deviceKey: SECOND_DEVICE },
     passkey_revoke: { id },
     registration_approve: { athleteId: approved.athleteId, reason: 'Known to the club' },
     registration_refuse: { athleteId: refused.athleteId, reason: 'Not known to the club' },
@@ -1494,14 +1592,35 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
     RIDERS_DATA_ROUTE: () => ({ state: null, sort: 'newest', search: null, after: null }),
     RIDER_DATA_ROUTE: (id) => ({ id, list: null, before: null }),
     RIDER_EMAIL_DATA_ROUTE: (id) => ({ id }),
+    RIDER_DECIDE_DATA_ROUTE: (id) => ({ id, reportId: null }),
+    RIDER_SESSIONS_DATA_ROUTE: () => ({ id: changed.athleteId, why: 'rider_asked' }),
+    RIDER_REVOKE_DATA_ROUTE: () => ({
+      id: changed.athleteId,
+      deviceKey: SECOND_DEVICE,
+      why: 'device_lost',
+    }),
   };
+  /** The two that change something: they answer with what came of it, and name nobody. */
+  const DATA_CHANGES = ['RIDER_SESSIONS_DATA_ROUTE', 'RIDER_REVOKE_DATA_ROUTE'];
   const DATA_ROUTES = Object.entries(riderRoutes).flatMap(([name, path]) =>
     name.endsWith('_DATA_ROUTE') ? [[name, String(path)] as const] : [],
   );
-  const LOOK_UPS = ['riders_listed', 'rider_opened', 'rider_email_shown'];
+  const ENTRIES = [
+    'riders_listed',
+    'rider_opened',
+    'rider_email_shown',
+    'rider_suspended',
+    'rider_unsuspended',
+    'rider_sessions_ended',
+    'rider_device_revoked',
+  ];
+  /** A third device of the rider who is changed: the data routes' own case revokes the second. */
+  const THIRD_DEVICE = 'c'.repeat(64);
 
   let world: ModerationWorld;
   let rider: Rider;
+  /** The rider the changes are made to, so that the other's room and name stay as they are. */
+  let changed: Rider;
   let browser: Readonly<Record<Where, AdminBrowser>>;
   let owner: Readonly<Record<Where, PasskeySession>>;
   beforeAll(async () => {
@@ -1519,10 +1638,20 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
     });
     await world.rider(PENDING_NAME);
     rider = await world.rider(HOST_NAME);
+    changed = await world.rider('Changed Marked-Rider');
     inThisFile((database) => {
-      database
-        .prepare(`update athlete set registration_state = 'active', activated_at = 1 where id = ?`)
-        .run(rider.athleteId);
+      for (const { athleteId } of [rider, changed]) {
+        database
+          .prepare(
+            `update athlete set registration_state = 'active', activated_at = 1 where id = ?`,
+          )
+          .run(athleteId);
+      }
+      for (const key of [SECOND_DEVICE, THIRD_DEVICE]) {
+        database
+          .prepare('insert into device_key (public_key, athlete_id, added_at) values (?, ?, 1)')
+          .run(key, changed.athleteId);
+      }
       database
         .prepare(
           `insert into recovery_email (athlete_id, address, confirmed_at) values (?, 'marked@example.org', 1)`,
@@ -1581,17 +1710,27 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
       (a, b) => Number(a === CLOSED) - Number(b === CLOSED),
     )) {
       const [method = '', path = ''] = key.split(' ');
-      const email = path.endsWith('/email');
-      const form = email
-        ? await steppedUpForm(
-            browser[where],
-            owner[where],
-            RIDER_PAGES_ON ? 'rider_email' : 'backup_now',
-            RIDER_PAGES_ON ? { athleteId: rider.athleteId } : {},
-            { page: '/admin/status' },
-          )
-        : { csrf, ...FINDS };
-      const answer = await browser[where].send(method, path.replace('{id}', rider.athleteId), {
+      const decision = DECISIONS[key];
+      const action = decision?.is === 'change' ? decision.action : undefined;
+      const { athleteId } = action === undefined || action === 'rider_email' ? rider : changed;
+      const form =
+        action === undefined
+          ? { csrf, ...FINDS }
+          : await steppedUpForm(
+              browser[where],
+              owner[where],
+              // With the switch off no check is made for these, so the form holds another's.
+              RIDER_PAGES_ON ? action : 'backup_now',
+              RIDER_PAGES_ON
+                ? {
+                    ...SAMPLES[action],
+                    athleteId,
+                    ...(action === 'rider_revoke_device' ? { deviceKey: THIRD_DEVICE } : {}),
+                  }
+                : {},
+              { page: '/admin/status' },
+            );
+      const answer = await browser[where].send(method, path.replace('{id}', athleteId), {
         cookie,
         ...(method === 'POST' ? { form } : {}),
       });
@@ -1634,7 +1773,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
         const text = await answer.text();
         const answers = RIDER_PAGES_ON && listener === 'loopback';
         expect(answer.status, `${name} on ${String(listener)}`).toBe(answers ? 200 : 404);
-        expect(text.includes(HOST_NAME), name).toBe(answers);
+        expect(text.includes(HOST_NAME), name).toBe(answers && !DATA_CHANGES.includes(name));
         if (!answers) {
           expect(codeOf(JSON.parse(text)), name).toBe('not_found');
           expect(newestEntry(), name).toBe(before);
@@ -1643,7 +1782,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
     }
   });
 
-  it('its pages and forms leave an entry for each look-up with it on, and none with it off; Accounts and Rooms leave theirs either way', async () => {
+  it('its pages and forms leave an entry for each look-up and change with it on, and none with it off; Accounts and Rooms leave theirs either way', async () => {
     for (const where of WHERE) {
       const start = newestEntry();
       const served = RIDER_PAGES_ON && where === 'loopback';
@@ -1652,7 +1791,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
       }
       const left = entriesAfter(start);
       expect([...new Set(left)].sort()).toEqual(
-        served ? LOOK_UPS.map((action) => `admin_loopback ${action}`).sort() : [],
+        served ? ENTRIES.map((action) => `admin_loopback ${action}`).sort() : [],
       );
     }
     owner = { ...owner, loopback: await freshLoopback() };
@@ -1710,6 +1849,10 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
 describe.each(WHERE)('each decision is what the %s listener does (#5122)', (where) => {
   let samples: Samples;
   beforeAll(async () => {
+    // The page to suspend an account opens on an answer of the last 3 minutes alone (ADR 0132 D-7).
+    const now = String(Math.floor(everybody.world.clock.ms / 1000));
+    const token_sha256 = await sha256Hex(everybody.owner[where].token);
+    answersOf([{ token_sha256, passkey_answered_at: now }]);
     samples = await realSamples(where);
   });
   /** Every change made, by which route: one each. */
@@ -1772,7 +1915,10 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
     async (key, route) => {
       const { token, authenticator } = everybody.owner[where];
       const { decision } = route;
-      const path = aboutTheRider(route.path).replace(NO_PASSKEY, samples.passkey_revoke.id ?? '');
+      const changed = decision.is === 'change' ? samples[decision.action].athleteId : undefined;
+      const path = route.path.startsWith('/admin/riders/')
+        ? route.path.replace(NO_PASSKEY, changed ?? '')
+        : route.path.replace(NO_PASSKEY, samples.passkey_revoke.id ?? '');
       const takes: AdminChange[] = [];
       for (const action of Object.keys(ADMIN_CHANGES) as AdminChange[]) {
         const form = await steppedUpForm(
@@ -1809,7 +1955,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
           // The page it is answered with shows riders, so that look-up is an entry too (#5119).
           ...(route.path.startsWith('/admin/accounts/') ? ['accounts_listed'] : []),
           ...(route.path.startsWith('/admin/rooms/') ? ['rooms_listed'] : []),
-          ...(action === 'rider_email' ? ['rider_opened'] : []),
+          ...(route.path.startsWith('/admin/riders/') ? ['rider_opened'] : []),
         ]);
         expect(holdsARider(text), what).toBe(said(route));
         takes.push(action);
@@ -1827,7 +1973,8 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
         .filter(
           (action) =>
             (where === 'loopback' || action !== 'emergency_kit') &&
-            (action !== 'rider_email' || (where === 'loopback' && RIDER_PAGES_ON)),
+            (!RIDER_CHANGES.includes(action as AdminChange) ||
+              (where === 'loopback' && RIDER_PAGES_ON)),
         )
         .sort(),
     );
