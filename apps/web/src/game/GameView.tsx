@@ -7549,7 +7549,11 @@ function GameScreen({
               names,
               world,
               view.hasContext
-                ? nameTags(frame, { width: world.clientWidth, height: world.clientHeight })
+                ? nameTags(
+                    frame,
+                    { width: world.clientWidth, height: world.clientHeight },
+                    view.drawnWorld,
+                  )
                 : [],
             );
           }
