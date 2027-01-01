@@ -38,17 +38,46 @@ function row(name: string): string[] {
 }
 
 describe('what moderation keeps, in the table of data (#5174)', () => {
-  it('says who reads a report, that its subject is not told who made it, and that it goes with its maker’s account', () => {
+  it('says who reads a report, that its subject is not told who made it, and that it goes with its maker’s account, but not their name in a moderator’s reasons', () => {
     const [, what, , deletion] = row('A report you make about another rider');
     expect(what).toContain('Its owner and its moderators can read it, your account id included.');
     expect(what).toContain('The rider is not told who reported them, unless a moderator names you');
     expect(deletion).toContain('kept with no end date today, and erased with your account');
+    expect(deletion).toContain(
+      'If a moderator named you in the reasons they gave, your name stays with those reasons.',
+    );
   });
 
-  it('says that a report about a rider stays when that rider’s account is erased, and that a race’s check makes one by itself', () => {
-    const [, what, , deletion] = row('A report about you');
-    expect(what).toContain('the room also reports you by itself');
-    expect(deletion).toContain('It stays when you delete your account there:');
+  it('says that a report about a rider stays when that rider’s account is erased, without its two power figures', () => {
+    const [, , , deletion] = row('A report about you');
+    expect(deletion).toContain(
+      'It stays when you delete your account there, but the limit and the seconds are erased from it: your account id stays in it, and then leads to no account.',
+    );
+    expect(DELETE_PAGE).toContain('the limit and the seconds are erased from it.');
+  });
+
+  // The whole clause, the kinds of room included: "In a race, the room also
+  // reports you by itself" is true and tells a rider in a group ride that it
+  // does not happen there. That it does is held by `room-host.test.ts` in
+  // `apps/instance`, "flags ... in a group ride as in a race".
+  it('says that a room reports a rider by itself in a group ride as in a race, on every page that names the check', () => {
+    const [, what, when] = row('A report about you');
+    expect(what).toContain(
+      'In a group ride or a race, the room also reports you by itself when your power goes past what it accepts as possible for a person: its limit in watts per kilogram, and for how many seconds you were over it.',
+    );
+    expect(when).toBe("when somebody reports you, or a room's check on power marks you");
+    expect(DELETE_PAGE).toContain(
+      "each report somebody else made about you, or a room's check on power made,",
+    );
+    for (const page of [asProse(POLICY), DELETE_PAGE, HEALTH_PAGE]) {
+      expect(page).not.toMatch(/race's check on power/);
+    }
+  });
+
+  it('does not say on the health data page that a figure of a room’s check stays', () => {
+    expect(HEALTH_PAGE).toContain(
+      'One of them can hold a health figure if somebody wrote it there. The only copies',
+    );
   });
 
   it('says that an appeal, its answer and the decision stay', () => {
@@ -78,6 +107,17 @@ describe('what moderation keeps, in the table of data (#5174)', () => {
 });
 
 describe('what the admin pages show the owner (#5119, ADR 0130 D-11)', () => {
+  it('says on both pages what a report or a decision shows by itself: its room, and that a room made it', () => {
+    for (const page of [asProse(POLICY), HEALTH_PAGE]) {
+      expect(page).toContain(
+        "A rider's page also shows which room a report or decision came from, and says when a room reported them because a riding figure looked implausible, without the figure.",
+      );
+    }
+    expect(HEALTH_PAGE).toContain(
+      'The pages show nothing else of it, except the time of each of those and where somebody wrote about it in a report, an appeal or a decision.',
+    );
+  });
+
   it('is in the policy, with what they never show', () => {
     const policy = asProse(POLICY);
     expect(policy).toContain(
