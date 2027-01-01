@@ -107,10 +107,18 @@ What to expect from a bulk import:
 - Importing needs `crypto.subtle`, which browsers only provide over `https` or on `localhost`. Open
   the app from a file and the page will say so rather than offering a control that cannot work.
 
-An **exported file contains your real track**, coordinate for coordinate. Privacy zones are for what
-gets published, and nothing here is published — this is your own copy of your own data. FIT carries
-everything this app stores; GPX and TCX each drop something, and the page says which before you
-choose.
+**There are two kinds of file, and only one of them is trimmed by your privacy zones.**
+
+- **Export** and **Export everything** give you **your own full copy**. It contains your real track,
+  coordinate for coordinate, inside your privacy zones too: it is your own copy of your own data.
+  FIT carries everything this app stores; GPX and TCX each drop something, and the page says which
+  before you choose.
+- **The copy for another service**, saved by the button beside **Export** on a ride's page, leaves
+  out the parts inside your privacy zones. If you have a zone, it also leaves out the part of the
+  ride before the first recorded position and after the last. With no privacy zone nothing is taken
+  out, and it contains your whole track.
+
+So give another service the second kind, not a file from **Export**.
 
 ### If the tab closes mid-ride
 
