@@ -105,6 +105,7 @@ const seen = vi.hoisted(() => ({
     | 'botDistance'
     | 'state'
     | 'groupRide'
+    | 'pullOffWithin'
     | 'sceneryCyclists'
     | 'movingCars'
   >[],
@@ -738,10 +739,24 @@ describe('a group ride started from Your ride puts the group in the ride — #33
     }
   });
 
+  it('hands every frame of the group its rules’ word on who may pull off — #4374', async () => {
+    // The consumer of `SceneInput.pullOffWithin`, optional the unsafe way round too.
+    await ride({ group: true, port: ridePort() }, 80);
+    const drawing = seen.frames.filter((frame) => frame.raceBots !== undefined);
+    expect(drawing.length).toBeGreaterThan(0);
+    // In time somebody always may; before the first pull has run, nobody.
+    expect(drawing.every((frame) => frame.pullOffWithin?.(0) !== undefined)).toBe(true);
+    const last = drawing.at(-1);
+    expect(last?.pullOffWithin?.(0.5)).toBe(false);
+    expect(last?.pullOffWithin?.(600)).toBe(true);
+  });
+
   it('says no frame of the same press without the group is a group ride’s — #4363', async () => {
     await ride({ port: ridePort() }, 40);
     expect(seen.frames.length).toBeGreaterThan(0);
     expect(seen.frames.every((frame) => frame.groupRide === false)).toBe(true);
+    // #4374: and nobody in it may pull off.
+    expect(seen.frames.every((frame) => frame.pullOffWithin === undefined)).toBe(true);
   });
 
   it('shelters a rider who chose no draft in Your ride not at all, and says so — #2967', async () => {

@@ -368,6 +368,7 @@ import {
   crossingCarsInReach,
   movingCarsClearOf,
   movingCarTouches,
+  secondsToPassOncoming,
   CROSSING_CAR_PACE,
   CROSSING_REACH_METRES,
   JUNCTION_CLEAR_METRES,
@@ -880,6 +881,17 @@ export interface SceneInput {
    * `GameView` asked `sceneFrame` for.
    */
   readonly movingCarMemory?: MovingCarMemory | undefined;
+  /**
+   * Whether a member of the group may move into the oncoming lane within so
+   * many seconds — #4374 (`group-ride/ride-group.ts` §`groupPullOffWithin`),
+   * from the rules' own clock: an oncoming car that would still be coming by
+   * then is never brought into view ({@link placedMovingCars}), rather than
+   * hidden in the middle of the road as the member moves out. Asked once a
+   * car, as it comes into reach, and only with {@link movingCarMemory}, which
+   * says which cars are in reach already. Absent on every ride but a group's,
+   * and no car is then held back.
+   */
+  readonly pullOffWithin?: ((seconds: number) => boolean) | undefined;
   /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
@@ -2703,6 +2715,11 @@ interface HeldMovingCars {
    * the road once whoever it was hidden for is out of its way.
    */
   readonly hidden: Set<string>;
+  /**
+   * Every oncoming car that has come into reach, and where on the route it
+   * meets the rider, metres: any other is only now coming into view (#4374).
+   */
+  readonly met: Map<string, number>;
   /** The crossing cars on their path last frame, and how each was placed. @see crossingCarsHeld */
   crossing: ReadonlyMap<string, HeldCrossing>;
   /** The crossing cars that have left their path, or are held off it, by their junction. @see crossingCarsHeld */
@@ -2732,6 +2749,7 @@ function heldFor(memory: MovingCarMemory, profile: RouteProfile): HeldMovingCars
     memory.held = {
       profile,
       hidden: new Set(),
+      met: new Map(),
       crossing: new Map(),
       gone: new Map(),
       last: undefined,
@@ -3050,6 +3068,21 @@ export function placedMovingCars(
   const hidden = held?.hidden ?? new Set<string>();
   const inReach = new Set([...placed.map((each) => each.id), ...crossing.map(crossingId)]);
   for (const id of hidden) if (!inReach.has(id)) hidden.delete(id);
+  // #4374: an oncoming car is ruled on once more, as it comes into view: where
+  // a member of the group may pull off into its lane before it has passed, it
+  // is held back from the start. Already in view, it has only the rule below.
+  if (held !== undefined) {
+    const { met } = held;
+    // One the rider has met and that has gone out of reach never comes back.
+    for (const [id, meeting] of met) if (meeting < rider && !inReach.has(id)) met.delete(id);
+    for (const { id, oncoming } of placed) {
+      if (oncoming === undefined || met.has(id)) continue;
+      met.set(id, oncoming.meeting);
+      if (input.pullOffWithin?.(secondsToPassOncoming(oncoming, rider, speed)) === true) {
+        hidden.add(id);
+      }
+    }
+  }
   if (shared) {
     outOfTheWay(
       hidden,

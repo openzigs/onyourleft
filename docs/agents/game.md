@@ -3491,7 +3491,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
-                        reach). What a ride remembers between frames — the
+                        reach). #4374: in a group ride, one that the next
+                        pull-off would meet is never brought into view: the
+                        rules are asked once a car, as it comes into reach
+                        (`SceneInput.pullOffWithin`, `ride-group.ts`
+                        §`groupPullOffWithin`). What a ride remembers between frames — the
                         cars hidden, what placed each crossing under way
                         (§`crossingCarsHeld`) — is the caller's
                         `SceneInput.movingCarMemory`, one a ride in `GameView`,
