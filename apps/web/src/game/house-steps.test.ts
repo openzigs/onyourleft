@@ -126,6 +126,7 @@ describe('a village house stands still in view — #4810', () => {
     let walked = 0;
     let last: readonly VillageStreet[] = [];
     let changes = 0;
+    let cuts = 0;
     // Up to the first village and into it.
     for (let along = 900; along <= 1_300; along += 10) {
       const state = {
@@ -141,7 +142,11 @@ describe('a village house stands still in view — #4810', () => {
         people: near,
         state,
       });
-      if (last.some((street, at) => street !== frame.streets[at])) changes += 1;
+      // #4560: but for a street whose tail is cut a step further on, behind the rider.
+      const cut = (street: VillageStreet, at: number): boolean =>
+        street.cutAt !== frame.streets[at]?.cutAt;
+      if (last.some(cut)) cuts += 1;
+      else if (last.some((street, at) => street !== frame.streets[at])) changes += 1;
       last = frame.streets;
       const paths = frame.streets.flatMap(({ doorPaths }) => doorPaths);
       const whole = streetsAt(profile, origin, seed, along - 60, along + 400);
@@ -185,6 +190,8 @@ describe('a village house stands still in view — #4810', () => {
     expect(walked).toBeGreaterThan(0);
     // The street is one object from frame to frame: its mesh is built again only as one is.
     expect(changes).toBeLessThan(3);
+    // Once in 12 m of the 400 at the very most.
+    expect(cuts).toBeLessThan(10);
   });
 
   it.each([

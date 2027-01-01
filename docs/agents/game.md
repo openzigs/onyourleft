@@ -4071,8 +4071,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         read afresh each frame a piece was shown and taken
                         off 11 times in 20 m. ⚠️ Behind the NEAR end a piece
                         is kept (it holds the pavement beside the rider): under
-                        the ground on a climb, up to 14 m over it descending
-                        stacked hairpins — not fixed, its tail needs cutting
+                        the ground on a climb. Over it, descending stacked
+                        hairpins, its tail is cut off in 12 m steps (#4560,
+                        §`withoutTails`), and with it what stands there
+                        (§`onCutTail`); its walks stay whole, so nobody moves
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard
