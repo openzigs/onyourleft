@@ -2982,7 +2982,7 @@ export interface SqlStore {
   /**
    * #5130, ADR 0128 D-1.4: the id of the one open room of an event whose
    * *Join* is open at `at`, made now if there is none — in one transaction,
-   * under the unique key of migration 0074. `undefined`, with nothing
+   * under the unique key `private_room_event`. `undefined`, with nothing
    * written, for an event that is not one a rider may join now.
    */
   openEventRoom(wanted: NewEventRoom): Promise<string | undefined>;

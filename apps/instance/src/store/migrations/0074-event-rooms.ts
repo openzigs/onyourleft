@@ -4,7 +4,7 @@
  * Migration 0074 (#5130, ADR 0128 D-1.4): **which event a room is**, and the
  * key that keeps it to one open room for each.
  *
- * - `private_room.event_id` names the event (`0073-events.ts`) a room was made
+ * - `private_room.event_id` names the `event` row a room was made
  *   from at its first *Join*; `NULL` for every room a rider made. No foreign
  *   key: an event keeps its row, and a closed room outlives nothing by it.
  * - `private_room_event` is unique over the rooms that are NOT over, so two
@@ -16,8 +16,8 @@
  *
  * `down` drops both. What is lost is only which event a room was.
  *
- * ⚠️ Nothing but this file, `index.ts` and `schema.ts` knows its number: to
- * renumber it, rename the file and change the two lines in `index.ts`.
+ * ⚠️ Nothing but this file and `index.ts` knows its number: to renumber it,
+ * rename the file, and change its first line and the two lines in `index.ts`.
  */
 
 import { sql, type Kysely } from 'kysely';
