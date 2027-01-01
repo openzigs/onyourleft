@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-31.** This is the policy for the On Your Left Android app
+**Last updated: 2027-01-01.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from, including the copy this project offers as a web page. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -240,9 +240,10 @@ own computer, which travels unencrypted when your computer's address starts with
 - **The app's own files, if you use it as a web page.** Your browser asks our host for them. See
   **The app as a web page** below. The Android and iOS apps hold theirs already and ask for none.
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
-  put it and it is then out of the app's hands. One button on a ride saves its file, trimmed by your
-  privacy zones, and then opens another site's upload page in your browser. The app sends that site
-  nothing. The site sees what any site you visit sees, and what you give it.
+  put it and it is then out of the app's hands. One button on a ride saves its file and then opens
+  another site's upload page in your browser. If you have set privacy zones, the file is trimmed by
+  them; if you have none, it holds the whole ride. The app sends that site nothing. The site sees
+  what any site you visit sees, and what you give it.
 - **A route you choose to share.** A copy, trimmed by your privacy zones.
 - **Signing in to an instance you chose to connect to.** This device's public key, the name other
   riders will see if you type one, and — as with any server — your internet address and your device
