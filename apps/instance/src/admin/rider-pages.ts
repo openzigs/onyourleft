@@ -49,7 +49,7 @@ export const RIDERS_UNREADABLE_TEXT =
 export const RIDERS_MOVED_TEXT =
   'The list has changed since you opened it. Start again from the first page.';
 
-const STATE_TEXT: Readonly<Record<RiderState, string>> = {
+export const RIDER_STATE_TEXT: Readonly<Record<RiderState, string>> = {
   waiting: 'Waiting for approval',
   active: 'Active',
   suspended: 'Suspended',
@@ -105,7 +105,7 @@ function madeOn(at: number): string {
 
 /** The facts the list and a rider's own page both say, each with its label, but the name and the id. */
 export const riderFacts = (rider: ListedRider): readonly (readonly [string, string])[] => [
-  ['State', STATE_TEXT[rider.state]],
+  ['State', RIDER_STATE_TEXT[rider.state]],
   ['Made on', madeOn(rider.createdAt)],
   ['How it joined', rider.joinedBy === null ? NOT_KEPT : JOINED_TEXT[rider.joinedBy]],
   ['Last signed in', NOT_KEPT_HERE],
@@ -162,7 +162,7 @@ const option = (value: string, label: string, chosen: boolean): string =>
 const choices = (query: RidersQuery): string => `<div><label for="riders-state">Show</label>
 <select id="riders-state" name="state">
 ${option('', 'Every rider', query.state === null)}
-${Object.entries(STATE_TEXT)
+${Object.entries(RIDER_STATE_TEXT)
   .map(([state, label]) => option(state, label, query.state === state))
   .join('\n')}
 </select></div>

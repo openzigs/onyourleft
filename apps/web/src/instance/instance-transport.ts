@@ -615,8 +615,9 @@ export interface SealedCallOptions {
    * A query string, as names and values (#1192: a moderators' list's `limit`
    * and `cursor`), encoded with `URLSearchParams` and appended to the INNER
    * path after it has passed {@link isPlainPath}, as {@link instanceHttp} does.
+   * A name with several values is sent once for each (#5119).
    */
-  readonly query?: Readonly<Record<string, string>>;
+  readonly query?: Readonly<Record<string, string | readonly string[]>>;
 }
 
 /** A sealed call's answer: the INNER status and body, and anything the rider must be told. */
@@ -1009,7 +1010,11 @@ export function sealedInstance(
     notice?: SealedNotice;
   }> {
     if (!isPlainPath(path)) throw new InstanceUnreachableError('refused-path');
-    const query = options.query === undefined ? '' : new URLSearchParams(options.query).toString();
+    const query = new URLSearchParams(
+      Object.entries(options.query ?? {}).flatMap(([name, value]) =>
+        (typeof value === 'string' ? [value] : value).map((each) => [name, each]),
+      ),
+    ).toString();
     const inner = query === '' ? path : `${path}?${query}`;
     const limit = Math.min(
       options.maximumAnswerBytes ?? MAXIMUM_INSTANCE_ANSWER_BYTES,

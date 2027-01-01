@@ -74,6 +74,8 @@ export async function startAdminInstance({
     readonly email?: string;
     /** A hosted model key of their own, and the consent to its service. */
     readonly ownService?: true;
+    /** A second device, with no session, so that one may be revoked. */
+    readonly secondDevice?: true;
   })[];
 } = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
@@ -94,7 +96,12 @@ export async function startAdminInstance({
   await store.close();
   const file = openDatabase(path);
   try {
-    for (const { id, email, ownService } of riders) {
+    for (const { id, email, ownService, secondDevice } of riders) {
+      if (secondDevice === true) {
+        file
+          .prepare('insert into device_key (public_key, athlete_id, added_at) values (?, ?, ?)')
+          .run('5ec0dde1'.repeat(8), id, 1_790_000_000);
+      }
       if (ownService === true) {
         file.exec(
           `insert into athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) values ('${id}', 'https://service.example/v1', 'm', x'00', x'00', 1);

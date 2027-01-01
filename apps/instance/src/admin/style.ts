@@ -227,7 +227,7 @@ details > code { display: block; padding: var(--oyl-space-sm); white-space: pre-
 export const ADMIN_STYLE = `${TOKENS}${RULES}`;
 
 /**
- * One rider's page alone (#5119): its two links that stand by themselves, and the note that it is
+ * The pages about one rider alone (#5119): what a statement is typed in, the two links that stand by themselves, and the note that it is
  * about to close, in sight wherever the reader is. The script keeps what has the focus clear of
  * it. A note that would take up more than half of a small screen, which the script marks, stays
  * at the top of the page and covers nothing.
@@ -235,6 +235,7 @@ export const ADMIN_STYLE = `${TOKENS}${RULES}`;
 const RIDER_PAGE_RULES = `
 .closing:not([data-tall]) { position: sticky; top: var(--oyl-space-sm); z-index: 5; }
 .closing a, .reach a { display: inline-flex; align-items: center; min-height: var(--admin-target); }
+textarea { font: inherit; display: block; width: 100%; max-width: 68ch; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
 `;
 
 /** The whole of `/admin/admin.css`. */
