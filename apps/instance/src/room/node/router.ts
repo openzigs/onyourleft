@@ -328,8 +328,6 @@ interface Slot {
   held: number;
   /** How many each of its rooms has (#5131). */
   roomSeats: ReadonlyMap<string, number>;
-  /** Whose ticket each of its sockets not yet seated was let in by (#5131). */
-  readonly admitted: Map<string, { readonly roomId: string; readonly athleteId: string }>;
   /** Whose those are (#3793), each as {@link holderKey}. */
   holders: ReadonlySet<string>;
   /** New seats granted to its hellos and not yet given back. */
@@ -485,8 +483,8 @@ export class RoomRouter {
    * older than that is dropped at the next one written.
    */
   readonly #youngEvictions = new Map<string, number>();
-  /** The room each athlete was last seated in, while it runs (#5131): {@link RouterOptions.oneSeatEach}. */
-  readonly #seatedIn = new Map<string, string>();
+  /** The room each athlete was last seated in, while it runs, and by which socket (#5131): {@link RouterOptions.oneSeatEach}. */
+  readonly #seatedIn = new Map<string, { readonly roomId: string; readonly socketId: string }>();
   #nextRequest = 0;
   #stopping = false;
 
@@ -1101,7 +1099,6 @@ export class RoomRouter {
     // Told once: a worker may say it twice.
     if (slot.sockets.delete(socketId)) this.#options.onSocketGone?.(socketId);
     slot.socketRooms.delete(socketId);
-    slot.admitted.delete(socketId);
     for (const place of this.#probation) {
       if (place.slot === slot && place.socketId === socketId) this.#probation.delete(place);
     }
@@ -1175,7 +1172,6 @@ export class RoomRouter {
       seated: 0,
       held: 0,
       roomSeats: new Map(),
-      admitted: new Map(),
       holders: new Set(),
       reserved: 0,
     };
@@ -1226,7 +1222,7 @@ export class RoomRouter {
         return;
       case 'socket-seated':
         this.#options.onSocketSeated?.(message.socketId);
-        this.#seated(slot, message.socketId);
+        this.#seated(message);
         // #3793: a rider on probation is back in their seat. Their socket stays
         // counted; the probation place it took is the next rejoiner's.
         for (const place of this.#probation) {
@@ -1318,13 +1314,8 @@ export class RoomRouter {
       // A socket already gone is let in to nothing.
       if (slot.sockets.has(asked.socketId)) {
         admission = (await this.#options.admit(asked.roomId, asked.ticket, asked.socketId)) ?? null;
-        // Asked again after the wait: a socket gone during it is nobody's.
-        if (admission !== null && slot.sockets.has(asked.socketId)) {
-          slot.admitted.set(asked.socketId, {
-            roomId: asked.roomId,
-            athleteId: admission.athleteId,
-          });
-        }
+        // Asked again after the wait: one gone during it takes no seat.
+        if (!slot.sockets.has(asked.socketId)) admission = null;
       }
     } catch {
       // `admit` logs its own.
@@ -1334,22 +1325,21 @@ export class RoomRouter {
   }
 
   /**
-   * `socketId` is seated. Its athlete's seat in any other room is given up
-   * (#5131): the last room each was seated in is known here for as long as it
-   * runs, a seat held for a dropped rider included, so the last one is always
-   * the only one.
+   * An athlete is seated. Their seat in any other room is given up (#5131):
+   * the last room each was seated in is known here for as long as it runs, a
+   * seat held for a dropped rider included, so the last one is always the only
+   * one. Whether the socket is still there is not asked: one that closed
+   * straight after its hello has left a seat held all the same.
    */
-  #seated(slot: Slot, socketId: string): void {
-    const admitted = slot.admitted.get(socketId);
-    slot.admitted.delete(socketId);
-    if (admitted === undefined || this.#options.oneSeatEach !== true) return;
-    const { roomId, athleteId } = admitted;
+  #seated(seat: Extract<FromWorker, { type: 'socket-seated' }>): void {
+    if (this.#options.oneSeatEach !== true) return;
+    const { roomId, athleteId, socketId } = seat;
     const before = this.#seatedIn.get(athleteId);
-    this.#seatedIn.set(athleteId, roomId);
-    if (before === undefined || before === roomId) return;
-    const holding = this.#placement.get(before);
+    this.#seatedIn.set(athleteId, { roomId, socketId });
+    if (before === undefined || before.roomId === roomId) return;
+    const holding = this.#placement.get(before.roomId);
     if (holding?.alive === true) {
-      this.#post(holding, { type: 'give-up', roomId: before, athleteId });
+      this.#post(holding, { type: 'give-up', athleteId, ...before });
     }
   }
 
@@ -1360,7 +1350,7 @@ export class RoomRouter {
 
   /** The rooms `over` names run no more, and nobody has a seat in them. */
   #forgetSeats(over: (roomId: string) => boolean): void {
-    for (const [athleteId, roomId] of this.#seatedIn) {
+    for (const [athleteId, { roomId }] of this.#seatedIn) {
       if (over(roomId)) this.#seatedIn.delete(athleteId);
     }
   }

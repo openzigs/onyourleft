@@ -72,6 +72,7 @@ const discord = fakeDiscord();
 async function serve(
   ceilings: { readonly maxRoomsRunning?: string; readonly maxRidersSeated?: string } = {},
   ownerKey?: string,
+  events = true,
 ): Promise<string> {
   const server = readServerConfig(
     { database: databasePath(), origin: TEST_ORIGIN, roomWorkers: '2', ...ceilings },
@@ -82,7 +83,7 @@ async function serve(
     config: testConfig({
       bodyLimitBytes: 16_384,
       registration: 'open',
-      ...EVENTS_ON.config,
+      ...(events ? EVENTS_ON.config : {}),
       ...(ownerKey === undefined ? {} : { moderators: { owner: ownerKey } }),
     }),
     server: {
@@ -169,6 +170,35 @@ async function joinEvent(url: string, rider: Rider, id = ID): Promise<string> {
   const joined = await ask(url, rider, `/v1/events/${id}/join`);
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
   return joined.body.roomId as string;
+}
+
+/** A removal from an event that is over, which the instance deletes on its next round. */
+async function endedRemovalGone(athleteId: string): Promise<void> {
+  const run = <T>(work: (database: ReturnType<typeof openDatabase>) => T): T => {
+    const database = openDatabase(databasePath());
+    try {
+      return work(database);
+    } finally {
+      database.close();
+    }
+  };
+  const over = 'e9'.repeat(16);
+  run((database) =>
+    database.exec(`INSERT INTO event_removal VALUES ('${athleteId}', '${over}', 1, 2)`),
+  );
+  const left = () =>
+    run((database) =>
+      database.prepare(`SELECT 1 FROM event_removal WHERE event_id = '${over}'`).all(),
+    ).length;
+  await until(() => left() === 0, 'a round of the instance');
+}
+
+/** One whole round of the instance with its clock `ms` ahead, and its clock right again. */
+async function aRoundAt(ms: number, athleteId: string): Promise<void> {
+  ahead = ms;
+  // The first may be a round that began before; the one after it did not.
+  for (let round = 0; round < 3; round += 1) await endedRemovalGone(athleteId);
+  ahead = 0;
 }
 
 /** The instance's clock put `ms` ahead and back, until `seen` of a round it made meanwhile. */
@@ -349,20 +379,33 @@ describe('an event’s room on the running instance', () => {
     await asOperator(async (store) => {
       await store.putEvent(eventFixture({ id: OTHER, startsAt, endsAt: startsAt + 3_600 }));
     });
-    const database = openDatabase(databasePath());
-    database.exec(
-      `INSERT INTO event_removal VALUES ('${ann.athleteId}', '${'e9'.repeat(16)}', 1, 2)`,
-    );
-    database.close();
-    await new Promise((done) => setTimeout(done, 300));
+    await aRoundAt(0, ann.athleteId);
     const refused = await firstSaid(url, await signIn(url), 'three');
     expect(refused.messages[0]).toEqual({ type: 'refuse', reason: 'instance-full' });
-    expect(await asOperator((store) => store.listEventRemovals(ann.athleteId))).toEqual([]);
     // Half an hour after the start: there was a place all along, so it is not over.
-    ahead = 40 * 60_000;
-    await new Promise((done) => setTimeout(done, 300));
-    ahead = 0;
+    await aRoundAt(40 * 60_000, ann.athleteId);
     await joinEvent(url, ann, OTHER);
+  });
+
+  it('is not over for a place that went long after its start, where nobody came in time (#5131)', async () => {
+    await planned(60);
+    const url = await serve({ maxRoomsRunning: '1' });
+    await openRide('one');
+    const ann = await signIn(url);
+    await aRoundAt(17 * 60_000, ann.athleteId);
+    // The one room there may be is now somebody else's.
+    await take(url, ann, 'one');
+    await aRoundAt(40 * 60_000, ann.athleteId);
+    const event = await asOperator((store) => store.getEvent(ID, Math.floor(Date.now() / 1000)));
+    expect(event?.state).toBe('planned');
+  });
+
+  it('lets go of ended removals where the operator has turned events off since (#5131)', async () => {
+    await planned(600);
+    const url = await serve({}, undefined, false);
+    const ann = await signIn(url);
+    expect((await ask(url, ann, `/v1/events/${ID}/join`)).status).toBe(404);
+    await endedRemovalGone(ann.athleteId);
   });
 
   it('is left by a rider a moderator removes for what they did in its room before (#5131)', async () => {
@@ -406,14 +449,10 @@ describe('an event’s room on the running instance', () => {
         }[]
       ).map(({ opening, state }) => [opening, state]);
     expect((await ask(url, bob, `/v1/events/${ID}/join`)).status).toBe(503);
-    ahead = 15 * 60_000;
     // Started 14 minutes ago: a minute is left.
-    await new Promise((done) => setTimeout(done, 300));
-    ahead = 0;
+    await aRoundAt(15 * 60_000, ann.athleteId);
     expect(await openingOf()).toEqual([['waiting', 'planned']]);
-    ahead = 17 * 60_000;
-    await new Promise((done) => setTimeout(done, 300));
-    ahead = 0;
+    await aRoundAt(17 * 60_000, ann.athleteId);
     expect(await openingOf()).toEqual([['could-not-start', 'over']]);
     expect((await ask(url, bob, `/v1/events/${ID}/join`)).status).toBe(409);
   });

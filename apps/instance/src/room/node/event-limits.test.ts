@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { admitByTable } from '../core/room-testing.ts';
 import { until } from './node-room-testing.ts';
 import { joinRoom, startRouter, type RoomClient, type RouterHarness } from './router-testing.ts';
 import { roomHash, type ReservedEvent, type RouterOptions } from './router.ts';
@@ -165,14 +166,63 @@ describe('one account, one seat on the instance', () => {
     await first.client.closed;
     expect(router.counts().seated).toBe(1);
     expect((await seat(roomOn(1), 'ann')).said).toBe('welcome');
-    // Asked until the first room has heard of it: a few answers at most.
-    let hers: readonly string[] = [];
-    for (const started = Date.now(); hers.length !== 1 && Date.now() - started < WAIT_MS;) {
-      hers = (await router.roomSummaries())
-        .filter((room) => room.athleteIds.includes('ann'))
+    expect(await seatsOf('ann', 1)).toEqual([roomOn(1)]);
+  });
+
+  /** In which rooms `athlete` has a seat, asked until it is `many` of them: a few answers at most. */
+  async function seatsOf(athlete: string, many: number): Promise<readonly string[]> {
+    let theirs: readonly string[] = [];
+    for (const started = Date.now(); Date.now() - started < WAIT_MS;) {
+      theirs = ((await harness?.router.roomSummaries()) ?? [])
+        .filter((room) => room.athleteIds.includes(athlete))
         .map((room) => room.roomId);
+      if (theirs.length === many) return theirs;
     }
-    expect(hers).toEqual([roomOn(1)]);
+    return theirs;
+  }
+
+  it('gives up a seat whose socket closed straight after its hello', async () => {
+    await start({ oneSeatEach: true });
+    const first = await joinRoom(harness?.url ?? '', roomOn(0), 'ticket-ann');
+    first.socket.terminate();
+    // Held for her, though the router heard that the socket had gone first.
+    expect(await seatsOf('ann', 1)).toEqual([roomOn(0)]);
+    expect((await seat(roomOn(1), 'ann')).said).toBe('welcome');
+    await until(() => harness?.router.accountsSeated() === 1, 'her seat known', WAIT_MS);
+    for (const started = Date.now(); Date.now() - started < WAIT_MS;) {
+      if ((await seatsOf('ann', 1))[0] === roomOn(1)) break;
+    }
+    expect(await seatsOf('ann', 1)).toEqual([roomOn(1)]);
+  });
+
+  it('seats nobody whose socket has gone while its ticket was looked up', async () => {
+    const admit = admitByTable();
+    const gone: string[] = [];
+    await start({
+      oneSeatEach: true,
+      onSocketGone: (socketId) => gone.push(socketId),
+      admit: async (_roomId, ticket) => {
+        if (ticket === 'ticket-ann') await until(() => gone.length > 0, 'her gone', WAIT_MS);
+        return admit(ticket);
+      },
+    });
+    const ann = await joinRoom(harness?.url ?? '', roomOn(0), 'ticket-ann');
+    ann.socket.terminate();
+    await until(() => gone.length > 0, 'her gone', WAIT_MS);
+    // His hello is handled after hers, in the same worker.
+    await seat(roomOn(0), 'bob');
+    await seatsOf('bob', 1);
+    const [room] = (await harness?.router.roomSummaries()) ?? [];
+    expect(room?.athleteIds).toEqual(['bob']);
+  });
+
+  it('forgets whose rooms were on a worker that died', async () => {
+    const router = await start({ oneSeatEach: true });
+    await seat(roomOn(0), 'ann');
+    await seat(roomOn(1), 'bob');
+    await until(() => router.accountsSeated() === 2, 'both seats known', WAIT_MS);
+    process.kill(router.placementOf(roomOn(0)) as number, 'SIGKILL');
+    await until(() => router.accountsSeated() === 1, 'hers forgotten', WAIT_MS);
   });
 
   it('keeps no account past its room, and touches nothing where it is not on', async () => {

@@ -660,6 +660,25 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
     ]);
   });
 
+  it('gives up the seat it is told of, and not a newer one of the same rider (#5131)', async () => {
+    const told: (readonly string[])[] = [];
+    const { host, url } = await hosted(ride(), { onSocketSeated: (...seat) => told.push(seat) });
+    for (const count of [1, 2]) {
+      const ann = client(url);
+      await ann.open;
+      ann.socket.send(helloText('ticket-ann'));
+      await until(() => told.length === count, 'her seat told', WAIT_MS);
+    }
+    const [[before, roomId, athleteId], [now]] = told as [[string, string, string], [string]];
+    expect(athleteId).toBe('ann');
+    const seats = () => host.summaries().flatMap((room) => room.athleteIds);
+    // Said of her first seat after she had taken the second: she has been back since.
+    host.giveUp(roomId, athleteId, before);
+    expect(seats()).toEqual(['ann']);
+    host.giveUp(roomId, athleteId, now);
+    expect(seats()).toEqual([]);
+  });
+
   it('gives a seat grant back when its socket went away while the ticket was being looked up', async () => {
     let released = 0;
     const { url } = await hosted(ride(), {

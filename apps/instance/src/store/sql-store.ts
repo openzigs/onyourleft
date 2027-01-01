@@ -8624,6 +8624,32 @@ function storeOver(
                 .where('athlete_id', '=', appealed.target)
                 .where('removed_at', '=', appealed.at)
                 .execute();
+              // The event has one row for a rider, the newest removal's. An
+              // older one from another of its rooms that still stands keeps
+              // them out again.
+              await trx
+                .insertInto('event_removal')
+                .columns(['athlete_id', 'event_id', 'removed_at', 'ends_at'])
+                .expression((eb) =>
+                  eb
+                    .selectFrom('private_room as appealed_room')
+                    .innerJoin('event', 'event.id', 'appealed_room.event_id')
+                    .innerJoin('private_room as other', 'other.event_id', 'event.id')
+                    .innerJoin('room_removal', 'room_removal.room_id', 'other.room_id')
+                    .select([
+                      'room_removal.athlete_id',
+                      'event.id as event_id',
+                      'room_removal.removed_at',
+                      'event.ends_at',
+                    ])
+                    .where('appealed_room.room_id', '=', appealed.room as string)
+                    .where('room_removal.athlete_id', '=', appealed.target)
+                    .where('event.ends_at', '>', decision.at)
+                    .orderBy('room_removal.removed_at', 'desc')
+                    .limit(1),
+                )
+                .onConflict((conflict) => conflict.columns(['athlete_id', 'event_id']).doNothing())
+                .execute();
             }
           }
           const logged = await trx

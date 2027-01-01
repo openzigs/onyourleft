@@ -1711,6 +1711,15 @@ place, and reads a known activity record back through the store — and does the
 `backup-loop` made to serve a "back up now" (#2606). Restoring **on a second machine**
 is an owner's step — see [issue #733](https://github.com/openzigs/onyourleft/issues/733).
 
+### After any restore: suspensions and removals made since the snapshot
+
+The restored instance is as it was when the snapshot was taken. **A rider who was suspended since then
+is not suspended, and one who was removed from a room or a group ride may come back.** Before riders
+reach it, suspend them again in Moderation ([`docs/moderation.md`](moderation.md)), and remove a rider
+again when they come back to the room. A suspension you had lifted since then is in force again, until
+you lift it. The moderation log in the restored data does not show what is missing, so go by your own
+notes, or by the database you replaced, if you kept it.
+
 ### After a restore from a compromise: end every rider session and invite
 
 ```bash
@@ -2594,7 +2603,8 @@ Running an instance for other people is a set of duties as well as a box:
     to as `mayKeepBack`; `null` means that it was given no such setting. With a compose file of your
     own, give the service you run it in the same two values as the instance.
   - **A ride with no place for its room waits** until 15 minutes after its start, and riders are told
-    so. Then it is over, and says that it could not start.
+    so. If there is no place then, it is over, and says that it could not start. If there is one, the
+    ride stays open to join until its planned length has passed.
   - **One account has one seat on the instance**, in any room: taking a seat in another gives up the
     first.
   - **A rider a moderator removes from the ride's room is kept out of the ride** until its planned
@@ -2603,7 +2613,10 @@ Running an instance for other people is a set of duties as well as a box:
     keeps them out until it ends.
 
   An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
-  restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
+  restore, run `event-list` and cancel again any ride you cancelled since that backup was made, and
+  see [what else a restore undoes](#after-any-restore-suspensions-and-removals-made-since-the-snapshot).
+  Keep the clock of the machine right: a removal is deleted when its ride's end has passed by that
+  clock, and a clock put right again does not bring it back.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR
   0036 D-6). An operator who modified the instance sets `OYL_INSTANCE_SOURCE_URL` to their own.
 - **Privacy**: Cloudflare terminates TLS on the tunnel's path and can see the instance's traffic in

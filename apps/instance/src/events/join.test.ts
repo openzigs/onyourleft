@@ -257,6 +257,27 @@ describe('when *Join* is open', () => {
   });
 });
 
+describe('which events keep places back (#5131, D-1.8)', () => {
+  it('is those planned or moved, from the given time before their start until their planned end', async () => {
+    const w = await start();
+    const now = WORLD_STARTS + 100_000;
+    await w.freshRead(async (store) => {
+      for (const [id, startsAt, endsAt] of [
+        ['a', now + 29 * 60, now + 3_600],
+        ['b', now + 31 * 60, now + 3_600],
+        ['c', now - 3_600, now + 1],
+        ['d', now - 3_600, now],
+        ['f', now + 60, now + 3_600],
+      ] as const) {
+        await store.putEvent(eventFixture({ id: id.repeat(32), startsAt, endsAt }));
+      }
+      await store.cancelEvent('f'.repeat(32), now);
+      const kept = await store.listEventsKeptBack(now, now + 30 * 60);
+      expect(kept.map((each) => each.eventId)).toEqual(['c'.repeat(32), 'a'.repeat(32)]);
+    });
+  });
+});
+
 describe('an instance with no place for its room (#5131, D-1.8)', () => {
   const pageOf = async (w: IdentityInstance, token: string, id = ID) => {
     const page = (await w.call('GET', `/v1/events/${id}`, { token })).body as {
@@ -323,12 +344,12 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
     const bob = await riderIn(w);
     const first = roomOf(await w.call('POST', JOIN, { token: ann.token }));
     await w.call('POST', JOIN, { token: bob.token });
-    const remove = (roomId: string, at: number) =>
+    const remove = (roomId: string, at: number, target = ann) =>
       w.freshRead((store) =>
         store.moderate({
           action: 'remove_from_room',
           actorAthleteId: bob.athleteId,
-          targetAthleteId: ann.athleteId,
+          targetAthleteId: target.athleteId,
           reportId: null,
           reason: 'Abusive in the room',
           at,
@@ -346,7 +367,36 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
       );
     const done = await remove(first, WORLD_STARTS + 5);
     if (done.outcome !== 'applied') throw new Error('not removed');
-    return { w, ann, bob, first, remove, logId: done.logId };
+    /** An appeal of Ann's about one removal, upheld. */
+    const appeal = async (about: number, at: number) => {
+      const filed = await w.freshRead((store) =>
+        store.putAppeal({
+          statementLogId: about,
+          appellantAthleteId: ann.athleteId,
+          grounds: 'Another rider',
+          filedAt: at,
+        }),
+      );
+      if (filed.outcome !== 'filed') throw new Error('no appeal was filed');
+      await w.freshRead((store) =>
+        store.decideAppeal({
+          appealId: filed.appealId,
+          actorAthleteId: bob.athleteId,
+          outcome: 'reversed',
+          decision: 'It was another rider',
+          at,
+        }),
+      );
+    };
+    /** And from the event's next room, which Bob opens. */
+    const removedAgain = async (at: number) => {
+      await w.rooms.roomLetGo(first, 'closed');
+      const next = roomOf(await w.call('POST', JOIN, { token: bob.token }));
+      const again = await remove(next, at);
+      if (again.outcome !== 'applied') throw new Error('not removed again');
+      return { next, logId: again.logId };
+    };
+    return { w, ann, bob, first, remove, appeal, removedAgain, logId: done.logId };
   }
 
   it('does not come back through the event’s next room, by *Join* or on the way in they had', async () => {
@@ -393,6 +443,8 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
 
   it('comes back when the operator lets them, and when their appeal is upheld', async () => {
     const byOperator = await removed();
+    const cat = await riderIn(byOperator.w);
+    await byOperator.remove(byOperator.first, WORLD_STARTS + 5, cat);
     const back = (id: string) =>
       byOperator.w.freshRead((store) => store.letBackIntoEvent(id, byOperator.ann.athleteId));
     expect(await back(OTHER)).toBe(false);
@@ -401,38 +453,54 @@ describe('a rider a moderator removed (#5131, D-1.8)', () => {
     const joined = await byOperator.w.call('POST', JOIN, { token: byOperator.ann.token });
     expect(joined.status).toBe(200);
     expect((await ticketFor(byOperator.w, byOperator.ann.token, roomOf(joined))).status).toBe(200);
+    // And nobody else: another rider's removals stand, the room's own as well.
+    expect(
+      await byOperator.w.freshRead((store) => store.isRemovedFromEvent(ID, cat.athleteId)),
+    ).toBe(true);
+    const database = openDatabase(byOperator.w.path);
+    expect(database.prepare('SELECT athlete_id FROM room_removal').all()).toEqual([
+      { athlete_id: cat.athleteId },
+    ]);
+    database.close();
     await byOperator.w.close();
 
-    const { w, ann, bob, first, remove, logId } = await removed();
-    const appeal = async (about: number, at: number) => {
-      const filed = await w.freshRead((store) =>
-        store.putAppeal({
-          statementLogId: about,
-          appellantAthleteId: ann.athleteId,
-          grounds: 'Another rider',
-          filedAt: at,
-        }),
-      );
-      if (filed.outcome !== 'filed') throw new Error('no appeal was filed');
-      await w.freshRead((store) =>
-        store.decideAppeal({
-          appealId: filed.appealId,
-          actorAthleteId: bob.athleteId,
-          outcome: 'reversed',
-          decision: 'It was another rider',
-          at,
-        }),
-      );
-    };
+    const { w, ann, remove, appeal, removedAgain, logId } = await removed();
     // Removed again, from the next room: the first appeal lifts the first removal alone.
-    await w.rooms.roomLetGo(first, 'closed');
-    const next = roomOf(await w.call('POST', JOIN, { token: bob.token }));
-    const again = await remove(next, WORLD_STARTS + 9);
-    if (again.outcome !== 'applied') throw new Error('not removed again');
+    const again = await removedAgain(WORLD_STARTS + 9);
+    // Another rider, removed in the same second.
+    const dee = await riderIn(w);
+    await remove(again.next, WORLD_STARTS + 9, dee);
     await appeal(logId, WORLD_STARTS + 10);
     expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('not_found');
     await appeal(again.logId, WORLD_STARTS + 11);
     expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+    expect(await w.freshRead((store) => store.isRemovedFromEvent(ID, dee.athleteId))).toBe(true);
+  });
+
+  it('is still kept out by an older removal when an appeal lifts the newest', async () => {
+    const { w, ann, remove, appeal, removedAgain, logId } = await removed();
+    const again = await removedAgain(WORLD_STARTS + 9);
+    // A newer one, which is another rider's.
+    const dee = await riderIn(w);
+    await remove(again.next, WORLD_STARTS + 10, dee);
+    const removals = () => w.freshRead((store) => store.listEventRemovals(ann.athleteId));
+    const endsAt = WORLD_STARTS + 1_200 + 3_600;
+    expect(await removals()).toEqual([{ eventId: ID, removedAt: WORLD_STARTS + 9, endsAt }]);
+    await appeal(again.logId, WORLD_STARTS + 10);
+    expect(await removals()).toEqual([{ eventId: ID, removedAt: WORLD_STARTS + 5, endsAt }]);
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('not_found');
+    await appeal(logId, WORLD_STARTS + 11);
+    expect(await removals()).toEqual([]);
+    expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+  });
+
+  it('has nothing written again by an appeal decided once the event has ended', async () => {
+    const { w, ann, appeal, removedAgain } = await removed();
+    const again = await removedAgain(WORLD_STARTS + 9);
+    const end = WORLD_STARTS + 1_200 + 3_600;
+    await w.freshRead((store) => store.deleteEndedEventRemovals(end));
+    await appeal(again.logId, end);
+    expect(await w.freshRead((store) => store.listEventRemovals(ann.athleteId))).toEqual([]);
   });
 });
 

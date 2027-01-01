@@ -84,8 +84,16 @@ export type ToWorker =
       readonly roomId: string;
       readonly athleteId: string;
     }
-  /** The athlete has taken a seat in another room (#5131): theirs here is given up. No answer. */
-  | { readonly type: 'give-up'; readonly roomId: string; readonly athleteId: string }
+  /**
+   * The athlete has taken a seat in another room (#5131): the one `socketId`
+   * was seated in here is given up, and no newer one. No answer.
+   */
+  | {
+      readonly type: 'give-up';
+      readonly roomId: string;
+      readonly athleteId: string;
+      readonly socketId: string;
+    }
   /** The session a seated socket was let in with has ended: it is closed. No answer. */
   | { readonly type: 'disconnect'; readonly socketId: string }
   /** The room's voice link changed (#876): its riders are told, but `withheldFrom`. No answer. */
@@ -153,9 +161,16 @@ export type FromWorker =
     }
   /**
    * A socket has been seated. One taken on probation (#3793) is a rider back
-   * in their seat, and its probation place is free for the next one.
+   * in their seat, and its probation place is free for the next one. Said with
+   * whose seat it is (#5131), because the socket may be gone already and its
+   * seat is then held all the same.
    */
-  | { readonly type: 'socket-seated'; readonly socketId: string }
+  | {
+      readonly type: 'socket-seated';
+      readonly socketId: string;
+      readonly roomId: string;
+      readonly athleteId: string;
+    }
   /** May a hello take a new seat? (#3749) Answered `seat-granted`. */
   | { readonly type: 'seat-take'; readonly id: number; readonly roomId: string }
   /** A `seat-granted` `ok` is given back: its hello has been handled, and `seats` sent first. */

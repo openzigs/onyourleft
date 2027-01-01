@@ -16,8 +16,8 @@
  * room, as before this migration, and an event that could not start is only
  * over.
  *
- * ⚠️ Nothing but this file, `index.ts` and `schema.ts` knows its number: to
- * renumber it, rename the file and change the two lines in `index.ts`.
+ * ⚠️ Nothing but this file and `index.ts` knows its number: to renumber it,
+ * rename the file, and change its first line and the two lines in `index.ts`.
  */
 
 import { sql, type Kysely } from 'kysely';

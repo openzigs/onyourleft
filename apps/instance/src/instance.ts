@@ -728,8 +728,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     seatOf: (roomId, riderId) => router.seatOf(roomId, riderId),
     removeFromRoom: async (roomId, athleteId) => {
       // #5131: an event may have opened another room since the one named.
-      const now = await store?.getOpenRoomOfSameEvent(roomId);
-      if (now !== undefined) await router.removeFromRoom(now, athleteId);
+      const open = await store?.getOpenRoomOfSameEvent(roomId);
+      if (open !== undefined) await router.removeFromRoom(open, athleteId);
       return router.removeFromRoom(roomId, athleteId);
     },
     // #876: a removal and a ban reach the room's Discord voice, where there is any.
@@ -1501,20 +1501,36 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         options.sweepTimers,
       );
       const { roomSessions } = identity;
-      if (events !== undefined) {
-        // #5130: `event-cancel` runs in a process of its own, so this one looks.
-        const eventStore = store;
-        const eventRooms = rooms;
-        /** One that fails is tried again next time, and keeps no other from being done. */
-        const attempt = (work: () => Promise<unknown>): Promise<unknown> =>
-          work().catch((error: unknown) => logUnhandled(log, null, error));
-        let checking = false;
-        const checkEvents = async (): Promise<void> => {
-          eventAdmissions.sweep();
-          if (checking) return;
-          checking = true;
-          const at = Math.floor(now() / 1000);
-          try {
+      // #5130: `event-cancel` runs in a process of its own, so this one looks.
+      const eventsOn = events !== undefined;
+      const eventRooms = rooms;
+      /** One that fails is tried again next time, and keeps no other from being done. */
+      const attempt = (work: () => Promise<unknown>): Promise<unknown> =>
+        work().catch((error: unknown) => logUnhandled(log, null, error));
+      /** Events no room was made for, which had a place when they were asked about. */
+      const hadAPlace = new Set<string>();
+      /**
+       * #5131: an event that waited for a place as long as it may, and has
+       * none, is over. Each is asked about once, so one that had a place and
+       * that nobody joined is not over because the instance filled up later.
+       */
+      const endNeverOpened = async (at: number): Promise<void> => {
+        const never = await eventStore.listEventsNeverOpened(at, at - WAITS_FOR_ROOM_SECONDS);
+        for (const eventId of hadAPlace) if (!never.includes(eventId)) hadAPlace.delete(eventId);
+        for (const eventId of never) {
+          if (hadAPlace.has(eventId)) continue;
+          if (router.noPlaceForEvent()) await eventStore.endEventNeverOpened(eventId);
+          else hadAPlace.add(eventId);
+        }
+      };
+      let checking = false;
+      const checkEvents = async (): Promise<void> => {
+        eventAdmissions.sweep();
+        if (checking) return;
+        checking = true;
+        const at = Math.floor(now() / 1000);
+        try {
+          if (eventsOn) {
             await attempt(async () => {
               for (const roomId of await eventStore.listOpenRoomsOfCancelledEvents()) {
                 await attempt(() =>
@@ -1524,28 +1540,23 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 );
               }
             });
-            // #5131: it waited for a place as long as it may, and there is none.
-            await attempt(async () => {
-              const never = await eventStore.listEventsNeverOpened(at, at - WAITS_FOR_ROOM_SECONDS);
-              for (const eventId of never) {
-                if (router.noPlaceForEvent()) await eventStore.endEventNeverOpened(eventId);
-              }
-            });
-            await attempt(() => eventStore.deleteEndedEventRemovals(at));
-            await attempt(() => readKeptBack(eventStore));
-          } finally {
-            checking = false;
+            await attempt(() => endNeverOpened(at));
           }
-        };
-        void attempt(() => readKeptBack(eventStore));
-        stopCheckingEvents = sweepOnBoundaries(
-          {
-            periodMs: options.eventCheckPeriodMs ?? EVENT_CHECK_PERIOD_MS,
-            run: () => void checkEvents(),
-          },
-          options.sweepTimers,
-        );
-      }
+          // With the switch off too: a removal is kept until its end and no longer.
+          await attempt(() => eventStore.deleteEndedEventRemovals(at));
+          if (eventsOn) await attempt(() => readKeptBack(eventStore));
+        } finally {
+          checking = false;
+        }
+      };
+      if (eventsOn) void attempt(() => readKeptBack(eventStore));
+      stopCheckingEvents = sweepOnBoundaries(
+        {
+          periodMs: options.eventCheckPeriodMs ?? EVENT_CHECK_PERIOD_MS,
+          run: () => void checkEvents(),
+        },
+        options.sweepTimers,
+      );
       stopCheckingRoomSessions = sweepOnBoundaries(
         {
           periodMs: options.roomSessionsPeriodMs ?? ROOM_SESSIONS_PERIOD_MS,
