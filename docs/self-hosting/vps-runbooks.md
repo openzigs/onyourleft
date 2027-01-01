@@ -501,16 +501,19 @@ pull request or your private notes; never the raw output.
       breach runbook published.
 - [ ] Every row of [the processing record](../hosted/processing-agreements.md) that receives rider data
       has its agreement **dated**: OVHcloud, Backblaze, Resend, and the AI model service.
-- [ ] The AI model service is **named** in the privacy policy's hosted section, and its **zero data
-      retention** setting was read back in that provider's console, before Share mode is turned on.
+- [ ] The AI model service is **named** in the privacy policy's hosted section, and its account is
+      set to **zero data retention only**: endpoints that keep prompts for safety ("Safety
+      Retention") are not allowed for any model, and prompt logging and the use of inputs are off.
+      All of it was read back in that provider's console, before Share mode is turned on.
 - [ ] `/legal` on the hosted instance shows a contact address, and `/terms` serves the hosted terms
       ([`docs/hosted/terms-of-service.md`](../hosted/terms-of-service.md)) with their version: every
       rights request, appeal and question in the hosted pages is sent to `/legal`.
 - [ ] Every promise the hosted pages make is true of the build on the box, read against them line by
-      line: among them, that write-ups are the only AI on the project's key, that no picture is ever
-      sent on it, with no local picture model configured on the box, and the 30-day backup bound,
-      which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of
-      pre-deploy snapshots is merged and on the box.
+      line: among them, that write-ups, the AI pacer and the AI bots are the only AI on the project's
+      key, that no picture is ever sent on it, with no local picture model configured on the box, and
+      the 30-day backup bound, which holds only once
+      [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is
+      merged and on the box.
 - [ ] A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day
       of each month, and you know where OVHcloud, Backblaze and the AI model service each take one.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
