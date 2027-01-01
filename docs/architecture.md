@@ -150,7 +150,7 @@ apps/                 AGPL-3.0-or-later, without exception
     src/recording/      the composition root: engine + checkpoints + recovery (#46)
     src/routes/         saved routes (#73): the store port, the edit decision and
                         its concurrency token, the shared-route payload, the
-                        one wording of what each of the two GPX importers makes,
+                        one wording of what each of the two importers makes,
                         shared by the three screens that say it (#232), and the
                         import form itself (#296) — the one place a rider claims
                         a file is a loop, and the refusal when it is not
@@ -686,7 +686,7 @@ danger button anywhere outside a modal is a finding (`button-hierarchy.ts`
 Where it is used: the Activities sort is #660's `<select>` of four orders; Settings' units choice is
 the one segmented control; *Mute sounds*, a waypoint's selection in the route builder and a ride's
 *Show power* / *Show heart rate* are the toggles. An empty state whose next step is an action draws it
-as a button (Routes' *Draw a route on this device*, the game's *Import a GPX file*, Activities'
+as a button (Routes' *Draw a route on this device*, the game's *Import a route file on the Routes screen*, Activities'
 *Start a ride* and *Import or export files*). A toggle that is
 on is told by a doubled border as well as the `selected` fill (WCAG 2.2 SC 1.4.1), and every state of
 every kind — rest, pointer, press, focus, disabled, on — is a pair in `tokens.ts`
