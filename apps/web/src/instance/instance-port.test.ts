@@ -34,6 +34,7 @@ import {
   type InstanceStorage,
 } from './instance-port';
 import type { InstanceSend } from './instance-transport';
+import { markReviewed } from './recovery-review';
 import { INSTANCE_ACCOUNT_STORAGE_KEY } from './sign-in';
 import { LOADED_LOCALLY } from './testing';
 
@@ -129,6 +130,10 @@ function deviceStorage(): InstanceStorage & { readonly map: Map<string, string> 
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => void map.set(key, value),
     removeItem: (key) => void map.delete(key),
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
   };
 }
 
@@ -492,6 +497,17 @@ describe('disconnecting — #777', () => {
     for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) storage.map.set(key, testing.TEST_ORIGIN);
     await port.disconnect();
     for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) expect(storage.map.has(key)).toBe(false);
+  });
+
+  it('forgets every review it did, whose key names the instance and this device — #5219', async () => {
+    const world = await instance();
+    const { port, storage } = device(wire(world));
+    await port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
+    for (const origin of [testing.TEST_ORIGIN, 'https://before.example'])
+      for (const key of ['AAAA', 'BBBB']) markReviewed(storage, origin, key, 1);
+    storage.map.set('oyl.other', 'kept');
+    await port.disconnect();
+    expect([...storage.map.keys()]).toEqual(['oyl.other']);
   });
 
   it('forgets the instance even when it does not answer', async () => {

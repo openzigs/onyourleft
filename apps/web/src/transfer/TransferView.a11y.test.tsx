@@ -31,6 +31,8 @@ import {
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
 import { AppShell } from '../shell/AppShell';
+// The screen's own modules, loaded here so that the first case does not wait for them.
+import '../shell/lazy/more';
 import { hrefForFileJob } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
