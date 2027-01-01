@@ -18,6 +18,7 @@ import {
   AUDIT_ACTORS,
   AUDIT_LOGS,
   AUDIT_OUTCOMES,
+  straight,
   type AuditLog,
   type AuditPlace,
   type AuditQuery,
@@ -111,10 +112,10 @@ const oneOf =
 
 /** Whether an entry says `words` in its action or its detail, in the words the page draws or as it is kept. */
 const saysWords = (words: string) => {
-  const wanted = words.toLowerCase();
+  const wanted = straight(words).toLowerCase();
   return (log: AuditLog, action: string, detail: string | null): boolean =>
     (log === 'operator' ? logWords(action, detail) : [moderationText(action), action]).some(
-      (said) => said.toLowerCase().includes(wanted),
+      (said) => straight(said).toLowerCase().includes(wanted),
     );
 };
 

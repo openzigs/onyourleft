@@ -49,7 +49,8 @@ export const AUDIT_SEARCH_LABEL = 'Words or account id';
 export const AUDIT_SEARCH_HINT =
   'Finds words in an action, a detail or a moderator’s reason. An account id must be whole. To search by a rider’s name, find their account id on Riders first. Accented letters must match exactly.';
 export const AUDIT_ACTOR_HINT =
-  'No account is the server itself, a command run on it, or a count of refused sign-ins. Dates are in UTC.';
+  'No account is the server itself, a command run on it, or a count of refused sign-ins.';
+export const AUDIT_DATES_HINT = 'Dates are in UTC.';
 export const NO_ENTRIES_TEXT = 'Nothing has been logged yet.';
 export const NO_ENTRY_MATCHES_TEXT = 'No entry matches.';
 export const NO_OLDER_ENTRIES_TEXT = 'There are no older entries.';
@@ -81,8 +82,9 @@ const choice = (
   every: string,
   asked: AuditAsked,
   options: string,
+  hint = '',
 ): string => `<div><label for="audit-${name}">${label}</label>
-<select id="audit-${name}" name="${name}">
+<select id="audit-${name}" name="${name}"${hint === '' ? '' : ` aria-describedby="${hint}"`}>
 ${option('', every, asked[name])}
 ${options}
 </select></div>
@@ -109,7 +111,7 @@ ${[...named]
 
 const day = (name: 'from' | 'to', label: string, asked: AuditAsked): string =>
   `<div><label for="audit-${name}">${label}</label>
-<input type="date" id="audit-${name}" name="${name}" value="${escapeHtml(asked[name] ?? '')}" autocomplete="off"></div>
+<input type="date" id="audit-${name}" name="${name}" value="${escapeHtml(asked[name] ?? '')}" autocomplete="off" aria-describedby="audit-dates-hint"></div>
 `;
 
 const hidden = (name: string, value: string): string =>
@@ -122,9 +124,9 @@ function filters({ csrf, asked }: AuditView): string {
   return `<form method="post" action="/admin/audit/search" class="band audit-filters" autocomplete="off" aria-label="Find entries">
 ${hidden('csrf', csrf)}<div class="wide"><label for="audit-words">${AUDIT_SEARCH_LABEL}</label>
 <input type="text" id="audit-words" name="words" value="${escapeHtml(asked.words ?? '')}" maxlength="${String(MAXIMUM_SEARCH_LENGTH)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="audit-words-hint"></div>
-${day('from', 'From', asked)}${day('to', 'To', asked)}${choice('log', 'Log', 'Both logs', asked, options(LOG_TEXT, asked.log))}${choice('who', 'Who', 'Anybody', asked, options(ACTOR_TEXT, asked.who))}${choice('action', 'Action', 'Every action', asked, `${actionsOf('operator', asked.action)}\n${actionsOf('moderation', asked.action)}`)}${choice('outcome', 'Outcome', 'Every outcome', asked, options(OUTCOME_TEXT, asked.outcome))}<button type="submit" class="primary">Show entries</button>
+${day('from', 'From', asked)}${day('to', 'To', asked)}${choice('log', 'Log', 'Both logs', asked, options(LOG_TEXT, asked.log))}${choice('who', 'Who', 'Anybody', asked, options(ACTOR_TEXT, asked.who), 'audit-who-hint')}${choice('action', 'Action', 'Every action', asked, `${actionsOf('operator', asked.action)}\n${actionsOf('moderation', asked.action)}`)}${choice('outcome', 'Outcome', 'Every outcome', asked, options(OUTCOME_TEXT, asked.outcome))}<button type="submit" class="primary">Show entries</button>
 <p class="hint" id="audit-words-hint">${AUDIT_SEARCH_HINT}</p>
-<p class="hint">${AUDIT_ACTOR_HINT}</p>
+<p class="hint"><span id="audit-who-hint">${AUDIT_ACTOR_HINT}</span> <span id="audit-dates-hint">${AUDIT_DATES_HINT}</span></p>
 </form>${isNarrowed(asked) ? '\n<p class="pager"><a href="/admin/audit">Show every entry</a></p>' : ''}`;
 }
 
@@ -166,7 +168,7 @@ function row(entry: AuditEntry, owner: string): { head: string; cells: string[] 
     `<strong>${riderText(moderationText(action))}</strong>`,
     '',
     '',
-    quoted(whose(action), reason ?? ''),
+    quoted(whose(action, reason ?? ''), reason ?? ''),
   ];
   const who = by === null ? ACTOR_TEXT.nobody : by.id === owner ? YOU : account(by);
   return {

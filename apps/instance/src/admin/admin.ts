@@ -2241,15 +2241,21 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       }
       if (form && asked.words === null) return seeOther(auditPath(asked));
-      const answer = await view.seam.riders('POST', AUDIT_DATA_ROUTE, view.client, {
-        caller: view.caller,
-        outside: view.outside === true,
-        body: { ...asked },
-      });
-      if (answer.status === 404) await askIfNeeded(session);
+      // A read that throws changed nothing, its own entry included: the page says so.
+      const answer = await view.seam
+        .riders('POST', AUDIT_DATA_ROUTE, view.client, {
+          caller: view.caller,
+          outside: view.outside === true,
+          body: { ...asked },
+        })
+        .catch((error: unknown) => {
+          view.seam.failed(error);
+          return undefined;
+        });
+      if (answer?.status === 404) await askIfNeeded(session);
       const shell = await shellOf('/admin/audit', session);
       const shown: AuditView['shown'] =
-        answer.status === 200
+        answer?.status === 200
           ? { kind: 'page', ...((await answer.json()) as AuditPage & { readonly readAt: number }) }
           : { kind: 'unreadable' };
       const { csrf } = shell;
