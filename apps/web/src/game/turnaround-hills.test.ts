@@ -9,7 +9,7 @@
  * road 86 m before the turn stood 9.3 m higher in one frame than in the one
  * half a metre of riding before it, and fell again. `landform.ts`
  * §`seamReach` took the line between a point and the END of the far pass's
- * drawn road for the line between two legs (§`pastRunEnd`), and §`awaySide` a
+ * drawn road for the line between two legs (§`runEndHold`), and §`awaySide` a
  * road drawn on top of another for a leg beside it.
  *
  * Read by `groundHeightsUnder`, off the triangles the renderer is handed, at
@@ -74,18 +74,26 @@ function furthestJump(
   profile: RouteProfile,
   from: number,
   to: number,
-): { readonly jump: number; readonly at: number; readonly asked: number } {
+): {
+  readonly jump: number;
+  readonly at: number;
+  readonly asked: number;
+  /** How many places moved by more than half a metre between two frames next to each other. */
+  readonly tall: number;
+} {
   const turn = profile.totalDistance / 2;
   let before = heightsAhead(frameAt(profile, turn + from));
   let jump = 0;
   let at = from;
   let asked = 0;
+  let tall = 0;
   for (let along = from + STEP_METRES; along <= to; along += STEP_METRES) {
     const now = heightsAhead(frameAt(profile, turn + along));
     for (const [place, height] of now) {
       const moved = Math.abs(height - (before.get(place) ?? Number.NaN));
       if (Number.isNaN(moved)) continue;
       asked += 1;
+      if (moved > 0.5) tall += 1;
       if (moved > jump) {
         jump = moved;
         at = along;
@@ -93,19 +101,34 @@ function furthestJump(
     }
     before = now;
   }
-  return { jump, at, asked };
+  return { jump, at, asked, tall };
 }
 
 describe('the hills beside the road stand still on the way to a turnaround — #4594', () => {
   // Each figure is what `main` read before: the worst jump, metres.
   it.each([
-    ['a return 1 m over, was 8.2', outAndBackRoute({ offset: 1 })],
-    ['a return 2 m over, was 8.2', outAndBackRoute({ offset: 2 })],
-    ['a return 8 m over, was 0.33', outAndBackRoute({ offset: 8 })],
-  ])('from 200 m to 30 m before the turn: %s', (_name, profile) => {
+    ['a return 1 m over, was 8.2', outAndBackRoute({ offset: 1 }), 0.05],
+    ['a return 2 m over, was 8.2', outAndBackRoute({ offset: 2 }), 0.05],
+    // One frame moves one place by 9 cm, where the far points are 10 m apart (#4605).
+    ['a return 8 m over, was 0.33', outAndBackRoute({ offset: 8 }), 0.1],
+  ] as const)('from 200 m to 30 m before the turn: %s', (_name, profile, most) => {
     const { jump, at, asked } = furthestJump(profile, -200, -30);
     expect(asked).toBeGreaterThan(50_000);
-    expect(jump, `at ${String(at)} m`).toBeLessThan(0.1);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(most);
+  });
+
+  // #4605: with their points standing still, two ways back moved more ground
+  // than before. The first hides no pass, and took the corridor's start for a
+  // leg beside it; the second's ground went and came back within 4 m.
+  it('from 4 m to 40 m past the turn on a return 9.5 m over, where 670 places moved', () => {
+    const { tall, asked } = furthestJump(outAndBackRoute({ offset: 9.5 }), 4, 40);
+    expect(asked).toBeGreaterThan(10_000);
+    expect(tall).toBeLessThan(60);
+  });
+  it('from 170 m to 155 m before the turn on a return 7 m over, where 155 places moved', () => {
+    const { tall, asked } = furthestJump(outAndBackRoute({ offset: 7 }), -170, -155);
+    expect(asked).toBeGreaterThan(5_000);
+    expect(tall).toBe(0);
   });
 
   // #4594: the corridor's far points, 10 m apart, slid with the rider.
@@ -136,6 +159,20 @@ describe('the hills beside the road stand still on the way to a turnaround — #
     const { jump, at, asked } = furthestJump(outAndBackRoute({ offset: 8 }), 0, 20);
     expect(asked).toBeGreaterThan(5_000);
     expect(jump, `at ${String(at)} m`).toBeLessThan(0.6);
+  });
+});
+
+describe('and past a sharp turn — #4594', () => {
+  // The corridor starts on the pass just ridden, beside the rider, and its
+  // start goes along with them: the last seam with that pass is let go of a
+  // little at a time (`landform.ts` §`END_HOLD_FADE_METRES`).
+  it.each([
+    ['167° to the right, was 8.9', reversalRoute(167, 'right')],
+    ['168° to the right, was 9.3', reversalRoute(168, 'right')],
+  ])('no hill stands up in one frame, 5 m to 30 m past a turn of %s', (_name, profile) => {
+    const { jump, at, asked } = furthestJump(profile, 5, 30);
+    expect(asked).toBeGreaterThan(5_000);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(2);
   });
 });
 

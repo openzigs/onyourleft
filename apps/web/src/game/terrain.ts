@@ -454,6 +454,14 @@ export interface RoadCorridor {
    */
   readonly normals?: Float64Array;
   /**
+   * Given where the points near a turnaround were put at whole steps from its
+   * tip (#3254, @see steadiedAtTurns): the frame is at one, whether or not it
+   * leaves a pass out ({@link retraced}). `landform.ts` §`seamReach` takes no
+   * seam past the corridor's start in such a frame, and §`runOnBehind` runs the
+   * ground there on — #4605.
+   */
+  readonly steadied?: true;
+  /**
    * Every vertex of the road, three floats each.
    *
    * A flat `Float32Array` rather than an array of objects because this is what a
@@ -987,6 +995,7 @@ export function roadCorridor(
     indices: withoutRetraced(roadIndices(centre.length, slots, surfaceVertices), surface.retraced),
     quadCount: centre.length - 1,
     retraced,
+    ...(steadied ? { steadied: true as const } : {}),
     ...(winds ? { offView: start - (atDistance - behind) } : {}),
     ...(slid === undefined ? {} : { ridden: asRidden(slid) }),
     riderPastPoint: behind - Math.floor((behind * pieces) / gridStep + 1e-9) * (gridStep / pieces),
@@ -1876,8 +1885,9 @@ export function retracedRows(
       }
     }
   }
-  // #4605: a turn already found is not reported again a few metres off.
-  turning?.push(...turns, ...tips, ...(turns.length + tips.length === 0 ? wideTips : []));
+  // The wide ones last: one within {@link SAME_TURN_METRES} of a turn found
+  // above is that turn, and is not taken again (@see steadiedAtTurns).
+  turning?.push(...turns, ...tips, ...wideTips);
   return retraced;
 }
 
