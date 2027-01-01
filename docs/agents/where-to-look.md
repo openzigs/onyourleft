@@ -327,7 +327,8 @@ It has the same authority as the root file. Where the text below says "this file
 | Why an open-world ride's scenery does not regenerate when its view changes (#3055) | `apps/web/src/game/scenery-anchor.ts` |
 | Why a junction choice moves no scenery past the junction: the ways out the route does not take (#3051) | `apps/web/src/game/open-world/road.ts` §`waysOut`, `apps/web/src/game/open-world/ways-out.test.ts` |
 | Why the scenery's shapes will come from a pack when its placement does not, and which one kind is excluded | [ADR 0022](../adr/0022-game-scenery-model-pack.md) D-3, D-4 |
-| Where the tree line, the boreal latitude and the steep-pitch threshold came from | `apps/web/src/game/scatter.ts` §Provenance, `apps/web/src/game/world.ts` §`treeLineMetres` |
+| Where the height trees stop at comes from, how it knows how far the sea is, and why the snow, the bare ground and the houses go by another line | `apps/web/src/game/tree-line.ts`, its header, `apps/web/src/game/world.ts` §`treeLineMetres`, [#5214](https://github.com/openzigs/onyourleft/issues/5214) |
+| Where the boreal latitude and the steep-pitch threshold came from | `apps/web/src/game/scatter.ts` §Provenance |
 | Why a full budget thins the far view instead of cutting it off, and what a wall across the road looks like | `apps/web/src/game/scatter.ts` §`SteadyBudget`, §`SCATTER_NEAR_BIAS` |
 | Why no tree comes and goes at the edge of the scenery budget, and why a frame may carry a little less than its rung allows (#4833) | `apps/web/src/game/steady-budget.ts`, `apps/web/src/game/scatter.ts` §`SteadyBudget`, `apps/web/src/game/scenery-blinks.test.ts` |
 | What stops the scenery being tuned into an empty plain, and why the near bias does nothing below the budget | `apps/web/src/game/scatter.test.ts` §"the scenery is not an empty plain — #351", `apps/web/src/game/scatter.ts` §`SCATTER_CELL_METRES`, §`SCATTER_NEAR_BIAS` |

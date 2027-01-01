@@ -14,7 +14,7 @@
  * - bare **rock** where the landform is steep, by its slope
  *   ({@link ROCK_SLOPE_DEGREES});
  * - **scree** above the tree line, by its height ({@link SCREE_BAND_METRES}
- *   about `world.ts` §`treeLineMetres`).
+ *   about `tree-line.ts` §`treesStopMetres`).
  *
  * Each blend is soft over a stated range, and each is in the ground's one
  * existing draw call, from attributes the ground already carries (`fields`
@@ -31,7 +31,7 @@
  */
 
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
-import { treeLineMetres } from './world';
+import { treesStopMetres } from './tree-line';
 
 /**
  * The verge, measured from the road's edge outward, in metres: full earth and
@@ -77,10 +77,10 @@ export const SCREE_BAND_METRES = 40;
  * The tree line as a height in the corridor's frame — local metres, relative
  * to the route's first elevation, as every vertex's `y` is (`terrain.ts`
  * §`CorridorPoint.y`). `scatter.ts` places no tree above the same line, read
- * the same way (`world.ts` §`treeLineMetres`).
+ * the same way (`tree-line.ts` §`treesStopMetres`).
  */
 export function treeLineHeight(origin: CorridorOrigin): number {
-  return treeLineMetres(Math.abs(origin.latitude)) - origin.elevation;
+  return treesStopMetres(Math.abs(origin.latitude), origin) - origin.elevation;
 }
 
 /** A smooth step, as GLSL's `smoothstep`. */

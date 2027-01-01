@@ -704,7 +704,7 @@ export function drawnScale(item: ScaledItem): DrawnScale {
 /**
  * Where a tree grows, as the region sees it — #3321: its latitude, in degrees
  * either side of the equator, its altitude, and the local tree line, both in
- * metres (`world.ts` §`treeLineMetres`). `scatter.ts` reads all three off the
+ * metres (`tree-line.ts` §`treesStopMetres`). `scatter.ts` reads all three off the
  * route once a cell.
  */
 export interface RegionPlace {

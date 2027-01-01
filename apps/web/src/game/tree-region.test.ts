@@ -30,6 +30,7 @@ import {
   BOREAL_LATITUDE_DEGREES,
 } from './scenery-plan';
 import { corridorOrigin } from './terrain';
+import { treesStopMetres } from './tree-line';
 import { treeLineMetres } from './world';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -175,7 +176,7 @@ function meanShare(trees: readonly ScatterItem[]): number {
 
 describe('trees placed at synthetic places — #3321, through `scatterAt`', () => {
   const lowland = place(51.5, 40);
-  const high = place(45, 0.9 * treeLineMetres(45));
+  const high = place(45, 0.9 * treesStopMetres(45, { latitude: 45, longitude: -0.12 }));
   const north = place(64, 20);
 
   it('stands every mapped tree of a lowland its full size', () => {
