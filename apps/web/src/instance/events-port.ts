@@ -11,8 +11,9 @@
  * ## Nothing for a rider with no instance (D-2.5)
  *
  * {@link EventsPort.offered} reads this device's storage and sends nothing.
- * Every other method asks it first, so a device that is signed in to nothing,
- * or that cannot seal, makes no request at all: not even for the keys.
+ * Every other method goes through `instance-port.ts` §`heldSealedSession`,
+ * which is closed, and sends nothing, for a device that is signed in to
+ * nothing or that cannot seal: not even for the keys.
  *
  * ## What leaves, and what stays
  *
@@ -241,12 +242,8 @@ export function createEventsPort(dependencies: EventsPortDependencies): EventsPo
   /** Whose answer it would be: a rider who signs in elsewhere is not told of the last instance. */
   const asked = (): string => heldInstanceSession(dependencies.storage)?.token ?? '';
 
-  /** One sealed read: what came, or why nothing did. ⚠️ Nothing is sent unless {@link offered}. */
+  /** One sealed read: what came, or why nothing did. */
   async function read(path: string): Promise<InstanceAnswer | Unanswered> {
-    if (!offered()) {
-      const signedOut = heldInstanceSession(dependencies.storage) === undefined;
-      return { kind: 'refused', reason: signedOut ? 'not-signed-in' : 'cannot-seal' };
-    }
     try {
       const held = await session();
       if (held.kind === 'closed') {
@@ -306,7 +303,6 @@ export function createEventsPort(dependencies: EventsPortDependencies): EventsPo
     offered,
     list,
     shown: async () => {
-      if (!offered()) return false;
       if (known?.of === asked() && monotonic() - known.atMs < EVENTS_STAND_MS) return known.shown;
       const answer = await list();
       return answer.kind === 'listed' || answer.kind === 'unreachable';

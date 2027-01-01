@@ -24,6 +24,7 @@ import {
 } from './events-port';
 import {
   createInstancePort,
+  INSTANCE_SESSION_STORAGE_KEY,
   type InstancePortDependencies,
   type InstanceStorage,
 } from './instance-port';
@@ -198,6 +199,23 @@ describe('a rider signed in to a server that plans rides', () => {
 });
 
 describe('whether the navigation shows it', () => {
+  it('is asked again for a rider who has signed in again since', async () => {
+    const w = await world();
+    const { port, send, storage } = await device(w);
+    const events = port();
+    expect(await events.shown()).toBe(true);
+    send.mockClear();
+    const held = JSON.parse(storage.map.get(INSTANCE_SESSION_STORAGE_KEY) as string) as {
+      token: string;
+    };
+    // Another sign-in's token. This device's key renews it (#4514), so the
+    // answer is the same: what is held is that it was asked for.
+    const token = [...held.token].reverse().join('');
+    storage.map.set(INSTANCE_SESSION_STORAGE_KEY, JSON.stringify({ ...held, token }));
+    await events.shown();
+    expect(send).toHaveBeenCalled();
+  });
+
   it('does for a server that plans rides, and asks it once in five minutes', async () => {
     const w = await world();
     const { port, send, clock } = await device(w);
