@@ -55,7 +55,9 @@ import { nearestOnDrawnRoad } from './road-grid';
 import {
   KERB_HEIGHT_METRES,
   onTheDrawnRoad,
+  onCutTail,
   PAVEMENT_OFF_GROUND_METRES,
+  TAIL_CUT_METRES,
   type VillageStreet,
 } from './streets';
 import { POOL_WATER_SHORE } from './waterways';
@@ -159,7 +161,7 @@ const FIXTURES: readonly Fixture[] = [
   fixtureOf('the doubled-back descent', doubledBackDescentRoute(), 100),
 ];
 
-function frameOf(fixture: Fixture, at: number): ReturnType<typeof sceneFrame> {
+function frameOf(fixture: Fixture, at: number, people = 0): ReturnType<typeof sceneFrame> {
   const start = atStartLine(fixture.profile);
   return sceneFrame({
     profile: fixture.profile,
@@ -169,6 +171,7 @@ function frameOf(fixture: Fixture, at: number): ReturnType<typeof sceneFrame> {
     landClass: fixture.land,
     mappedBuildings: fixture.buildings,
     mappedTown: fixture.town,
+    ...(people > 0 ? { people } : {}),
   });
 }
 
@@ -735,15 +738,188 @@ describe('the review of #4357: descending, a loop, and a metre at a time', () =>
     });
   }
 
-  it('measured, not changed: descending, a pavement piece reaching behind the near end is over the drawn ground', () => {
-    // #4357 measured this under the ground, on climbs. On the same plan
-    // descending it is 5.5 to 14.2 m OVER it, in view. The piece also holds
-    // the pavement beside the rider, so it cannot be taken off whole; it
-    // needs its tail cut, which is a follow-up. Pinned so the follow-up
-    // finds it: this fails the day the tail is gone.
-    const { behindNearEnd } = measured(DESCENDING);
-    expect(behindNearEnd.length).toBeGreaterThan(500);
-    expect(lowest(behindNearEnd)).toBeGreaterThan(PAVEMENT_OFF_GROUND_METRES);
+  it.each([DESCENDING, LOOP])(
+    'stands no pavement in view in the air behind the drawn road’s near end, on $name',
+    (fixture) => {
+      // #4560. Before, descending: 5.5 to 14.2 m over the drawn ground, at 1 m
+      // and more of every one; its street trees stood there too.
+      const { behindNearEnd, treesBehind } = measured(fixture);
+      expect(highest(behindNearEnd)).toBeLessThanOrEqual(PAVEMENT_OFF_GROUND_METRES);
+      expect(highest(treesBehind)).toBeLessThanOrEqual(PAVEMENT_OFF_GROUND_METRES);
+    },
+  );
+
+  /** Each frame of the descent, 2 m apart, with the streets of it whose tails are cut. */
+  const cutFrames = (): {
+    frame: ReturnType<typeof frameOf>;
+    from: number;
+    cut: VillageStreet[];
+  }[] => {
+    const frames = [];
+    for (let at = 20; at < DESCENDING.until; at += 2) {
+      const frame = frameOf(DESCENDING, at, 40);
+      const from = (frame.corridor.centre[0] as { along: number }).along;
+      const cut = frame.streets.filter((street) => street.cutAt !== undefined);
+      if (cut.length > 0) frames.push({ frame, from, cut });
+    }
+    return frames;
+  };
+  /** Each face of a pavement as its corners and the way it looks. */
+  const facesOf = ({ pavement }: VillageStreet): Set<string> => {
+    const faces = new Set<string>();
+    for (let face = 0; face * 12 < pavement.positions.length; face += 1) {
+      faces.add(
+        [pavement.positions, pavement.normals]
+          .map((numbers) => numbers.slice(face * 12, face * 12 + 12).join())
+          .join('|'),
+      );
+    }
+    return faces;
+  };
+
+  it('cuts a tail and nothing else: the pavement from the cut on is the whole street’s', () => {
+    const frames = cutFrames();
+    expect(frames.length).toBeGreaterThan(50);
+    const seen = new Set<VillageStreet>();
+    for (const { from, cut } of frames) {
+      for (const street of cut) {
+        const cutAt = street.cutAt as number;
+        // Behind the near end, which is 60 m behind the rider, but for one step.
+        expect(cutAt).toBeLessThanOrEqual(from + TAIL_CUT_METRES);
+        if (seen.has(street)) continue;
+        seen.add(street);
+        const whole = street.whole as VillageStreet;
+        // At whole steps of 12 m, so that it moves on once in so much riding.
+        expect(
+          Math.abs(Math.round((cutAt - whole.from) / 12) * 12 - (cutAt - whole.from)),
+        ).toBeLessThan(1e-6);
+        const before = facesOf(whole);
+        // Three faces between every two sections kept, and the two ends of each
+        // strip, of which the near one of a strip cut through is the one new face.
+        let most = 0;
+        let strips = 0;
+        for (const alongs of whole.walkAlongs) {
+          const kept = alongs.filter((along) => along >= cutAt).length;
+          if (kept < 2) continue;
+          most += (kept - 1) * 3 + 2;
+          if (kept < alongs.length) strips += 1;
+        }
+        const faces = [...facesOf(street)];
+        expect(faces).toHaveLength(most);
+        expect(faces.filter((face) => !before.has(face))).toHaveLength(strips);
+        // And what stood on the tail is gone with it, and nothing else is.
+        const { furniture, doorPaths } = street;
+        expect(furniture).toEqual(whole.furniture.filter(({ x, z }) => !onCutTail(street, x, z)));
+        expect(doorPaths.every(({ along }) => along >= cutAt)).toBe(true);
+      }
+    }
+  });
+
+  it('closes the near end of a cut pavement, facing back along the road', () => {
+    const street = cutFrames()[0]?.cut[0] as VillageStreet;
+    const { positions, normals, indices } = street.pavement;
+    const run = street.walkAlongs.findIndex(
+      (alongs) => (alongs[0] as number) < (street.cutAt as number),
+    );
+    const first = (street.walkAlongs[run] as Float64Array).findIndex(
+      (along) => along >= (street.cutAt as number),
+    );
+    const walk = street.walks[run] as Float32Array;
+    const back = [0, 2].map(
+      (axis) => (walk[(first - 1) * 3 + axis] as number) - (walk[first * 3 + axis] as number),
+    ) as [number, number];
+    // Its corners are within the pavement's width of the walk's point at the cut.
+    const ends: number[] = [];
+    for (let face = 0; face * 4 < positions.length / 3; face += 1) {
+      const corners = [0, 1, 2, 3].map((corner) => face * 4 + corner);
+      const at = corners.every(
+        (corner) =>
+          Math.abs(
+            ((positions[corner * 3] as number) - (walk[first * 3] as number)) * back[0] +
+              ((positions[corner * 3 + 2] as number) - (walk[first * 3 + 2] as number)) * back[1],
+          ) <
+            0.05 * Math.hypot(...back) &&
+          Math.hypot(
+            (positions[corner * 3] as number) - (walk[first * 3] as number),
+            (positions[corner * 3 + 2] as number) - (walk[first * 3 + 2] as number),
+          ) < 4,
+      );
+      if (at) ends.push(face);
+    }
+    expect(ends).toHaveLength(1);
+    const end = (ends[0] as number) * 4;
+    const towards = (nx: number, nz: number): number =>
+      (nx * back[0] + nz * back[1]) / Math.hypot(...back) / (Math.hypot(nx, nz) || 1);
+    expect(towards(normals[end * 3] as number, normals[end * 3 + 2] as number)).toBeGreaterThan(
+      0.99,
+    );
+    // And wound to be seen from there.
+    const [a, b, c] = [0, 1, 2].map((each) => {
+      const corner = indices[(ends[0] as number) * 6 + each] as number;
+      return [0, 1, 2].map((axis) => positions[corner * 3 + axis] as number);
+    }) as [number[], number[], number[]];
+    const side = (p: number[], q: number[]): number[] =>
+      p.map((value, axis) => value - (q[axis] as number));
+    const [e, f] = [side(b, a), side(c, a)] as [number[], number[]];
+    const nx = (e[1] as number) * (f[2] as number) - (e[2] as number) * (f[1] as number);
+    const nz = (e[0] as number) * (f[1] as number) - (e[1] as number) * (f[0] as number);
+    expect(towards(nx, nz)).toBeGreaterThan(0.99);
+  });
+
+  it('cuts a street once in a step of riding, so the pavements’ mesh is not built every frame', () => {
+    const cuts = new Map<VillageStreet, Set<VillageStreet>>();
+    for (const { cut } of cutFrames()) {
+      for (const street of cut) {
+        const whole = street.whole as VillageStreet;
+        cuts.set(whole, (cuts.get(whole) ?? new Set()).add(street));
+      }
+    }
+    expect(cuts.size).toBeGreaterThan(3);
+    for (const [whole, made] of cuts) {
+      const ats = [...made].map((street) => street.cutAt as number);
+      expect(made.size).toBeLessThanOrEqual(Math.ceil((whole.to - whole.from) / 10));
+      // Only ever further on.
+      ats.forEach((at, each) => {
+        if (each > 0)
+          expect(at - (ats[each - 1] as number)).toBeGreaterThanOrEqual(TAIL_CUT_METRES);
+      });
+    }
+  });
+
+  it('leaves nobody and no tree on a tail that is cut off', () => {
+    let people = 0;
+    for (const { frame, cut } of cutFrames()) {
+      for (const person of [...(frame.people?.near ?? []), ...(frame.people?.far ?? [])]) {
+        if (person.on !== 'pavement' && person.on !== 'bench') continue;
+        people += 1;
+        expect(cut.some((street) => onCutTail(street, person.x, person.z, 2))).toBe(false);
+      }
+      for (const item of frame.scatter) {
+        if (item.setting !== 'street') continue;
+        expect(cut.some((street) => onCutTail(street, item.x, item.z, 4))).toBe(false);
+      }
+    }
+    expect(people).toBeGreaterThan(100);
+  });
+
+  it('keeps a tail that the ground drawn over it hides, climbing', () => {
+    const fixture = STREET_FIXTURES[0] as Fixture;
+    let hidden = 0;
+    for (const frame of framesOf(fixture)) {
+      const ground = groundHeightReader(frame.terrain.mesh);
+      const from = (frame.corridor.centre[0] as { along: number }).along;
+      for (const street of frame.streets) {
+        street.walks.forEach((walk, run) => {
+          (street.walkAlongs[run] as Float64Array).forEach((along, point) => {
+            const [x, y, z] = walk.subarray(point * 3, point * 3 + 3) as unknown as number[];
+            const under = ground(x as number, z as number);
+            if (along >= from || !(under - (y as number) > PAVEMENT_OFF_GROUND_METRES)) return;
+            if (along >= (street.cutAt ?? 0)) hidden += 1;
+          });
+        });
+      }
+    }
+    expect(hidden).toBeGreaterThan(500);
   });
 
   /** Every frame's streets, a metre apart, from `from` to `to`. */
