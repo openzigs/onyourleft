@@ -54,6 +54,12 @@ you as "a rider".
 
 - **The instance's moderation log**, the record of what its moderators did and to whom, which the
   instance keeps as its audit trail.
+- **Reports about you, decisions about you and your appeals.** The instance keeps each report
+  somebody else made about you, or a room's check on power made, until the rider who made it erases
+  their own account; the decisions about you, with the reasons you were given; and your appeals,
+  with their answers. Your account id stays in them, and then leads to no account. They have no end
+  date today. A report from a room's check also holds the power limit you went over and for how many
+  seconds. Both are erased when you delete your account. The reports you made yourself are deleted.
 - **The instance's operator log.** If the owner opened a page about you, asked to see your email
   address, suspended your account or lifted that, ended its sessions or revoked one of its devices
   on the admin pages, the entry holds your account id, and never your name, your address or anything

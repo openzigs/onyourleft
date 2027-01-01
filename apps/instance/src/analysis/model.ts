@@ -222,6 +222,31 @@ export function failureOf(
   return 'unreachable';
 }
 
+/** Statuses a service refuses a request with before it runs anything: the key, the balance, a block, the rate. */
+const REFUSED_UNRUN: ReadonlySet<number> = new Set([401, 402, 403, 429]);
+
+/** What a connection that was never made fails with: refused, or a name that does not resolve. */
+const NEVER_CONNECTED: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/**
+ * Whether the service certainly did no work for a request that failed with
+ * `error` (#5167), so that it is settled at nothing. ⚠️ **Anything unclear is
+ * no**: a 400, a 5xx, a dropped connection, a timeout and an abort may each
+ * have been billed.
+ */
+export function didNoWork(error: unknown): boolean {
+  if (APICallError.isInstance(error) && error.statusCode !== undefined) {
+    return REFUSED_UNRUN.has(error.statusCode);
+  }
+  // `fetch` gives the socket's error as a cause, and the SDK may wrap it again.
+  let at = error;
+  for (let depth = 0; depth < 4 && typeof at === 'object' && at !== null; depth += 1) {
+    if (NEVER_CONNECTED.has((at as { code?: unknown }).code)) return true;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /**
  * A 4xx body that says the model, or the service, takes no picture: a
  * statement about what the MODEL can do, never one about the picture.
@@ -351,6 +376,8 @@ export interface HostedModelOptions {
   readonly apiKey: string;
   /** The rider's standing allowance for reasoning (#1268), when they set one. */
   readonly reasoningTokens?: number;
+  /** The job's reservation pays for its calls (`model-turn.ts` §`ModelConnection.metered`). */
+  readonly metered?: true;
   /** The platform's `fetch` unless a test hands its own. */
   readonly fetch?: typeof globalThis.fetch;
 }
@@ -406,8 +433,9 @@ export function createHostedModel(
   });
   return {
     ...(options.reasoningTokens === undefined ? {} : { reasoningTokens: options.reasoningTokens }),
+    ...(options.metered === undefined ? {} : { metered: options.metered }),
     async turn(request: ModelTurnRequest): Promise<ModelTurn> {
-      if (request.signal.aborted) return { ok: false, failure: 'aborted' };
+      if (request.signal.aborted) return { ok: false, failure: 'aborted', sent: false };
       const turn = await oneTurn(provider, options.model, request, false, shared !== undefined);
       if (turn.ok) shared?.answered?.();
       else if (turn.failure === 'no-credit') shared?.noCredit?.();
@@ -553,9 +581,11 @@ async function oneTurn(
       ...(reasoned ? { reasoning: reasoningTokens > 0 ? { tokens: reasoningTokens } : {} } : {}),
     };
   } catch (error) {
+    const gaveUp = timeout.aborted || request.signal.aborted;
     return {
       ok: false,
       failure: failureOf(error, timeout.aborted, request.signal.aborted, shared),
+      ...(!local && !gaveUp && didNoWork(error) ? { unbilled: true } : {}),
     };
   }
 }

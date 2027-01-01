@@ -989,6 +989,15 @@ describe('the AI pacer and AI bots on the project’s key, on the hosted instanc
     expect(hosted.settled).toEqual(['nothing-sent', 'nothing-sent']);
   });
 
+  it('spends nothing on a call that never left the instance (#5167)', async () => {
+    const hosted = hostedPort({ answer: { ok: false, failure: 'aborted', sent: false } });
+    const { w, riders, agree } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    await agree(token);
+    expect(codeOf(await decide(w, token))).toBe('tactics_failed');
+    expect(hosted.settled).toEqual(['nothing-sent']);
+  });
+
   it.each([
     'refused',
     'server-error',

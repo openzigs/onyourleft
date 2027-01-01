@@ -781,7 +781,7 @@ describe('OYL_INSTANCE_PROJECT_DOCUMENTS (#4006)', () => {
     if (!dated.ok) throw new Error(dated.problems.join(' '));
     expect(dated.config.terms?.version).toBe('2026-12-09');
     expect(dated.config.terms?.text).toMatch(/^# Terms of service\n/);
-    expect(dated.config.terms?.text).not.toContain('A draft, pending');
+    expect(dated.config.terms?.text).not.toContain('no lawyer has checked it');
 
     const undated = readConfig({ commit: TEST_COMMIT, projectDocuments: 'on' });
     expect(undated.ok && undated.config.terms).toBeNull();

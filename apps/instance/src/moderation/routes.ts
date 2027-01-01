@@ -13,6 +13,8 @@
  * route is called.
  */
 
+import { ROOM_REPORTER } from '@onyourleft/domain';
+
 import { errorResponse } from '../errors.ts';
 import { pageResponse } from '../html.ts';
 import {
@@ -59,14 +61,17 @@ function object(
 
 const reportSchema = object({
   reportId: integer,
-  /** `null` for a flag a room filed itself (#789). */
-  reporterAthleteId: nullableString,
+  reporterAthleteId: {
+    type: ['string', 'null'],
+    description: `The account that made the report. \`null\` for one a room made itself (#789), while it has its figures. \`${ROOM_REPORTER}\`, which is never an account’s id, for one a room made itself about a rider who has erased their account since, so \`flag\` is \`null\` (#5309): apps up to v0.11.0 cannot read \`null\` in both.`,
+  },
   targetAthleteId: string,
   reason: string,
   createdAt: integer,
   /** The room it came from, and the room's tick then (#789); `null` from outside a room. */
   roomId: nullableString,
   roomTick: nullableInteger,
+  /** A room's flag (#789); `null` for a rider's report, and once the flagged rider erased their account (#5309). */
   flag: {
     type: ['object', 'null'],
     properties: {
@@ -736,7 +741,8 @@ export const MODERATION_ROUTES: readonly Route[] = [
         soleModerator: await moderationOf(context).soleModerator(),
         reports: (await moderationOf(context).openReports()).map((report) => ({
           reportId: report.id,
-          reporterAthleteId: report.athleteId,
+          // Released apps refuse `null` beside no figures, and the whole screen with it (#5309).
+          reporterAthleteId: report.athleteId ?? (report.flag === null ? ROOM_REPORTER : null),
           targetAthleteId: report.targetAthleteId,
           reason: report.reason,
           createdAt: report.createdAt,

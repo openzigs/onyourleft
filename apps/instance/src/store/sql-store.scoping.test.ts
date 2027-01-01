@@ -512,6 +512,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   hostedAiMonth: {
     notAScopedRead: 'instance-wide: the month’s spend, two numbers, no athlete (#3513)',
   },
+  hostedAiMonthEstimated: {
+    notAScopedRead: 'instance-wide: one number of the month’s spend, no athlete (#5167)',
+  },
   hostedAiUsage: {
     notAScopedRead:
       'one athlete’s counters; read as each of three athletes in sql-store.hosted-ai.test.ts, which the world seeded here holds none of (#3513)',

@@ -25,6 +25,7 @@ import {
   createHostedPictureModel,
   createLocalModel,
   createLocalPictureModel,
+  didNoWork,
   GATEWAY_REFUSED,
   GatewayRefusedError,
   heldAnswerSchema,
@@ -540,7 +541,74 @@ describe('the hosted model on the instance’s key (#1097)', () => {
     });
     const { fetch } = hostedFetch(model);
     const connection = createHostedModel({ baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch });
-    expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'refused' });
+    expect(await connection.turn(request())).toStrictEqual({
+      ok: false,
+      failure: 'refused',
+      unbilled: true,
+    });
+  });
+
+  it.each([
+    [401, true],
+    [402, true],
+    [403, true],
+    [429, true],
+    [400, undefined],
+    [404, undefined],
+    [408, undefined],
+    [500, undefined],
+    [503, undefined],
+  ])(
+    'says whether a %i can have been billed: the service did no work, %s (#5167)',
+    async (code, unbilled) => {
+      const model = await fake({ kind: 'status', status: code, body: '{}' });
+      const { fetch } = hostedFetch(model);
+      const turn = await createHostedModel({
+        baseUrl: HOSTED,
+        model: 'm',
+        apiKey: KEY,
+        fetch,
+      }).turn(request());
+      expect(model.requests).toHaveLength(1);
+      expect(turn.ok ? 'answered' : turn.unbilled).toBe(unbilled);
+    },
+  );
+
+  it('says a connection that was refused was not billed, and one that dropped may have been (#5167)', async () => {
+    const model = await fake({ kind: 'hang-up' });
+    const { fetch } = hostedFetch(model);
+    const connection = createHostedModel({ baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch });
+    expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'unreachable' });
+    await model.close();
+    server = undefined;
+    expect(await connection.turn(request())).toStrictEqual({
+      ok: false,
+      failure: 'unreachable',
+      unbilled: true,
+    });
+  });
+
+  it.each([
+    ['ENOTFOUND', true],
+    ['EAI_AGAIN', true],
+    ['ECONNRESET', false],
+    ['UND_ERR_SOCKET', false],
+  ])('reads %s, the cause of a failed fetch, as never connected: %s (#5167)', (code, never) => {
+    const cause = Object.assign(new Error('no'), { code });
+    expect(didNoWork(new TypeError('fetch failed', { cause }))).toBe(never);
+  });
+
+  it('does not say a turn given up while it waited was not billed (#5167)', async () => {
+    const controller = new AbortController();
+    const fetch = (() => {
+      controller.abort();
+      return Promise.reject(Object.assign(new Error('no'), { code: 'ECONNREFUSED' }));
+    }) as typeof globalThis.fetch;
+    const connection = createHostedModel({ baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch });
+    expect(await connection.turn({ ...request(), signal: controller.signal })).toStrictEqual({
+      ok: false,
+      failure: 'aborted',
+    });
   });
 
   it('adds the shared key’s extra fields to every request, and changes no other field of it (#4002)', async () => {
@@ -585,11 +653,15 @@ describe('the hosted model on the instance’s key (#1097)', () => {
         told += 1;
       },
     };
-    const refused = { ok: false, failure: 'refused' };
+    const refused = { ok: false, failure: 'refused', unbilled: true };
     expect(await createHostedModel(base).turn(request())).toStrictEqual(refused);
     expect(told).toBe(0);
     const connection = createHostedModel({ ...base, shared });
-    expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'no-credit' });
+    expect(await connection.turn(request())).toStrictEqual({
+      ok: false,
+      failure: 'no-credit',
+      unbilled: true,
+    });
     expect(told).toBe(1);
     expect(await connection.turn(request())).toStrictEqual(refused);
     expect(told).toBe(1);

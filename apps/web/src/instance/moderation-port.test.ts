@@ -785,6 +785,70 @@ describe('reports, suspending and hiding — #83, #905, #955', () => {
     });
   });
 
+  it('reads a room’s report without its figures once the rider deleted their account, and decides it (#5309)', async () => {
+    const { world, moderator, rider } = await moderatedWorld();
+    const dafydd = await rider('Dafydd');
+    await moderator.decideRegistration(dafydd.athleteId, 'approve', 'ok');
+    await world.freshRead((store) =>
+      store.putReport({
+        athleteId: null,
+        targetAthleteId: dafydd.athleteId,
+        reason: 'In a room: a plausibility flag, over 18 W/kg for 5 s',
+        createdAt: 1_790_000_000,
+        roomId: 'room-1',
+        roomTick: 12,
+        flag: { durationSeconds: 5, ceilingWattsPerKilogram: 18 },
+      }),
+    );
+    // The rider's own *Delete my account*, with the code they were shown.
+    const deleted = await world.call('DELETE', '/v1/account', {
+      token: dafydd.token,
+      body: { recoveryCode: dafydd.recoveryCodes[0] },
+    });
+    expect(deleted.status).toBe(204);
+    const { reports } = asModerator(await moderator.read());
+    expect(reports).toEqual([
+      {
+        reportId: reports[0]?.reportId,
+        reporterAthleteId: null,
+        targetAthleteId: dafydd.athleteId,
+        reason: 'In a room: a plausibility flag',
+        createdAt: 1_790_000_000,
+        room: { roomId: 'room-1', tick: 12 },
+      },
+    ]);
+    expect(await moderator.dismissReport(reports[0]?.reportId ?? 0, 'They have left.')).toEqual({
+      kind: 'done',
+    });
+    expect(asModerator(await moderator.read()).reports).toEqual([]);
+  });
+
+  it.each([
+    ['names the room as its reporter', 'a-room'],
+    ['names no reporter', null],
+  ])('reads a room’s report without figures from an instance that %s (#5309)', async (_, sent) => {
+    const row = {
+      reportId: 9,
+      reporterAthleteId: sent,
+      targetAthleteId: 'c'.repeat(32),
+      reason: 'In a room: a plausibility flag',
+      createdAt: 1_790_000_000,
+      roomId: 'room-1',
+      roomTick: 12,
+      flag: null,
+    };
+    const world = await moderatedWorld();
+    const read = (reports: unknown[]) =>
+      answeredAt(world, '/v1/moderation/reports', () =>
+        Response.json({ soleModerator: true, reports }),
+      ).read();
+    expect(asModerator(await read([row])).reports).toEqual([
+      expect.objectContaining({ reportId: 9, reporterAthleteId: null }),
+    ]);
+    // A room's report names its room, whichever way it says who made it.
+    expect((await read([{ ...row, roomId: null, roomTick: null }])).kind).toBe('unreachable');
+  });
+
   it('says the same whether an account does not exist or cannot be acted on', async () => {
     const { moderator, rider, me } = await moderatedWorld();
     const carys = await rider('Carys');
