@@ -95,6 +95,8 @@ Choose to ride against a pacer or with a group before you press Ride. The app re
 
 A RIDE'S FILE FOR ANOTHER SITE
 A new button on each ride saves its file and opens another cycling site's upload page. You choose the file there. The app sends nothing itself.
+
+Files that end in .fit.gz, .gpx.gz or .tcx.gz now open on the Files screen, with no need to unpack them first.
 ```
 
 ### Keywords
