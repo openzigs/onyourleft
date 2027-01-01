@@ -1124,9 +1124,11 @@ done
 
 # --- docs/self-hosting/vps.md: commands that check the clone (#5165) --------------
 
-# One form for each git command typed in the clone on the box: nothing the
-# clone names is started by it. A command is a line of a code block, or code in
-# a sentence that gives git an argument; `git fsck` alone is a name.
+# One form for each git command typed in the clone on the box: the clone's own
+# hooks, file monitor and pager are off. The page says that this is all it
+# covers, and that the checks of section 6.3, step 2 come first for the rest. A command is
+# a line of a code block, or code in a sentence that gives git an argument;
+# `git fsck` alone is a name.
 GUIDE="${ROOT}/docs/self-hosting/vps.md"
 # in_clone <file>: each git command in the guide that reads or changes the
 # clone, one a line, with a sentence's line breaks read as spaces.
@@ -1238,7 +1240,10 @@ else
   bad 'a clone on no tag: with no new clone to put in place it stops before anything moves' "${out}"
 fi
 # shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
-for line in 'no line that sets a `COMPOSE_` or `DOCKER_` name' \
+for line in "Their options switch off the clone's own hooks, file monitor and pager, and nothing else." \
+  'So run the checks in section 6.3, step 2 first' \
+  'The first check below looks for the keys that do, before any git runs, so do it first' \
+  'no line that sets a `COMPOSE_` or `DOCKER_` name' \
   'If one is missing, deploy nothing and keep `onyourleft-old`' \
   'Remove `onyourleft-old` only when `check.sh --inside` passes and'; do
   if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi

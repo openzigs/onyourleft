@@ -944,10 +944,11 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
 brought: a clone whose origin served something other than the project's `main` could pin another key
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
-case. Their options keep git from starting a hook or a file monitor the clone names, but git still reads
-the clone's own configuration, so they do not cover a clone changed on the box itself: for that, first run the checks in
-section 6.3, step 2 (no replace refs, no graft file, nothing in its configuration that runs a program,
-only `.sample` hooks), and stop if any fails. Its comparison with a signed tag has nothing to compare
+case. Their options switch off the clone's own hooks, file monitor and pager, and nothing else. Git still
+reads the clone's configuration, and a `filter` set there runs its program on a checkout or a status, and an
+`uploadpack` on a fetch. So run the checks in section 6.3, step 2 first (no replace refs, no graft file,
+nothing in its configuration that runs a program, only `.sample` hooks), which look for those, and stop if
+any fails. Its comparison with a signed tag has nothing to compare
 yet, because this clone is on no tag. If anybody else may have changed the clone, do not check it here:
 replace it with a fresh clone of your first signed tag, as that step says. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
@@ -1143,8 +1144,8 @@ image `.deployed` names, and where section 8.3's timers are installed,
   the box off or powers it off before anything is read. Otherwise go on. **If it names `.git` or the
   clone's folder**, what git answers there
   may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
-  git's own files without git, runs git so that it starts nothing they name, and compares the files with the
-  released ones. If it finds anything,
+  git's own files without git for anything that would make it run a program, then runs git and compares the
+  files with the released ones. If it finds anything,
   the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
   as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
   **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
@@ -1349,8 +1350,9 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
-   stop here if anything does. Type each command as it is written: the options keep git from starting a
-   hook, a file monitor or a pager the clone names.
+   stop here if anything does. Type each command as it is written: the options switch off the
+   clone's own hooks, file monitor and pager, and nothing else. A `filter` or an `uploadpack` key, say, still
+   runs its program. The first check below looks for the keys that do, before any git runs, so do it first:
    - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
      and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
      (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
