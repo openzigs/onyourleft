@@ -204,6 +204,12 @@ export interface GradientSessionState {
    * as "holding" would be one write ahead of the trainer for about a second.
    */
   readonly asked: GradePercent | undefined;
+  /**
+   * The gradient the trainer last **confirmed**, or `undefined` before the
+   * first answer. Not {@link asked}, which moves when a write is made and moves
+   * back if it is refused: this is the one that says a write has landed (#5083).
+   */
+  readonly confirmed: GradePercent | undefined;
   /** How many writes were attempted. The number that was zero for the whole of #362. */
   readonly writes: number;
   /**
@@ -455,6 +461,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     // up a hill. Both writers set it, and a refused write clears it with the
     // driver's own `restart`, so the two cannot disagree about a fault.
     asked: sent === undefined ? undefined : gradePercent(sent.grade),
+    confirmed: acknowledged === undefined ? undefined : gradePercent(acknowledged),
     writes: writer.attempted(),
     coalesced: writer.coalesced(),
     fault,

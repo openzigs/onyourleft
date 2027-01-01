@@ -7823,6 +7823,8 @@ function GameScreen({
     let heldWhenSaid = shown.asked;
     /** A refusal the rider has still to hear. */
     let owed: string | undefined;
+    /** The grade the trainer had confirmed when {@link owed} was: another one is a write landed since. */
+    let confirmedWhenOwed = shown.confirmed;
     // The HUD's region is one, and *End ride*'s question has it while it is
     // open (`askToEnd`), so a refusal waits for the answer. The region sets its
     // text in place, so a sentence it already holds is heard again only if it
@@ -7837,9 +7839,13 @@ function GameScreen({
       owed = undefined;
     };
     const ease = (): void => {
-      sayOwed();
       // Read BEFORE the next write is offered: offering one clears the fault.
       const now = gradient.state();
+      // #5083: a write has landed since and nothing is wrong now, so the refusal
+      // is no longer true. By the grade CONFIRMED: `fault` and `asked` both move
+      // while a write is only on its way, and that one may be refused too.
+      if (now.fault === undefined && now.confirmed !== confirmedWhenOwed) owed = undefined;
+      sayOwed();
       if (now.asked !== shown.asked || now.fault !== shown.fault) {
         shown = now;
         setPausedRoad(now);
@@ -7852,6 +7858,7 @@ function GameScreen({
           gradientFaultRef.current = now.fault;
           heldWhenSaid = now.asked;
           owed = `Trainer: ${now.fault}`;
+          confirmedWhenOwed = now.confirmed;
           sayOwed();
         }
       }
