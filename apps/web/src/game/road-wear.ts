@@ -296,6 +296,9 @@ export function writeRoadAcross(corridor: RoadCorridor, into: Float32Array): voi
  */
 export const PATCH_REACH_MARGIN_METRES = 0.05;
 
+/** How far each of a frame's patches reaches from its centre, squared: lent to {@link writeRoadPatchReach}. */
+const PATCH_REACH_SQUARED = new Float64Array(MAXIMUM_ROAD_PATCHES);
+
 /**
  * Which of this frame's patches can reach each road vertex's triangles, as a
  * bitmask per vertex (bit `n` is slot `n` of {@link roadPatchUniforms}' array)
@@ -324,6 +327,15 @@ export function writeRoadPatchReach(
   const { vertices, indices } = corridor;
   into.fill(0, 0, Math.min(vertices.length / 3, into.length));
   if (count <= 0) return;
+  const drawn = Math.min(count, MAXIMUM_ROAD_PATCHES);
+  // #4709: each patch's reach once, and not once a triangle: `Math.hypot` makes
+  // three numbers on the heap a call, and this ran it for every patch of every
+  // triangle of the road, on every frame.
+  for (let patch = 0; patch < drawn; patch += 1) {
+    const from = patch * ROAD_PATCH_FLOATS;
+    const radius = Math.hypot(patches[from + 4] as number, patches[from + 5] as number);
+    PATCH_REACH_SQUARED[patch] = radius * radius;
+  }
   for (let at = 0; at + 2 < indices.length; at += 3) {
     const a = indices[at] as number;
     const b = indices[at + 1] as number;
@@ -339,14 +351,13 @@ export function writeRoadPatchReach(
     const minZ = Math.min(az, bz, cz) - PATCH_REACH_MARGIN_METRES;
     const maxZ = Math.max(az, bz, cz) + PATCH_REACH_MARGIN_METRES;
     let reach = 0;
-    for (let patch = 0; patch < count && patch < MAXIMUM_ROAD_PATCHES; patch += 1) {
+    for (let patch = 0; patch < drawn; patch += 1) {
       const from = patch * ROAD_PATCH_FLOATS;
       const px = patches[from] as number;
       const pz = patches[from + 1] as number;
-      const radius = Math.hypot(patches[from + 4] as number, patches[from + 5] as number);
       const dx = Math.max(minX - px, 0, px - maxX);
       const dz = Math.max(minZ - pz, 0, pz - maxZ);
-      if (dx * dx + dz * dz <= radius * radius) reach |= 1 << patch;
+      if (dx * dx + dz * dz <= (PATCH_REACH_SQUARED[patch] as number)) reach |= 1 << patch;
     }
     if (reach === 0) continue;
     into[a] = (into[a] as number) | reach;

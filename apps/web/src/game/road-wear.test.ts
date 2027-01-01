@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { distanceOnRoute } from '@onyourleft/domain';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { bentValleyRoute, circuitRoute, northRoute } from './route-fixtures-testing';
 import {
@@ -411,6 +411,24 @@ describe('which patches can reach each triangle of the road — #1523', () => {
     expect(Array.from(reach.slice(0, 3))).toEqual([1, 1, 1]);
     expect(Math.abs(term(patches, 0, 0, 2.4)) + Math.abs(term(patches, 0, 2.4, 0))).toBe(0);
     expect(Array.from(reach.slice(3))).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it('works each patch’s reach out once a frame, and not once a triangle — #4709', () => {
+    // `Math.hypot` makes numbers on the heap at every call, and this loop runs
+    // over every triangle of the road on every frame.
+    const { corridor, patches, count, reach } = reached(1_000);
+    const again = new Float32Array(reach.length);
+    const hypot = vi.spyOn(Math, 'hypot');
+    try {
+      writeRoadPatchReach(corridor, patches, count, again);
+      expect(hypot).toHaveBeenCalledTimes(count);
+    } finally {
+      hypot.mockRestore();
+    }
+    // The fixture: patches, and many more triangles than patches.
+    expect(count).toBeGreaterThan(1);
+    expect(corridor.indices.length / 3).toBeGreaterThan(100 * count);
+    expect(Array.from(again)).toEqual(Array.from(reach));
   });
 
   it('leaves most of the road with no patch to test, and writes nothing where there are none', () => {
