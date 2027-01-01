@@ -33,10 +33,15 @@ import { sql, type RawBuilder, type Transaction } from 'kysely';
 import type { NamedAccount } from './one-rider.ts';
 import {
   entryOf,
+  cutOf,
+  excerpt,
   noteShown,
   ownerIn,
   passkeyAnswered,
+  startOf,
+  TEXT_SHOWN,
   type AppendEntry,
+  type Excerpt,
   type LookUp,
 } from './rider-admin.ts';
 import type { InstanceDatabase } from './schema.ts';
@@ -73,7 +78,7 @@ export interface AuditQuery {
   readonly action: { readonly log: AuditLog; readonly name: string } | null;
   readonly outcome: AuditOutcome | null;
   readonly search: {
-    /** A whole account id, or words of a moderation entry's reason. */
+    /** A whole account id, or words of a moderation entry's reason, as much of it as is shown. */
     readonly words: string;
     /** Whether an entry says them in its action or its detail, as the page draws the two. */
     readonly says: (log: AuditLog, action: string, detail: string | null) => boolean;
@@ -97,7 +102,7 @@ export interface AuditEntry extends AuditPlace {
   readonly reportId: number | null;
   readonly roomId: string | null;
   /** A moderation entry's, in the words of whoever gave it. */
-  readonly reason: string | null;
+  readonly reason: Excerpt | null;
 }
 
 export interface AuditPage {
@@ -123,6 +128,7 @@ interface AuditRow {
   readonly report_id: number | null;
   readonly room_id: string | null;
   readonly reason: string | null;
+  readonly reason_cut: number | null;
 }
 
 type Condition = RawBuilder<unknown>;
@@ -152,7 +158,7 @@ function operatorRows(query: AuditQuery, owner: string, said: string): Condition
   const { log, action, outcome, search } = query;
   return sql`select 'operator' as log, id, at, actor_athlete_id as actor, source, action,
       outcome, detail, passkey_id, account_id as about, null as report_id, null as room_id,
-      null as reason
+      null as reason, null as reason_cut
     from operator_log where ${held([
       ...shared(query, owner),
       ...(log === 'moderation' ? [sql`false`] : []),
@@ -175,7 +181,7 @@ function moderationRows(query: AuditQuery, owner: string, said: string): Conditi
   const ended = sql`case when action like 'refused\\_%' escape '\\' then 'refused' else 'done' end`;
   return sql`select 'moderation' as log, id, at, actor_athlete_id as actor, null as source, action,
       ${ended} as outcome, null as detail, null as passkey_id, target_athlete_id as about,
-      report_id, room_id, reason
+      report_id, room_id, ${startOf('reason')} as reason, ${cutOf('reason')} as reason_cut
     from moderation_log where ${held([
       ...shared(query, owner),
       ...(log === 'operator' ? [sql`false`] : []),
@@ -191,7 +197,7 @@ function moderationRows(query: AuditQuery, owner: string, said: string): Conditi
         ? []
         : [
             sql`(actor_athlete_id = ${search.words} or target_athlete_id = ${search.words}
-              or replace(reason, '’', '''') like ${containing(straight(search.words))} escape '\\'
+              or replace(substr(reason, 1, ${TEXT_SHOWN}), '’', '''') like ${containing(straight(search.words))} escape '\\'
               or action in (select value from json_each(${said})))`,
           ]),
     ])}`;
@@ -286,7 +292,7 @@ export async function auditPage(
       about: account(row.about),
       reportId: row.report_id,
       roomId: row.room_id,
-      reason: row.reason,
+      reason: row.reason === null ? null : excerpt(row.reason, row.reason_cut),
     })),
     total: Number(counted.rows[0]?.n ?? 0),
     older:

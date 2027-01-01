@@ -29,6 +29,7 @@ import {
   type ModerationWorld,
   type SoleModeratorWorld,
 } from '../moderation/moderation-testing.ts';
+import { MAXIMUM_REASON_LENGTH } from '../moderation/moderation.ts';
 import { createIdentity, DEFAULT_LIMITS, INVITE_LIFETIME_SECONDS } from './identity.ts';
 import { TEST_ORIGIN, testDevice, type TestDevice } from './identity-testing.ts';
 import { wholeModerationLog } from '../store/testing/index.ts';
@@ -165,6 +166,26 @@ describe('the four registration modes (#775)', () => {
     // And other riders cannot see them.
     const seen = await w.as(w.owner, 'GET', `/v1/athletes/${session.body.athleteId as string}`);
     expect(seen.status).toBe(404);
+  });
+
+  it('invite: its reason has the limit of every other one, in characters, and is kept trimmed', async () => {
+    const w = await start('invite');
+    const mint = (reason: unknown) => w.as(w.owner, 'POST', '/v1/moderation/invites', { reason });
+    for (const [reason, problem] of [
+      ['   ', 'must not be empty'],
+      ['\u{1f6b2}'.repeat(MAXIMUM_REASON_LENGTH + 1), 'must be at most 1000 characters'],
+    ]) {
+      const refused = await mint(reason);
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({ error: { fields: [{ field: 'reason', problem }] } });
+    }
+    const longest = '\u{1f6b2}'.repeat(MAXIMUM_REASON_LENGTH);
+    expect((await mint(` ${longest} `)).status).toBe(200);
+    const log = await w.as(w.owner, 'GET', '/v1/moderation/log');
+    const { items } = log.body as { items: { action: string; reason: string }[] };
+    expect(
+      items.filter(({ action }) => action === 'mint_invite').map(({ reason }) => reason),
+    ).toEqual([longest]);
   });
 
   it('invite: only with a moderator’s invitation, spent once, and not after it expires', async () => {

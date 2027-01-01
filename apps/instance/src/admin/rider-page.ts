@@ -25,6 +25,7 @@ import {
   type ShownAddress,
 } from '../store/one-rider.ts';
 import { SETUP_INVITE_REASON } from '../setup/setup-routes.ts';
+import type { Excerpt } from '../store/rider-admin.ts';
 import type { LoggedActionKind } from '../store/sql-store.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { card, logCells, outcomeHtml, readableMoment, stepUpForm } from './pages.ts';
@@ -126,21 +127,25 @@ const words = (text: string): string =>
 /**
  * Whose the reason of a moderation entry is. The server writes three itself
  * (ADR 0130 D-7): two by their action, and the setup page's invitation by its
- * sentence, because a moderator gives the reason of one made in the app.
+ * sentence in an entry of the owner's, because a moderator gives the reason
+ * of one made in the app.
  */
-export function whose(action: string, reason: string): string {
+export function whose(action: string, reason: string, byOwner: boolean): string {
   const name = action.replace(/^refused_/, '');
   const isServers =
     name === 'rotate_voice' ||
     name === 'activate_moderator_key' ||
-    (action === 'mint_invite' && reason === SETUP_INVITE_REASON);
+    (byOwner && action === 'mint_invite' && reason === SETUP_INVITE_REASON);
   if (isServers) return 'The server’s words';
   return name === 'host_remove_from_room' ? 'The host’s words' : 'The moderator’s words';
 }
 
-/** Somebody's own words, and whose they are. */
-export const quoted = (by: string, text: string): string =>
-  `<p class="whose">${by}</p>\n<blockquote>${words(text)}</blockquote>`;
+/** Under a text that is longer than an admin page reads (`store/rider-admin.ts` §`TEXT_SHOWN`). */
+export const TEXT_CUT_TEXT = 'Only the start of this text is shown.';
+
+/** Somebody's own words, and whose they are; and whether there are more. */
+export const quoted = (by: string, { text, cut }: Excerpt): string =>
+  `<p class="whose">${by}</p>\n<blockquote>${words(text)}</blockquote>${cut ? `\n<p class="hint">${TEXT_CUT_TEXT}</p>` : ''}`;
 
 /** The account's name and its whole id, which a name cannot pass for. */
 export const account = ({ id, displayName }: NamedAccount): string =>
@@ -310,7 +315,8 @@ const actionsPart = (view: RiderView): string =>
             ...(reportId === null ? [] : [['Report', String(reportId)] as const]),
             ...(roomId === null ? [] : [['Room', `<code>${escapeHtml(roomId)}</code>`] as const]),
           ]),
-          quoted(whose(action, reason), reason),
+          // An invitation is about nobody, so none is on a rider's page.
+          quoted(whose(action, reason.text, false), reason),
         ].join('\n'),
       ),
     ),
