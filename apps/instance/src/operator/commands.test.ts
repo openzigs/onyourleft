@@ -755,6 +755,8 @@ describe('a restore that is cut short (#5164)', () => {
       expect(cut.status).toBe(1);
       expect(cut.stderr).toContain('(EACCES). Nothing in place was changed.');
       expect(cut.stderr).not.toContain('blobs.replaced');
+      expect(cut.stderr).not.toContain('could not all be removed');
+      expect(cut.stderr).not.toContain('do not start the instance');
       await untouched(data);
       await doneAgain(data, snapshot);
     },
@@ -840,6 +842,67 @@ describe('a restore that is cut short (#5164)', () => {
     await doneAgain(data, snapshot);
   });
 
+  it('puts the files in place when their folder is named with a slash at its end', async () => {
+    const { data, snapshot } = await killedInstance();
+    const restored = await inProcess(
+      { ...data, blobs: `${data.blobs}/` },
+      'restore',
+      snapshot,
+      '--force',
+    );
+    expect(restored.status, restored.stderr).toBe(0);
+    await doneAgain(data, snapshot);
+  });
+
+  it('puts the folder of the database on the disk before it moves files that are in another', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const steps = join(root, 'steps');
+    const files = { ...data, blobs: join(root, 'files', 'blobs') };
+    await mkdir(join(root, 'files'));
+    await rename(data.blobs, files.blobs);
+    expect(cutRestore(files, snapshot, { steps }).status).toBe(0);
+    const made = (await readFile(steps, 'utf8')).trim().split('\n');
+    const at = made.indexOf('rename instance.sqlite.restoring to instance.sqlite');
+    expect(made.slice(at + 1, at + 4)).toEqual([
+      'sync killed',
+      'sync files',
+      'rename blobs to blobs.replaced',
+    ]);
+  });
+
+  it.each(['cp to objects', 'rm instance.sqlite-shm'] as const)(
+    'names the copies it could not remove when it stops at %s',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const cut = cutRestore(data, snapshot, { 'fail-from': String(STEPS.indexOf(name) + 1) });
+      expect(cut.status).toBe(1);
+      const left = (await copiesLeft(data)).sort().reverse();
+      expect(left).toEqual(['instance.sqlite.restoring', 'blobs.restoring']);
+      expect(cut.stderr).toContain(
+        `could not all be removed: ${left.join(', ')}. The next restore`,
+      );
+      await doneAgain(data, snapshot);
+    },
+  );
+
+  it.each(['cp to objects', 'rm instance.sqlite-shm'] as const)(
+    'keeps the files of before while none are in place, when a second restore stops at %s, and warns of it',
+    async (name) => {
+      const { data, snapshot } = await killedInstance();
+      const files = await readdir(join(data.blobs, 'objects'));
+      const first = STEPS.indexOf('rename blobs.restoring to blobs') + 1;
+      expect(cutRestore(data, snapshot, { kill: String(first) }).signal).toBe('SIGKILL');
+      expect(existsSync(data.blobs)).toBe(false);
+      // One step fewer before the log: what an earlier restore left is not cleared yet.
+      const at = STEPS.indexOf(name) + (name === 'cp to objects' ? 1 : 0);
+      const cut = cutRestore(data, snapshot, { fail: String(at) });
+      expect(cut.status).toBe(1);
+      expect(cut.stderr).toContain('do not start the instance before a restore has finished');
+      expect(await readdir(join(`${data.blobs}.replaced`, 'objects'))).toEqual(files);
+      await doneAgain(data, snapshot);
+    },
+  );
+
   it('does not follow a link at its lock', async () => {
     const { root, data, snapshot } = await killedInstance();
     const elsewhere = join(root, 'elsewhere');
@@ -903,11 +966,17 @@ describe('a restore that is cut short (#5164)', () => {
   });
 
   it('refuses files that are a volume of their own before anything is touched, and says what to set', async () => {
-    const { data, snapshot } = await killedInstance();
+    const made = await killedInstance();
+    const { snapshot } = made;
+    // A space, which the system's list writes in octal.
+    const folder = join(made.root, 'a folder');
+    await rename(join(made.data.database, '..'), folder);
+    const data = { database: join(folder, 'instance.sqlite'), blobs: join(folder, 'blobs') };
     const mount = join(await realpath(join(data.blobs, '..')), 'blobs');
     const cut = cutRestore(data, snapshot, { mount });
     expect(cut.status).toBe(1);
     expect(cut.stderr).toContain('blobs is a volume of its own');
+    expect(cut.stderr).toContain('remove the old files at the top of that volume by hand');
     await untouched(data);
     // One at the folder above, as in the templates, is none of this.
     expect(cutRestore(data, snapshot, { mount: join(mount, '..') }).status).toBe(0);

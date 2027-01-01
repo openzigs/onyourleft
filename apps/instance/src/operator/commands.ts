@@ -17,7 +17,7 @@ import {
   statfs,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
@@ -1101,7 +1101,7 @@ export async function verify(paths: DataPaths) {
 }
 
 export async function restore(
-  paths: DataPaths,
+  { database, blobs }: DataPaths,
   snapshot: string,
   options: {
     readonly force?: boolean;
@@ -1109,6 +1109,8 @@ export async function restore(
     readonly keys?: KeyEnvironment;
   } = {},
 ) {
+  // A name that ends in a slash would put the copies INSIDE the folder they are for (#5164).
+  const paths: DataPaths = { database: resolve(database), blobs: resolve(blobs) };
   // The whole command, its log entry too: one refused because another runs opens nothing (#5164).
   return holdingThePlace(paths.database, async () => {
     // Logged into the database it RESTORED, once the data is in place and checked.
@@ -1273,14 +1275,12 @@ const asideOf = (blobs: string): string => `${blobs}.replaced`;
  * folder is moved aside and removed only once the new one is in place (#5164).
  * Answers whether some of it could not be removed.
  */
-async function replaceBlobs(staged: string, path: string): Promise<boolean> {
+async function replaceBlobs(staged: string, path: string, database: string): Promise<boolean> {
   const aside = asideOf(path);
   try {
     // The database's own rename, before the files that go with the old one.
-    await syncFolder(dirname(path));
-    if ((await lstat(path).catch(() => undefined)) !== undefined) {
-      await renameRetrying(path, aside);
-    }
+    for (const folder of new Set([dirname(database), dirname(path)])) await syncFolder(folder);
+    if (await isThere(path)) await renameRetrying(path, aside);
     await renameRetrying(staged, path);
     await syncFolder(dirname(path));
   } catch (error) {
@@ -1370,7 +1370,7 @@ async function placeRestore(
   // was (#895's review, N1), which is what `deploy.sh` tells an operator.
   if (await isMount(paths.blobs)) {
     throw new CommandError(
-      `The restore stopped: ${basename(paths.blobs)} is a volume of its own, so its folder cannot be replaced. Nothing in place was changed. Set OYL_INSTANCE_BLOBS to a folder inside that volume, then do the restore again.`,
+      `The restore stopped: ${basename(paths.blobs)} is a volume of its own, so its folder cannot be replaced. Nothing in place was changed. Set OYL_INSTANCE_BLOBS to a folder inside that volume, then do the restore again. Once it has finished, remove the old files at the top of that volume by hand: they are riders’ files from before.`,
     );
   }
   const placed = await placeChecked(paths, snapshot, manifest, options);
@@ -1388,20 +1388,37 @@ async function placeChecked(
   const stagedDatabase = `${paths.database}.restoring`;
   const stagedBlobs = `${paths.blobs}.restoring`;
   const aside = asideOf(paths.blobs);
-  const dropCopies = async () => {
+  /**
+   * An earlier restore stopped between its two renames: the database in place
+   * has no files, and the ones before them wait in `aside` (#5164).
+   */
+  const unfinished =
+    (await isThere(paths.database)) && !(await isThere(paths.blobs)) && (await isThere(aside));
+  /** What a restore that stops before the exchange leaves, for the end of its message. */
+  const dropCopies = async (): Promise<string> => {
     await removeDatabase(stagedDatabase).catch(() => undefined);
     await rm(stagedBlobs, { recursive: true, force: true }).catch(() => undefined);
+    const names = [...DATABASE_SUFFIXES.map((suffix) => `${stagedDatabase}${suffix}`), stagedBlobs];
+    const left: string[] = [];
+    for (const name of names) if (await isThere(name)) left.push(basename(name));
+    const copies =
+      left.length === 0
+        ? ''
+        : ` The copy of the snapshot, which holds riders’ data, could not all be removed: ${left.join(', ')}. The next restore clears it first; if you do none, remove it by hand.`;
+    return unfinished
+      ? `${copies} An earlier restore stopped part way, and the files of the database in place are missing: do not start the instance before a restore has finished.`
+      : copies;
   };
   let checked: { readonly rows: Record<string, number>; readonly blobs: number };
   try {
     checked = await stageAndCheck();
   } catch (error) {
     // Nothing was replaced: the copies go, so that they do not fill the disk.
-    await dropCopies();
-    if (error instanceof CommandError) throw error;
-    const left = (await lstat(aside).catch(() => undefined)) !== undefined;
+    const after = await dropCopies();
+    if (error instanceof CommandError) throw new CommandError(`${error.message}${after}`);
+    const left = await isThere(aside);
     throw new CommandError(
-      `The restore stopped while it copied and checked the snapshot (${fileProblem(error)}). Nothing in place was changed. If the disk is full, make room, then do the restore again.${left ? ` ${basename(aside)}, which an earlier restore left, takes room too.` : ''}`,
+      `The restore stopped while it copied and checked the snapshot (${fileProblem(error)}). Nothing in place was changed. If the disk is full, make room, then do the restore again.${left ? ` ${basename(aside)}, which an earlier restore left, takes room too.` : ''}${after}`,
     );
   }
 
@@ -1410,8 +1427,9 @@ async function placeChecked(
   try {
     try {
       // What an earlier restore could not remove, or was stopped before: only
-      // now, when the new files are known to be good and on the disk.
-      await rm(aside, { recursive: true, force: true });
+      // now, when the new files are known to be good and on the disk. While
+      // no files are in place, they stay until the new ones are.
+      if (!unfinished) await rm(aside, { recursive: true, force: true });
     } catch (error) {
       throw new CommandError(
         `The restore stopped: ${basename(aside)}, which an earlier restore left, could not be removed (${fileProblem(error)}). Nothing in place was changed. Remove it by hand, then do the restore again.`,
@@ -1419,10 +1437,11 @@ async function placeChecked(
     }
     await replaceDatabase(stagedDatabase, paths.database);
   } catch (error) {
-    await dropCopies();
-    throw error;
+    const after = await dropCopies();
+    if (!(error instanceof CommandError)) throw error;
+    throw new CommandError(`${error.message}${after}`);
   }
-  const oldFilesLeft = await replaceBlobs(stagedBlobs, paths.blobs);
+  const oldFilesLeft = await replaceBlobs(stagedBlobs, paths.blobs, paths.database);
   return {
     command: 'restore',
     takenAt: manifest.takenAt,
