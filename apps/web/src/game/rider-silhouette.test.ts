@@ -440,20 +440,56 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
       vertexShader: string;
       fragmentShader: string;
     };
+    // The quad as it is drawn: its corners, and its two triangles.
+    const quad = belt.mesh.geometry;
+    const corners = Array.from({ length: quad.getAttribute('position').count }, (_, at) => [
+      quad.getAttribute('position').getX(at),
+      0,
+      quad.getAttribute('position').getZ(at),
+    ]);
+    const index = Array.from(quad.getIndex()?.array ?? []);
+    /** What each corner puts into the point `s` and `t` of the way over the quad, as the GPU weighs them. */
+    const weighedAt = (s: number, t: number): number[] => {
+      for (let first = 0; first < index.length; first += 3) {
+        const [a, b, c] = index.slice(first, first + 3) as [number, number, number];
+        const [ax, , az] = corners[a] as [number, number, number];
+        const [bx, , bz] = corners[b] as [number, number, number];
+        const [cx, , cz] = corners[c] as [number, number, number];
+        const whole = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+        const ofB = ((s - ax) * (cz - az) - (cx - ax) * (t - az)) / whole;
+        const ofC = ((bx - ax) * (t - az) - (s - ax) * (bz - az)) / whole;
+        if (Math.min(ofB, ofC, 1 - ofB - ofC) < -1e-9) continue;
+        return corners.map((_, at) =>
+          at === a ? 1 - ofB - ofC : at === b ? ofB : at === c ? ofC : 0,
+        );
+      }
+      throw new Error('the quad has a hole');
+    };
     const between = (text: string, from: string, to: string): string => {
       const [start, end] = [text.indexOf(from), text.indexOf(to)];
       if (start < 0 || end < start) throw new Error(`the shader has no ${from}`);
       return text.slice(start, end);
     };
-    // The shipped text of the heights a point is cast from, of how many of them
-    // are read and where, of one read of the picture, and of the quad; the loop
-    // round the read is this test's own.
-    const program = new GlslProgram(`
-vec2 heights(float across, float along, vec4 oylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
+    // The shipped text of a corner of the quad, of the heights a point is cast
+    // from, of how many of them are read and where, and of one read of the
+    // picture; the loop round the read is this test's own, and so is what the
+    // GPU does between the corners (`weighedAt`). ⚠️ The corner's lines are
+    // never worked out at a point on the road: they are right there only while
+    // they are straight over the quad, which is what this holds (#4877).
+    const corner = (gives: string, value: string): string => `
+${gives}(vec3 position, vec4 oylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
+  vec2 vOylGround = vec2(0.0);
+  vec2 vOylThrow = vec2(0.0);
   vec2 vOylLow = vec2(0.0);
   vec2 vOylHigh = vec2(0.0);
   vec2 vOylEnds = vec2(0.0);
-  ${between(vertexShader, 'float away =', 'vOylOften = max(')}
+  ${between(vertexShader, 'float margin =', 'vOylOften = max(')}
+  return ${value};
+}`;
+    const program = new GlslProgram(`
+${corner('vec4 cornerLines', 'vec4(vOylLow, vOylHigh)')}
+${corner('vec4 cornerPlace', 'vec4(vOylEnds, vOylGround)')}
+vec2 heights(vec2 vOylLow, vec2 vOylHigh, vec2 vOylEnds, vec4 oylBounds) {
   ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
   return vec2(low, high);
 }
@@ -505,15 +541,43 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
           Math.min(0, height * thrown.x) - area.acrossMin,
           6,
         );
+        const atCorners = corners.map((position) =>
+          ['cornerLines', 'cornerPlace'].flatMap(
+            (name) =>
+              program.call(
+                name,
+                position,
+                [thrown.x, thrown.z, 0, 0],
+                bounds,
+                rim,
+                taper,
+              ) as number[],
+          ),
+        );
+        /** What reaches the fragment at a point on the road: the lines, the ends and the point. */
+        const reaching = (across: number, along: number): number[] => {
+          const weights = weighedAt(
+            (across - area.acrossMin) / (area.acrossMax - area.acrossMin),
+            (along - area.alongMin) / (area.alongMax - area.alongMin),
+          );
+          return Array.from({ length: 8 }, (_, at) =>
+            weights.reduce((sum, weight, of) => sum + weight * (atCorners[of]?.[at] as number), 0),
+          );
+        };
         const often = program.call('often', [thrown.x, thrown.z, 0, 0], reads) as number;
         let covered = 0;
         for (let across = area.acrossMin; across <= area.acrossMax; across += 0.31) {
-          for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
-            const ground = [across, along];
+          // Off the quad's own edge: from it, one point of the 3 131 reads on the
+          // line between two texels, where the last bit picks one or the other.
+          for (let along = area.alongMin + 0.01; along <= area.alongMax; along += 0.23) {
+            const reached = reaching(across, along);
+            const ground = reached.slice(6);
+            expect(ground[0]).toBeCloseTo(across, 6);
+            expect(ground[1]).toBeCloseTo(along, 6);
             const sun = [thrown.x, thrown.z];
             const [low, high] = program.call(
               'heights',
-              ...[across, along, [...sun, 0, 0], bounds, rim, taper],
+              ...[reached.slice(0, 2), reached.slice(2, 4), reached.slice(4, 6), bounds],
             ) as [number, number];
             let cover = 0;
             const range = high - low;
