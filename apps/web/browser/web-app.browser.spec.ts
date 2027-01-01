@@ -455,12 +455,14 @@ test.describe('Send to Strava in the browser copy — #5103', () => {
     const warning = page.locator('.oyl-ride-actions .oyl-send-ride__whole');
     await expect(warning).toHaveText(WHOLE_RIDE_TEXT);
     const buttons = page.locator('.oyl-ride-actions').locator('button, a');
-    const tops = await buttons.evaluateAll((all) =>
-      all.map((each) => Math.round(each.getBoundingClientRect().top)),
-    );
+    // Both in one step: the ride's pane is still sliding open.
+    const { tops, line } = await buttons.evaluateAll((all) => ({
+      tops: all.map((each) => Math.round(each.getBoundingClientRect().top)),
+      line: document.querySelector('.oyl-send-ride__whole')?.getBoundingClientRect().top,
+    }));
     expect(tops).toHaveLength(3);
     expect(new Set(tops).size).toBe(1);
-    expect((await warning.boundingBox())?.y).toBeGreaterThan(tops[0] ?? Number.NaN);
+    expect(line).toBeGreaterThan(tops[0] ?? Number.NaN);
     expect(tabs).toEqual([]);
     expect(downloads).toEqual([]);
 
