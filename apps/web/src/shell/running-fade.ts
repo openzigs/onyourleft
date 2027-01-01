@@ -77,7 +77,7 @@ export function endFadeIfStalled(): void {
  *
  * - the app ended it ({@link endRunningFade});
  * - the browser ended it because the window changed size. React drops that one
- *   itself, by the message Chromium used to give; Chromium 153 words it
+ *   itself, by the message Chromium used to give; Chromium 160 words it
  *   differently.
  *
  * ⚠️ Nothing else is dropped: a transition the browser gave up on is a
@@ -85,11 +85,14 @@ export function endFadeIfStalled(): void {
  * asked for.
  */
 export function reportRecovered(error: unknown): void {
-  if (error instanceof DOMException) {
-    if (error.name === 'AbortError' && ending.size > 0) {
+  // React's development build wraps the browser's exception in an `Error` of
+  // its own, with the exception as its `cause`.
+  const thrown = error instanceof Error && error.cause !== undefined ? error.cause : error;
+  if (thrown instanceof DOMException) {
+    if (thrown.name === 'AbortError' && ending.size > 0) {
       return;
     }
-    if (error.name === 'InvalidStateError' && /viewport size changed/i.test(error.message)) {
+    if (thrown.name === 'InvalidStateError' && /viewport size changed/i.test(thrown.message)) {
       return;
     }
   }

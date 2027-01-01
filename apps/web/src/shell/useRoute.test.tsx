@@ -12,7 +12,7 @@
  * which is how `AppShell`'s `immersive` reaches a navigation made mid-ride.
  */
 
-import { act, addTransitionType, startTransition, type JSX } from 'react';
+import { act, addTransitionType, startTransition, ViewTransition, type JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
@@ -176,6 +176,16 @@ describe('a transition that stalls — #4662', () => {
     });
   }
 
+  /** The route's view as `AppShell` draws it: keyed by route, in a `<ViewTransition>`. */
+  function Faded(): JSX.Element {
+    const { route } = useRoute(() => true);
+    return (
+      <ViewTransition key={route.id} enter="oyl-route" exit="oyl-route" default="none">
+        <p>{route.id}</p>
+      </ViewTransition>
+    );
+  }
+
   let reported: unknown[] = [];
 
   beforeEach(() => {
@@ -239,6 +249,40 @@ describe('a transition that stalls — #4662', () => {
     }
   });
 
+  it('is armed inside the update of the transition React starts, and not after it', async () => {
+    // A browser that stalls: it runs the update, and then neither `ready` nor
+    // `finished` settles until the transition is ended. React runs passive
+    // effects only once a transition is over, so one of those would never arm.
+    const { transition, skip } = preparing();
+    const stalled = Object.assign(transition, { finished: transition.ready });
+    stalled.finished.catch(() => undefined);
+    const started = vi.fn((options: { update: () => unknown }) => {
+      running(stalled);
+      options.update();
+      return stalled;
+    });
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, value: started });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { status: 'loaded' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      mounted = await mount(<Faded />);
+      await act(async () => {
+        globalThis.history.replaceState(null, '', '#/activities');
+        globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+        await Promise.resolve();
+      });
+      expect(started).toHaveBeenCalledTimes(1);
+      expect(mounted.container.textContent).toBe('activities');
+      expect(skip).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(FADE_STALL_MS);
+      expect(skip).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      Reflect.deleteProperty(document, 'startViewTransition');
+      Reflect.deleteProperty(document, 'fonts');
+    }
+  });
+
   it('does nothing when no transition is running', async () => {
     running(null);
     mounted = await mount(<Probe />);
@@ -253,8 +297,13 @@ describe('a transition that stalls — #4662', () => {
     running(transition);
     const timeout = new DOMException('DOM update timed out', 'TimeoutError');
     endRunningFade();
+    // As React's development build hands them over.
+    const wrapped = (cause: unknown): Error => new Error('A ViewTransition…', { cause });
+    reportRecovered(wrapped(new DOMException('Transition was skipped', 'AbortError')));
+    const wrappedTimeout = wrapped(timeout);
+    reportRecovered(wrappedTimeout);
     reportRecovered(timeout);
-    // Chromium 153's words, which `react-dom` 19.3 does not know.
+    // Chromium 160's words, which `react-dom` 19.3 does not know.
     reportRecovered(
       new DOMException(
         'Transition was aborted because of invalid state. Viewport size changed',
@@ -264,12 +313,14 @@ describe('a transition that stalls — #4662', () => {
     const invalid = new DOMException('Something else', 'InvalidStateError');
     reportRecovered(invalid);
     await react;
-    expect(reported).toEqual([timeout, invalid]);
+    expect(reported).toEqual([wrappedTimeout, timeout, invalid]);
     // The mark is gone with it: an end the app did not ask for is reported.
     await settle();
     const other = new DOMException('Transition was skipped', 'AbortError');
     reportRecovered(other);
-    expect(reported).toEqual([timeout, invalid, other]);
+    const wrappedOther = wrapped(other);
+    reportRecovered(wrappedOther);
+    expect(reported).toEqual([wrappedTimeout, timeout, invalid, other, wrappedOther]);
   });
 });
 
