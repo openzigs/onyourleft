@@ -710,11 +710,6 @@ function ImportPanel({
       <p className="oyl-muted">
         Import a FIT, GPX or TCX file — including the bulk export from your Strava account.
       </p>
-      {/* #5284, draft wording. Apart from the line above, which is ADR 0009 R3's own. */}
-      <p className="oyl-muted">
-        Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the
-        files or the folder from it.
-      </p>
       <div className="oyl-transfer__form">
         <label htmlFor="oyl-import-files" id="oyl-import-files-label">
           Activity files
@@ -848,6 +843,11 @@ function ImportHelp(): JSX.Element {
       <p className="oyl-muted">
         Choose as many as you like; each one is reported on its own, and one file that cannot be
         read does not stop the rest.
+      </p>
+      {/* #5284. Here and not under the heading, which keeps one short line (#1013). */}
+      <p className="oyl-muted">
+        Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the
+        files or the folder from it.
       </p>
       {/*
         #232's third criterion: the two importers' distinct purposes are

@@ -514,7 +514,14 @@ describe('TransferView — a file that was not imported, said plainly (#4017)', 
     const zip = new File([new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])], 'export.zip');
     const port = await openPort();
     mounted = await mount(<TransferView selection="import" port={port} />);
-    expect(document.body.textContent).toContain('Compressed rides (.gz) are opened for you.');
+    // Behind the section's ⓘ: the screen itself keeps one short line (#1013).
+    const help = [...document.querySelectorAll('.oyl-section-help')].find((each) =>
+      (each.querySelector('summary')?.textContent ?? '').includes('Help with Import'),
+    );
+    expect(help?.textContent).toContain(
+      'Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the ' +
+        'files or the folder from it.',
+    );
     await choose([file, zip]);
     await activateWithKeyboard(buttonNamed('Import 2 files'));
     await runToCompletion(finished, 'the batch to finish');
