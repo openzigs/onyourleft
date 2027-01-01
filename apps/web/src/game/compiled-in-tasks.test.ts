@@ -142,13 +142,13 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     }
   });
 
-  it('hands over eight at a time', async () => {
-    await compiledInTasks(compiler, sceneOf(row(20)), CAMERA, () => false);
-    expect(calls.map((call) => call.prepared.length)).toEqual([8, 8, 4]);
+  it('hands over two at a time', async () => {
+    await compiledInTasks(compiler, sceneOf(row(5)), CAMERA, () => false);
+    expect(calls.map((call) => call.prepared.length)).toEqual([2, 2, 1]);
   });
 
   it('prepares nothing in the task it is called in', async () => {
-    const done = compiledInTasks(compiler, sceneOf(row(3)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(2)), CAMERA, () => false);
     await microtasks();
     expect(calls).toEqual([]);
     await done;
@@ -158,7 +158,7 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
   it('puts the work down once a slice is spent, and takes it up a task later', async () => {
     // A batch takes a whole slice: one batch a task.
     compileMs = LOADING_SLICE_MS;
-    const done = compiledInTasks(compiler, sceneOf(row(40)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(10)), CAMERA, () => false);
     const seen: number[] = [];
     while (calls.length < 5) {
       await nextTask();
@@ -169,13 +169,13 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     // Never two batches with no task between them.
     const grown = seen.map((count, at) => count - (seen[at - 1] ?? 0));
     expect(Math.max(...grown)).toBe(1);
-    expect(calls.flatMap((call) => call.prepared)).toHaveLength(40);
+    expect(calls.flatMap((call) => call.prepared)).toHaveLength(10);
   });
 
   it('carries on in the same task while the slice has time left', async () => {
     // Three batches fill a slice.
     compileMs = LOADING_SLICE_MS / 3;
-    const done = compiledInTasks(compiler, sceneOf(row(48)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(12)), CAMERA, () => false);
     await nextTask();
     await microtasks();
     expect(calls).toHaveLength(3);
@@ -226,7 +226,7 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     };
     await compiledInTasks(
       writer,
-      sceneOf(row(20)),
+      sceneOf(row(6)),
       CAMERA,
       () => false,
       () => order.push('send'),

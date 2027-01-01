@@ -42314,8 +42314,14 @@ export const PREPARE_FENCE_LIMIT_MS = 10_000;
 /** How often {@link gpuFinished} and {@link programsLinked} look again. */
 const PREPARE_FENCE_POLL_MS = 16;
 
-/** How many of a scene's drawn objects one call of three's `compile` is handed by {@link compiledInTasks}. */
-const COMPILE_BATCH = 8;
+/**
+ * How many of a scene's drawn objects one call of three's `compile` is handed
+ * by {@link compiledInTasks}: **2**. A call cannot be put down, and with 8 a
+ * made-up dense town's longest task of it was 202 to 294 ms on a desktop
+ * slowed four times, against 132 to 150 ms with 2, for the same time in all
+ * (three loads each, 2026-12-31, #4761).
+ */
+const COMPILE_BATCH = 2;
 
 /**
  * A few of a scene's drawn objects, as three's `compile` walks an object that
