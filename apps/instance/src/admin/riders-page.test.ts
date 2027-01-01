@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../auth/crypto.ts';
 import type { Caller } from '../auth/identity.ts';
 import { createHandler } from '../handler.ts';
+import { escapeHtml } from '../html.ts';
 import { testConfig } from '../instance-testing.ts';
 import {
   codeOf,
@@ -21,8 +22,9 @@ import {
 } from '../moderation/moderation-testing.ts';
 import { fakeRoomRouter } from '../operate/rooms-testing.ts';
 import { adminCode } from '../operator/commands.ts';
-import type { ClientInfo } from '../route-kit.ts';
+import { json, type ClientInfo } from '../route-kit.ts';
 import { madeRoom } from '../rooms/rooms-testing.ts';
+import { ROUTES } from '../routes.ts';
 import { sealedCall } from '../sealed/sealed-testing.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import type { SqlStore } from '../store/sql-store.ts';
@@ -38,7 +40,7 @@ import {
   type AdminRequestOptions,
   type PasskeySession,
 } from './admin-testing.ts';
-import { TYPE_IT_AGAIN_TEXT, WAITING_SHOWN } from './pages.ts';
+import { DECISION_NOT_SHOWN_TEXT, TYPE_IT_AGAIN_TEXT, WAITING_SHOWN } from './pages.ts';
 import { riderText } from './rider-pages.ts';
 import { createRiderData } from './rider-routes.ts';
 
@@ -1156,6 +1158,32 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
       showsNobodyAndAsks(answer.body);
       expect(await answerAgain(local(made), session)).toBe('/admin/accounts?page=3');
     });
+
+    it.each(['approve', 'refuse'] as const)(
+      'does not say that the decision (%s) was made where the rider still waits on another page than the one shown',
+      async (decision) => {
+        // A route that answers as a decision does and changes nothing.
+        const routes = ROUTES.map((route) =>
+          route.path === `/v1/moderation/registrations/{athleteId}/${decision}`
+            ? { ...route, handle: () => Promise.resolve(json({ logId: 1 })) }
+            : route,
+        );
+        const made = await world({ ...approval, routes });
+        manyRiders(made, 40, 'pending');
+        const { status, body } = await decide(
+          made,
+          await signedIn(made),
+          decision,
+          name(0),
+          'Known',
+          3,
+        );
+        expect([status, waitingOn(body)]).toEqual([200, from(20, 29)]);
+        expect(stateOf(made, name(0))).toBe('pending');
+        expect(body).toContain(escapeHtml(DECISION_NOT_SHOWN_TEXT));
+        expect(body).not.toMatch(/autofocus>(Approved|Refused)\.</);
+      },
+    );
 
     it('takes what is no page’s number for the first page, and one past the end for the last', async () => {
       const made = await world(approval);

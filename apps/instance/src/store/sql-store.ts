@@ -3292,7 +3292,8 @@ export interface SqlStore {
   touchAdminSession(tokenSha256: string, at: number): Promise<void>;
   /**
    * Keep which page asked this session for a read check (#5122): the route
-   * table's own path, and the account the page is about, or `null` (#5119).
+   * table's own path and, for Accounts, the number of its page; and the
+   * account the page is about, or `null` (#5119).
    * The newest wins.
    */
   noteAdminReadPage(tokenSha256: string, page: string, account: string | null): Promise<void>;

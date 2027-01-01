@@ -573,7 +573,10 @@ export interface AdminSessionTable {
   readonly passkey_answered_at: number | null;
   /** How many riders its pages have shown since that answer (#5119, migration `operator-log-account`). */
   readonly riders_shown: number;
-  /** The route table's path of the page that asked for a read check, or `NULL`. */
+  /**
+   * The route table's path of the page that asked for a read check and, for
+   * Accounts, the number of its page (`?page=3`), or `NULL`.
+   */
   readonly read_page: string | null;
   /** The account that page is about, or `NULL` (#5119, migration `admin-read-account`). */
   readonly read_account: string | null;

@@ -2378,8 +2378,7 @@ first asks for your passkey, which needs the page's one script.
   refused, what you typed is not kept, and the page says so.
 - **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
   with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
-  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. The VPS compose file fixes
-  this setting at `off`, so the line in the `.env` does nothing there. The page opens only on the
+  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
   server machine's own address (*Admin pages on the server machine*, below), never through a tunnel, and only
   for the owner. Each line says the name and account id, whether the account is active, waiting for
   approval, suspended or refused, when it was made and how it joined, how many of its devices work, how many
