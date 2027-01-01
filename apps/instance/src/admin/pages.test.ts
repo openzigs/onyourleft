@@ -24,6 +24,8 @@ import {
   signInWith,
   type AdminRequestOptions,
   type HandlerOver,
+  adminBrowser,
+  passkeySessionOn,
 } from './admin-testing.ts';
 import { ADMIN_HEADERS } from './headers.ts';
 
@@ -42,7 +44,9 @@ const PORT = 8788;
 const ON_LOOPBACK = { address: '172.30.87.1', listener: 'loopback' } as const;
 
 async function world(): Promise<ModerationWorld> {
-  const made = await startModerationWorld({ admin: { loopbackPort: PORT } });
+  const made = await startModerationWorld({
+    admin: { loopbackPort: PORT, riderPages: true },
+  });
   worlds.push(made);
   return made;
 }
@@ -81,6 +85,16 @@ async function signedIn(made: ModerationWorld, address = '203.0.113.7'): Promise
   return signInWith(made.instance.handler, code, { address });
 }
 
+/** The owner with a confirmed passkey, which every page opens for (#5122). */
+async function withPasskey(made: ModerationWorld): Promise<string> {
+  const session = await passkeySessionOn(
+    adminBrowser(made.instance.handler),
+    { database: made.path, blobs: `${made.path}.blobs` },
+    () => new Date(made.clock.ms),
+  );
+  return session.token;
+}
+
 /** The operator log as the owner reads it: sealed, through the real route. */
 async function ownersLog(made: ModerationWorld): Promise<unknown> {
   const read = await made.as(made.owner, 'GET', '/v1/operate/log?limit=200');
@@ -104,9 +118,20 @@ const LOOPBACK_ONLY: ReadonlySet<string> = new Set(
 const POSTS = ADMIN_ROUTES.filter((route) => route.methods.includes('POST'));
 /** Every GET that shows the instance's state: everything but the sign-in page and the stylesheet. */
 const SIGNED_IN = GETS.filter((route) => route.kind === 'page' || route.kind === 'redirect');
+/** Those of them the tunnel has, too. */
+const SHOWN_HERE = SIGNED_IN.filter((route) => route.loopbackOnly !== true);
 
 /** The headers an answer may carry besides the admin set. */
-const OWN = ['content-type', 'location', 'set-cookie', 'allow', 'retry-after'];
+const OWN = [
+  'content-type',
+  'location',
+  'set-cookie',
+  'allow',
+  'retry-after',
+  // The sign-out's, and one rider's page, which closes by itself (#5119).
+  'clear-site-data',
+  'refresh',
+];
 
 function heldToAdminHeaders(answer: Response, what: string): void {
   for (const [name, value] of Object.entries(ADMIN_HEADERS)) {
@@ -133,6 +158,9 @@ describe('the admin route table (#2645)', () => {
       '/admin',
       '/admin/status',
       '/admin/accounts',
+      '/admin/riders',
+      '/admin/riders/{id}',
+      '/admin/riders/{id}/closed',
       '/admin/backups',
       '/admin/analysis',
       '/admin/rooms',
@@ -148,6 +176,8 @@ describe('the admin route table (#2645)', () => {
       '/admin/sign-out',
       '/admin/accounts/approve',
       '/admin/accounts/refuse',
+      '/admin/riders/search',
+      '/admin/riders/{id}/email',
       '/admin/backups',
       '/admin/rooms/end',
       '/admin/keys/rotate',
@@ -161,6 +191,8 @@ describe('the admin route table (#2645)', () => {
       '/admin/passkeys/add',
       '/admin/passkeys/{id}/revoke',
       '/admin/step-up',
+      '/admin/read-check/options',
+      '/admin/read-check',
     ]);
     for (const route of ADMIN_ROUTES)
       expect(route.path === '/admin' || route.path.startsWith('/admin/')).toBe(true);
@@ -171,7 +203,7 @@ describe('every /admin route carries the admin headers, signed in or not (#2645,
   it('on every GET and every POST of the table, with and without a session', async () => {
     const made = await world();
     const handler = made.instance.handler;
-    const token = await signedIn(made);
+    const token = await withPasskey(made);
     const csrf = await csrfFrom(handler, token);
     const answers: (readonly [string, Response])[] = [];
     for (const route of GETS) {
@@ -197,7 +229,7 @@ describe('every /admin route carries the admin headers, signed in or not (#2645,
     expect(answers.length).toBe(GETS.length * 2 + POSTS.length);
     for (const [what, answer] of answers) heldToAdminHeaders(answer, what);
     // Each signed-in page was served, as a page, to the session.
-    for (const route of SIGNED_IN.filter((each) => each.kind === 'page')) {
+    for (const route of SHOWN_HERE.filter((each) => each.kind === 'page')) {
       const answer = answers.find(([what]) => what === `GET ${route.path} (session)`)?.[1];
       expect(answer?.status, route.path).toBe(200);
       expect(answer?.headers.get('content-type'), route.path).toBe('text/html; charset=utf-8');
@@ -207,7 +239,14 @@ describe('every /admin route carries the admin headers, signed in or not (#2645,
 
 describe('a route served on the loopback listener only is, through the tunnel, a path with no route (#2781, ADR 0080 D-4)', () => {
   it('answers every one exactly as an admin path that does not exist, for every method, with and without a session and its token', async () => {
-    expect([...LOOPBACK_ONLY]).toEqual(['/admin/keys/emergency-kit']);
+    expect([...LOOPBACK_ONLY]).toEqual([
+      '/admin/riders',
+      '/admin/riders/search',
+      '/admin/riders/{id}',
+      '/admin/riders/{id}/email',
+      '/admin/riders/{id}/closed',
+      '/admin/keys/emergency-kit',
+    ]);
     const made = await world();
     const handler = made.instance.handler;
     const token = await signedIn(made);
@@ -222,11 +261,12 @@ describe('a route served on the loopback listener only is, through the tunnel, a
       );
       return { status: sent.status, allow: sent.headers.get('allow'), body: await sent.text() };
     };
-    const missing = await answer('GET', '/admin/no-such-page');
-    expect(missing.status).toBe(404);
-    for (const path of LOOPBACK_ONLY) {
+    for (const cookie of [undefined, token]) {
       for (const method of ['GET', 'POST']) {
-        for (const cookie of [undefined, token]) {
+        const missing = await answer(method, '/admin/no-such-page', cookie);
+        // With no session it is told apart from no other path either (#5122).
+        expect(missing.status).toBe(cookie !== undefined ? 404 : method === 'GET' ? 303 : 403);
+        for (const path of LOOPBACK_ONLY) {
           expect(await answer(method, path, cookie), `${method} ${path}`).toEqual(missing);
         }
       }
@@ -326,7 +366,7 @@ describe('the one script is linked only on the pages with a passkey ceremony, an
   it('the sign-in page, Passkeys, Accounts, Backups, the AI backend, Rooms and Keys link /admin/passkey.js; Status, the log and Recent problems link nothing', async () => {
     const made = await world();
     const handler = made.instance.handler;
-    const token = await signedIn(made);
+    const token = await withPasskey(made);
     const scripts = async (path: string, cookie?: string): Promise<string[]> => {
       const answer = await handler(
         adminRequest('GET', path, cookie === undefined ? {} : { cookie }),

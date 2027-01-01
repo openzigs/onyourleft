@@ -64,6 +64,11 @@ export interface AthleteTable {
    * Added by migration 0059.
    */
   readonly health_data_consent_version: Generated<string | null>;
+  /**
+   * How the account joined, or `null`: not kept (#5119, ADR 0130 D-7). Added
+   * by the migration `athlete-joined-by`.
+   */
+  readonly joined_by: Generated<'invitation' | 'approval' | 'open' | null>;
 }
 
 /**
@@ -520,6 +525,17 @@ export interface OperatorLogTable {
   readonly action: string;
   readonly detail: string | null;
   readonly outcome: 'done' | 'refused' | 'failed';
+  /**
+   * The passkey an admin sign-in used (migration 0072, ADR 0130 D-6), or
+   * `NULL`. ⚠️ No route returns it: a read of this table names its columns.
+   */
+  readonly passkey_id: string | null;
+  /**
+   * The account an entry about one rider is about (the migration
+   * `operator-log-account`, ADR 0130 D-6), or `NULL`. Plain text and no
+   * foreign key. ⚠️ No route returns it.
+   */
+  readonly account_id: Generated<string | null>;
 }
 
 /**
@@ -552,6 +568,26 @@ export interface AdminSessionTable {
   readonly last_seen_at: number;
   /** Two hours after `created_at`, whatever use it saw. */
   readonly expires_at: number;
+  /** When its passkey last answered in it (migration 0071, ADR 0130 D-6); `NULL` for a code's. */
+  readonly passkey_answered_at: number | null;
+  /** How many riders its pages have shown since that answer (#5119, migration `operator-log-account`). */
+  readonly riders_shown: number;
+  /**
+   * The route table's path of the page that asked for a read check and, for
+   * Accounts, the number of its page (`?page=3`), or `NULL`.
+   */
+  readonly read_page: string | null;
+  /** The account that page is about, or `NULL` (#5119, migration `admin-read-account`). */
+  readonly read_account: string | null;
+}
+
+/** The one name the admin listener's pages are served at (#5122, migration 0071, ADR 0130 D-2.9). */
+export interface AdminHostTable {
+  readonly slot: 1;
+  /** `oyl-` and eight letters and digits: what stands before `.localhost`. */
+  readonly label: string;
+  /** Unix seconds. */
+  readonly made_at: number;
 }
 
 /**
@@ -590,10 +626,13 @@ export interface AdminPasskeySessionTable {
 /** A WebAuthn challenge issued and not yet answered (#2642, migration 0045, ADR 0069 D-4). */
 export interface AdminChallengeTable {
   readonly challenge_sha256: string;
-  readonly purpose: 'sign_in' | 'enrol' | 'step_up';
+  readonly purpose: 'sign_in' | 'enrol' | 'step_up' | 'read';
   /** `NULL` for a sign-in's; the session's otherwise. */
   readonly session_sha256: string | null;
-  /** A step-up's action, and the SHA-256 of its canonical fields; `NULL` otherwise. */
+  /**
+   * A step-up's action, and the SHA-256 of its canonical fields. A read
+   * check's action is `read`, and it binds no fields. `NULL` otherwise.
+   */
   readonly action: string | null;
   readonly fields_sha256: string | null;
   /** An enrolment's WebAuthn user handle, base64url; `NULL` otherwise. */
@@ -1246,6 +1285,7 @@ export interface InstanceDatabase {
   readonly operator_log: OperatorLogTable;
   readonly admin_code: AdminCodeTable;
   readonly admin_session: AdminSessionTable;
+  readonly admin_host: AdminHostTable;
   readonly admin_passkey: AdminPasskeyTable;
   readonly admin_passkey_session: AdminPasskeySessionTable;
   readonly admin_challenge: AdminChallengeTable;

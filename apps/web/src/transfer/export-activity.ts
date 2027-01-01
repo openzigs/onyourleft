@@ -62,6 +62,7 @@ import {
 import type {
   ActivityId,
   ActivityRecord,
+  ActivityListEntry,
   ActivitySummary,
   AthleteId,
   LapRecord,
@@ -196,6 +197,9 @@ const MEDIA_TYPE: Readonly<Record<ActivityFileFormat, string>> = {
   gpx: 'application/gpx+xml',
   tcx: 'application/vnd.garmin.tcx+xml',
 };
+
+/** Said of a ride with a row that this build cannot read. Never the store's own message. */
+export const RIDE_UNREADABLE_TEXT = 'This device could not read the ride.';
 
 /** Why an export produced nothing. */
 export type ExportFaultCode = 'no-such-activity' | 'no-streams' | 'all-in-a-zone';
@@ -1075,7 +1079,7 @@ function trackActivityOf(activity: ActivityRecord, laps: readonly ExportLap[]): 
  * the one place a stored name reaches a filesystem API: a name of `../../x` has
  * to come out as a name and not as a path.
  */
-export function fileStemOf(activity: ActivitySummary): string {
+export function fileStemOf(activity: ActivitySummary | ActivityListEntry): string {
   return safeFileStem(activity.name, `activity-${activity.id}`);
 }
 

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FirstRender, launchRelease, launchRootOptions } from './launch';
 import { NO_LAUNCH, type LaunchPort } from './launch-port';
+import { reportRecovered } from './running-fade';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -224,6 +225,11 @@ describe('releasing the launch splash after the first route has painted (#2051)'
     });
     failing.failed();
     expect(told.at(-1)).toEqual({ failed: true, splash: [] });
+  });
+
+  it('reports what React recovered from, but for a fade the app ended itself (#4662)', () => {
+    const options = launchRootOptions(launchRelease(fakePort(container), frames().frame));
+    expect(options.onRecoverableError).toBe(reportRecovered);
   });
 
   it('is a no-op in a browser', async () => {

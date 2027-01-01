@@ -4,7 +4,8 @@ import { lookup } from 'node:dns/promises';
 import { mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { createAdmin, isAdminPath, type Admin } from './admin/admin.ts';
+import { createAdmin, isAdminPath, standaloneAnswer, type Admin } from './admin/admin.ts';
+import { NOTHING_HERE } from './admin/pages.ts';
 import {
   createPhoneAlerts,
   PHONE_ALERT_PERIOD_MS,
@@ -25,6 +26,7 @@ import {
   importSecretKey,
   ownHostedKeyState,
   pictureHostedKeyState,
+  hostedConsentInForce,
   jobHostedKeyState,
   jobKeyHolder,
   hostedOriginOf,
@@ -73,6 +75,7 @@ import { createHistory, RETRY_PERIOD_MS, type History } from './history/history.
 import { createRecentProblems, keepProblems, logEvent, logUnhandled, type LogSink } from './log.ts';
 import { securityTxtExpired } from './security-txt.ts';
 import type { SecretFromFile } from './setup/secrets.ts';
+import { asksForAPage } from './site/welcome.ts';
 import { createExampleAddressSetup, createSetup, type Setup } from './setup/setup.ts';
 import {
   EXAMPLE_ADDRESS_LOG_EVENT,
@@ -714,11 +717,19 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   const adminLoopback =
     (server.adminPages || setupOn || setupRefused) && server.adminLoopbackPort !== undefined
       ? await listen(
-          (request, client) => {
+          async (request, client) => {
             const pathname = new URL(request.url).pathname;
-            return isAdminPath(pathname) || isSetupPath(pathname)
-              ? handler(request, client)
-              : Promise.resolve(errorResponse('not_found'));
+            const response =
+              isAdminPath(pathname) || isSetupPath(pathname)
+                ? await handler(request, client)
+                : errorResponse('not_found');
+            // #5122: a person's browser is told in the pages' own look; anything else, in JSON.
+            return response.status === 404 &&
+              (request.method === 'GET' || request.method === 'HEAD') &&
+              response.headers.get('content-type')?.startsWith('application/json') === true &&
+              asksForAPage(request.headers.get('accept'))
+              ? standaloneAnswer(NOTHING_HERE, 404)
+              : response;
           },
           {
             host: options.config.host,
@@ -906,6 +917,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
         refuseWhileUnclaimed: setupOn,
+        // #5119 (ADR 0130 D-7): kept only while the pages that show it are on.
+        keepsHowJoined: server.adminPages && server.adminRiderPages,
         // #3743: where a queued mail's unexpected failure is logged.
         log,
         // #3781: a mail the full queue dropped, counted in /metrics.
@@ -1451,12 +1464,14 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     // say so, naming the variable.
     if (server.adminPages) {
       const accounts = identity;
+      const asked = store;
       const pages = createAdmin({
         store,
         origin: server.origin,
         ownerKey: options.config.moderators.owner,
         secretKeySet: server.secretKey !== undefined,
         mainServesAdmin: mainListenerServesAdmin(options.config),
+        riderPages: server.adminRiderPages,
         roleOf:
           accounts === undefined ? undefined : (athleteId) => accounts.moderation.roleOf(athleteId),
         now,
@@ -1467,6 +1482,15 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         instanceKeys: keys,
         // #2781: the emergency kit's, offered on the loopback listener only.
         kitSecrets: options.kitSecrets ?? [],
+        // #5119: asked as a write-up and a bot's tactics ask.
+        consentsInForce: async (athleteId) => ({
+          writeUps: await hostedConsentInForce(
+            asked,
+            athleteId,
+            options.config.shareModelKey === true,
+          ),
+          tactics: (await tactics?.status({ athleteId }))?.consented === true,
+        }),
       });
       admin = pages;
       // Each minute: the coalesced refusals written, and the sign-in limits'

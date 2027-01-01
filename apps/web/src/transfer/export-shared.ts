@@ -77,6 +77,11 @@ export interface SharedExport extends ExportedActivity {
    * the rider has a zone it may have been in.
    */
   readonly unplacedLeftOut: boolean;
+  /**
+   * Whether the whole recorded track is in the file because the rider has no
+   * zone (#5287). `false` for a ride with no position, whose file holds no place.
+   */
+  readonly wholeTrack: boolean;
 }
 
 /**
@@ -107,7 +112,23 @@ export async function exportSharedActivity(options: {
   const trimmed = track.trimmedPoints > 0;
   const unplacedLeftOut = zones.length > 0 && hasUnplacedEnd(ride);
   const copy = trimmed || unplacedLeftOut ? trimmedRide(ride, track) : ride;
-  return { ...writeRideFile(copy, 'fit'), trimmed, unplacedLeftOut };
+  const wholeTrack = zones.length === 0 && placedSpan(ride.streams) !== undefined;
+  return { ...writeRideFile(copy, 'fit'), trimmed, unplacedLeftOut, wholeTrack };
+}
+
+/**
+ * {@link SharedExport.wholeTrack} as it can be said before the file is made, with
+ * no sample read: a press is days away for most rides a page shows.
+ */
+export async function wouldHoldWholeTrack(options: {
+  readonly store: Pick<SharedExportStore, 'getActivity' | 'listPrivacyZones'>;
+  readonly athleteId: AthleteId;
+  readonly activityId: ActivityId;
+}): Promise<boolean> {
+  const { store, athleteId, activityId } = options;
+  const activity = await store.getActivity(athleteId, activityId);
+  if (activity?.hasPosition !== true) return false;
+  return (await store.listPrivacyZones(athleteId)).length === 0;
 }
 
 /** The first and last samples with a position, or `undefined` for a ride with none. */

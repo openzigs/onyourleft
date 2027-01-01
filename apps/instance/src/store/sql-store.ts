@@ -75,6 +75,22 @@ import type {
   SyncItemTable,
   SyncKind,
 } from './schema.ts';
+import {
+  DAY_COUNTS,
+  recordListing,
+  ridersPage,
+  type JoinedBy,
+  type LookUp,
+  type RidersPage,
+  type RidersQuery,
+} from './rider-admin.ts';
+import {
+  riderEmail,
+  riderPage,
+  type RiderQuery,
+  type RiderRecord,
+  type ShownAddress,
+} from './one-rider.ts';
 
 export type { HostedAiCounter, SessionScope, SyncKind } from './schema.ts';
 
@@ -657,6 +673,8 @@ export interface Registration {
    * already checked against `auth/health-data-consent.ts`.
    */
   readonly healthDataConsentVersion?: string;
+  /** How the account joined (#5119, ADR 0130 D-7): given only while the admin pages about riders are on. */
+  readonly joinedBy?: JoinedBy;
   /**
    * Only from the operator's `load-accounts add` (#1383): when it made this
    * throwaway account, so `load-accounts erase` can find it and nothing else.
@@ -685,6 +703,8 @@ export interface AccountDetails {
   readonly healthDataConsentedAt: number | null;
   /** Which wording of that consent they agreed to, or `null` (#3515). */
   readonly healthDataConsentVersion: string | null;
+  /** How the account joined, or `null` where that was not kept (#5119, ADR 0130 D-7). */
+  readonly joinedBy: JoinedBy | null;
 }
 
 /** A consent to health data that a later one superseded (#3982). */
@@ -1187,6 +1207,8 @@ export const OPERATOR_ACTIONS = [
   'admin_passkey_enrolled',
   'admin_passkey_revoked',
   'admin_passkey_confirmed',
+  // #5122 (ADR 0130 D-2.9): the admin listener given another name, by a command on the host.
+  'admin_address_changed',
   'room_ended',
   // #2646 (ADR 0069 D-8, D-9): a registration approved or refused from the admin Accounts page.
   'registration_decided',
@@ -1213,6 +1235,15 @@ export const OPERATOR_ACTIONS = [
   'analysis_model_pull',
   // #3886: every rider session ended and every unused invite voided, after a restore.
   'rider_tokens_revoked',
+  // #5119 (ADR 0130 D-6): the owner looked riders up on the admin pages, and how many a day's
+  // look-ups have shown.
+  'accounts_listed',
+  'rooms_listed',
+  'riders_listed',
+  'riders_shown',
+  // One rider's page opened, and one of their email addresses shown.
+  'rider_opened',
+  'rider_email_shown',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1274,6 +1305,8 @@ export const OPERATOR_COUNT_LIMITS = {
   // #3886: rider sessions revoked and invites voided by one `rider-tokens revoke`.
   sessions_revoked: 999_999_999,
   invites_voided: 999_999_999,
+  // #5119: riders on one page.
+  shown: 999_999_999,
 } as const;
 
 /**
@@ -1370,6 +1403,10 @@ export const OPERATOR_DETAILS: {
       'step_up',
       'step_up_counter',
       'step_up_rate_limited',
+      // #5122: a passkey check for reading, which only a signed-in session can fail.
+      'read_check',
+      'read_check_counter',
+      'read_locked',
       'counter',
       'csrf',
       'origin',
@@ -1384,6 +1421,8 @@ export const OPERATOR_DETAILS: {
   admin_passkey_enrolled: { words: ['ed25519', 'es256'], counts: [], oneWord: true },
   admin_passkey_revoked: { words: [], counts: ['sessions_ended'] },
   admin_passkey_confirmed: { words: [], counts: [] },
+  // #5122: how many sessions the new name ended, never the name.
+  admin_address_changed: { words: [], counts: ['sessions_ended'] },
   // #2612: why the owner ended a room, what kind it was and how many riders
   // were in it — never the room's id, a rider or a place.
   room_ended: {
@@ -1430,6 +1469,15 @@ export const OPERATOR_DETAILS: {
   analysis_model_pull: { words: ['busy', 'no_server', 'bad_model'], counts: [], oneWord: true },
   // #3886: how many sessions and invites, never a token, a code or an athlete.
   rider_tokens_revoked: { words: [], counts: ['sessions_revoked', 'invites_voided'] },
+  // #5119 (ADR 0130 D-6): how many riders were shown, and never who or what was searched for.
+  accounts_listed: { words: ['outside'], counts: ['shown'] },
+  rooms_listed: { words: ['outside'], counts: ['shown'] },
+  riders_listed: { words: ['searched', 'filtered', 'outside'], counts: ['shown'] },
+  riders_shown: { words: DAY_COUNTS.map(({ word }) => word), counts: [], oneWord: true },
+  // The account is in a column of its own, which no route returns; never the address. An opened
+  // rider's page counts with every other account it names (ADR 0132 D-1).
+  rider_opened: { words: [], counts: ['shown'] },
+  rider_email_shown: { words: [], counts: [] },
 };
 
 /**
@@ -1510,6 +1558,17 @@ export interface AdminSessionRecord {
   readonly lastSeenAt: number;
   /** The absolute end: two hours after `createdAt`. */
   readonly expiresAt: number;
+  /**
+   * When the passkey that opened it last answered IN it (#5122, ADR 0130
+   * D-6): at the sign-in, or at a read check. `null` for a code's session.
+   */
+  readonly passkeyAnsweredAt: number | null;
+}
+
+/** An admin session as it is found: with the passkey that opened it, as that is NOW. */
+export interface FoundAdminSession extends AdminSessionRecord {
+  /** `null` for a code's session, and for one whose passkey is gone. */
+  readonly passkey: AdminPasskeyRecord | null;
 }
 
 /** One of the owner's admin passkeys, as it is kept (#2642, migration 0045). */
@@ -1538,10 +1597,11 @@ export interface AdminPasskeyRecord {
 /** A WebAuthn challenge the admin pages issued (#2642, migration 0045). */
 export interface AdminChallengeRecord {
   readonly challengeSha256: string;
-  readonly purpose: 'sign_in' | 'enrol' | 'step_up';
+  /** ⚠️ `step_up` is a change's, `read` a page's that names a rider (ADR 0130 D-6): never one for the other. */
+  readonly purpose: 'sign_in' | 'enrol' | 'step_up' | 'read';
   /** `null` for a sign-in's. */
   readonly sessionSha256: string | null;
-  /** A step-up's action and the SHA-256 of its canonical fields; `null` otherwise. */
+  /** A step-up's action and the SHA-256 of its canonical fields; `read` and no fields for a read check; `null` otherwise. */
   readonly action: string | null;
   readonly fieldsSha256: string | null;
   /** An enrolment's WebAuthn user handle, base64url; `null` otherwise. */
@@ -1560,6 +1620,17 @@ export interface AdminPasskeySignIn {
   readonly session: AdminSessionRecord;
   readonly source: AdminSource;
   readonly idleSeconds: number;
+}
+
+/** What an answered read check asks of the store (#5122, ADR 0130 D-6). */
+export interface AdminReadCheck {
+  readonly tokenSha256: string;
+  /** The passkey that opened the session, and no other. */
+  readonly passkeyId: string;
+  readonly signCountWas: number;
+  readonly signCount: number;
+  /** Unix seconds. */
+  readonly at: number;
 }
 
 /** What redeeming an admin code asks of the store (#2641). */
@@ -1692,6 +1763,12 @@ export interface AlertActivity {
   readonly refusedAddresses: number;
   /** A passkey or a change that a signed-in admin session was refused, for whatever reason but its form token. */
   readonly refusedChanges: number;
+  /** A passkey check for reading refused because the passkey's signature counter did not rise (#5122). */
+  readonly copiedPasskeys: number;
+  /** A day's look-ups on the admin pages reached 200, 1,000 or 5,000 riders shown (#5119, `rider-admin.ts`). */
+  readonly ridersShown200: number;
+  readonly ridersShown1000: number;
+  readonly ridersShown5000: number;
   /** Reports waiting for a moderator: a rider's, or a room's flag. */
   readonly reports: number;
   /** Notices, which anybody can send. */
@@ -1701,20 +1778,26 @@ export interface AlertActivity {
 /**
  * What each `admin_refused` kind is counted as. Not `csrf` or `origin`: a
  * stale page's form and one another site sent, which no code or passkey was
- * tried with and no step-up asked for.
+ * tried with and no step-up asked for. Nor `read_check` and `read_locked`
+ * (#5122): no change was refused, and the owner causes both by waiting. A
+ * reading check refused for the passkey's counter is told, apart from the
+ * changes, for a copied passkey is what it can mean.
  */
-const REFUSED_KINDS: ReadonlyMap<string, 'refusedSignIns' | 'refusedAddresses' | 'refusedChanges'> =
-  new Map([
-    ['code', 'refusedSignIns'],
-    ['passkey', 'refusedSignIns'],
-    ['counter', 'refusedSignIns'],
-    ['rate_limited', 'refusedSignIns'],
-    ['address', 'refusedAddresses'],
-    ['enrol', 'refusedChanges'],
-    ['step_up', 'refusedChanges'],
-    ['step_up_counter', 'refusedChanges'],
-    ['step_up_rate_limited', 'refusedChanges'],
-  ]);
+const REFUSED_KINDS: ReadonlyMap<
+  string,
+  'refusedSignIns' | 'refusedAddresses' | 'refusedChanges' | 'copiedPasskeys'
+> = new Map([
+  ['code', 'refusedSignIns'],
+  ['passkey', 'refusedSignIns'],
+  ['counter', 'refusedSignIns'],
+  ['rate_limited', 'refusedSignIns'],
+  ['address', 'refusedAddresses'],
+  ['enrol', 'refusedChanges'],
+  ['step_up', 'refusedChanges'],
+  ['step_up_counter', 'refusedChanges'],
+  ['step_up_rate_limited', 'refusedChanges'],
+  ['read_check_counter', 'copiedPasskeys'],
+]);
 
 /**
  * How many of each thing the instance holds, for the owner's Status (#2604).
@@ -3141,7 +3224,9 @@ export interface SqlStore {
   ): Promise<{ readonly value: T; readonly logId: number }>;
   /**
    * One page of the operator log, NEWEST first: at most `limit` entries whose
-   * id is below `beforeId`, or the newest when it is `undefined`.
+   * id is below `beforeId`, or the newest when it is `undefined`. ⚠️ It never
+   * reads which passkey a sign-in used (ADR 0130 D-6): what is not selected
+   * cannot come to be answered.
    */
   listOperatorLogPage(
     beforeId: number | undefined,
@@ -3165,10 +3250,42 @@ export interface SqlStore {
    * a log write that fails rolls the code and the session back and throws.
    */
   openAdminSessionWithCode(redemption: AdminCodeRedemption): Promise<'opened' | 'refused'>;
-  /** The admin session whose token hashes to `tokenSha256`, ended or not. */
-  findAdminSession(tokenSha256: string): Promise<AdminSessionRecord | undefined>;
+  /** The admin session whose token hashes to `tokenSha256`, ended or not, and its passkey's record. */
+  findAdminSession(tokenSha256: string): Promise<FoundAdminSession | undefined>;
   /** Record that the session was used at `at`, Unix seconds: its idle clock starts again. */
   touchAdminSession(tokenSha256: string, at: number): Promise<void>;
+  /**
+   * Keep which page asked this session for a read check (#5122): the route
+   * table's own path and, for Accounts, the number of its page; and the
+   * account the page is about, or `null` (#5119).
+   * The newest wins.
+   */
+  noteAdminReadPage(tokenSha256: string, page: string, account: string | null): Promise<void>;
+  /**
+   * The session's passkey has to answer again before it shows a rider (ADR 0132
+   * D-7). Nothing else of the session is changed, its idle clock included.
+   */
+  forgetAdminPasskeyAnswer(tokenSha256: string): Promise<void>;
+  /**
+   * A read check answered (#5122, ADR 0130 D-6): in ONE transaction, the
+   * passkey's use recorded as {@link recordAdminPasskeyUse} does — only while
+   * it is confirmed — and the time set in THIS session, which that passkey
+   * must have opened. Answers the page that asked, forgotten here, or
+   * `refused` with nothing written.
+   */
+  recordAdminReadCheck(
+    check: AdminReadCheck,
+  ): Promise<{ readonly page: string | null; readonly account: string | null } | 'refused'>;
+  /** The admin listener's name under `localhost` (#5122, ADR 0130 D-2.9), or `undefined`: none was made yet. */
+  adminHost(): Promise<string | undefined>;
+  /** Keep `label` as the admin listener's name unless there is one; answers the one there is. */
+  keepAdminHost(label: string, at: number): Promise<string>;
+  /**
+   * Give the admin listener another name, and end every session on it, in
+   * one transaction. Its passkeys stay, for the old name. Answers how many
+   * sessions ended.
+   */
+  replaceAdminHost(label: string, at: number): Promise<{ readonly sessionsEnded: number }>;
   /** End an admin session: its row is deleted. `false` when there was none. */
   endAdminSession(tokenSha256: string): Promise<boolean>;
   /**
@@ -3179,13 +3296,16 @@ export interface SqlStore {
   issueAdminChallenge(challenge: AdminChallengeRecord, at: number): Promise<void>;
   /**
    * Take a challenge, once (#2642): a sign-in's by its SHA-256, an
-   * enrolment's or a step-up's by its session. It is deleted whether or not
+   * enrolment's or a step-up's by its session, and a read check's by both, so
+   * an answer to one that was replaced takes nothing (#5122). It is deleted whether or not
    * it is still live, so a challenge is answered at most once even when the
    * answer is refused; `undefined` when there was none, or its end had come.
    */
   takeAdminChallenge(
     purpose: AdminChallengeRecord['purpose'],
-    key: { readonly challengeSha256: string } | { readonly sessionSha256: string },
+    key:
+      | { readonly challengeSha256: string }
+      | { readonly sessionSha256: string; readonly challengeSha256?: string },
     at: number,
   ): Promise<AdminChallengeRecord | undefined>;
   /** Every admin passkey, oldest first. */
@@ -3445,6 +3565,52 @@ export interface SqlStore {
    * where the records stand now and every count 0.
    */
   alertActivity(after: AlertMarks | undefined): Promise<AlertActivity>;
+  /**
+   * One page of the riders, for the owner alone, and its `riders_listed` entry
+   * (#5119, ADR 0130 D-6, D-7): the owner checked, the entry written and only
+   * then the riders read, all or none in one transaction (`rider-admin.ts`).
+   * `'gone'` when the account the page goes on from is there no more, and
+   * `'ask'`, with nothing read, when the session's passkey must answer first,
+   * which is asked in that transaction too. Throws
+   * `NotTheOwnerError` for anybody but the owner, and reads nothing.
+   */
+  listRidersForOwner(lookUp: LookUp, query: RidersQuery): Promise<RidersPage | 'gone' | 'ask'>;
+  /**
+   * One rider, for the owner alone, and the `rider_opened` entry (#5119,
+   * `one-rider.ts`): `'unknown'` when no account has that id. Never an email
+   * address. It answers `'ask'` and throws as {@link listRidersForOwner} does.
+   */
+  readRiderForOwner(
+    lookUp: LookUp,
+    id: string,
+    query: RiderQuery,
+  ): Promise<RiderRecord | 'unknown' | 'ask'>;
+  /**
+   * The same, and the rider's email addresses, with one `rider_email_shown`
+   * entry for each: `wait` in seconds, and none is read, past so many in an hour
+   * over every session, and `'many'` where the account has more than that itself.
+   */
+  showRiderEmailToOwner(
+    lookUp: LookUp,
+    id: string,
+  ): Promise<
+    | { readonly record: RiderRecord; readonly addresses: readonly ShownAddress[] }
+    | 'unknown'
+    | 'ask'
+    | { readonly wait: number }
+    | 'many'
+  >;
+  /**
+   * The entry of a page that shows riders and reads them through routes of its
+   * own (#5119): Accounts and Rooms, and how many each showed. It throws when
+   * the entry cannot be written, and answers `'ask'`, with none written, when
+   * the session's passkey must answer first: the page is then not shown.
+   */
+  recordListing(
+    lookUp: LookUp,
+    action: 'accounts_listed' | 'rooms_listed',
+    shown: number,
+  ): Promise<'logged' | 'ask'>;
   /**
    * The analysis queue for the owner's Operate area (#2610): the counts by
    * status — ended ones since `since`, Unix milliseconds — the failures by
@@ -4317,7 +4483,23 @@ const moderationLogFrom = (row: Selectable<ModerationLogTable>): ModerationLogEn
   roomId: row.room_id,
 });
 
-const operatorLogFrom = (row: Selectable<OperatorLogTable>): OperatorLogEntry => ({
+/**
+ * The operator log's columns that a route may answer (#5122, ADR 0130 D-6).
+ * ⚠️ `passkey_id` is not one, and a later column is not until it is put here.
+ */
+const OPERATOR_LOG_COLUMNS = [
+  'id',
+  'at',
+  'source',
+  'actor_athlete_id',
+  'action',
+  'detail',
+  'outcome',
+] as const satisfies readonly (keyof OperatorLogTable)[];
+
+const operatorLogFrom = (
+  row: Pick<Selectable<OperatorLogTable>, (typeof OPERATOR_LOG_COLUMNS)[number]>,
+): OperatorLogEntry => ({
   id: row.id,
   at: row.at,
   source: row.source,
@@ -4353,6 +4535,7 @@ const adminSessionFrom = (row: Selectable<AdminSessionTable>): AdminSessionRecor
   createdAt: row.created_at,
   lastSeenAt: row.last_seen_at,
   expiresAt: row.expires_at,
+  passkeyAnsweredAt: row.passkey_answered_at,
 });
 
 /** Every column of a backup record, and whether a request was served by it (#2606). */
@@ -4406,6 +4589,10 @@ async function appendOperatorLog(
   entry: OperatorEntry,
   outcome: OperatorOutcome,
   detail: string | null,
+  /** The passkey an admin sign-in used, and nothing else's (ADR 0130 D-6). */
+  passkeyId: string | null = null,
+  /** The account an entry about one rider is about, and nothing else's (the same). */
+  accountId: string | null = null,
 ): Promise<number> {
   const row = await executor
     .insertInto('operator_log')
@@ -4416,10 +4603,28 @@ async function appendOperatorLog(
       action: entry.action,
       detail,
       outcome,
+      passkey_id: passkeyId,
+      account_id: accountId,
     })
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;
+}
+
+/** {@link appendOperatorLog}, its detail held to the action's closed vocabulary as {@link SqlStore.recordOperatorAction} holds it. */
+async function appendCheckedEntry(
+  executor: Kysely<InstanceDatabase>,
+  entry: OperatorEntry,
+  outcome: OperatorOutcome,
+  detail: string | null,
+  accountId?: string,
+): Promise<number> {
+  if (detail !== null && !operatorDetailFits(entry.action, detail)) {
+    throw new OperatorEntryError(
+      'detail must be words and counts from its action’s closed vocabulary, each count a whole number.',
+    );
+  }
+  return appendOperatorLog(executor, entry, outcome, detail, null, accountId);
 }
 
 /**
@@ -5538,6 +5743,7 @@ function storeOver(
               load_run_at: registration.loadRunAt ?? null,
               health_data_consented_at: registration.healthDataConsentedAt ?? null,
               health_data_consent_version: registration.healthDataConsentVersion ?? null,
+              joined_by: registration.joinedBy ?? null,
             })
             .execute();
           if (registration.username !== undefined) {
@@ -5604,13 +5810,14 @@ function storeOver(
         .executeTakeFirst();
       const athlete = await db
         .selectFrom('athlete')
-        .select(['health_data_consented_at', 'health_data_consent_version'])
+        .select(['health_data_consented_at', 'health_data_consent_version', 'joined_by'])
         .where('id', '=', athleteId)
         .executeTakeFirst();
       return {
         username: username?.username ?? null,
         healthDataConsentedAt: athlete?.health_data_consented_at ?? null,
         healthDataConsentVersion: athlete?.health_data_consent_version ?? null,
+        joinedBy: athlete?.joined_by ?? null,
       };
     },
 
@@ -8424,7 +8631,7 @@ function storeOver(
 
     listOperatorLogPage: (beforeId, limit) =>
       exclusive(async () => {
-        let query = db.selectFrom('operator_log').selectAll();
+        let query = db.selectFrom('operator_log').select(OPERATOR_LOG_COLUMNS);
         if (beforeId !== undefined) query = query.where('id', '<', beforeId);
         return (await query.orderBy('id', 'desc').limit(limit).execute()).map(operatorLogFrom);
       }),
@@ -8487,6 +8694,10 @@ function storeOver(
               created_at: session.createdAt,
               last_seen_at: session.lastSeenAt,
               expires_at: session.expiresAt,
+              passkey_answered_at: session.passkeyAnsweredAt,
+              riders_shown: 0,
+              read_page: null,
+              read_account: null,
             })
             .execute();
           // In the same transaction as the code and the session (ADR 0069
@@ -8512,8 +8723,109 @@ function storeOver(
           .selectAll()
           .where('token_sha256', '=', tokenSha256)
           .executeTakeFirst();
-        return row === undefined ? undefined : adminSessionFrom(row);
+        if (row === undefined) return undefined;
+        const passkey = await db
+          .selectFrom('admin_passkey')
+          .selectAll('admin_passkey')
+          .innerJoin(
+            'admin_passkey_session',
+            'admin_passkey_session.passkey_id',
+            'admin_passkey.id',
+          )
+          .where('admin_passkey_session.token_sha256', '=', tokenSha256)
+          .executeTakeFirst();
+        return {
+          ...adminSessionFrom(row),
+          passkey: passkey === undefined ? null : adminPasskeyFrom(passkey),
+        };
       }),
+
+    noteAdminReadPage: (tokenSha256, page, account) =>
+      exclusive(async () => {
+        await db
+          .updateTable('admin_session')
+          .set({ read_page: page, read_account: account })
+          .where('token_sha256', '=', tokenSha256)
+          .execute();
+      }),
+
+    forgetAdminPasskeyAnswer: (tokenSha256) =>
+      exclusive(async () => {
+        await db
+          .updateTable('admin_session')
+          .set({ passkey_answered_at: null })
+          .where('token_sha256', '=', tokenSha256)
+          .execute();
+      }),
+
+    recordAdminReadCheck: (check) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const opened = await trx
+            .selectFrom('admin_session')
+            .innerJoin(
+              'admin_passkey_session',
+              'admin_passkey_session.token_sha256',
+              'admin_session.token_sha256',
+            )
+            .select(['admin_session.read_page', 'admin_session.read_account'])
+            .where('admin_session.token_sha256', '=', check.tokenSha256)
+            .where('admin_passkey_session.passkey_id', '=', check.passkeyId)
+            .executeTakeFirst();
+          if (opened === undefined) return 'refused' as const;
+          const moved = await trx
+            .updateTable('admin_passkey')
+            .set({ sign_count: check.signCount, last_used_at: check.at })
+            .where('id', '=', check.passkeyId)
+            .where('sign_count', '=', check.signCountWas)
+            .where('confirmed_at', 'is not', null)
+            .executeTakeFirst();
+          if (Number(moved.numUpdatedRows) !== 1) return 'refused' as const;
+          await trx
+            .updateTable('admin_session')
+            .set({
+              passkey_answered_at: check.at,
+              riders_shown: 0,
+              read_page: null,
+              read_account: null,
+            })
+            .where('token_sha256', '=', check.tokenSha256)
+            .execute();
+          return { page: opened.read_page, account: opened.read_account };
+        }),
+      ),
+
+    adminHost: () =>
+      exclusive(async () => {
+        const row = await db.selectFrom('admin_host').select('label').executeTakeFirst();
+        return row?.label;
+      }),
+
+    keepAdminHost: (label, at) =>
+      exclusive(async () => {
+        await db
+          .insertInto('admin_host')
+          .values({ slot: 1, label, made_at: at })
+          .onConflict((conflict) => conflict.column('slot').doNothing())
+          .execute();
+        return (await db.selectFrom('admin_host').select('label').executeTakeFirstOrThrow()).label;
+      }),
+
+    replaceAdminHost: (label, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          await trx
+            .insertInto('admin_host')
+            .values({ slot: 1, label, made_at: at })
+            .onConflict((conflict) => conflict.column('slot').doUpdateSet({ label, made_at: at }))
+            .execute();
+          const ended = await trx
+            .deleteFrom('admin_session')
+            .where('listener', '=', 'loopback')
+            .executeTakeFirst();
+          return { sessionsEnded: Number(ended.numDeletedRows) };
+        }),
+      ),
 
     touchAdminSession: (tokenSha256, at) =>
       exclusive(async () => {
@@ -8563,11 +8875,12 @@ function storeOver(
       exclusive(async () => {
         let query = db.deleteFrom('admin_challenge').where('purpose', '=', purpose);
         query =
-          'challengeSha256' in key
-            ? query
-                .where('challenge_sha256', '=', key.challengeSha256)
-                .where('session_sha256', 'is', null)
-            : query.where('session_sha256', '=', key.sessionSha256);
+          'sessionSha256' in key
+            ? query.where('session_sha256', '=', key.sessionSha256)
+            : query.where('session_sha256', 'is', null);
+        if (key.challengeSha256 !== undefined) {
+          query = query.where('challenge_sha256', '=', key.challengeSha256);
+        }
         const taken = await query.returningAll().executeTakeFirst();
         if (taken === undefined || taken.expires_at <= at) return undefined;
         return {
@@ -8709,6 +9022,10 @@ function storeOver(
               created_at: session.createdAt,
               last_seen_at: session.lastSeenAt,
               expires_at: session.expiresAt,
+              passkey_answered_at: session.passkeyAnsweredAt,
+              riders_shown: 0,
+              read_page: null,
+              read_account: null,
             })
             .execute();
           await trx
@@ -8726,6 +9043,7 @@ function storeOver(
             },
             'done',
             'passkey',
+            signIn.passkeyId,
           );
           return 'opened' as const;
         }),
@@ -8829,6 +9147,10 @@ function storeOver(
           refusedSignIns: 0,
           refusedAddresses: 0,
           refusedChanges: 0,
+          copiedPasskeys: 0,
+          ridersShown200: 0,
+          ridersShown1000: 0,
+          ridersShown5000: 0,
         };
         if (after === undefined) return { marks, ...none, reports: 0, notices: 0 };
         // Each read is bounded by the mark above, so an entry another process
@@ -8847,6 +9169,7 @@ function storeOver(
                   'admin_sign_in',
                   'admin_passkey_enrolled',
                   'admin_passkey_confirmed',
+                  'riders_shown',
                 ]),
               ]),
             ]),
@@ -8857,7 +9180,10 @@ function storeOver(
           if (action === 'admin_sign_in') counted.adminSignIns += 1;
           else if (action === 'admin_passkey_enrolled') counted.passkeysAdded += 1;
           else if (action === 'admin_passkey_confirmed') counted.passkeysConfirmed += 1;
-          else {
+          else if (action === 'riders_shown') {
+            const riders = DAY_COUNTS.find(({ word }) => word === detail)?.riders;
+            if (riders !== undefined) counted[`ridersShown${riders}`] += 1;
+          } else {
             const [, kind = '', count = '0'] =
               /^([a-z_]+),refused=([0-9]+)$/.exec(detail ?? '') ?? [];
             const counter = REFUSED_KINDS.get(kind);
@@ -8879,6 +9205,32 @@ function storeOver(
           notices: Number(filed.rows[0]?.notices ?? 0),
         };
       }),
+
+    listRidersForOwner: (lookUp, query) =>
+      exclusive(() =>
+        db.transaction().execute((trx) => ridersPage(trx, appendCheckedEntry, lookUp, query)),
+      ),
+
+    readRiderForOwner: (lookUp, id, query) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => riderPage(trx, appendCheckedEntry, storedBytes, lookUp, id, query)),
+      ),
+
+    showRiderEmailToOwner: (lookUp, id) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => riderEmail(trx, appendCheckedEntry, storedBytes, lookUp, id)),
+      ),
+
+    recordListing: (lookUp, action, shown) =>
+      exclusive(() =>
+        db
+          .transaction()
+          .execute((trx) => recordListing(trx, appendCheckedEntry, lookUp, action, shown)),
+      ),
 
     operateJobs: (ownerId, since, limit) =>
       exclusive(async () => {

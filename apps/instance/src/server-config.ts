@@ -41,6 +41,7 @@ export interface RawServerConfig {
   readonly discordGuildId?: string | undefined;
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
+  readonly adminRiderPages?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
   readonly offBoxSeparate?: string | undefined;
@@ -143,6 +144,12 @@ export interface ServerConfig {
    */
   readonly adminPages: boolean;
   /**
+   * The admin pages about riders (#5122, ADR 0130 D-2.10): OFF unless the
+   * operator sets `OYL_INSTANCE_ADMIN_RIDER_PAGES=on`. It adds to
+   * {@link adminPages} and never stands in for it: with those off, nothing.
+   */
+  readonly adminRiderPages: boolean;
+  /**
    * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
    * operator says so. On, the instance refuses every classical (`v: 1`)
    * sealed request but the probe with the plaintext `sealed_version_refused`,
@@ -169,9 +176,9 @@ export interface ServerConfig {
   readonly offBoxSeparate: boolean;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
-   * SECOND listener that serves `/admin` and nothing else, at
-   * `http://localhost:<port>` — or `undefined`, and nothing listens. Off
-   * unless set. The home compose file publishes it on the host's loopback
+   * SECOND listener that serves `/admin` and the first-run setup and nothing
+   * else, `/admin` at the instance's own name under `localhost` (#5122,
+   * `admin/host.ts`) — or `undefined`, and nothing listens. Off unless set. The home compose file publishes it on the host's loopback
    * only. Since #2784 (ADR 0080 D-1) it no longer needs the admin pages on:
    * while the first-run setup is open the listener serves `/setup` with the
    * admin pages off, and `/admin` only ever with them on.
@@ -332,6 +339,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const compression = onOff(raw.compression, 'OYL_INSTANCE_WS_COMPRESSION', problems);
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
+  const adminRiderPages = onOff(raw.adminRiderPages, 'OYL_INSTANCE_ADMIN_RIDER_PAGES', problems);
   const sealedRefuseV1 = onOff(
     raw.sealedRefuseV1,
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
@@ -520,6 +528,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       discord,
       tunnelReadyUrl,
       adminPages,
+      adminRiderPages,
       sealedRefuseV1,
       refuseHostedReplans,
       offBoxSeparate,

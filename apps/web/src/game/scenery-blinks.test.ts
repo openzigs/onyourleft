@@ -487,22 +487,35 @@ describe('scenery that leaves a frame and comes back — #4789', () => {
     },
   );
 
-  it('meets the budget of every rung on those roads, so the test above asks something', () => {
-    const profile = hairpinRoute(25);
+  it('is asked at more rungs than two', () => {
     expect(rungs.length).toBeGreaterThan(2);
-    for (const budget of rungs) {
-      const places = Array.from({ length: 80 }, (_, index) => index * 10);
-      const count = (along: number, most: number): number =>
-        frameAt(profile, along, most).scatter.filter(({ kind }) =>
-          (SCATTER_KINDS as readonly string[]).includes(kind),
-        ).length;
-      const over = places.filter((along) => count(along, Number.MAX_SAFE_INTEGER) > budget);
-      expect(over.length, String(budget)).toBeGreaterThan(20);
-      // And it is spent, where there is more than it: not a rule kept by drawing little.
-      const spent = over.reduce((sum, along) => sum + count(along, budget), 0) / over.length;
-      expect(spent, String(budget)).toBeGreaterThan(budget * 0.85);
-    }
   });
+
+  // A case a rung, for time (#5173): what a road carries with no budget is one
+  // answer for every rung, so it is counted once.
+  const BUDGET_PLACES = Array.from({ length: 80 }, (_, index) => index * 10);
+  const tightest = hairpinRoute(25);
+  const placedAt = (along: number, most: number): number =>
+    frameAt(tightest, along, most).scatter.filter(({ kind }) =>
+      (SCATTER_KINDS as readonly string[]).includes(kind),
+    ).length;
+  const unbudgeted = new Map<number, number>();
+  const unbudgetedAt = (along: number): number => {
+    const known = unbudgeted.get(along) ?? placedAt(along, Number.MAX_SAFE_INTEGER);
+    unbudgeted.set(along, known);
+    return known;
+  };
+
+  it.each(rungs)(
+    'meets a budget of %d on those roads, so the test above asks something',
+    (budget) => {
+      const over = BUDGET_PLACES.filter((along) => unbudgetedAt(along) > budget);
+      expect(over.length).toBeGreaterThan(20);
+      // And it is spent, where there is more than it: not a rule kept by drawing little.
+      const spent = over.reduce((sum, along) => sum + placedAt(along, budget), 0) / over.length;
+      expect(spent).toBeGreaterThan(budget * 0.85);
+    },
+  );
 
   it.each([
     ...wholeOf('a 4 % hairpin of 25 m', hairpinRoute(25)),

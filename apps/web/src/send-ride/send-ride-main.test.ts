@@ -27,6 +27,9 @@ describe('main.tsx supplies Send to Strava — #5064', () => {
     expect(start).toBeGreaterThan(-1);
     const built = main.slice(start, main.indexOf('\n}\n', start));
     expect(built).toMatch(/save: platformFileSaver\(\)\.save,/);
-    expect(built).toMatch(/rideInProgress\(rideController\.getSnapshot\(\)\.phase\)/);
+    // The whole of it (#5103): turned the wrong way round, every other test passed.
+    expect(built).toMatch(
+      /rideInProgress: \(\) =>\s+rideController !== undefined && rideInProgress\(rideController\.getSnapshot\(\)\.phase\),/,
+    );
   });
 });

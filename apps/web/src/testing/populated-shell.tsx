@@ -980,7 +980,13 @@ export type PopulatedShellExtras = Pick<
   Partial<
     Pick<
       AppShellProps,
-      'capabilities' | 'routeUpdates' | 'gameTrainer' | 'nativeShell' | 'shellKind' | 'openWorld'
+      | 'capabilities'
+      | 'routeUpdates'
+      | 'gameTrainer'
+      | 'nativeShell'
+      | 'shellKind'
+      | 'openWorld'
+      | 'sendRide'
     >
   >;
 

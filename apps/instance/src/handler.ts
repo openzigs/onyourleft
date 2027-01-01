@@ -6,6 +6,7 @@ import {
   isAdminPath,
   type Admin,
 } from './admin/admin.ts';
+import type { RiderCall } from './admin/rider-routes.ts';
 import type { HostedSettings } from './analysis/hosted-settings.ts';
 import type { AnalysisJobs } from './analysis/jobs.ts';
 import type { Tactics } from './analysis/tactics.ts';
@@ -651,6 +652,24 @@ export function createHandler(options: HandlerOptions): Handler {
   }
 
   /**
+   * The riders' seam (#5119, ADR 0130 D-3): a route of `rider-routes.ts`'s own
+   * table, which no request is ever matched to, called in-process for the
+   * admin LISTENER alone and only where the pages about riders are switched
+   * on. ⚠️ The listener is the adapter's word: a request that names none is
+   * the main one's. That it is the owner's is asked again there.
+   */
+  async function dispatchRiders(
+    method: string,
+    path: string,
+    client: ClientInfo,
+    call: RiderCall,
+  ): Promise<Response> {
+    const riders = options.admin?.riders;
+    if (riders === undefined || client.listener !== 'loopback') return errorResponse('not_found');
+    return riders.answer(method, path, call);
+  }
+
+  /**
    * An `/admin` request (#2641): answered by the admin layer BEFORE the table
    * is matched, and sent with the admin headers alone — never {@link ALWAYS}'s
    * CORS `*`. Logged and counted by the pattern, never the path.
@@ -667,10 +686,11 @@ export function createHandler(options: HandlerOptions): Handler {
         request.method === 'POST' ? await boundedBody(request, ADMIN_FORM_LIMIT_BYTES) : null;
       response = await admin.handle(request, body === TOO_LARGE ? 'too-large' : body, client, {
         dispatch: dispatchAsOwner,
+        riders: dispatchRiders,
       });
     } catch (error) {
       logUnhandled(options.log, ADMIN_ROUTE, error);
-      response = adminInternalError();
+      response = await adminInternalError();
     }
     logRequest(options.log, {
       method: request.method,
@@ -705,7 +725,7 @@ export function createHandler(options: HandlerOptions): Handler {
       );
     } catch (error) {
       logUnhandled(options.log, SETUP_ROUTE, error);
-      response = adminInternalError();
+      response = await adminInternalError();
     }
     if (response === undefined) return undefined;
     logRequest(options.log, {

@@ -93,11 +93,16 @@ vi.mock('../hud/announce', async (importOriginal) => {
 
 vi.mock('../scene', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../scene')>();
+  // #3397: every frame is asked for, and the first one built is handed back each
+  // time. The cases here read the road, the pop-up and what a frame was asked
+  // for, and nothing that is drawn; building the frames was most of a ride's time.
+  let built: ReturnType<typeof actual.sceneFrame> | undefined;
   return {
     ...actual,
     sceneFrame: (input: SceneInput) => {
       sceneInputs.push(input);
-      return actual.sceneFrame(input);
+      built ??= actual.sceneFrame(input);
+      return built;
     },
   };
 });

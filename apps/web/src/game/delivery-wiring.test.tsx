@@ -277,8 +277,17 @@ const vergeInputs = vi.hoisted((): (boolean | undefined)[] => []);
 const parkedInputs = vi.hoisted((): (boolean | undefined)[] => []);
 /** #3283: the `movingCars` of every input, in order: a round has its own car, never scenery traffic. */
 const movingInputs = vi.hoisted((): (boolean | undefined)[] => []);
+/**
+ * #5187: on for a ride whose case reads what each frame was ASKED for and
+ * nothing of the frame that came back. The ride then asks for every frame as it
+ * always does, its input is read off as it always is, and the last frame that
+ * was built is handed back instead of a new one: building them was most of such
+ * a ride's time under coverage.
+ */
+const framesUnread = vi.hoisted(() => ({ on: false }));
 vi.mock('./scene', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./scene')>();
+  let built: SceneFrame | undefined;
   return {
     ...actual,
     sceneFrame: (...args: Parameters<typeof actual.sceneFrame>) => {
@@ -289,7 +298,8 @@ vi.mock('./scene', async (importOriginal) => {
       vergeInputs.push(args[0].vergeWalkers);
       parkedInputs.push(args[0].parkedCars);
       movingInputs.push(args[0].movingCars);
-      const frame = actual.sceneFrame(...args);
+      const frame = framesUnread.on && built !== undefined ? built : actual.sceneFrame(...args);
+      built = frame;
       steerOutputs.push(frame.markers.find((marker) => marker.kind === 'rider')?.steer);
       return frame;
     },
@@ -345,11 +355,11 @@ function portWith(corridor: WorldCorridor | undefined): GamePort {
   };
 }
 
-function capturingRenderer(frames: SceneFrame[]): GameRenderer {
+function capturingRenderer(frames: SceneFrame[], blind = false): GameRenderer {
   return {
     loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
     create: () => ({
-      hasContext: true,
+      hasContext: !blind,
       prepare: () => Promise.resolve(),
       render: (frame: SceneFrame) => {
         frames.push(frame);
@@ -470,6 +480,7 @@ beforeEach(() => {
 /** Leave a case's ride: unmounted, and nothing it kept on the device or stubbed. */
 function leaveScreen(): void {
   caseOver = true;
+  framesUnread.on = false;
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
@@ -924,6 +935,13 @@ async function rideTheTrace(options: {
   readonly sounds?: RecordingOutput | undefined;
   /** The game's port: {@link port}'s unless given (#4084's review). */
   readonly port?: GamePort | undefined;
+  /** A view with no drawing context, so no frame is built: for a case that reads none (#2524). */
+  readonly blind?: boolean | undefined;
+  /**
+   * Which frames the case reads, by frame index: every one unless given. Another
+   * is asked for, not built, and not in `drawn` ({@link framesUnread}).
+   */
+  readonly reads?: ((index: number) => boolean) | undefined;
 }): Promise<void> {
   stubSeed(script.seed);
   mounted = await mount(
@@ -932,7 +950,7 @@ async function rideTheTrace(options: {
       {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
       {...(options.controller === undefined ? {} : { controller: options.controller })}
       {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
-      renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? []))}
+      renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? [], options.blind))}
       now={() => nowMs}
       delivery={options.delivery}
       {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
@@ -944,7 +962,11 @@ async function rideTheTrace(options: {
   for (const { index, ms } of TRACE) {
     if (index >= (options.frames ?? FRAMES)) break;
     const built = steeredInputs.length;
+    const drawn = options.drawn?.length ?? 0;
+    const unread = options.reads !== undefined && !options.reads(index);
+    if (options.reads !== undefined) framesUnread.on = unread;
     await pump(ms);
+    if (unread && options.drawn !== undefined) options.drawn.length = drawn;
     if (steeredInputs.length > built) options.steered?.set(index, steeredInputs.at(-1));
     if (steeredInputs.length > built) options.drawnAlong?.set(index, drawnAlongInputs.at(-1));
     await options.onFrame?.(index);
@@ -995,7 +1017,10 @@ interface RideResult {
 }
 
 /** The scripted ride, start to *End ride*, read and unmounted. */
-async function rideOnce(delivery: boolean): Promise<RideResult> {
+async function rideOnce(
+  delivery: boolean,
+  reads?: (index: number) => boolean,
+): Promise<RideResult> {
   pending = [];
   nowMs = START_MS;
   offered.length = 0;
@@ -1020,6 +1045,7 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     sounds,
     trainer: trainerPort(writes),
     drawn,
+    reads,
     steered,
     drawnAlong,
     onFrame: (index) => {
@@ -1092,7 +1118,18 @@ function sharedRide<T>(ride: () => Promise<T>): () => Promise<T> {
  * rides rather than one a case.
  */
 const withRound = sharedRide(() => rideOnce(true));
-const without = sharedRide(() => rideOnce(false));
+/**
+ * #5187: the plain one in two rides of the same trace, each building half of its
+ * frames, and a case for each: with every frame built it was 3.5 s of a case's 5
+ * under coverage on the nightly runner. Each rides the whole trace, and the
+ * frames of the two together are every frame of it.
+ */
+const withoutFirstHalf = sharedRide(() => rideOnce(false, (index) => index < FRAMES / 2));
+const without = sharedRide(async () => {
+  const first = await withoutFirstHalf();
+  const second = await rideOnce(false, (index) => index >= FRAMES / 2);
+  return { ...second, drawn: [...first.drawn, ...second.drawn] };
+});
 
 /*
  * #2528, #1688's ruling: no case in this file carries a limit of its own; a slow one is
@@ -1126,7 +1163,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
   it('plays a throw, a delivery, a miss and a crash by default, with Menu sounds and the ride’s cues off', async () => {
     // Nothing stored: Settings' *Menu sounds* and the ride's own sounds are both off.
     const sounds = recordingOutput();
-    await rideTheTrace({ delivery: true, sounds });
+    await rideTheTrace({ delivery: true, sounds, blind: true });
     const played = effectsOf(sounds.calls);
     for (const name of [
       'delivery-throw',
@@ -1152,6 +1189,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
     await rideTheTrace({
       delivery: true,
       sounds,
+      blind: true,
       onFrame: async () => {
         if (mutedAt !== undefined) return;
         heardBefore = effectsOf(sounds.calls).length;
@@ -1171,7 +1209,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
   it('plays none of them where Mute sounds was left pressed', async () => {
     writeCuePreference(localStorage, { ...DEFAULT_CUES, muted: true });
     const muted = recordingOutput();
-    await rideTheTrace({ delivery: true, sounds: muted });
+    await rideTheTrace({ delivery: true, sounds: muted, blind: true });
     expect(effectsOf(muted.calls)).toEqual([]);
     expect(muted.count('resume')).toBe(0);
   });
@@ -1179,7 +1217,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
   it('plays none of them under the header’s Mute all sound', async () => {
     writeMasterMuted(localStorage, true);
     const muted = recordingOutput();
-    await rideTheTrace({ delivery: true, sounds: muted });
+    await rideTheTrace({ delivery: true, sounds: muted, blind: true });
     expect(effectsOf(muted.calls)).toEqual([]);
   });
 
@@ -1250,6 +1288,23 @@ describe('a Delivery round inside a game ride — #1816', () => {
     // #2969: a rider's own route walks its streets and footways only, never the verges.
     expect(vergeInputs.length).toBeGreaterThan(100);
     expect(vergeInputs.filter((asked) => asked !== false)).toEqual([]);
+  });
+
+  // Cases of their own, for time (#5187): the next one paid for the plain ride.
+  it('rides the same trace with no round, the first half of its frames drawn, for the cases below that compare the two', async () => {
+    const plain = await withoutFirstHalf();
+    expect(plain.houses).toBeUndefined();
+    expect(plain.drawn.length).toBeGreaterThan(50);
+    expect(plain.writes.length).toBeGreaterThan(20);
+  });
+
+  it('and again, the other half drawn: the same ride, and every frame of it', async () => {
+    const first = await withoutFirstHalf();
+    const plain = await without();
+    // As many as a ride with every frame built draws: one is asked for and not drawn.
+    expect(plain.steered.size).toBe(TRACE.length);
+    expect(plain.drawn).toHaveLength(TRACE.length - 1);
+    expect(plain.writes).toStrictEqual(first.writes);
   });
 
   it('shows each parcel’s landing under the score with its point, says it, and plays a hit’s sound for it — #2577', async () => {
@@ -2621,6 +2676,8 @@ describe('the recorded ride is unchanged by a Delivery round — #1816', () => {
     await controller.start();
     const steered = new Map<number, number | undefined>();
     const drawnAlong = new Map<number, number | undefined>();
+    // #5187: what is read below is what the frames were asked for, and the store.
+    framesUnread.on = true;
     let ticked = 0;
     await rideTheTrace({
       delivery,
@@ -3853,18 +3910,36 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
   // case in its block, four runs each at load averages of 15 to 35: 2.0–6.0 s
   // → 0.65–2.1 s without coverage, 4.3–20 s → 1.5–5.1 s with `--coverage`,
   // the new case's slowest reading at the load at which the old one took 20 s.
+  // Two cases, for time (#5187): the ride with none thrown in the first, which
+  // the second compares with. A filtered run of the second alone rides both.
+  const noneThrown = sharedRide(async () => {
+    const script = skipThrowScript(CRASHING_SEED);
+    return {
+      script,
+      ridden: await rideLevel(
+        'none',
+        SKIP_LEVEL,
+        CRASHING_SEED,
+        FRAMES,
+        FRAME_MS,
+        new Map(),
+        script.fine,
+      ),
+    };
+  });
+
+  it('rides a level with houses that must not get a parcel, with none thrown — #2365', async () => {
+    const { script, ridden } = await noneThrown();
+    expect(script.throws.size).toBeGreaterThan(0);
+    expect(ridden.writes.length).toBeGreaterThan(20);
+  });
+
   it('sends the same writes at the same times with parcels thrown at houses that must not get one as with none thrown — #2365', async () => {
-    const { throws: script, fine } = skipThrowScript(CRASHING_SEED);
+    const {
+      script: { throws: script, fine },
+      ridden: without,
+    } = await noneThrown();
     expect(script.size).toBeGreaterThan(0);
-    const without = await rideLevel(
-      'none',
-      SKIP_LEVEL,
-      CRASHING_SEED,
-      FRAMES,
-      FRAME_MS,
-      new Map(),
-      fine,
-    );
     noDeliveries.count = 0;
     const thrown = await rideLevel(
       'none',

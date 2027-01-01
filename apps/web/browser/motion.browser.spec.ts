@@ -537,7 +537,7 @@ test.describe('the route cross-fade — #945', () => {
     }) => {
       // #945's review (safety). While a menu fade runs the page is a
       // snapshot. A synchronous navigation to Ride must not wait behind it or
-      // commit under it: `useRoute.ts` §`endRunningFade` skips it first.
+      // commit under it: `running-fade.ts` §`endRunningFade` skips it first.
       // Measured on Chromium 153, without that skip: asked for while the fade
       // is PREPARING, Ride committed only after hundreds of ms, after the
       // fade; while it is ANIMATING the browser had already ended it by the

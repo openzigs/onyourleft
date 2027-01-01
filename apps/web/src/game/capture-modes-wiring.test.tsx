@@ -418,7 +418,7 @@ describe('a lap race scene on a saved loop keeps no best lap — #2319', () => {
 
 describe('a lap race scene’s item — #3153', () => {
   it('is used once the rider holds one from a pick-up, as a rider uses it', async () => {
-    // The scene's race, on a 377 m loop under the circuit's id: its first
+    // The scene's race, on a 251 m loop under the circuit's id: its first
     // pick-up a quarter of the way round, seconds after Go. Level since #3198
     // put the scene at the bots' 2.8 W/kg, which the fixture's own 8 m rise to
     // that quarter would hold to a walking pace.
@@ -427,12 +427,12 @@ describe('a lap race scene’s item — #3153', () => {
         {
           id: 'circuit:bellwether',
           name: 'Bellwether Loop',
-          profile: circuitRoute(60, () => 0),
+          profile: circuitRoute(40, () => 0),
           attempts: 0,
         },
       ]);
     const held: boolean[] = [];
-    const events = await capture('lap-race', 160, () => {
+    const events = await capture('lap-race', 128, () => {
       held.push(mounted?.container.querySelector('.oyl-hud__item [aria-disabled="true"]') === null);
     });
     const used = events.filter((event) => event.kind === 'cue');

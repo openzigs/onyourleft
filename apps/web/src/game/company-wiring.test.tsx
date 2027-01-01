@@ -429,6 +429,27 @@ describe('the pacer on the next visit — #5057', () => {
     expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([false, true]);
   });
 
+  it('stays off once the group that opened in its place is turned off', async () => {
+    // The device holds both on: a pacer chosen beside a workout leaves the
+    // group's setting alone (#3369), and the chooser opens with the group.
+    localStorage.setItem(
+      GROUP_RIDE_STORAGE_KEY,
+      JSON.stringify({ on: true, targetSpeed: 30 / 3.6, bots: 5 }),
+    );
+    await visit(HELD_BY_A_WORKOUT);
+    await press(toggle(PACER));
+    await typeInto(intensity(), '3.1');
+    await visit();
+    expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([false, true]);
+    await press(toggle(GROUP));
+    expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([false, false]);
+    await visit();
+    expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([false, false]);
+    // Only the switch is the rider's "off": the number is still theirs.
+    await press(toggle(PACER));
+    expect(intensity().value).toBe('3.1');
+  });
+
   it('is off on a course opened for a game, and forgets nothing', async () => {
     await visit();
     await press(toggle(PACER));

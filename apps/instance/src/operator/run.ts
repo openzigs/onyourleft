@@ -3,6 +3,7 @@
 import { DEFAULT_BLOBS_PATH, DEFAULT_DATABASE_PATH } from '../server-config.ts';
 import {
   accountErase,
+  adminAddressNew,
   adminCode,
   adminPasskeysConfirm,
   adminPasskeysList,
@@ -46,7 +47,8 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   load-accounts erase
   account-erase [--confirm]   (the rider's recovery code on standard input; never on the project's hosted instance: vps-runbooks.md §5)
   analysis-settings clear | others on|off
-  admin-code   (a one-time code for the admin pages, valid 10 minutes)
+  admin-code   (a one-time code for the admin pages, valid 10 minutes, and the address to open on this machine)
+  admin-address new   (another name for the admin pages on this machine: signs them out, and passkeys made for the old name stop)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)
   owner-claim reset   (clear the owner the app claimed, so the instance can be claimed again)
   phone-alerts test   (one test push to the owner's phone, to the topic in the secrets folder)
@@ -88,7 +90,7 @@ export async function runCommand(
     readonly signal?: AbortSignal;
     /** `OYL_INSTANCE_SECRETS_DIR`: where `setup-code` writes its file (#2784) and `phone-alerts` reads the topic (#5124). */
     readonly secretsDirectory?: string | undefined;
-    /** `OYL_INSTANCE_ADMIN_LOOPBACK_PORT`: the setup page's port, for `setup-code` (#2784). */
+    /** `OYL_INSTANCE_ADMIN_LOOPBACK_PORT`: the port of the pages on this machine, for `setup-code` (#2784) and `admin-code` (#5122). */
     readonly loopbackPort?: string | undefined;
   },
 ): Promise<number> {
@@ -263,7 +265,12 @@ export async function runCommand(
       }
       case 'admin-code': {
         if (args.length > 0) throw new CommandError(USAGE);
-        report = await adminCode(paths);
+        report = await adminCode(paths, undefined, { port: env.loopbackPort });
+        break;
+      }
+      case 'admin-address': {
+        if (args.length !== 1 || args[0] !== 'new') throw new CommandError(USAGE);
+        report = await adminAddressNew(paths, { port: env.loopbackPort });
         break;
       }
       case 'admin-passkeys': {

@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { scanParts } from '../testing/scan-parts';
+
 import {
   type BannedWord,
   BANNED_WORDS,
@@ -287,17 +289,21 @@ describe('the scan itself can fire', () => {
   });
 });
 
-/** Every finding in the tree, exemptions not applied — computed once for the cases that read it. */
-let treeFindings: readonly MedicalWordingFinding[] | undefined;
-function everyFinding(): readonly MedicalWordingFinding[] {
-  treeFindings ??= scannable().flatMap((file) =>
-    medicalWordingIn(named(file), readFileSync(file, 'utf8')),
-  );
-  return treeFindings;
+/** What each file read so far has in it, exemptions not applied: no case parses a file twice. */
+const readSoFar = new Map<string, readonly MedicalWordingFinding[]>();
+function findingsIn(file: string): readonly MedicalWordingFinding[] {
+  const known = readSoFar.get(file);
+  if (known !== undefined) return known;
+  const found = medicalWordingIn(named(file), readFileSync(file, 'utf8'));
+  readSoFar.set(file, found);
+  return found;
 }
 
-/** A bound for the tree walk, as `no-absolute-angles.test.ts` sets it: room for a busy runner. */
-const TREE_WALK_TIMEOUT_MILLISECONDS = 30_000;
+/**
+ * The walk in parts, a case for each — #5173. As one case it parsed every file
+ * in the client, 29 to 32 s of its 30 s under coverage on an EPYC 7763.
+ */
+const PARTS = scanParts(scannable(), (file) => named(file));
 
 describe('no string in this client carries a word ADR 0048 D-12 bans (#1245)', () => {
   it('finds files to scan at all, so a clean pass is not a vacuous one', () => {
@@ -338,32 +344,29 @@ describe('no string in this client carries a word ADR 0048 D-12 bans (#1245)', (
     expect(files).not.toContain(RULE_MODULE);
   });
 
-  it(
-    'has no findings',
-    () => {
-      const findings = everyFinding().filter((finding) => !isExempt(finding));
-      expect(
-        findings.map(
-          (finding) => `${finding.file}:${String(finding.line)}  ${finding.word}  ${finding.text}`,
-        ),
-      ).toEqual([]);
-    },
-    TREE_WALK_TIMEOUT_MILLISECONDS,
-  );
+  it('reads every one of those files in the cases below, each once', () => {
+    expect(PARTS.flatMap(({ files }) => files)).toEqual(scannable());
+  });
 
-  it(
-    'has no exemption that excuses nothing — a stale one fails, like LIC006',
-    () => {
-      const findings = everyFinding();
-      for (const entry of EXEMPT) {
-        expect(
-          findings.some((finding) => finding.file === entry.file && finding.text === entry.text),
-          `${entry.file}: ${entry.text}`,
-        ).toBe(true);
-      }
-    },
-    TREE_WALK_TIMEOUT_MILLISECONDS,
-  );
+  it.each(PARTS)('has no findings, from $name', ({ files }) => {
+    const findings = files.flatMap(findingsIn).filter((finding) => !isExempt(finding));
+    expect(
+      findings.map(
+        (finding) => `${finding.file}:${String(finding.line)}  ${finding.word}  ${finding.text}`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('has no exemption that excuses nothing — a stale one fails, like LIC006', () => {
+    const files = scannable();
+    for (const entry of EXEMPT) {
+      const findings = files.filter((file) => named(file) === entry.file).flatMap(findingsIn);
+      expect(
+        findings.some((finding) => finding.file === entry.file && finding.text === entry.text),
+        `${entry.file}: ${entry.text}`,
+      ).toBe(true);
+    }
+  });
 
   it.each(controls)(
     'goes red on %s planted in the module that holds the hold’s sentences',

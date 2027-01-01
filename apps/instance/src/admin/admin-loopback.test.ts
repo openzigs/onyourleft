@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from '../auth/crypto.ts';
+import { TEST_ADMIN_HOST, TEST_ADMIN_LABEL } from '../auth/identity-testing.ts';
 import { startModerationWorld, type ModerationWorld } from '../moderation/moderation-testing.ts';
 import { adminCode } from '../operator/commands.ts';
 import type { ClientInfo } from '../route-kit.ts';
@@ -30,7 +31,7 @@ import { ADMIN_HEADERS } from './headers.ts';
 import { softwareAuthenticator } from './webauthn-testing.ts';
 
 const PORT = 8788;
-const LOCAL = `http://localhost:${String(PORT)}`;
+const LOCAL = `http://${TEST_ADMIN_HOST}:${String(PORT)}`;
 /** What the loopback adapter writes for every request it reads. */
 const ON_LOOPBACK: ClientInfo = { address: '172.30.87.1', listener: 'loopback' };
 
@@ -137,27 +138,33 @@ describe('the loopback listener’s own origin, Host and cookie (#2643, ADR 0069
     expect(await sessionRow(world, tunnel)).toBeUndefined();
   });
 
-  it('serves only Host localhost:<port> there, and takes a POST only from that exact origin', async () => {
+  it('serves only its own name and port there (#5122), and takes a POST only from that exact origin', async () => {
     const world = await adminWorld();
     const handler = world.instance.handler;
     for (const host of [
       'ride.example',
       'localhost',
       `127.0.0.1:${String(PORT)}`,
-      'localhost:3000',
+      // Where the pages were before #5122, and where another instance's are.
+      `localhost:${String(PORT)}`,
+      `oyl-other123.localhost:${String(PORT)}`,
+      TEST_ADMIN_HOST,
+      `${TEST_ADMIN_HOST}:3000`,
+      `${TEST_ADMIN_HOST}.:${String(PORT)}`,
     ]) {
       const answer = await handler(
         adminRequest('GET', '/admin/sign-in', { loopback: PORT, host }),
         ON_LOOPBACK,
       );
       expect(answer.status, host).toBe(421);
-      expect(await answer.text()).toContain(`${LOCAL}/admin`);
+      expect(await answer.text()).not.toContain(TEST_ADMIN_LABEL);
     }
     const code = await mint(world);
     for (const bent of [
       { origin: 'https://ride.example' },
       // Another port on the same machine is the same SITE: Origin and Sec-Fetch-Site tell it apart.
-      { origin: 'http://localhost:3000' },
+      { origin: `http://${TEST_ADMIN_HOST}:3000` },
+      { origin: `http://localhost:${String(PORT)}` },
       { site: 'same-site' },
       { origin: null },
     ]) {
@@ -178,7 +185,7 @@ describe('the loopback listener’s own origin, Host and cookie (#2643, ADR 0069
       (await ownersLog(world))
         .filter((entry) => entry.action === 'admin_refused')
         .map((entry) => `${entry.source} ${String(entry.detail)}`),
-    ).toEqual(['admin_loopback origin,refused=4']);
+    ).toEqual(['admin_loopback origin,refused=5']);
   });
 
   it('is not there at all on an instance whose loopback port is unset, even for a request marked loopback', async () => {
@@ -193,7 +200,7 @@ describe('the loopback listener’s own origin, Host and cookie (#2643, ADR 0069
 });
 
 describe('a passkey enrolled on the loopback listener (#2643, ADR 0069 D-1)', () => {
-  it('is for RP ID localhost at http://localhost:<port>, is not offered or taken through the tunnel, and is not confirmed by enrolling', async () => {
+  it('is for the listener’s own name (#5122), is not offered or taken through the tunnel, and is not confirmed by enrolling', async () => {
     const world = await adminWorld();
     const handler = world.instance.handler;
     const token = await loopbackSession(world);
@@ -214,10 +221,10 @@ describe('a passkey enrolled on the loopback listener (#2643, ADR 0069 D-1)', ()
         ON_LOOPBACK,
       )
     ).json()) as { challenge: string; rpId: string };
-    expect(options.rpId).toBe('localhost');
+    expect(options.rpId).toBe(TEST_ADMIN_HOST);
     const authenticator = await softwareAuthenticator('es256');
     const made = await authenticator.register({
-      rpId: 'localhost',
+      rpId: TEST_ADMIN_HOST,
       origin: LOCAL,
       challenge: options.challenge,
     });
@@ -234,7 +241,7 @@ describe('a passkey enrolled on the loopback listener (#2643, ADR 0069 D-1)', ()
     // ⚠️ Not confirmed by enrolling: on Docker Desktop the tunnel container
     // reaches this listener too (docs/operating-an-instance.md), so a
     // loopback enrolment is held to the host's confirm like any other.
-    expect(kept).toMatchObject({ rpId: 'localhost', listener: 'loopback', confirmedAt: null });
+    expect(kept).toMatchObject({ rpId: TEST_ADMIN_HOST, listener: 'loopback', confirmedAt: null });
     expect(
       (await ownersLog(world)).find((entry) => entry.action === 'admin_passkey_enrolled'),
     ).toMatchObject({
@@ -250,7 +257,7 @@ describe('a passkey enrolled on the loopback listener (#2643, ADR 0069 D-1)', ()
     ).json()) as { challenge: string; allowCredentials: string[] };
     expect(asked.allowCredentials).toEqual([authenticator.credentialId]);
     const assertion = await authenticator.assert({
-      rpId: 'localhost',
+      rpId: TEST_ADMIN_HOST,
       origin: LOCAL,
       challenge: asked.challenge,
     });
@@ -273,7 +280,7 @@ describe('a passkey enrolled on the loopback listener (#2643, ADR 0069 D-1)', ()
     ).json()) as { challenge: string; allowCredentials: string[] };
     expect(tunnelOptions.allowCredentials).toEqual([]);
     const across = await authenticator.assert({
-      rpId: 'localhost',
+      rpId: TEST_ADMIN_HOST,
       origin: LOCAL,
       challenge: tunnelOptions.challenge,
     });

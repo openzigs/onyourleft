@@ -2131,8 +2131,11 @@ function tipFrom(
   return (low + high) / 2;
 }
 
-/** How far apart in plan the drawn road is `reach` metres before `tip` and as far after it. */
-function chordAcross(
+/**
+ * How far apart in plan the drawn road is `reach` metres before `tip` and as far after it.
+ * Exported for the test that holds {@link chordReader} to it.
+ */
+export function chordAcross(
   profile: RouteProfile,
   origin: CorridorOrigin,
   tip: number,
@@ -2904,21 +2907,77 @@ function pastTip(profile: RouteProfile, at: number, tip: number): number {
  */
 function foldTip(
   profile: RouteProfile,
-  origin: CorridorOrigin,
   along: number,
-  smoothing: number,
+  chord: (tip: number, reach: number) => number,
 ): number {
   let low = along - TURN_TIP_SEARCH_METRES;
   let high = along + TURN_TIP_SEARCH_METRES;
   while (high - low > TURN_TIP_ROUNDING_METRES) {
     const third = (high - low) / 3;
-    const [left, right] = [low + third, high - third].map((at) =>
-      chordAcross(profile, origin, at, TURN_TIP_SEARCH_METRES, smoothing),
-    ) as [number, number];
+    const left = chord(low + third, TURN_TIP_SEARCH_METRES);
+    const right = chord(high - third, TURN_TIP_SEARCH_METRES);
     if (left < right) high -= third;
     else low += third;
   }
   return distanceOnRoute(profile, (low + high) / 2);
+}
+
+/**
+ * {@link chordAcross} along one route, bit for bit, for {@link sharpCorners},
+ * which asks it some hundred times for each place a road is folded — #5173.
+ *
+ * ⚠️ **The sums of {@link drawnGroundPosition} written out, on purpose**, with
+ * nothing called and nothing made for each place: a route that turns back on
+ * itself every 40 m asks half a million, before its first frame. A place whose
+ * window is not well inside one lap is {@link chordAcross}'s own.
+ *
+ * ⚠️ **The last bit counts.** {@link foldTip} compares two chords that may tie, so
+ * one rounded another way can move a corner, or on a coarse grid lose it: 15 of
+ * 146,263 random loops on the 10 m grid did, before `place` below was wrapped
+ * as `distanceOnRoute` wraps it (the review of PR #5183).
+ */
+export function chordReader(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  smoothing: number,
+): (tip: number, reach: number) => number {
+  const { xs, zs, sumX, sumZ } = centrelineIntegral(profile, origin);
+  const total: number = profile.totalDistance;
+  const resolution: number = profile.resolution;
+  const last = xs.length - 2;
+  // What `distanceOnRoute` rounds a loop's place by, for a place inside the lap:
+  // `((d % total) + total) % total`, where neither `%` rounds.
+  const wrap = profile.loop ? total : 0;
+  return (tip, reach) => {
+    // Off the ends, or across a loop's wrap: not the plain difference below. A
+    // metre is kept from both, which that rounding can take a window over.
+    if (tip - reach - smoothing < 1 || tip + reach + smoothing > total - 1) {
+      return chordAcross(profile, origin, tip, reach, smoothing);
+    }
+    let x = 0;
+    let z = 0;
+    for (let side = -1; side <= 1; side += 2) {
+      const place = tip + side * reach + wrap - wrap;
+      let meanX = 0;
+      let meanZ = 0;
+      for (let end = -1; end <= 1; end += 2) {
+        const distance = place + end * smoothing;
+        const raw = distance / resolution;
+        const index = Math.max(0, Math.min(Math.floor(raw), last));
+        const fraction = Math.max(0, Math.min(1, raw - index));
+        const x0 = xs[index] as number;
+        const z0 = zs[index] as number;
+        const toX = x0 + ((xs[index + 1] as number) - x0) * fraction;
+        const toZ = z0 + ((zs[index + 1] as number) - z0) * fraction;
+        const length = distance - index * resolution;
+        meanX += end * ((sumX[index] as number) + ((x0 + toX) / 2) * length);
+        meanZ += end * ((sumZ[index] as number) + ((z0 + toZ) / 2) * length);
+      }
+      x += side * (meanX / (2 * smoothing));
+      z += side * (meanZ / (2 * smoothing));
+    }
+    return Math.hypot(x, z);
+  };
 }
 
 /** {@link sharpCorners}' answer for each route. */
@@ -2937,29 +2996,26 @@ function sharpCorners(profile: RouteProfile): readonly SharpCorner[] {
   const smoothing = BEND_SMOOTHING_METRES;
   const corners: SharpCorner[] = [];
   const reach = TURN_TIP_SEARCH_METRES;
+  const chord = chordReader(profile, origin, smoothing);
   // The road turns at its grid's points, so a corner is at one or between two.
   const step = profile.resolution / 2;
   // An end of a point-to-point route has no road past it to be level with.
   const end = profile.loop ? 0 : reach + step;
   for (let along = end; along <= total - end; along += step) {
-    if (!(chordAcross(profile, origin, along, reach, smoothing) < SHARP_CORNER_METRES)) continue;
-    const tip = foldTip(profile, origin, along, smoothing);
+    if (!(chord(along, reach) < SHARP_CORNER_METRES)) continue;
+    const tip = foldTip(profile, along, chord);
     const known = (corner: SharpCorner): boolean =>
       Math.abs(pastTip(profile, tip, corner.tip)) < reach;
     if (corners.some(known)) continue;
     let clear = 1;
-    while (
-      clear < CORNER_PARTS_METRES &&
-      chordAcross(profile, origin, tip, clear, smoothing) < LEGS_CLEAR_METRES
-    ) {
+    while (clear < CORNER_PARTS_METRES && chord(tip, clear) < LEGS_CLEAR_METRES) {
       clear += 1;
     }
     // One road ridden out and back, or a switchback's two legs side by side.
     if (clear === CORNER_PARTS_METRES) continue;
     // And go on parting: a return a lane over is clear as soon, and runs beside the way out.
     const parts =
-      clear <= CORNER_PARTS_WHOLE_METRES &&
-      chordAcross(profile, origin, tip, 2 * clear, smoothing) > 1.5 * LEGS_CLEAR_METRES;
+      clear <= CORNER_PARTS_WHOLE_METRES && chord(tip, 2 * clear) > 1.5 * LEGS_CLEAR_METRES;
     corners.push({
       tip,
       level: parts ? clear : Math.min(clear, TURNAROUND_LEVEL_METRES),
@@ -3216,7 +3272,7 @@ function drawnGroundPosition(
   if (low >= 0 && high < total) {
     // Inside one lap: the difference of the running integral at the window's
     // two ends. @see centrelineIntegral
-    const integral = centrelineIntegral(profile, origin);
+    const integral = centrelineIntegral(profile, origin).at;
     const from = integral(low);
     const to = integral(high);
     return { x: (to.x - from.x) / (2 * half), z: (to.z - from.z) / (2 * half) };
@@ -3277,17 +3333,14 @@ function drawnGroundPosition(
  * holds from the correctness side only. A caller that needs two is a reason to
  * key on the origin too, not to share this entry.
  */
-function centrelineIntegral(
-  profile: RouteProfile,
-  origin: CorridorOrigin,
-): (distance: number) => { readonly x: number; readonly z: number } {
+function centrelineIntegral(profile: RouteProfile, origin: CorridorOrigin): CentrelineIntegral {
   const cached = centrelineIntegrals.get(profile);
   if (
     cached !== undefined &&
     cached.latitude === origin.latitude &&
     cached.longitude === origin.longitude
   ) {
-    return cached.at;
+    return cached;
   }
   const count = profile.positions.length;
   const resolution: number = profile.resolution;
@@ -3324,16 +3377,24 @@ function centrelineIntegral(
       z: (sumZ[index] as number) + ((z0 + z) / 2) * length,
     };
   };
-  centrelineIntegrals.set(profile, { latitude: origin.latitude, longitude: origin.longitude, at });
-  return at;
+  const { latitude, longitude } = origin;
+  const integral = { latitude, longitude, xs, zs, sumX, sumZ, at };
+  centrelineIntegrals.set(profile, integral);
+  return integral;
 }
 
 /** @see centrelineIntegral */
-const centrelineIntegrals = new WeakMap<
-  RouteProfile,
-  {
-    readonly latitude: number;
-    readonly longitude: number;
-    readonly at: (distance: number) => { readonly x: number; readonly z: number };
-  }
->();
+interface CentrelineIntegral {
+  readonly latitude: number;
+  readonly longitude: number;
+  /** The route's grid points in the plane. */
+  readonly xs: Float64Array;
+  readonly zs: Float64Array;
+  /** The integral at each of them. */
+  readonly sumX: Float64Array;
+  readonly sumZ: Float64Array;
+  /** The integral at a distance inside one lap. */
+  readonly at: (distance: number) => { readonly x: number; readonly z: number };
+}
+
+const centrelineIntegrals = new WeakMap<RouteProfile, CentrelineIntegral>();

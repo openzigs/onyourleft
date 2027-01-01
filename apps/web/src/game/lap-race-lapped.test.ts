@@ -216,20 +216,47 @@ function drawnBy(belt: RiderBelt): readonly { x: number; z: number }[] {
 /** As a lap race's road is built, with the points its riders are laid across (#4989). */
 const RIDDEN = { ridden: true } as const;
 
-describe('a lap race’s bots are drawn on every frame they are in view, laps included — #2516', () => {
-  it('draws every bot within the view on every frame while the rider rides up through the field and laps it', () => {
-    let ride = started();
-    const belt = new RiderBelt();
-    const detail = new RiderDetail();
-    const start = atStartLine(LOOP);
-    let along = 0;
-    let pending = 0;
-    let checked = 0;
-    let lappedInView = 0;
-    let besideALapApart = 0;
-    const ghosted: string[] = [];
-    let heldToTheScene = false;
-    for (let frame = 0; frame * FRAME_SECONDS < RIDDEN_SECONDS; frame += 1) {
+/** The ride's 2 700 frames, a part of them to a case. */
+const FRAMES = Math.ceil(RIDDEN_SECONDS / FRAME_SECONDS);
+const PARTS = 10;
+
+/**
+ * The one ride, ridden and checked frame by frame up to `to` — #5173.
+ *
+ * One ride and not one a part: each frame follows from the one before it, the
+ * race's and the bodies' both. As one case it took 5.8 to 6.6 s of its 5 s
+ * under coverage on the CI runner. A case asked for alone rides there first.
+ */
+let riddenTo: ((to: number) => Ridden) | undefined;
+
+/** What the ride so far has met, which the last case holds to its totals. */
+interface Ridden {
+  readonly ride: LapRaceRide;
+  readonly frames: number;
+  readonly checked: number;
+  readonly lappedInView: number;
+  readonly besideALapApart: number;
+  readonly ghosted: readonly string[];
+  readonly heldToTheScene: boolean;
+}
+
+function lappingRide(): (to: number) => Ridden {
+  let ride = started();
+  const belt = new RiderBelt();
+  const detail = new RiderDetail();
+  const start = atStartLine(LOOP);
+  let along = 0;
+  let pending = 0;
+  let checked = 0;
+  let lappedInView = 0;
+  let besideALapApart = 0;
+  const ghosted: string[] = [];
+  let heldToTheScene = false;
+  let next = 0;
+  return (to) => {
+    while (next < to) {
+      const frame = next;
+      next += 1;
       pending += FRAME_SECONDS;
       let ticks = 0;
       while (pending >= LAP_RACE_TICK_SECONDS) {
@@ -339,6 +366,31 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
       }
       checked += inView.length;
     }
+    return { ride, frames: next, checked, lappedInView, besideALapApart, ghosted, heldToTheScene };
+  };
+}
+
+/** @see lappingRide */
+function rideTo(to: number): Ridden {
+  riddenTo ??= lappingRide();
+  return riddenTo(to);
+}
+
+describe('a lap race’s bots are drawn on every frame they are in view, laps included — #2516', () => {
+  it.each(Array.from({ length: PARTS }, (_, part) => [part + 1, PARTS] as const))(
+    'draws every bot within the view on every frame while the rider rides up through the field and laps it, part %i of %i',
+    (part) => {
+      const to = Math.round((FRAMES * part) / PARTS);
+      const { frames, ghosted } = rideTo(to);
+      expect(frames).toBeGreaterThanOrEqual(to);
+      expect(ghosted).toEqual([]);
+    },
+  );
+
+  it('and that ride met the whole field, laps apart and level with the rider, over all its frames', () => {
+    const { ride, frames, checked, lappedInView, besideALapApart, ghosted, heldToTheScene } =
+      rideTo(FRAMES);
+    expect(frames * FRAME_SECONDS).toBeGreaterThanOrEqual(RIDDEN_SECONDS);
     // The controls: the ride saw the field, and saw it a lap down.
     expect(checked).toBeGreaterThan(10_000);
     expect(lappedInView).toBeGreaterThan(10_000);
@@ -356,7 +408,6 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
       expect(entry.racer.effortDistance + LAP).toBeLessThan(rider?.racer.effortDistance ?? 0);
     }
     expect(VIEW_BEHIND_METRES + VIEW_AHEAD_METRES).toBeLessThan(LAP);
-    belt.dispose();
   });
 });
 

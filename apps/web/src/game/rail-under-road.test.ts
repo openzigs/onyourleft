@@ -508,28 +508,30 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
     expect(near(0) || near(total)).toBe(false);
   });
 
-  it('a loop’s start line: a line at it, or a hair short of it, laid on no road under the bridge across it', () => {
-    const route = circuitRoute(300);
-    const total: number = route.totalDistance;
-    const { across, bridge, laid } = fixture(route);
-    const over = bridge([
-      [total - 30, 0],
-      [total - 15, 0],
-      [total - 2, 0],
-      [2, 0],
-      [15, 0],
-      [30, 0],
-    ]);
-    for (const [at, skew] of [
-      [0, 0],
-      [total - 0.2, 0],
-      [total - 3, 20],
-    ] as const) {
+  it.each([
+    ['at it', 0, 0],
+    ['a hair short of it', -0.2, 0],
+    ['askew, 3 m short of it', -3, 20],
+  ] as const)(
+    'a loop’s start line: a line %s, laid on no road under the bridge across it',
+    (_name, past, skew) => {
+      const route = circuitRoute(300);
+      const total: number = route.totalDistance;
+      const { across, bridge, laid } = fixture(route);
+      const over = bridge([
+        [total - 30, 0],
+        [total - 15, 0],
+        [total - 2, 0],
+        [2, 0],
+        [15, 0],
+        [30, 0],
+      ]);
+      const at = past === 0 ? 0 : total + past;
       // Non-vacuity: with no bridge the crossing is laid on the road.
       expect(laid([across(at, skew)], [], total - 30, at)).toBeGreaterThan(0);
       expect(laid([across(at, skew)], [over], total - 30, at)).toBe(0);
-    }
-  });
+    },
+  );
 
   it('a loop’s start line: a viaduct beside the route’s street at grade through it leaves its crossings alone', () => {
     const route = circuitRoute(300);

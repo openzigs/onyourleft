@@ -385,9 +385,11 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
     }
   });
 
-  it('#3499: shows the coming-through sentence when the next rider comes past a rider who overstays, and Quiet names it on the strip', async () => {
-    // A rider on the front from the first change who holds the group's speed and never presses.
-    for (const level of ['learn', 'quiet'] as const) {
+  // A case a level, for time (#5173).
+  it.each(['learn', 'quiet'] as const)(
+    '#3499: shows the coming-through sentence when the next rider comes past a rider who overstays, and Quiet names it on the strip: %s',
+    async (level) => {
+      // A rider on the front from the first change who holds the group's speed and never presses.
       const frames = rideSession({
         bots: 3,
         seconds: 300,
@@ -417,10 +419,8 @@ describe('the cue line through a scripted rotation, on the real HUD — #3305', 
         kind: 'group-ride-cue',
         text: GROUP_RIDE_CUE_TEXT['coming-through'],
       });
-      mounted.unmount();
-      mounted = undefined;
-    }
-  });
+    },
+  );
 
   it('is one labelled notice, drawn as the pacer’s line, and not a second live region', async () => {
     mounted = await mount(panel(undefined, GROUP_RIDE_CUE_TEXT['pull-off']));

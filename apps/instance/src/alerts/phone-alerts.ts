@@ -3,8 +3,9 @@
 /**
  * **What happens in the app and on the admin pages, pushed to the owner's
  * phone** (#5124): an admin sign-in, a passkey added, a passkey confirmed, a
- * change a signed-in session was refused, repeated refused admin sign-ins, a
- * new report and a new notice.
+ * change a signed-in session was refused, a passkey refused as a possible copy,
+ * repeated refused admin sign-ins, many riders shown on the admin pages in a
+ * day, a new report and a new notice.
  *
  * ## It reads what was recorded; nothing it is about knows of it
  *
@@ -88,8 +89,12 @@ export type PhoneAlertKind =
   | 'admin-passkey-added'
   | 'admin-passkey-confirmed'
   | 'admin-change-refused'
+  | 'admin-passkey-copied'
   | 'admin-sign-ins-refused'
   | 'admin-addresses-refused'
+  | 'admin-riders-shown-200'
+  | 'admin-riders-shown-1000'
+  | 'admin-riders-shown-5000'
   | 'report'
   | 'notice';
 
@@ -103,6 +108,22 @@ export interface PhoneAlert {
 }
 
 const MINUTE_MS = 60_000;
+
+/**
+ * A day's look-ups reached so many riders shown (#5119, ADR 0130 D-7). Each
+ * number is a kind of its own, so that none hides a larger one, and the log
+ * says each at most once in a day (`rider-admin.ts`), so there is nothing for
+ * a quiet time to gather.
+ */
+const ridersShown = (riders: string): PhoneAlert => {
+  const said = `The admin pages have shown riders’ details ${riders} times in the last day.`;
+  return {
+    title: 'On Your Left: riders looked up',
+    one: said,
+    several: said,
+    quietMs: 5 * MINUTE_MS,
+  };
+};
 
 /** Every push there is. `docs/self-hosting/vps.md` section 7.5 lists them, and `phone-alerts.test.ts` holds it to this. */
 export const PHONE_ALERTS: Readonly<Record<PhoneAlertKind, PhoneAlert>> = {
@@ -131,6 +152,12 @@ export const PHONE_ALERTS: Readonly<Record<PhoneAlertKind, PhoneAlert>> = {
     several: 'Somebody signed in to the admin pages was refused more than one change.',
     quietMs: 15 * MINUTE_MS,
   },
+  'admin-passkey-copied': {
+    title: 'On Your Left: a refused admin passkey',
+    one: 'The admin pages refused a passkey, because it may have been copied.',
+    several: 'The admin pages refused a passkey more than once, because it may have been copied.',
+    quietMs: 15 * MINUTE_MS,
+  },
   'admin-sign-ins-refused': {
     title: 'On Your Left: refused admin sign-ins',
     one: 'Several sign-ins to the admin pages were refused.',
@@ -144,6 +171,9 @@ export const PHONE_ALERTS: Readonly<Record<PhoneAlertKind, PhoneAlert>> = {
       'Several sign-ins to the admin pages came from outside your address list and were refused.',
     quietMs: 120 * MINUTE_MS,
   },
+  'admin-riders-shown-200': ridersShown('200'),
+  'admin-riders-shown-1000': ridersShown('1,000'),
+  'admin-riders-shown-5000': ridersShown('5,000'),
   report: {
     title: 'On Your Left: a new report',
     one: 'A new report from a rider or a room is waiting for you in Moderation.',
@@ -295,6 +325,10 @@ export function createPhoneAlerts(options: PhoneAlertOptions): PhoneAlerts {
     hold('admin-passkey-added', seen.passkeysAdded);
     hold('admin-passkey-confirmed', seen.passkeysConfirmed);
     hold('admin-change-refused', seen.refusedChanges);
+    hold('admin-passkey-copied', seen.copiedPasskeys);
+    hold('admin-riders-shown-200', seen.ridersShown200);
+    hold('admin-riders-shown-1000', seen.ridersShown1000);
+    hold('admin-riders-shown-5000', seen.ridersShown5000);
     hold('report', seen.reports);
     hold('notice', seen.notices);
     holdRepeated('admin-sign-ins-refused', seen.refusedSignIns);

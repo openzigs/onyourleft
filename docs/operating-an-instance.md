@@ -928,7 +928,7 @@ need the old secret to read their key; the rest of a snapshot needs no secret at
   | `…"from":"file"` | read from the file an earlier start made |
 
 - **The emergency kit.** Once you are signed in to the admin pages **on the server machine**
-  (`http://localhost:8788`, [below](#admin-pages-on-the-server-machine)) with a passkey, the Keys
+  ([below](#admin-pages-on-the-server-machine)) with a passkey, the Keys
   page offers **Download the emergency kit**. It is one text file holding each secret read from
   `secrets/`, the `OYL_INSTANCE_ORIGIN` they are bound to, and the instance card. It asks your
   passkey again, writes `emergency_kit_downloaded` to the operator log, and is never offered
@@ -2090,7 +2090,8 @@ so the instance gains no new login. The server half is [#2602](https://github.co
   `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `model-key set|clear`,
   `instance-key init|rotate|rotate-identity|reset`, `load-accounts add|erase`, `account-erase
   --confirm`, `analysis-settings clear|others`, `admin-code`, `owner-claim reset` and `rider-tokens
-  revoke` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
+  revoke` — are logged. Reads are not, but for the admin pages that show riders: each time one is
+  opened ("What is logged", below). From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
   work has ended and says `logged` in its report; a restore logs into the database it restored, so a
   snapshot from before migration 0040 is `logged: false` until `migrate`. **The command succeeds when
   its work did**: if its entry cannot be written (a full disk, a lock held too long), it reports
@@ -2275,11 +2276,14 @@ whether it is on, the switches for what the instance offers riders, the models o
 with *Check it calls tools*, the queue, and *Return to .env*; and since
 [#2646](https://github.com/openzigs/onyourleft/issues/2646) **Accounts** (`/admin/accounts`): how
 many accounts await approval, are approved and are suspended, the registration mode with the steps to
-change it in `.env`, and the riders waiting for approval — each one's display name, account id, when
+change it in `.env`, and the riders waiting for approval, the longest wait first and 10 to a page
+([#5119](https://github.com/openzigs/onyourleft/issues/5119)) — each one's display name, account id, when
 they asked and whether they confirmed they are 18 or over, and nothing more (ADR 0069 D-9). A passkey
 session can **approve or refuse** each, with a reason, through the same moderation route the app's
 Moderation screen uses; the decision is written to the moderation log and, as
-`registration_decided`, to the operator log in the same transaction. Suspensions and invitations stay
+`registration_decided`, to the operator log in the same transaction. After a decision you are on the same page
+of the queue, where the riders behind have moved up. If somebody else decides meanwhile, go back to the first page
+to see who moved up. Suspensions and invitations stay
 on the app's Moderation screen; and since [#2647](https://github.com/openzigs/onyourleft/issues/2647)
 **Backups** (`/admin/backups`): the newest 50 records the backup service wrote, each in the app's
 words with its database SHA-256, the snapshots it removed and the free space where snapshots and
@@ -2306,7 +2310,7 @@ encryption key** by typing `rotate`; the route's key lease, its `busy` and its
 [#2651](https://github.com/openzigs/onyourleft/issues/2651) there is also **Recent problems** (`/admin/problems`,
 beside the operator log): the instance's last problem lines since it started, newest first, each in
 the app's words with the line as logged under it — the lines the log's one redaction already wrote,
-so never a token, a key, a name or a coordinate; read-only, and empty again after a restart. Every page shows what the app's Operate area
+so never a token, a key, a name or a coordinate; read-only, and empty again after a restart. Every page but **Riders** (below) shows what the app's Operate area
 shows, in the same words: the page asks the instance's own Operate route as the owner, and draws its
 answer. On the AI backend page a passkey session can also change the settings, and **every change
 asks your passkey again** for that one change: the route's own checks run, its local-address rule
@@ -2315,7 +2319,8 @@ hosted key** on any admin page: set yours in the app or with `operator model-key
 in the log's own closed words is not drawn, and its row says so. The compare-with-main link is a
 link you open; the instance asks GitHub nothing. The pages for the other areas follow. Every page
 has the instance's name, how you signed in and through which listener, the section links and
-**Sign out**, and reads with no script; only a passkey ceremony needs the page's one script.
+**Sign out**, and, if it names no rider, reads with no script. A page that names a rider
+first asks for your passkey, which needs the page's one script.
 
 - **Off unless you turn them on.** Set `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env` beside
   `compose.yaml` and run `docker compose up -d instance`. Off, `/admin` answers as any address with
@@ -2330,19 +2335,19 @@ has the instance's name, how you signed in and through which listener, the secti
   type. The deputy has no admin sign-in. The instance asks again on every request: change the owner
   (a reset and a new claim, or `OYL_INSTANCE_OWNER_KEY`) and every admin session ends on its next
   request.
-- **`operator admin-code`.** On the server machine, run
-  `docker compose exec instance node src/operator/cli.ts admin-code` (or
-  `node src/operator/cli.ts admin-code` beside the data). It prints a one-time code, four groups of
-  four letters and digits, once. Open `https://<your hostname>/admin` and type it, in either case,
-  with or without the hyphens. A code works **once, for 10 minutes**, and minting one voids any
-  unused one. The instance keeps only its SHA-256. A refused code is told one sentence that does not
-  say whether it was wrong, used or expired.
+- **`operator admin-code`.** On the server machine, run `docker compose exec instance node
+  src/operator/cli.ts admin-code` (or `node src/operator/cli.ts admin-code` beside the data). It
+  prints a one-time code, four groups of four letters and digits, once. With the server machine's
+  own listener on (below) it prints that address too, as `open`. Open it, or `https://<your
+  hostname>/admin`, and type the code, in either case, with or without the hyphens. A code works
+  **once, for 10 minutes**, and minting one voids any unused one. The instance keeps only its
+  SHA-256. A refused code is told one sentence that does not say whether it was wrong, used or
+  expired.
 - **The session.** A cookie, `__Host-oyl-admin` (`Secure`, `HttpOnly`, `SameSite=Strict`), with no
   lifetime of its own, so it goes when the browser closes. The instance ends it after **15 minutes
   without use** and **2 hours after sign-in** whatever its use, and on **Sign out**. It keeps only
-  the token's SHA-256. A session opened with a code can read every page and **add one passkey**,
-  and nothing else; the pages that read are Status and the operator log
-  ([#2645](https://github.com/openzigs/onyourleft/issues/2645)) so far.
+  the token's SHA-256. A session opened with a code can **add one passkey** and read the pages
+  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Rooms and Log.
 - **Passkeys** ([#2642](https://github.com/openzigs/onyourleft/issues/2642), ADR 0069 D-1). Signed
   in with a code, open **Passkeys** and **Add a passkey**: the browser asks your authenticator (a
   phone, a security key, the computer's own) to make one, with user verification, Ed25519 or ES256
@@ -2350,39 +2355,108 @@ has the instance's name, how you signed in and through which listener, the secti
   passkey**, which proves it works. A passkey is bound to the instance's host name (the host of
   `OYL_INSTANCE_ORIGIN`) and to the `OYL_INSTANCE_OWNER_KEY` it was added under: change either and
   it is listed as not usable until you revoke it and add another.
-- ⚠️ **A passkey added through the tunnel reads, and changes nothing, until you confirm it on the
-  server machine** (the owner's answer to ADR 0069 Q-C): `node src/operator/cli.ts admin-passkeys
-  list` shows its id, and `node src/operator/cli.ts admin-passkeys confirm <id>` confirms it. An
-  edge that swapped its own passkey in while you enrolled cannot run that.
+- ⚠️ **Until you confirm it on the server machine, a passkey added on either listener reads only the
+  pages that name no rider, and changes nothing** (the owner's answer to ADR 0069 Q-C): `node
+  src/operator/cli.ts admin-passkeys list` shows its id, and `node src/operator/cli.ts
+  admin-passkeys confirm <id>` confirms it. An edge that swapped its own passkey in while you
+  enrolled cannot run that.
+- **A page that names a rider asks for your passkey every 15 minutes, and after 200 riders have been shown**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Rooms and
+  Log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
+  the check the page then asks for. After the check you are back on the page you asked for. That check
+  changes nothing and is never taken for a change's. At most 60 such pages open in a minute.
+  Each session also counts the riders its pages have shown since the passkey last answered
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
+  twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
+  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10; Rooms is one page, however long.
+  **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
+  through 1,000 riders.
+  **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
+  anyway, so it is made even when the 15 minutes or the 200 riders are used up. The page then says at its top what came of it,
+  shows no rider, and asks for the passkey before it shows the list again. After the check you are back
+  on the page of the queue you were on. With more than 10 waiting that is about once in 20 decisions. If a change is
+  refused, what you typed is not kept, and the page says so.
+- **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
+  with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
+  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
+  server machine's own address (*Admin pages on the server machine*, below), never through a tunnel, and only
+  for the owner. Each line says the name and account id, whether the account is active, waiting for
+  approval, suspended or refused, when it was made and how it joined, how many of its devices work, how many
+  reports about it are open, and whether the rider confirmed that they are 18 or over. *How it joined* is
+  kept only for accounts made while the setting is on, and says *Not kept* for the others. *Last signed
+  in* always says *Not kept here*. You can show one state, order by name, and search for a part of a name or a
+  whole account id. What you search for is in no address and no log. The page changes nothing and there is
+  no file of it to download.
+- **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
+  does not open it. It says what the list says and the username, the devices (the first 8 characters of each
+  key, when it was added, and whether it was revoked), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
+  decided about them, and what an admin did with this account, your own look-ups included. Reports, appeals and
+  decisions are in the words they were written in, and each says whose words they are. Of a report a room made
+  by itself, it says so and shows no figure. When a reporter's account is erased, their reports go with it, and so
+  does a dismissal of one, which says only which report it was about. A decision shows the number of its report only while that report is there. It shows no ride, no place and nothing else about health. A
+  consent that was withdrawn and one never given both say *None in force*. So does one given for an AI service or a model that
+  is not in use now, with the time it was given. Long lists show 50 at a time, and what an admin did shows the newest 10 first.
+  An email address is hidden until you press **Show**, which asks for your passkey each time. It is on that one
+  answer and on no other, and at most 20 addresses are shown in an hour, over all your sessions. An
+  account with more than 20 cannot be shown them here. After 2 minutes the address is hidden again and you stay where you are.
+  The page closes by itself after 12 minutes. It says so 2 minutes before, and one press on **Stay on this page** opens it
+  again, which is logged and may ask for your passkey. If you press nothing, it goes to a page that names nobody and leads back to
+  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again. Nothing can be changed here,
+  and an account cannot be deleted here.
+- **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
+  site, or on another port of the same machine, is answered *Open this page from the admin pages*,
+  and nothing is read. So is a browser that does not say where a page was opened from.
 - **Every change needs a fresh passkey check.** A change made from the admin pages asks your
   authenticator again, for that change and its fields, once, within two minutes, and only a
   confirmed passkey can answer. Revoking a passkey is such a change, and ends every session that
   passkey opened. On the host, `admin-passkeys revoke <id>` does the same with nothing but the
   shell; lost every passkey, mint a code and add one again.
-- **With no passkey support**, or with the page's script blocked, every page still reads with a
-  one-time code, and no change can be made.
+- **With no passkey support**, or with the page's script blocked, the pages that name no
+  rider still read with a one-time code. Accounts, Riders, Rooms and Log need a confirmed passkey, and no
+  change can be made.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
   same-origin` where the browser sends it), or it is refused and changes nothing. A request for
-  another host name is told which address to open. Every `/admin` answer carries a strict policy
+  another host name is told that the pages do not open there and how you find the right address, and not the address. Every `/admin`
+  answer carries a strict policy
   (no inline script or style, never framed, never cached) and **no** `Access-Control-Allow-Origin`.
   The API never reads the cookie: a `/v1/*` request carrying it is answered exactly as without it,
   and a plaintext `/v1/operate/*` request is still refused `sealed_required`.
 - **Rate limits.** At most 10 sign-in attempts a minute from one address (read through
   `OYL_INSTANCE_CLIENT_ADDRESS_HEADER` behind the tunnel) and 30 a minute from everybody — a code
   redeemed and a passkey sign-in begun or finished alike — counted before any code or passkey is
-  looked at; and at most 30 passkey checks for a change a minute in one session.
+  looked at; at most 30 passkey checks a minute in one session, for a change or for reading, counted
+  together; and at most 60 pages that show riders a minute in one session, and 20 uses of the form on Riders.
 - **What is logged** in the operator log (above): `admin_code_minted` when the CLI mints a code
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
   `admin_passkey_revoked` (how many sessions it ended; source `cli` from the command line),
-  `admin_passkey_confirmed` (from the command line), and `admin_refused` **at most once a minute for
-  each kind** of refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate
-  limit; a signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's
-  counter or its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong
-  form token; a foreign origin) with how many there were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
-  Sign-out and a session timing out are not logged. No entry names a code, a session, an address or
-  a passkey. `migrate … down` refuses to undo migration 0044 while the log holds an admin entry.
+  `admin_passkey_confirmed` (from the command line), `admin_address_changed` (`admin-address new`,
+  with how many sessions it ended), and `admin_refused` **at most once a minute for each kind** of
+  refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate limit; a
+  signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's counter or
+  its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong form
+  token; a foreign origin; a passkey check for reading that did not pass (`read_check`, and
+  `read_check_counter` for its signature counter); and a page that names a rider asked for with no
+  such check in the last 15 minutes, after the 200 riders one check allows, or without a confirmed passkey (`read_locked`)) with how many there were
+  and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
+  out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
+  used, which is kept in the database and shown on no page.
+  **Opening a page that shows riders is logged too**
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
+  `riders_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
+  address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for.
+  `rider_opened` is one rider's page, with how many accounts it named (`shown`: the rider and everybody else on it, once each), and `rider_email_shown` each email address shown. These two name the
+  account they are about, by its id, on that rider's page and nowhere else: the Log page and the app show the
+  entry without it. They stay when the account is erased. `refused` is an id that no account has, or an
+  address past the 20 of an hour. An entry that cannot be written shows no rider. The riders shown in the last 24 hours are
+  added up over every session, a rider's own page by the accounts it named. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
+  day for each, and your phone is told if you set that up. The Log page writes these details in words
+  (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has
+  words. The app shows the codes. `migrate … down` refuses to undo the migration that
+  adds the account an entry is about while an entry names one. So after the first such entry, going back to
+  an earlier version means restoring a backup from before it. It also refuses to undo
+  migration 0072 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.
 
@@ -2390,16 +2464,44 @@ has the instance's name, how you signed in and through which listener, the secti
 
 [#2643](https://github.com/openzigs/onyourleft/issues/2643), ADR 0069 D-5.
 
-- **Turning it on.** Set `OYL_INSTANCE_ADMIN_LOOPBACK_PORT=8788` (with `OYL_INSTANCE_ADMIN_PAGES=on`).
-  A second listener then serves `/admin`, and nothing else, at `http://localhost:8788`. Every other
-  path there is `not_found`. The home compose file publishes it as `127.0.0.1:8788:8788`, on the
-  host's loopback only and on the same port on both sides: the instance checks that `Host` is
-  `localhost:<the port it listens on>`, so a remapped port would be refused. Open it as
-  **`localhost`**, not `127.0.0.1`. An IP address cannot be a passkey's RP ID, and the page answers
-  only to `localhost`. With the variable empty, the instance listens on no second port. ⚠️ The
-  compose file's `ports:` line still publishes `127.0.0.1:8788` then, and Docker binds that host
-  port anyway: a clash with another program fails `compose up`, and a connection to it is accepted
-  and then reset rather than refused. Free the port or set the variable to another free one.
+- **Turning it on.** Set `OYL_INSTANCE_ADMIN_LOOPBACK_PORT=8788` (with
+  `OYL_INSTANCE_ADMIN_PAGES=on`). A second listener then serves `/admin`, and nothing else but the
+  first-run setup, at the address that `operator admin-code` prints, which looks like
+  `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own. A browser does not
+  keep cookies apart by port, so the name is what keeps your sign-in from another program on this
+  computer, as long as that program does not know it. No page shows it to somebody who is not signed
+  in: `localhost:8788/admin` says only that the pages have an address of their own and which command
+  prints it. Every other path there is `not_found`, which a browser is shown as a page. The home
+  compose file publishes it as `127.0.0.1:8788:8788`, on the host's loopback only and on the same port on both sides: the instance checks that `Host` is its
+  own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a
+  remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be
+  a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you how
+  to get the address. With the variable empty, the instance listens on no second port. ⚠️ The compose
+  file's `ports:` line still publishes `127.0.0.1:8788` then, and Docker binds that host port
+  anyway: a clash with another program fails `compose up`, and a connection to it is accepted and
+  then reset rather than refused. Free the port or set the variable to another free one.
+- **If your passkey was added at `localhost`**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-2.9): it does not work at
+  the new address. Everything else about your account is as it was. To get in again, once:
+  1. On the server machine, mint a code:
+     `docker compose exec instance node src/operator/cli.ts admin-code`. It prints the code and, as
+     `open`, the address.
+  2. Open that address in the browser you use for the admin pages, and sign in with the
+     code. `localhost:8788/admin` does not show it.
+  3. On **Passkeys**, press **Add a passkey**. You are signed out. If you hold ten passkeys already
+     there is no such button: revoke one on the server machine first, as in step 6, and open the page
+     again.
+  4. Confirm it on the server machine: `… cli.ts admin-passkeys list` shows each passkey's id and when
+     it was added. Check that the newest is the one you just added, then run
+     `… cli.ts admin-passkeys confirm <id>`.
+  5. **Sign in with a passkey**. Accounts, Riders, Rooms and Log open, and changes can be made.
+  6. Revoke the old one: on **Passkeys**, where it is marked as made for the old address, or with
+     `… cli.ts admin-passkeys revoke <id>`.
+- **Another name.** An instance restored from another's backup has that one's name. If both are used
+  from one computer, run `docker compose exec instance node src/operator/cli.ts admin-address new` on
+  one of them. It gives the listener a new name, signs everybody out of its pages and prints the
+  address. Passkeys made for the old name stop working: add one again, as above. Nothing else changes
+  the name.
 - **Trusted proxies.** The listener refuses any peer named in `OYL_INSTANCE_TRUSTED_PROXIES`. If
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
@@ -2410,18 +2512,32 @@ has the instance's name, how you signed in and through which listener, the secti
   network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
-- **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its
-  2026-11-15 amendment (a loopback passkey here needs `admin-passkeys confirm`, and the tunnel
-  container can reach this listener on Docker Desktop), nor approved screenshots at the server
-  machine and through the tunnel. Treat this section as provisional until that ruling.
-- **Not measured.** Microsoft Edge, and the dedicated `*.localhost` host name (deferred again).
+- **Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one
+  added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and
+  the owner accepted that, because the sign-in still stops it. The owner approved the words and
+  the pictures of these pages the same day. A trial with a real passkey, in real browsers, is still to be
+  done.
+- **Which browser.** Use **Google Chrome**. A name under `.localhost` needs no setup in Chrome, Edge or
+  Firefox: each takes it to this computer by itself. For a passkey on such a name:
+  - **Chrome and Edge**: Chromium, which both are built on, [allows a passkey on a page served from a
+    domain ending in `.localhost`](https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md).
+    Tests of this repository add one and sign in with it in Chromium, with a software authenticator.
+  - **Firefox**: it opened the name and accepted it for a passkey (Firefox 162, Playwright's build), and
+    that build has no passkey to finish with.
+  - **Safari**: whether it opens the name depends on macOS. A report in [WebKit's
+    bug 160504](https://bugs.webkit.org/show_bug.cgi?id=160504) says that it opens on macOS 26 and not on
+    macOS 15.7, and a WebKit engineer says there that the change was made in macOS itself. Safari's engine opened it on macOS 26 when it was tried
+    (WebKit 27.2, Playwright's build), with no passkey tried. Where the page does not open, or no passkey
+    can be added, use Chrome.
+  - **Not tried**: a real passkey on this name in any browser, and Edge and Safari themselves.
 - **What it changes.** The listener marks its own requests as loopback; no header and no peer
-  address can do that, so a request on the main listener is a tunnel request whatever it carries.
-  It has its own origin (`http://localhost:8788`), its own session cookie (`oyl-admin-loopback`),
-  its own passkeys (RP ID `localhost`) and its own operator log source (`admin_loopback`). A
-  session or passkey from the tunnel is nothing here, and the reverse, so you add a passkey for
-  each place you use. Sign-in works as it does through the tunnel, and every change still needs a
-  passkey check: a code session here can read every page and add one passkey, and nothing else.
+  address can do that, so a request on the main listener is a tunnel request whatever it carries. It
+  has its own origin (the instance's own name under `localhost`, with the port), its own session
+  cookie (`oyl-admin-loopback`), its own passkeys (RP ID that same name) and its own operator log
+  source (`admin_loopback`). A session or passkey from the tunnel is nothing here, and the reverse,
+  so you add a passkey for each place you use. Sign-in works as it does through the tunnel, and
+  every change still needs a passkey check: a code session here can add one passkey and read the
+  pages that name no rider, and nothing else.
 - **The cookie, measured.** On 2026-11-15, with `apps/instance/tools/admin-cookie-probe.ts` on
   `http://localhost`, these browsers kept a `__Host-` cookie with `Secure`:
   - Chromium 153.0.8010.12 (Playwright): kept;
@@ -2438,10 +2554,10 @@ has the instance's name, how you signed in and through which listener, the secti
   on. It is Chromium, so it is expected to behave as Chrome does. Run the probe in it with `node
   apps/instance/tools/admin-cookie-probe.ts`, open `http://localhost:8788/set`, and add its line
   here.
-- ⚠️ **Other software on this machine.** Any page or program on the machine can reach
-  `localhost:8788`, and a `localhost` cookie is sent to every port (ADR 0069 D-3). Every `POST`
-  must come from exactly `http://localhost:8788`, so a page on another port is refused. A program
-  that copies the cookie can still read pages.
+- ⚠️ **Other software on this machine.** Any page or program on the machine can reach port 8788. The
+  sign-in cookie is sent to this listener's own name and to no other, whatever the port, so a program
+  that learns the name can be sent it. Every `POST` must come from exactly that address. A program that copies the cookie can still
+  read pages, and those that name a rider for as long as your last passkey check is fresh.
 - ⚠️ **On Docker Desktop, the tunnel container can reach this listener.** This was measured on
   2026-11-15 with Docker 29.5.3 on macOS. A container on any compose network reaches a port
   published on `127.0.0.1` through `host.docker.internal`, and arrives from Docker's own gateway
@@ -2454,13 +2570,12 @@ has the instance's name, how you signed in and through which listener, the secti
     `172.30.87.11` is in the same list, and on 2026-11-18 (Docker 29.5.3, macOS) a request from it
     to `instance:8788` was reset unread while one to `instance:8787` was answered. Through
     `host.docker.internal:8788` it got `421`, because it sent that name as `Host`; a client that
-    sent `Host: localhost:8788` would not. The serve file names `instance:8787` and nothing else,
+    sent this listener's own name would not. The serve file names `instance:8787` and nothing else,
     and it lives on the box.
   - ADR 0069 names this as a condition that makes the ADR wrong ("Docker networking that cannot
-    keep the tunnel container off the second listener"). Until the owner rules on it, **this
-    listener grants nothing the tunnel does not**. In particular, a passkey added here also needs
-    `admin-passkeys confirm` on the host before it can make a change, though the owner's Q-C
-    answer would have spared it that.
+    keep the tunnel container off the second listener"). An edge that did so would still have to sign
+    in. Before you confirm a passkey, check that its id and the time it was added are those of the one
+    you just added.
   - Not measured on Linux Docker Engine.
 
 ## Moderation and the operator's duties

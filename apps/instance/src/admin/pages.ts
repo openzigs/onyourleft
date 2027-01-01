@@ -12,9 +12,10 @@
  * - Everything put into a page goes through `html.ts` §`escapeHtml`, the
  *   instance's name included.
  * - No inline style and no inline script: the stylesheet is `/admin/admin.css`
- *   (`style.ts`), and every page reads with no script at all. The one script,
- *   `/admin/passkey.js` (`passkey-script.ts`), is LINKED on the two pages with
- *   a passkey ceremony — the sign-in and Passkeys — and on no other.
+ *   (`style.ts`), and every page that names no rider reads with no script at
+ *   all. One that names a rider first asks for the passkey (#5122, ADR 0130
+ *   D-6), which needs the one script, `/admin/passkey.js`
+ *   (`passkey-script.ts`): LINKED on the pages with a passkey ceremony.
  * - A skip link, one `h1`, and the banner, navigation and main landmarks.
  * - **Status' words are `@onyourleft/operate-text`'s alone** (ADR 0069 D-7):
  *   {@link statusBody} draws {@link statusRows}, as the app's
@@ -141,6 +142,7 @@ import {
   type OperateLocalModel,
   type OperateLocalModelsAnswer,
   type OperateToolCheckOutcome,
+  SETUP_COMMANDS,
   COMPARE_WITH_MAIN_LABEL,
   compareWithMainUrl,
   DOCKER_DESKTOP_DISK_TEXT,
@@ -162,8 +164,10 @@ import {
   type OperatorAction,
   type OperatorSource,
 } from '../store/sql-store.ts';
+import { DAY_COUNTS, RIDERS_AN_ANSWER } from '../store/rider-admin.ts';
 import { sectionLinks } from './admin-routes.ts';
 import { cardWithCode, qrSvg } from './qr.ts';
+import { ADMIN_STYLE } from './style.ts';
 
 /** The one script, linked on the pages with a passkey ceremony; never inline. */
 export const PASSKEY_SCRIPT_TAG = '<script src="/admin/passkey.js" defer></script>\n';
@@ -246,7 +250,7 @@ export function readableMoment(iso: string): string {
  * never widen the page. `id` names the caption, unique on its page; `rows`
  * are `<tr>` markup the caller escaped.
  */
-function scrollTable(
+export function scrollTable(
   id: string,
   caption: string,
   heads: readonly string[],
@@ -280,6 +284,8 @@ export interface ShellView {
   readonly strength: 'code' | 'passkey';
   /** Which listener it was opened on. */
   readonly listener: 'tunnel' | 'loopback';
+  /** `OYL_INSTANCE_ADMIN_RIDER_PAGES`: off, no section of those pages is linked. */
+  readonly riderPages: boolean;
   /** The session's synchronizer token, for the Sign out form. */
   readonly csrf: string;
 }
@@ -291,7 +297,7 @@ const STRENGTH_TEXT: Readonly<Record<ShellView['strength'], string>> = {
 
 /** What a code session may do, said beside how it was opened (ADR 0069 Q-A). */
 const STRENGTH_LIMIT: Readonly<Record<ShellView['strength'], string>> = {
-  code: ' A one-time code’s session can read every page and add one passkey, and changes nothing else.',
+  code: ' With a code you can add one passkey, and open the pages that show no information about riders.',
   passkey: '',
 };
 
@@ -309,7 +315,7 @@ const instanceName = (name: string | null): string => (name === null ? 'This ins
  * `script` links the passkey script, for a page with a passkey ceremony.
  */
 export function shellPage(view: ShellView, heading: string, body: string, script = false): string {
-  const links = sectionLinks()
+  const links = sectionLinks(view)
     .map(({ section, path }) => {
       const current = path === view.path ? ' aria-current="page"' : '';
       return `<li><a href="${escapeHtml(path)}"${current}>${escapeHtml(section)}</a></li>`;
@@ -344,6 +350,14 @@ ${body}
   );
 }
 
+/** The banner of a page with no session: the mark alone. */
+const MARK_BANNER = `<header class="shell">
+<div class="shell-inner">
+<p class="brand">${WORDMARK}</p>
+</div>
+</header>
+`;
+
 /** What the sign-in page says above its forms. */
 export type SignInNotice = 'code-refused' | 'passkey-refused' | 'enrolled' | null;
 
@@ -358,7 +372,7 @@ export function signInPage(name: string | null, notice: SignInNotice): string {
   const title = name === null ? 'this instance' : name;
   const top =
     notice === 'enrolled'
-      ? '<p class="notice" role="status">Your passkey was added, and the one-time code’s session has ended. Sign in with the passkey now. A new passkey can read every page and changes nothing until you confirm it on the server machine: <code>operator admin-passkeys confirm &lt;id&gt;</code>, with the id <code>operator admin-passkeys list</code> shows.</p>\n'
+      ? '<p class="notice" role="status">Your passkey was added, and you are signed out. Sign in with it now. Then open Passkeys, which shows the command that confirms it. Until it is confirmed it cannot make changes, or open the pages that show information about riders.</p>\n'
       : notice === 'passkey-refused'
         ? '<p class="problem" role="alert">That passkey was not accepted, so you are not signed in. Try again, or sign in with a one-time code.</p>\n'
         : '';
@@ -372,22 +386,142 @@ ${card(`<h2>With a passkey</h2>
 <p data-passkey-status role="status"></p>
 </form>
 <p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. Sign in with a one-time code instead.</p>`)}${card(`<h2>With a one-time code</h2>
-<p>On the server machine, run <code>node src/operator/cli.ts admin-code</code> (in the home deployment, <code>docker compose exec instance node src/operator/cli.ts admin-code</code>) and type the code it prints. A code works once, for 10 minutes. A code session can read every page and add one passkey; it changes nothing else.</p>
+<p>On the server machine, run <code>node src/operator/cli.ts admin-code</code> (in the home deployment, <code>docker compose exec instance node src/operator/cli.ts admin-code</code>) and type the code it prints. A code works once, for 10 minutes. With a code you can add one passkey, and open the pages that show no information about riders.</p>
 <form method="post" action="/admin/sign-in">
 <label for="code">One-time code</label>
 ${codeProblem ? '<p class="problem" id="code-problem">That code was not accepted. A code works once, for 10 minutes: mint a new one on the server machine.</p>\n' : ''}<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required${described}>
 <button type="submit">Sign in</button>
 </form>`)}`,
-    `<header class="shell">
-<div class="shell-inner">
-<p class="brand">${WORDMARK}</p>
-</div>
-</header>
-`,
+    MARK_BANNER,
     true,
     true,
   );
 }
+
+/**
+ * A page that says one thing in place of the page asked for: the mark, one
+ * card and one next step. It is drawn for nobody in particular, so it holds
+ * nothing of a session or of the instance, its name included.
+ */
+export interface PlainPage {
+  readonly title: string;
+  readonly heading: string;
+  /** Markup the caller escaped. */
+  readonly text: string;
+  /** Where to go on, when there is one place. */
+  readonly next?: { readonly path: string; readonly label: string };
+}
+
+/**
+ * {@link PlainPage}, drawn. `standalone` carries {@link ADMIN_STYLE} inline,
+ * for an answer shown where `/admin/admin.css` cannot be fetched; its response
+ * allows that sheet by its hash (`headers.ts` §`inlineStylePolicy`).
+ */
+export function plainPage(page: PlainPage, standalone = false): string {
+  const next =
+    page.next === undefined
+      ? ''
+      : `\n<p><a href="${escapeHtml(page.next.path)}" class="action">${escapeHtml(page.next.label)}</a></p>`;
+  return adminPage(
+    page.title,
+    `<h1>${escapeHtml(page.heading)}</h1>\n${card(`${page.text}${next}`)}`,
+    MARK_BANNER,
+    false,
+    true,
+    standalone ? null : '/admin/admin.css',
+    standalone ? `<style>${ADMIN_STYLE}</style>\n` : '',
+  );
+}
+
+/** A form sent with no session (#5122, ADR 0130 D-2.4): one answer, whichever form it was. */
+export const NOT_SIGNED_IN: PlainPage = {
+  title: 'Not signed in',
+  heading: 'You are not signed in',
+  text: '<p>Nothing was changed. Sign in, then try again.</p>',
+  next: { path: '/admin/sign-in', label: 'Sign in' },
+};
+
+/** A page opened from somewhere else (ADR 0130 D-2.8): one page, whichever it was. */
+export const NOT_OPENED_HERE: PlainPage = {
+  title: 'Not opened',
+  heading: 'This page was not opened',
+  text: '<p>Open this page from the admin pages. A link on another site cannot open it, to keep your server safe.</p>',
+  next: { path: '/admin/status', label: 'Go to Status' },
+};
+
+/**
+ * A command to run on this machine, whole, in a block to copy (#2858): one
+ * click selects all of it (`style.ts`), since no page has a script to copy it.
+ */
+export const commandBlock = (command: string): string =>
+  `<pre class="copy"><code>${escapeHtml(command)}</code></pre>`;
+
+/**
+ * At any other name than the listener's own, one page for each listener. ⚠️
+ * Whoever asks is not known, so neither gives an address (ADR 0131): a browser
+ * keeps cookies apart by name and not by port, so the admin listener's name is
+ * what keeps another program on the owner's computer from being sent the
+ * sign-in. Each says how the owner learns its own: only the admin listener's
+ * is printed by the command.
+ */
+export const WRONG_ADDRESS: Readonly<Record<'tunnel' | 'loopback', PlainPage>> = {
+  loopback: {
+    title: 'Another address',
+    heading: 'The admin pages have their own address',
+    text: `<p>To open them, run this on the server machine. It prints their address and a code to sign in with:</p>
+${commandBlock(SETUP_COMMANDS.adminCode)}`,
+  },
+  tunnel: {
+    title: 'Another address',
+    heading: 'The admin pages do not open at this address',
+    text: '<p>Open them at your server’s web address, the one riders use, with <code>/admin</code> after it.</p>',
+  },
+};
+
+/** On the admin listener, any path but the admin pages' and the setup's, for a browser. */
+export const NOTHING_HERE: PlainPage = {
+  title: 'No page here',
+  heading: 'There is no page here',
+  text: `<p>If you are looking for the admin pages, run this on the server machine. It prints their address and a code to sign in with, if they are turned on:</p>
+${commandBlock(SETUP_COMMANDS.adminCode)}`,
+};
+
+/** The answer to a session that may read no page that names a rider (#5122, ADR 0130 D-2.5, D-2.6). */
+export const NEEDS_PASSKEY_HEADING = 'A confirmed passkey is needed';
+
+export function needsPasskeyBody(): string {
+  return card(`<p>This page needs a confirmed passkey. It shows information about riders, so a one-time code does not open it, and neither does a passkey that is not confirmed yet.</p>
+<p>On Passkeys you can add a passkey, or see the command that confirms yours.</p>
+<p><a href="/admin/passkeys" class="action">Go to Passkeys</a></p>`);
+}
+
+/** Said where a change was refused and its form is drawn empty, or not at all. */
+export const TYPE_IT_AGAIN_TEXT = 'What you typed was not kept. Type it again.';
+
+/** The page that asks for the passkey before one that names a rider (ADR 0130 D-2.7, D-6). */
+export const READ_CHECK_HEADING = 'Use your passkey to go on';
+
+/** Why it is asked: `admin.ts` §`READ_CHECK_SECONDS`, and the number of riders one answer lets a session show. */
+export const READ_CHECK_TEXT = `This page shows information about riders. It asks for your passkey again every 15 minutes, and after ${String(RIDERS_AN_ANSWER)} riders have been shown.`;
+
+const readCheckForm = (csrf: string): string =>
+  card(`<p>${READ_CHECK_TEXT}</p>
+<form method="post" action="/admin/read-check" data-passkey="read" data-passkey-supported hidden aria-label="Use your passkey">
+<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
+<button type="submit">Use your passkey</button>
+<p data-passkey-status role="status"></p>
+</form>
+<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. The pages that show no information about riders still open.</p>`);
+
+/**
+ * What a page about riders answers with in its place: nothing of which page it
+ * was, so it is the same for them all. `form`: it was a form's change or search that was sent.
+ */
+export const readCheckBody = (csrf: string, form: boolean): string =>
+  `${form ? '<p class="problem" role="alert">Your change or search was not made. Make it again after this check.</p>\n' : ''}${readCheckForm(csrf)}`;
+
+export const readCheckRefusedBody = (csrf: string): string =>
+  `<p class="problem" role="alert">That passkey was not accepted. Use the passkey you signed in with, and do this check in one tab at a time.</p>\n${readCheckForm(csrf)}`;
 
 /** One of the owner's passkeys as the Passkeys page lists it. */
 export interface PasskeyView {
@@ -399,10 +533,12 @@ export interface PasskeyView {
   readonly lastUsedAt: number | null;
   readonly rpId: string;
   /**
-   * What it may do here: added under another owner key, added for another
-   * RP ID, unconfirmed (reads only), or confirmed (reads and changes).
+   * What it may do here: added under another owner key; added for an RP ID
+   * nothing here is served at, or for the other listener's, where it works;
+   * unconfirmed (reads the pages that name no rider), or confirmed
+   * (reads every page and changes).
    */
-  readonly standing: 'other-owner' | 'other-host' | 'unconfirmed' | 'confirmed';
+  readonly standing: 'other-owner' | 'other-host' | 'other-listener' | 'unconfirmed' | 'confirmed';
 }
 
 /** What the Passkeys page draws. */
@@ -427,13 +563,17 @@ const when = (seconds: number): string =>
 function standingText(passkey: PasskeyView): string {
   switch (passkey.standing) {
     case 'other-owner':
-      return 'Not usable: it was added under another owner key than OYL_INSTANCE_OWNER_KEY names now. Revoke it.';
+      return '<p>Not usable: it was added under another owner key than OYL_INSTANCE_OWNER_KEY names now. Revoke it.</p>';
     case 'other-host':
-      return `Not usable at this address: it was added for ${escapeHtml(passkey.rpId)}. Revoke it, and add one here.`;
+      return passkey.rpId === 'localhost'
+        ? '<p>This passkey was made for the old address, localhost, and does not work here. Revoke it, and add a new one.</p>'
+        : `<p>This passkey was made for another address, ${escapeHtml(passkey.rpId)}, and does not work here. Revoke it, and add a new one.</p>`;
+    case 'other-listener':
+      return `<p>This passkey works only at the address it was made for, ${escapeHtml(passkey.rpId)}. To sign in here with a passkey, add one here.</p>`;
     case 'unconfirmed':
-      return `Can read, and change nothing until it is confirmed on the server machine: <code>operator admin-passkeys confirm ${escapeHtml(passkey.id)}</code>.`;
+      return `<p>This passkey is not confirmed yet, so it cannot make changes, or open the pages that show information about riders. If you added it yourself at the time shown, confirm it by running this on the server machine:</p>\n${commandBlock(SETUP_COMMANDS.adminPasskeysConfirm.replace('<id>', passkey.id))}`;
     case 'confirmed':
-      return 'Can read and make changes, with a fresh check each time.';
+      return `<p>This passkey opens every page and can make changes. You are asked for it again at each change. On the pages that show information about riders, you are asked again every 15 minutes, and after ${String(RIDERS_AN_ANSWER)} riders have been shown.</p>`;
   }
 }
 
@@ -462,7 +602,7 @@ export function passkeysBody(view: PasskeysView): string {
 <div><dt>Last used</dt><dd>${passkey.lastUsedAt === null ? 'Never' : when(passkey.lastUsedAt)}</dd></div>
 <div><dt>For</dt><dd>${escapeHtml(passkey.rpId)}</dd></div>
 </dl>
-<p>${standingText(passkey)}</p>
+${standingText(passkey)}
 ${revoke}
 </li>`;
   });
@@ -483,7 +623,7 @@ ${revoke}
 <button type="submit">Add a passkey</button>
 <p data-passkey-status role="status"></p>
 </form>
-<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. You can keep using the admin pages with a one-time code, which reads every page and changes nothing.</p>`);
+<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. You can keep using the admin pages with a one-time code, which opens the pages that show no information about riders and changes nothing.</p>`);
   // Each passkey's name is an h3 under this, so the headings go 1, 2, 3 (WCAG 1.3.1).
   return `${card(`<h2>Your passkeys</h2>
 ${list}`)}${add}`;
@@ -528,11 +668,13 @@ ${facts}
 /**
  * Whether the main address has these pages (#5122, ADR 0130 D-2.2), under the
  * Status page's rows. The instance's own configuration, and in no route's answer.
+ * `address` is the pages' own, which the owner is on when the main one has none.
  */
-export function mainAddressLine(served: boolean): string {
+export function mainAddressLine(served: boolean, address: string): string {
   return served
     ? '<p>These admin pages open at this instance’s main address too.</p>'
-    : '<p>This instance’s main address has no admin pages. They open only at the server’s own admin address, which starts with http://localhost.</p>';
+    : `<p>This instance’s main address has no admin pages. They open only at the server’s own admin address.</p>
+<p><code>${escapeHtml(address)}</code></p>`;
 }
 
 /** One operator log entry as `GET /v1/operate/log` answers it, before it is checked. */
@@ -585,6 +727,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   admin_passkey_enrolled: 'Admin passkey added',
   admin_passkey_revoked: 'Admin passkey revoked',
   admin_passkey_confirmed: 'Admin passkey confirmed on the host',
+  admin_address_changed: 'Admin address changed on the host',
   room_ended: 'Room ended',
   registration_decided: 'Registration decided',
   emergency_kit_downloaded: 'Emergency kit downloaded',
@@ -601,6 +744,12 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   setup_done: 'Setup finished',
   analysis_model_pull: 'Model download asked for',
   rider_tokens_revoked: 'Rider sessions and invites revoked on the host',
+  accounts_listed: 'Accounts page opened',
+  rooms_listed: 'Rooms page opened',
+  riders_listed: 'Riders looked up',
+  riders_shown: 'Many riders shown in a day',
+  rider_opened: 'One rider’s page opened',
+  rider_email_shown: 'Email address shown',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */
@@ -637,11 +786,76 @@ function isoMoment(value: unknown): string | undefined {
   return new Date(ms).toISOString() === value ? value : undefined;
 }
 
+const counted = (n: number, one: string, many: string): string =>
+  `${n === 0 ? 'No' : n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+
+const RIDERS_SHOWN_WORDS = {
+  shown: (n: number) => counted(n, 'rider shown', 'riders shown'),
+  outside: 'opened by its address or a bookmark',
+};
+const SESSIONS_ENDED_WORDS = {
+  sessions_ended: (n: number) => counted(n, 'session ended', 'sessions ended'),
+};
+const EARLIER_CODE_WORDS = { voided_unused: 'an earlier unused code stopped working' };
+
+/**
+ * Plain words for the parts of a detail, by action (#5119). The log keeps the
+ * code. An action is here only where every part it may write is; for any other
+ * the code is drawn as it is kept.
+ */
+const DETAIL_WORDS: {
+  readonly [action in OperatorAction]?: Readonly<Record<string, string | ((n: number) => string)>>;
+} = {
+  accounts_listed: RIDERS_SHOWN_WORDS,
+  rooms_listed: RIDERS_SHOWN_WORDS,
+  riders_listed: { ...RIDERS_SHOWN_WORDS, searched: 'by search', filtered: 'by state' },
+  rider_opened: { shown: RIDERS_SHOWN_WORDS.shown },
+  riders_shown: Object.fromEntries(
+    DAY_COUNTS.map(({ riders, word }) => [
+      word,
+      `${riders.toLocaleString('en-GB')} riders shown in a day`,
+    ]),
+  ),
+  admin_sign_in: { code: 'with a one-time code', passkey: 'with a passkey' },
+  admin_code_minted: EARLIER_CODE_WORDS,
+  setup_code_minted: EARLIER_CODE_WORDS,
+  admin_passkey_revoked: SESSIONS_ENDED_WORDS,
+  admin_address_changed: SESSIONS_ENDED_WORDS,
+  registration_decided: { approved: 'approved', refused: 'refused' },
+  backup_requested: {
+    pending: 'one was already waiting',
+    too_soon: 'a backup ran in the last 15 minutes',
+  },
+  migrate: { applied: (n: number) => counted(n, 'migration applied', 'migrations applied') },
+  load_accounts_add: { added: (n: number) => counted(n, 'account added', 'accounts added') },
+  load_accounts_erase: { erased: (n: number) => counted(n, 'account erased', 'accounts erased') },
+  rider_tokens_revoked: {
+    sessions_revoked: (n: number) => counted(n, 'rider session ended', 'rider sessions ended'),
+    invites_voided: (n: number) => counted(n, 'invite cancelled', 'invites cancelled'),
+  },
+};
+
+/** An entry's detail, already held to its action's vocabulary: in words, or as the code it is. */
+function detailHtml(action: OperatorAction, detail: string): string {
+  const words = DETAIL_WORDS[action];
+  if (words === undefined) return `<code>${escapeHtml(detail)}</code>`;
+  return detail
+    .split(',')
+    .map((part) => {
+      const [key = '', count] = part.split('=');
+      const said = Object.hasOwn(words, key) ? words[key] : undefined;
+      return escapeHtml(typeof said === 'function' ? said(Number(count)) : (said ?? part));
+    })
+    .join(', ');
+}
+
 /** The log table's columns (#2771). */
 const LOG_COLUMNS = ['When', 'Action', 'Source', 'Outcome', 'Detail'] as const;
 
-/** One entry's row, or a row with the sentence that it could not be shown. */
-function entryLine(entry: LogEntryAnswer): string {
+/** An entry's five cells, in the order of {@link LOG_COLUMNS}, or `undefined` when it is not in the log's own words. */
+export function logCells(
+  entry: LogEntryAnswer,
+): readonly [string, string, string, string, string] | undefined {
   const at = isoMoment(entry.at);
   const { action, source, detail, outcome } = entry;
   const fits =
@@ -650,11 +864,24 @@ function entryLine(entry: LogEntryAnswer): string {
     isSource(source) &&
     OUTCOMES.includes(outcome) &&
     (detail === null || (typeof detail === 'string' && operatorDetailFits(action, detail)));
-  if (!fits) {
+  if (!fits) return undefined;
+  return [
+    readableMoment(at),
+    `<strong>${escapeHtml(ACTION_LABEL[action])}</strong>`,
+    escapeHtml(SOURCE_TEXT[source]),
+    escapeHtml(outcome as string),
+    detail === null ? '' : detailHtml(action, detail),
+  ];
+}
+
+/** One entry's row, or a row with the sentence that it could not be shown. */
+function entryLine(entry: LogEntryAnswer): string {
+  const cells = logCells(entry);
+  if (cells === undefined) {
     return `<tr><td colspan="${String(LOG_COLUMNS.length)}">${escapeHtml(LOG_ENTRY_NOT_SHOWN_TEXT)}</td></tr>`;
   }
-  const said = detail === null ? '' : `<code>${escapeHtml(detail)}</code>`;
-  return `<tr><td class="when">${readableMoment(at)}</td><td><strong>${escapeHtml(ACTION_LABEL[action])}</strong></td><td>${escapeHtml(SOURCE_TEXT[source])}</td><td>${escapeHtml(outcome as string)}</td><td>${said}</td></tr>`;
+  const [when, ...rest] = cells;
+  return `<tr><td class="when">${when}</td>${rest.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
 }
 
 /** The log page's body: a page of entries, newest first, and the links to older and newest. */
@@ -667,7 +894,7 @@ export function logBody(view: LogView): string {
     return `<p class="problem">That page of the log could not be read: the address does not name a page this instance wrote.</p>\n<p>${newest}</p>`;
   }
   const intro =
-    '<p>Every action taken as the instance’s operator, newest first. Nothing here can be changed.</p>';
+    '<p>Every action taken as the instance’s operator, and each time a page showed riders, newest first. Nothing here can be changed.</p>';
   if (view.entries.length === 0) {
     return `${intro}\n<p>${view.newest ? 'Nothing has been logged yet.' : 'There are no older entries.'}</p>${view.newest ? '' : `\n<p>${newest}</p>`}`;
   }
@@ -783,7 +1010,7 @@ const TONE_CLASS: Readonly<Record<Tone, string>> = {
 };
 
 /** A form that makes one change behind a fresh step-up: the session's token, its fields, its button. */
-function stepUpForm(
+export function stepUpForm(
   action: string,
   change: string,
   csrf: string,
@@ -1042,7 +1269,12 @@ export interface AccountsNotice {
 /** What the Accounts page draws: the status read, the queue read, the session, and the last decision. */
 export interface AccountsView {
   readonly status: OperateStatusAnswer | undefined;
+  /** The riders of this page of the queue alone, of {@link WAITING_SHOWN} at the most. */
   readonly registrations: readonly RegistrationAnswer[] | undefined;
+  /** How many wait in all, and which page of them this is, from 1. */
+  readonly waiting: { readonly total: number; readonly page: number };
+  /** No registrations, because the session's passkey has to answer first: only after a decision. */
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: AccountsNotice | null;
@@ -1063,6 +1295,19 @@ export const ACCOUNTS_MODE_SHOWN_TEXT =
   'These pages show the mode and cannot change it. On the instance’s host:';
 
 export const REGISTRATIONS_HEADING = 'Waiting for approval';
+
+/** How many riders who wait one page of Accounts shows (ADR 0132, its amendment). */
+export const WAITING_SHOWN = 10;
+
+/** How many pages `total` riders who wait take. */
+export const waitingPages = (total: number): number =>
+  Math.max(1, Math.ceil(total / WAITING_SHOWN));
+
+const pageOf = (path: string, page: number): string =>
+  page === 1 ? path : `${path}?page=${String(page)}`;
+
+/** The address of one page of Accounts. ⚠️ A number and nobody's id. */
+export const accountsPath = (page: number): string => pageOf('/admin/accounts', page);
 export const NO_REGISTRATIONS_TEXT = 'Nobody is waiting for approval.';
 export const REGISTRATIONS_UNREADABLE_TEXT =
   'The riders waiting for approval could not be read from the instance, so none is shown here.';
@@ -1082,7 +1327,7 @@ const DECISION_TEXT: Readonly<
 };
 
 const NOTICE_PROBLEM_TEXT: Readonly<Record<NonNullable<AccountsNotice['problem']>, string>> = {
-  reason: 'Nothing was changed: a decision needs a reason, of at most 1,000 characters.',
+  reason: `Nothing was changed: a decision needs a reason, of at most 1,000 characters. ${TYPE_IT_AGAIN_TEXT}`,
   'not-waiting': 'Nothing was changed: that rider is not waiting for approval any more.',
 };
 
@@ -1090,14 +1335,21 @@ const NOTICE_PROBLEM_TEXT: Readonly<Record<NonNullable<AccountsNotice['problem']
 export const DECISION_NOT_SHOWN_TEXT =
   'The instance did not show the decision when the queue was read again, so it may not have been made.';
 
+/**
+ * What a change came to, first on the page after its title: with a long list
+ * under it, it would be out of sight anywhere else. It takes the focus when the
+ * page opens, which is what a screen reader then says: a `status` that is there
+ * from the start is said by none.
+ */
+const outcomeHtml = (done: boolean, text: string): string =>
+  `<p class="${done ? 'notice' : 'problem'}" role="${done ? 'status' : 'alert'}" tabindex="-1" autofocus>${escapeHtml(text)}</p>\n`;
+
 function accountsNotice(notice: AccountsNotice | null): string {
   if (notice === null) return '';
-  if (notice.ok) {
-    return `<p class="notice" role="status">${escapeHtml(DECISION_TEXT[notice.decision].done)}</p>\n`;
-  }
+  if (notice.ok) return outcomeHtml(true, DECISION_TEXT[notice.decision].done);
   const text =
     notice.problem === null ? DECISION_NOT_SHOWN_TEXT : NOTICE_PROBLEM_TEXT[notice.problem];
-  return `<p class="problem" role="alert">${escapeHtml(text)}</p>\n`;
+  return outcomeHtml(false, text);
 }
 
 function registrationItem(
@@ -1117,7 +1369,8 @@ function registrationItem(
             const id = `${decision}-reason-${String(index)}`;
             const words = DECISION_TEXT[decision];
             return stepUpForm(
-              `/admin/accounts/${decision}`,
+              // Which page the decision was made on, and is answered with.
+              pageOf(`/admin/accounts/${decision}`, view.waiting.page),
               `registration_${decision}`,
               view.csrf,
               `${words.button} ${registration.displayName}`,
@@ -1142,18 +1395,41 @@ function registrationsPart(view: AccountsView): string {
   const heading = `<h2>${escapeHtml(REGISTRATIONS_HEADING)}</h2>\n`;
   const reads =
     view.strength === 'passkey' ? '' : `<p>${escapeHtml(ACCOUNTS_READS_ONLY_TEXT)}</p>\n`;
-  const notice = accountsNotice(view.notice);
+  // The check stands at the top of the page then, and would only be named twice.
+  if (view.asks === true) return '';
   if (view.registrations === undefined) {
-    return card(
-      `${heading}${notice}<p class="problem">${escapeHtml(REGISTRATIONS_UNREADABLE_TEXT)}</p>`,
-    );
+    return card(`${heading}<p class="problem">${escapeHtml(REGISTRATIONS_UNREADABLE_TEXT)}</p>`);
   }
   if (view.registrations.length === 0) {
-    return card(`${heading}${notice}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
+    return card(`${heading}<p>${escapeHtml(NO_REGISTRATIONS_TEXT)}</p>`);
   }
-  return card(`${heading}${notice}${reads}<ul class="registrations items">
+  return card(`${heading}${reads}<p class="count">${waitingCount(view)}</p>
+<ul class="registrations items">
 ${view.registrations.map((each, index) => registrationItem(view, each, index)).join('\n')}
-</ul>`);
+</ul>${waitingPager(view)}`);
+}
+
+function waitingCount({ registrations, waiting: { total, page } }: AccountsView): string {
+  const count = total === 1 ? '1 rider' : `${String(total)} riders, the longest wait first`;
+  const pages = waitingPages(total);
+  return pages === 1
+    ? `${count}.`
+    : `${count}. ${String(registrations?.length ?? 0)} on this page, page ${String(page)} of ${String(pages)}.`;
+}
+
+/** The way to the pages before and after, in the words of the list of riders. */
+function waitingPager({ waiting: { total, page } }: AccountsView): string {
+  const links = [
+    ...(page > 1 ? [[page - 1, 'Previous riders']] : []),
+    ...(page < waitingPages(total) ? [[page + 1, 'Next riders']] : []),
+    ...(page > 2 ? [[1, 'First page']] : []),
+  ] as const;
+  return links
+    .map(
+      ([to, label]) =>
+        `\n<p class="pager"><a href="${accountsPath(Number(to))}">${String(label)}</a></p>`,
+    )
+    .join('');
 }
 
 function modePart(status: OperateStatusAnswer): string {
@@ -1189,7 +1465,7 @@ function tile(line: string): string {
  * behind a fresh step-up.
  */
 export function accountsBody(view: AccountsView): string {
-  const top = `<p>${escapeHtml(ACCOUNTS_PAGE_LINE)}</p>\n`;
+  const top = `${accountsNotice(view.notice)}${view.asks === true ? readCheckForm(view.csrf) : ''}<p>${escapeHtml(ACCOUNTS_PAGE_LINE)}</p>\n`;
   const elsewhere = `<p>${escapeHtml(ACCOUNTS_ELSEWHERE_TEXT)}</p>`;
   const counted =
     view.status === undefined
@@ -1399,6 +1675,8 @@ export interface RoomsNotice {
 /** What the Rooms page draws: the route's read, the session, and the last end's notice. */
 export interface RoomsView {
   readonly rooms: readonly RoomAnswer[] | undefined;
+  /** No rooms, because the session's passkey has to answer first: only after an End room. */
+  readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice: RoomsNotice | null;
@@ -1464,17 +1742,18 @@ export function roomsBody(view: RoomsView): string {
     view.notice === null
       ? ''
       : view.notice.ended
-        ? `<p class="notice" role="status">${escapeHtml(ROOM_ENDED_TEXT)}</p>\n`
-        : `<p class="problem" role="alert">${escapeHtml(ROOM_NOT_ENDED_TEXT)}</p>\n`;
+        ? outcomeHtml(true, ROOM_ENDED_TEXT)
+        : outcomeHtml(false, ROOM_NOT_ENDED_TEXT);
+  if (view.asks === true) return `${notice}${readCheckForm(view.csrf)}${top}`;
   if (view.rooms === undefined) {
-    return `${top}${notice}<p class="problem">${escapeHtml(ROOMS_UNREADABLE_TEXT)}</p>`;
+    return `${notice}${top}<p class="problem">${escapeHtml(ROOMS_UNREADABLE_TEXT)}</p>`;
   }
-  if (view.rooms.length === 0) return `${top}${notice}<p>${escapeHtml(NO_ROOM_TEXT)}</p>`;
+  if (view.rooms.length === 0) return `${notice}${top}<p>${escapeHtml(NO_ROOM_TEXT)}</p>`;
   const table = scrollTable('rooms-caption', 'Open rooms', ROOM_COLUMNS, view.rooms.map(roomRow));
   if (view.strength !== 'passkey') {
-    return `${top}${notice}${card(`${table}<p>${escapeHtml(ROOMS_READS_ONLY_TEXT)}</p>`)}`;
+    return `${notice}${top}${card(`${table}<p>${escapeHtml(ROOMS_READS_ONLY_TEXT)}</p>`)}`;
   }
-  return `${top}${notice}${card(table)}${card(
+  return `${notice}${top}${card(table)}${card(
     `<h2>${escapeHtml(END_ROOM_BUTTON)}</h2>
 <p>${escapeHtml(END_ROOM_CONFIRM_TEXT)}</p>
 <ul class="items">

@@ -36,6 +36,7 @@ import {
   type GeographicPosition,
 } from '@onyourleft/domain';
 
+import { holdsStored } from '../stored-value';
 import { legFor, type LegMode, type RouteDraft } from './draft';
 
 /** The key the draft is kept under. Namespaced, because the origin is shared. */
@@ -120,7 +121,10 @@ export interface DraftStorage {
 }
 
 /** The real one. Every access is wrapped; see this module's header. */
-export function browserDraftStorage(store: Storage | undefined): DraftStorage {
+export function browserDraftStorage(store: Storage | undefined): DraftStorage & {
+  /** Whether a draft is kept, read or not, for an erase to remove (#5194). */
+  held(): boolean;
+} {
   return {
     read: () => {
       try {
@@ -136,6 +140,7 @@ export function browserDraftStorage(store: Storage | undefined): DraftStorage {
         // A full or refusing store loses the draft and nothing else.
       }
     },
+    held: () => holdsStored(store, DRAFT_STORAGE_KEY),
     forget: () => {
       try {
         store?.removeItem(DRAFT_STORAGE_KEY);

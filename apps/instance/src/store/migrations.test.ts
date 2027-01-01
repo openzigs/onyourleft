@@ -22,12 +22,12 @@
  * table, a column or an index behind fails step 3.
  */
 
-import { readdir } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { Kysely, SqliteDialect, sql } from 'kysely';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 import {
@@ -41,19 +41,39 @@ import {
 import { MIGRATIONS, type InstanceMigration } from './migrations/index.ts';
 import { kyselyDatabase, openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
-import { createSqlStore } from './sql-store.ts';
+import { createSqlStore, OPERATOR_ACTIONS } from './sql-store.ts';
 import { planFor } from '../room/room-plan.ts';
 
 const DIRECTORY = fileURLToPath(new URL('./migrations/', import.meta.url));
 const MIGRATION_FILE = /^(\d{4}-[a-z0-9-]+)\.ts$/;
 
+/** The entries that are about one rider (ADR 0130 D-6): this test's own copy. */
+const ACTIONS_ABOUT_A_RIDER = [
+  'rider_opened',
+  'rider_email_shown',
+  'rider_suspended',
+  'rider_unsuspended',
+  'rider_sessions_ended',
+  'rider_device_revoked',
+];
+
+/** The migration that runs just before the one of this name, whatever its number has come to be. */
+function migrationBefore(name: string): string {
+  const all = Object.keys(MIGRATIONS).sort();
+  const index = all.findIndex((each) => each.slice(5) === name);
+  if (index < 1) throw new Error(`no migration ${name}`);
+  return all[index - 1] ?? '';
+}
+
+/** Read as the file is collected, so that the walk below has its cases. */
+const NAMES_ON_DISK = readdirSync(DIRECTORY)
+  .map((file) => MIGRATION_FILE.exec(file)?.[1])
+  .filter((name): name is string => name !== undefined)
+  .sort();
+
 async function migrationsOnDisk(): Promise<[string, Partial<InstanceMigration>][]> {
-  const names = (await readdir(DIRECTORY))
-    .map((file) => MIGRATION_FILE.exec(file)?.[1])
-    .filter((name): name is string => name !== undefined)
-    .sort();
   return Promise.all(
-    names.map(
+    NAMES_ON_DISK.map(
       async (name) =>
         [name, (await import(join(DIRECTORY, `${name}.ts`))) as Partial<InstanceMigration>] as [
           string,
@@ -136,7 +156,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   segment_flag: `INSERT INTO segment_flag VALUES (1, 'a', '${'a'.repeat(32)}', 'effort-a', 'a', 'sha-a', 'vehicle', 36)`,
   segment_integrity_log: `INSERT INTO segment_integrity_log VALUES (1, 37, 'flagged_effort', 'a', 'a', '${'a'.repeat(32)}', 'effort-a', 'vehicle')`,
   // #2602: a CLI entry, so it names no athlete.
-  operator_log: `INSERT INTO operator_log VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+  operator_log: `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
   // #2606: a snapshot the backup service made, and the request it served.
   backup_record: `INSERT INTO backup_record VALUES (1, 39, 'done', NULL, 'snapshot-x', 10, 2, '${'e'.repeat(64)}', 4096, 'copied', 0, 1000, 2000, 21600)`,
   backup_request: `INSERT INTO backup_request VALUES (1, 39, 1)`,
@@ -145,8 +165,9 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   analysis_setting: `INSERT INTO analysis_setting VALUES (1, 'http://ollama:11434/v1', 'm', 512, 1, 0, 1, 39, 'cli')`,
   // #2641: a code redeemed, and the session it opened for athlete 'a'.
   admin_code: `INSERT INTO admin_code VALUES ('${'a1'.repeat(32)}', 41, 641, 42, 'cli')`,
-  admin_session: `INSERT INTO admin_session VALUES ('${'a2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'a3'.repeat(32)}', 42, 43, 7242)`,
+  admin_session: `INSERT INTO admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at) VALUES ('${'a2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'a3'.repeat(32)}', 42, 43, 7242)`,
   // #2642: a passkey, the session above tied to it, and a sign-in's challenge.
+  admin_host: `INSERT INTO admin_host VALUES (1, 'oyl-test1234', 70)`,
   admin_passkey: `INSERT INTO admin_passkey VALUES ('p1', 'cred-1', 'ride.example', 'es256', '04ab', 0, 'aGFuZGxl', 'key-a', 'Laptop', 'tunnel', 44, NULL, NULL)`,
   admin_passkey_session: `INSERT INTO admin_passkey_session VALUES ('${'a2'.repeat(32)}', 'p1')`,
   admin_challenge: `INSERT INTO admin_challenge VALUES ('${'a4'.repeat(32)}', 'sign_in', NULL, NULL, NULL, NULL, 165)`,
@@ -300,6 +321,42 @@ async function withKysely<T>(path: string, operation: (db: Kysely<unknown>) => P
   }
 }
 
+/** Steps 1 to 4 of this file's header, for migration `n` of `onDisk`, counted from one. */
+async function upDownAndUp(
+  path: string,
+  onDisk: readonly [string, Partial<InstanceMigration>][],
+  n: number,
+): Promise<void> {
+  const name = onDisk[n - 1]![0];
+  const through = Object.fromEntries(onDisk.slice(0, n)) as Record<string, InstanceMigration>;
+
+  // Migrated through n - 1 already: by the previous turn's up(n - 1).
+  seedEveryTable(path);
+  const before = snapshot(path);
+
+  await withKysely(path, (db) => migrateToLatest(db, through));
+  seedEveryTable(path, EMPTY_FOR_ITS_OWN_DOWN[name]);
+  const after = snapshot(path);
+  expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+
+  await withKysely(path, (db) => migrateDownOne(db, through));
+  const undone = snapshot(path);
+  expect(undone.schema, `down(${name}) restores the schema`).toEqual(before.schema);
+  expect(undone.rows, `down(${name}) keeps the earlier rows`).toEqual(before.rows);
+
+  await withKysely(path, (db) => migrateUpOne(db, through));
+  const redone = snapshot(path);
+  expect(redone.schema, `up(${name}) again`).toEqual(after.schema);
+  expect(redone.rows, `up(${name}) again keeps the earlier rows`).toEqual({
+    ...before.rows,
+    ...Object.fromEntries(
+      Object.keys(after.rows)
+        .filter((table) => !(table in before.rows))
+        .map((table) => [table, 0]),
+    ),
+  });
+}
+
 describe('the migrations (#769)', () => {
   it('are registered in migrations/index.ts exactly as they are on disk', async () => {
     const onDisk = await migrationsOnDisk();
@@ -339,40 +396,55 @@ describe('the migrations (#769)', () => {
    * 618 and 602 ms on the nightly coverage job (43207158376, 43008116660,
    * EPYC 9V74 both). #2550 took away the 35 s it had carried for the old
    * shape (#1688's ruling: make a slow case cheaper, never raise a timeout).
+   * #5220: the one case grew with every migration, and is now the walk taken
+   * in several cases of ten migrations each.
    */
-  it('each one, undone, leaves the schema and the rows exactly as they were before it', async () => {
-    const onDisk = await migrationsOnDisk();
-    const path = await freshPath();
-    for (let n = 1; n <= onDisk.length; n += 1) {
-      const name = onDisk[n - 1]![0];
-      const through = Object.fromEntries(onDisk.slice(0, n)) as Record<string, InstanceMigration>;
+  describe('each one, undone, leaves the schema and the rows exactly as they were before it', () => {
+    /** How many migrations one case takes: what bounds its time (#5220). */
+    const IN_ONE_CASE = 10;
+    const cases = Array.from(
+      { length: Math.ceil(NAMES_ON_DISK.length / IN_ONE_CASE) },
+      (_, each) => {
+        const names = NAMES_ON_DISK.slice(each * IN_ONE_CASE, (each + 1) * IN_ONE_CASE);
+        return [names[0]!, names.at(-1)!, each * IN_ONE_CASE + names.length] as const;
+      },
+    );
 
-      // Migrated through n - 1 already: by the previous turn's up(n - 1).
-      seedEveryTable(path);
-      const before = snapshot(path);
+    let directory: string | undefined;
+    /** How many migrations the one database has been through. */
+    let walked = 0;
+    let failed: { readonly error: unknown } | undefined;
 
-      await withKysely(path, (db) => migrateToLatest(db, through));
-      seedEveryTable(path, EMPTY_FOR_ITS_OWN_DOWN[name]);
-      const after = snapshot(path);
-      expect(after.schema, `${name} changes the schema`).not.toEqual(before.schema);
+    afterAll(async () => {
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+    });
 
-      await withKysely(path, (db) => migrateDownOne(db, through));
-      const undone = snapshot(path);
-      expect(undone.schema, `down(${name}) restores the schema`).toEqual(before.schema);
-      expect(undone.rows, `down(${name}) keeps the earlier rows`).toEqual(before.rows);
-
-      await withKysely(path, (db) => migrateUpOne(db, through));
-      const redone = snapshot(path);
-      expect(redone.schema, `up(${name}) again`).toEqual(after.schema);
-      expect(redone.rows, `up(${name}) again keeps the earlier rows`).toEqual({
-        ...before.rows,
-        ...Object.fromEntries(
-          Object.keys(after.rows)
-            .filter((table) => !(table in before.rows))
-            .map((table) => [table, 0]),
-        ),
-      });
+    /**
+     * Walks on from where the last case stopped; a case run alone walks there
+     * from the start. A check that fails stops the walk for every later case.
+     */
+    async function walkThrough(last: number): Promise<void> {
+      if (failed !== undefined) throw failed.error;
+      const onDisk = await migrationsOnDisk();
+      directory ??= await mkdtemp(join(tmpdir(), 'oyl-instance-migrations-'));
+      const path = join(directory, 'instance.sqlite');
+      try {
+        for (; walked < last; walked += 1) await upDownAndUp(path, onDisk, walked + 1);
+      } catch (error) {
+        failed = { error };
+        throw error;
+      }
     }
+
+    it.each(cases)('from %s through %s', async (_first, name, last) => {
+      await walkThrough(last);
+      expect(recorded(join(directory!, 'instance.sqlite')).at(-1)).toBe(name);
+    });
+
+    it('and every migration on disk was taken', async () => {
+      await walkThrough(NAMES_ON_DISK.length);
+      expect(recorded(join(directory!, 'instance.sqlite'))).toEqual(NAMES_ON_DISK);
+    });
   });
 
   it('takes a lap race’s columns away with 0037, and every room made before reads the same through the room plan, down and up again (#1910)', async () => {
@@ -566,15 +638,15 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (1, 48, 'setup', NULL, 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 48, 'setup', NULL, 'setup_sign_in', NULL, 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (2, 48, 'start', NULL, 'secret_generated', 'metrics_token', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (2, 48, 'start', NULL, 'secret_generated', 'metrics_token', 'done')`,
       );
       for (const refused of [
-        `INSERT INTO operator_log VALUES (3, 48, 'setup', 'a', 'setup_sign_in', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (3, 48, 'start', 'a', 'secret_generated', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (3, 48, 'wizard', NULL, 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'setup', 'a', 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'start', 'a', 'secret_generated', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'wizard', NULL, 'setup_sign_in', NULL, 'done')`,
         `INSERT INTO setup_state VALUES (2, 'claim', NULL, NULL, 48)`,
         `INSERT INTO setup_state VALUES (1, 'welcome', NULL, NULL, 48)`,
         `INSERT INTO setup_code VALUES ('x', 48, 648, NULL, 'app')`,
@@ -720,10 +792,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (9, 48, 'start', NULL, 'setup_code_minted', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (9, 48, 'start', NULL, 'setup_code_minted', NULL, 'done')`,
       );
     } finally {
       database.close();
@@ -739,7 +811,7 @@ describe('the migrations (#769)', () => {
     const seeded = openDatabase(other);
     try {
       seeded.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
     } finally {
       seeded.close();
@@ -752,7 +824,7 @@ describe('the migrations (#769)', () => {
       ]);
       expect(() =>
         after.exec(
-          `INSERT INTO operator_log VALUES (8, 48, 'setup', NULL, 'setup_done', NULL, 'done')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 48, 'setup', NULL, 'setup_done', NULL, 'done')`,
         ),
       ).toThrow(/CHECK constraint failed/);
       expect(() => after.exec(`DELETE FROM operator_log`)).toThrow(/append-only/);
@@ -768,7 +840,7 @@ describe('the migrations (#769)', () => {
     const before = openDatabase(path);
     try {
       before.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
     } finally {
       before.close();
@@ -781,7 +853,7 @@ describe('the migrations (#769)', () => {
       ]);
       expect(() =>
         narrowed.exec(
-          `INSERT INTO operator_log VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
         ),
       ).toThrow(/CHECK constraint failed/);
       expect(() => narrowed.exec(`DELETE FROM operator_log`)).toThrow(/append-only/);
@@ -795,7 +867,7 @@ describe('the migrations (#769)', () => {
     const undone = openDatabase(path);
     try {
       undone.exec(
-        `INSERT INTO operator_log VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
       );
       expect(undone.prepare('SELECT id FROM operator_log').all()).toEqual([{ id: 7 }, { id: 8 }]);
     } finally {
@@ -978,19 +1050,19 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
       // The admin sources, naming the owner or nobody.
       database.exec(
-        `INSERT INTO operator_log VALUES (2, 39, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (2, 39, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (3, 40, 'admin_loopback', NULL, 'admin_refused', 'code,refused=2', 'refused')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 40, 'admin_loopback', NULL, 'admin_refused', 'code,refused=2', 'refused')`,
       );
       for (const refused of [
-        `INSERT INTO operator_log VALUES (4, 41, 'web', NULL, 'migrate', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (4, 41, 'cli', 'a', 'migrate', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (4, 41, 'app', NULL, 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'web', NULL, 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'cli', 'a', 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'app', NULL, 'migrate', NULL, 'done')`,
       ]) {
         expect(() => database.exec(refused), refused).toThrow(/CHECK constraint failed/);
       }
@@ -1009,10 +1081,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (9, 39, 'admin_tunnel', NULL, 'admin_refused', 'code,refused=1', 'refused')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (9, 39, 'admin_tunnel', NULL, 'admin_refused', 'code,refused=1', 'refused')`,
       );
     } finally {
       database.close();
@@ -1032,7 +1104,7 @@ describe('the migrations (#769)', () => {
     const seeded = openDatabase(other);
     try {
       seeded.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
     } finally {
       seeded.close();
@@ -1046,7 +1118,7 @@ describe('the migrations (#769)', () => {
       expect(() => after.exec(`UPDATE operator_log SET outcome = 'failed'`)).toThrow(/append-only/);
       expect(() =>
         after.exec(
-          `INSERT INTO operator_log VALUES (8, 39, 'admin_tunnel', NULL, 'admin_refused', NULL, 'refused')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 39, 'admin_tunnel', NULL, 'admin_refused', NULL, 'refused')`,
         ),
       ).toThrow(/CHECK constraint failed/);
     } finally {
@@ -1068,10 +1140,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO admin_session VALUES ('${'b2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'b3'.repeat(32)}', 50, 51, 7250)`,
+        `INSERT INTO admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at) VALUES ('${'b2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'b3'.repeat(32)}', 50, 51, 7250)`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (11, 52, 'admin_tunnel', 'a', 'admin_passkey_enrolled', 'es256', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (11, 52, 'admin_tunnel', 'a', 'admin_passkey_enrolled', 'es256', 'done')`,
       );
     } finally {
       database.close();
@@ -1112,6 +1184,211 @@ describe('the migrations (#769)', () => {
       admin_passkey_session: 0,
       admin_challenge: 0,
     });
+  });
+
+  it('makes room for the admin pages’ locks with 0071, carrying a ceremony under way across, down and up again (#5122)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0070-block-by-id');
+    seedEveryTable(path);
+    const before = snapshot(path);
+    expect(before.rows).toMatchObject({ admin_session: 1, admin_challenge: 1 });
+    await withKysely(path, (db) => migrateUpOne(db));
+    expect(snapshot(path).rows).toEqual({ ...before.rows, admin_host: 0 });
+    const database = openDatabase(path);
+    try {
+      // Every session open as it is applied is asked for its passkey once.
+      expect(
+        database.prepare('SELECT passkey_answered_at, read_page FROM admin_session').all(),
+      ).toEqual([{ passkey_answered_at: null, read_page: null }]);
+      const session = (
+        database.prepare('SELECT token_sha256 AS t FROM admin_session').get() as { t: string }
+      ).t;
+      const challenge = (purpose: string, action: string, id: string): string =>
+        `INSERT INTO admin_challenge (challenge_sha256, purpose, session_sha256, action, expires_at) VALUES ('${id}', '${purpose}', '${session}', ${action}, 99)`;
+      for (const refused of [
+        challenge('read', 'NULL', 'r1'),
+        challenge('read', `'backup_now'`, 'r1'),
+        challenge('write', `'read'`, 'r1'),
+        ...['oyl-Test1234', 'oyl-test123', 'oyl-test12345', 'xyl-test1234', 'oyl-test.123'].map(
+          (label) => `INSERT INTO admin_host VALUES (1, '${label}', 70)`,
+        ),
+        `INSERT INTO admin_host VALUES (2, 'oyl-test1234', 70)`,
+      ]) {
+        expect(() => database.exec(refused), refused).toThrow(/CHECK constraint failed/);
+      }
+      database.exec(challenge('read', `'read'`, 'r1'));
+      database.exec(`INSERT INTO admin_host VALUES (1, 'oyl-test1234', 70)`);
+      // One name, and no second.
+      expect(() => database.exec(`INSERT INTO admin_host VALUES (1, 'oyl-test5678', 70)`)).toThrow(
+        /UNIQUE constraint failed/,
+      );
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    // The read check's challenge goes, for the version before knows none; the other stays.
+    expect(snapshot(path)).toEqual(before);
+  });
+
+  it('gives the operator log’s entries a passkey with 0072, append-only as before, and refuses to undo it while one names one (#5122)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0071-admin-page-locks');
+    seedEveryTable(path);
+    const before = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(before);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const naming = (id: number, passkey: string): string =>
+      `INSERT INTO operator_log (id, at, source, action, detail, outcome, passkey_id) VALUES (${String(id)}, 60, 'admin_tunnel', 'admin_sign_in', 'passkey', 'done', ${passkey})`;
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT passkey_id FROM operator_log').all()).toEqual([
+        { passkey_id: null },
+      ]);
+      for (const passkey of [
+        `'0123456789abcde'`,
+        `'0123456789ABCDEF'`,
+        `'0123456789abcdef0'`,
+        `'0123456789abcdef' || char(0) || 'x'`,
+      ]) {
+        expect(() => database.exec(naming(50, passkey)), passkey).toThrow(
+          /CHECK constraint failed/,
+        );
+      }
+      database.exec(naming(50, `'0123456789abcdef'`));
+      expect(() => database.exec('UPDATE operator_log SET passkey_id = NULL')).toThrow(
+        /append-only/,
+      );
+      expect(() => database.exec('DELETE FROM operator_log WHERE id = 50')).toThrow(/append-only/);
+    } finally {
+      database.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /name the passkey they used/,
+    );
+    expect(snapshot(path)).toEqual(held);
+  });
+
+  it('gives an entry about one rider the account it is about with the operator-log-account migration: for the actions about one rider alone, an id of any shape there is, append-only as before, and refuses to undo it while one names one (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('operator-log-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const naming = (id: number, action: string, account: string): string =>
+      `INSERT INTO operator_log (id, at, source, action, outcome, account_id) VALUES (${String(id)}, 60, 'admin_loopback', '${action}', 'done', ${account})`;
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT account_id FROM operator_log').all()).toEqual([
+        { account_id: null },
+      ]);
+      // A session open as it ran has shown nobody it counted (ADR 0132 D-2).
+      expect(database.prepare('SELECT DISTINCT riders_shown FROM admin_session').all()).toEqual([
+        { riders_shown: 0 },
+      ]);
+      expect(() => database.exec('UPDATE admin_session SET riders_shown = -1')).toThrow(
+        /CHECK constraint failed/,
+      );
+      for (const account of [
+        `''`,
+        `'${'a'.repeat(129)}'`,
+        `'Ada Rider'`,
+        `'a@example.org'`,
+        `'a' || char(0) || 'x'`,
+      ]) {
+        expect(() => database.exec(naming(50, 'rider_opened', account)), account).toThrow(
+          /CHECK constraint failed/,
+        );
+      }
+      // Every other action there is, the look-ups that show many riders among them.
+      for (const action of [...OPERATOR_ACTIONS, 'anything_else']) {
+        if (ACTIONS_ABOUT_A_RIDER.includes(action)) continue;
+        expect(() => database.exec(naming(50, action, `'a'`)), action).toThrow(
+          /CHECK constraint failed/,
+        );
+        database.exec(
+          naming(100 + database.prepare('SELECT 1 FROM operator_log').all().length, action, 'NULL'),
+        );
+      }
+      // The ids the instance makes, and any other an account may have.
+      for (const [index, action] of ACTIONS_ABOUT_A_RIDER.entries()) {
+        const id = [`'${'0a'.repeat(16)}'`, `'a'`, `'Some_id-9'`, `'${'a'.repeat(128)}'`][
+          index % 4
+        ];
+        database.exec(naming(50 + index, action, id ?? ''));
+      }
+      expect(() => database.exec('UPDATE operator_log SET account_id = NULL')).toThrow(
+        /append-only/,
+      );
+      expect(() => database.exec('DELETE FROM operator_log WHERE id = 50')).toThrow(/append-only/);
+    } finally {
+      database.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /name the account they are about/,
+    );
+    expect(snapshot(path)).toEqual(held);
+  });
+
+  it('keeps how an account joined with the athlete-joined-by migration, one of three words, and drops the word alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('athlete-joined-by'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT joined_by FROM athlete').all()).toEqual([
+        { joined_by: null },
+      ]);
+      expect(() => database.exec(`UPDATE athlete SET joined_by = 'a-code'`)).toThrow(
+        /CHECK constraint failed/,
+      );
+      for (const word of ['approval', 'open', 'invitation']) {
+        database.exec(`UPDATE athlete SET joined_by = '${word}'`);
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
+  });
+
+  it('keeps which account a session’s passkey check is asked about with the admin-read-account migration, in the shape of an id, and drops that alone when undone (#5119)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, migrationBefore('admin-read-account'));
+    seedEveryTable(path);
+    const earlier = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT read_account FROM admin_session').all()).toEqual([
+        { read_account: null },
+      ]);
+      const keep = (value: string) =>
+        database.exec(`UPDATE admin_session SET read_account = ${value}`);
+      for (const bad of [
+        `''`,
+        `'a/b'`,
+        `'a b'`,
+        `'a?x'`,
+        `'${'a'.repeat(129)}'`,
+        `'a' || char(0)`,
+      ]) {
+        expect(() => keep(bad), bad).toThrow(/CHECK constraint failed/);
+      }
+      for (const good of [`'Some_id-9'`, `'${'a'.repeat(128)}'`]) keep(good);
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(earlier);
   });
 
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {

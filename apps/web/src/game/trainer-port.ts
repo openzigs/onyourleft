@@ -92,6 +92,7 @@
 
 import type {
   GeographicPosition,
+  GradePercent,
   LapRaceModelRecord,
   PacerDecisionRecord,
   TimeInZones,
@@ -122,7 +123,14 @@ import type { WorkoutGraphInput } from '../workout/workout-graph';
  * @see the module note for why the other methods of `TrainerControl` are
  * unreachable from here, and why `letGo` rather than `stop` (#372).
  */
-export type GradientTrainer = Pick<TrainerControl, 'setSimulationParameters' | 'letGo'>;
+export type GradientTrainer = Pick<TrainerControl, 'setSimulationParameters' | 'letGo'> & {
+  /**
+   * The grade the ride's first write is walked from, `undefined` for "not yet"
+   * — `ride/controller.ts` §`GradientControl`. It asks nothing of the trainer.
+   * Without it a ride is walked from flat.
+   */
+  readonly startsFrom?: () => GradePercent | undefined;
+};
 
 /**
  * What the paired trainer can be told about the road, right now.

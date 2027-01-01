@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createAdmin, type Admin, type AdminLimits } from '../admin/admin.ts';
+import { adminHostName } from '../admin/host.ts';
 
 import {
   decodeFrame,
@@ -38,7 +39,12 @@ import {
   type AnalysisJobs,
   type AnalysisJobsOptions,
 } from '../analysis/jobs.ts';
-import { importSecretKey, jobHostedKeyState, ownHostedKeyState } from '../analysis/hosted-key.ts';
+import {
+  hostedConsentInForce,
+  importSecretKey,
+  jobHostedKeyState,
+  ownHostedKeyState,
+} from '../analysis/hosted-key.ts';
 import { createHostedSettings } from '../analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowanceOptions } from '../analysis/allowance.ts';
 import { hostedBehindMasking, readMaskingGuard } from '../analysis/hosted.ts';
@@ -91,6 +97,10 @@ import { createRateLimiters, type RateLimit } from './rate-limit.ts';
 
 /** The origin every test instance states. */
 export const TEST_ORIGIN = 'https://ride.example';
+
+/** The name a test's admin listener is served at (#5122, ADR 0130 D-2.9). */
+export const TEST_ADMIN_LABEL = 'oyl-test1234';
+export const TEST_ADMIN_HOST = adminHostName(TEST_ADMIN_LABEL);
 
 /** A device: a key that cannot leave it, and a way to sign a statement with it. */
 export interface TestDevice {
@@ -461,8 +471,10 @@ export async function startIdentityInstance(
       readonly limits?: AdminLimits;
       /** What the admin layer sees in place of the real store — a spy on its lookups. */
       readonly storeSeenBy?: (store: SqlStore) => SqlStore;
-      /** The loopback listener's port (#2643): its origin is `http://localhost:<port>`. */
+      /** The loopback listener's port (#2643): its origin is `http://<TEST_ADMIN_HOST>:<port>`. */
       readonly loopbackPort?: number;
+      /** `OYL_INSTANCE_ADMIN_RIDER_PAGES` (#5122). */
+      readonly riderPages?: boolean;
       /** `OYL_INSTANCE_ADMIN_ADDRESSES` (#2643). */
       readonly addresses?: readonly string[];
       /** The secrets read from the secrets folder (#2781): the emergency kit's. */
@@ -514,6 +526,8 @@ export async function startIdentityInstance(
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
   const openStore = unsynced ? openUnsyncedSqlStore : openSqlStore;
   const store = await openStore(path);
+  // #5122: a name every test knows, where an instance draws its own.
+  if (adminOptions !== undefined) await store.keepAdminHost(TEST_ADMIN_LABEL, 0);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
@@ -749,6 +763,7 @@ export async function startIdentityInstance(
       ownerKey: rest.moderators?.owner,
       secretKeySet: keyless !== true,
       mainServesAdmin: mainListenerServesAdmin(testConfig(config)),
+      riderPages: adminOptions.riderPages === true,
       roleOf: (athleteId) => identity.moderation.roleOf(athleteId),
       now: () => clock.ms,
       name: config?.name ?? null,
@@ -760,6 +775,11 @@ export async function startIdentityInstance(
       ...(adminOptions.kitSecrets === undefined ? {} : { kitSecrets: adminOptions.kitSecrets }),
       // #2650: the world's keys, as `instance.ts` hands them.
       instanceKeys,
+      // #5119: over the world's own store and tactics, as `instance.ts` asks.
+      consentsInForce: async (athleteId) => ({
+        writeUps: await hostedConsentInForce(store, athleteId, shareModelKey === true),
+        tactics: (await tactics.status({ athleteId })).consented,
+      }),
     });
     return madeAdmin.value;
   };
