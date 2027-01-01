@@ -87,6 +87,9 @@ export const PROOF_FIELDS: readonly string[] = [
   'signature',
 ];
 
+/** The fields that are a tick box: a browser sends nothing for one that is not ticked. */
+const TICK_BOXES: readonly string[] = ['conflict'];
+
 /** Whether `name` is a change the admin pages make. */
 export function isAdminChange(name: string): name is AdminChange {
   return Object.hasOwn(ADMIN_CHANGES, name);
@@ -96,7 +99,8 @@ export function isAdminChange(name: string): name is AdminChange {
  * The fields of `form` that `declared` names, each exactly once, and no
  * other field but the proof's — or `undefined`. A line ends with `\n`: a
  * browser sends `\r\n` in a form and `\n` in what the script asks the
- * challenge with, and the two are the same text.
+ * challenge with, and the two are the same text. A tick box that was left out is
+ * bound as `no`, so that ticking it after the passkey's answer is another change.
  */
 export function boundFields(
   declared: readonly string[],
@@ -111,6 +115,9 @@ export function boundFields(
     }
     if (!declared.includes(name) || values.length !== 1) return undefined;
     fields[name] = (values[0] as string).replace(/\r\n?/g, '\n');
+  }
+  for (const name of TICK_BOXES) {
+    if (declared.includes(name) && !Object.hasOwn(fields, name)) fields[name] = 'no';
   }
   return declared.every((name) => Object.hasOwn(fields, name)) ? fields : undefined;
 }

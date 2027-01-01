@@ -286,7 +286,9 @@ ${options
 </fieldset>
 `;
 
-const REASON_LABEL = 'Reason, for the moderation log';
+/** The app's words (`ModerationView.tsx`), as the statement's are. */
+const REASON_LABEL = 'Reason for the log';
+const CONFLICT_LABEL = 'This involves me: declare a conflict of interest';
 
 /** The statement's fields in the app's words (`ModerationView.tsx` §`STATEMENT_TEXT`). */
 const suspendForm = ({ csrf, rider }: DecideView): string => `<p>${SUSPEND_TEXT}</p>
@@ -307,15 +309,10 @@ ${textField('facts', 'What they did: the facts you relied on', SUSPENSION_LIMITS
       ['notice', 'A notice'],
       ['own_initiative', 'Your own finding'],
     ],
-  )}${textField('legalGround', 'The law it breaks, and why (if it is illegal)', SUSPENSION_LIMITS.ground, 3)}${textField('termsGround', 'The terms it breaks, and why (if it breaks them)', SUSPENSION_LIMITS.ground, 3)}${choices(
-    'Does this involve you?',
-    'conflict',
-    'no',
-    [
-      ['no', 'No'],
-      ['yes', 'Yes: declare a conflict of interest'],
-    ],
-  )}`,
+  )}${textField('legalGround', 'The law it breaks, and why (if it is illegal)', SUSPENSION_LIMITS.ground, 3)}${textField('termsGround', 'The terms it breaks, and why (if it breaks them)', SUSPENSION_LIMITS.ground, 3)}<ul class="models">
+<li><input type="checkbox" id="conflict" name="conflict" value="yes"><label for="conflict">${CONFLICT_LABEL}</label></li>
+</ul>
+`,
   'Suspend this account',
   'danger',
 )}`;
@@ -338,7 +335,10 @@ export function decideBody(view: DecideView): string {
   const facts = [
     ['Account id', `<code>${escapeHtml(rider.id)}</code>`],
     ['State', RIDER_STATE_TEXT[rider.state]],
-    ...(rider.reportId === null ? [] : [['Answers report', String(rider.reportId)]]),
+    // Said where the form sends it, and a lift sends none.
+    ...(rider.reportId === null || fixed || suspended
+      ? []
+      : [['Answers report', String(rider.reportId)]]),
   ];
   return `${closingNote(view.closing, !fixed)}<p>${RIDER_LOGGED_TEXT} ${closesText(view.closing)}${fixed ? '' : ` ${NOT_KEPT_TEXT}`}</p>
 <p class="reach"><a href="${riderPath(rider.id)}">Go back to that rider’s page</a></p>

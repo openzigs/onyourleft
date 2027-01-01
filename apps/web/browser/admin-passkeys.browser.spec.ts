@@ -748,7 +748,7 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     const address = `${own.origin}/admin/riders/example/suspend`;
     await expect(page).toHaveURL(address);
     const typed = [
-      ['Reason, for the moderation log', 'The third time'],
+      ['Reason for the log', 'The third time'],
       [
         'What they did: the facts you relied on',
         'They shouted at others.\n\nIn two rooms, & “twice”.',
@@ -758,10 +758,14 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     const fillIn = async (): Promise<void> => {
       for (const [label, text] of typed) await page.getByLabel(label).fill(text);
       await page.getByLabel('A notice').check();
+      await page.getByLabel('This involves me: declare a conflict of interest').check();
     };
     const still = async (): Promise<void> => {
       for (const [label, text] of typed) await expect(page.getByLabel(label)).toHaveValue(text);
       await expect(page.getByLabel('A notice')).toBeChecked();
+      await expect(
+        page.getByLabel('This involves me: declare a conflict of interest'),
+      ).toBeChecked();
       await expect(page).toHaveURL(address);
     };
     await fillIn();

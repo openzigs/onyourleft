@@ -2104,14 +2104,13 @@ export function createAdmin(options: AdminOptions): Admin {
         view.seam.failed(error);
         came = 'unsure';
       }
-      const again = came === 'done' ? '' : ` ${TYPE_IT_AGAIN_TEXT}`;
       return afterChange(
         view,
         session,
         id,
         {
           ok: came === 'done',
-          text: (after) => `${decisionText(change, came, reportId, after)}${again}`,
+          text: (after) => decisionText(change, came, reportId, after),
         },
         { done: 200, refused: 409, unsure: 503 }[came],
       );

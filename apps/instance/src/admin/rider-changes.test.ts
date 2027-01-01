@@ -157,8 +157,8 @@ const SUSPENSION: Fields = {
   facts: 'Shouted at riders\nin two rooms',
   decidedOn: 'own_initiative',
   legalGround: '',
+  // No `conflict`: a browser sends nothing for a tick box that is not ticked.
   termsGround: 'The rule about other riders',
-  conflict: 'no',
 };
 
 /** What a page says at its top of the change it answers. */
@@ -166,7 +166,7 @@ const outcome = (body: string): string =>
   /<p class="[^"]*"[^>]*role="(?:status|alert)"[^>]*>([^<]*)<\/p>/.exec(body)?.[1] ?? '';
 
 const NOT_SURE =
-  'The server did not say whether the change was made. The state of the account says it. What you typed was not kept. Type it again.';
+  'The server did not say whether the change was made. The state of the account says it.';
 
 /** A second device of `rider`'s, with a session. */
 async function withDevice(made: ModerationWorld, rider: Rider): Promise<TestDevice> {
@@ -495,6 +495,26 @@ describe('a suspension from the pages about riders (#5119)', () => {
     expect(JSON.stringify(rows(made, 'select * from operator_log'))).not.toContain('planted-');
   });
 
+  it('keeps whether the owner declared a conflict, and takes no tick that the passkey did not answer for', async () => {
+    const made = await world();
+    const session = await signedIn(made);
+    const kept = (): unknown[] =>
+      rows(made, 'select moderator_conflict from statement order by log_id');
+    const ada = await made.rider('Ada');
+    const about = { athleteId: ada.athleteId, ...SUSPENSION };
+    const unticked = await steppedUpForm(local(made), session, 'rider_suspend', about);
+    const sent = await local(made).send('POST', `/admin/riders/${ada.athleteId}/suspend`, {
+      cookie: session.token,
+      form: { ...unticked, conflict: 'yes' },
+    });
+    expect([sent.status, kept()]).toEqual([403, []]);
+    await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION);
+    expect(kept()).toEqual([[0]]);
+    const { athleteId } = await made.rider('Bea');
+    await change(made, session, athleteId, 'rider_suspend', { ...SUSPENSION, conflict: 'yes' });
+    expect(kept()).toEqual([[0], [1]]);
+  });
+
   it('writes both logs or neither, and does not suspend without them', async () => {
     const made = await world();
     const ada = await made.rider('Ada');
@@ -638,6 +658,9 @@ describe('the sessions and the devices of one rider (#5119)', () => {
     const ada = await made.rider('Ada');
     const bea = await made.rider('Bea');
     await withDevice(made, ada);
+    // One that ended by itself is not one that the owner ended.
+    const idle = await withDevice(made, ada);
+    inFile(made, `update session set expires_at = 1 where device_key = '${idle.publicKey}'`);
     const session = await signedIn(made);
     const done = await change(made, session, ada.athleteId, 'rider_end_sessions', {
       why: 'rider_asked',
@@ -669,7 +692,8 @@ describe('the sessions and the devices of one rider (#5119)', () => {
     const session = await signedIn(made);
     inFile(
       made,
-      `insert into recovery_email (athlete_id, address, confirmed_at, bound_by_key) values ('${ada.athleteId}', 'ada@example.org', ${String(Math.floor(made.clock.ms / 1000))}, '${lost.publicKey}')`,
+      `insert into recovery_email (athlete_id, address, confirmed_at, bound_by_key) values ('${ada.athleteId}', 'ada@example.org', ${String(Math.floor(made.clock.ms / 1000))}, '${lost.publicKey}');
+       insert into recovery_email (athlete_id, address, confirmed_at, bound_by_key) values ('${ada.athleteId}', 'old@example.org', ${String(Math.floor(made.clock.ms / 1000) - 8 * 86_400)}, '${lost.publicKey}')`,
     );
     const done = await change(made, session, ada.athleteId, 'rider_revoke_device', {
       deviceKey: lost.publicKey,
@@ -682,6 +706,8 @@ describe('the sessions and the devices of one rider (#5119)', () => {
     expect(logged(made)).toEqual([
       ['rider_device_revoked', 'done', 'device_lost,ended=1', ada.athleteId],
     ]);
+    // An address that is older than 7 days can be the rider's only way back, and stays.
+    expect(rows(made, 'select address from recovery_email')).toEqual([['old@example.org']]);
     made.clock.ms += 60_000;
     expect((await made.signIn(lost)).status).not.toBe(200);
     const list = async (query: string): Promise<{ changes: unknown[]; notices: unknown[] }> => {
@@ -1157,7 +1183,7 @@ describe('each of the four (#5119, ADR 0069 D-4)', () => {
 
 describe('a decision that another one overtook (#5119)', () => {
   const STALE =
-    'Nothing was changed. The account or the report has changed since you opened that page, or the account is a moderator’s. What you typed was not kept. Type it again.';
+    'Nothing was changed. The account or the report has changed since you opened that page, or the account is a moderator’s.';
 
   it('of two suspensions sent at once, and of two lifts, makes one', async () => {
     const made = await world();
@@ -1198,6 +1224,19 @@ describe('a decision that another one overtook (#5119)', () => {
       ]);
       expect(rows(made, 'select count(*) from statement'), action).toEqual([[1]]);
     }
+  });
+
+  it('says that it answers a report only where it suspends', async () => {
+    const made = await world();
+    const ada = await made.rider('Ada');
+    const report = await reported(made, ada, await made.rider('Bea'));
+    const session = await signedIn(made);
+    const page = `${ada.athleteId}/suspend?report=${report}`;
+    expect((await open(made, session, page)).body).toContain('<dt>Answers report</dt>');
+    await change(made, session, ada.athleteId, 'rider_suspend', SUSPENSION);
+    const lift = (await open(made, session, page)).body;
+    expect(lift).toContain('<h1>Lift a suspension</h1>');
+    expect(lift).not.toContain('Answers report');
   });
 
   it('suspends nobody for a report that was closed, or that is about somebody else, by the time it is sent', async () => {
@@ -1262,6 +1301,7 @@ describe('a decision that another one overtook (#5119)', () => {
 it('a text as long as its field takes is right, by characters and not by their bytes', () => {
   const fields = {
     ...SUSPENSION,
+    conflict: 'no',
     reason: '\u{1F6B2}'.repeat(SUSPENSION_LIMITS.reason),
     facts: 'é'.repeat(SUSPENSION_LIMITS.facts),
   };
