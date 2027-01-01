@@ -194,6 +194,8 @@ export interface AccountStore {
   getRideWriteUp(owner: AthleteId, activity: ActivityId): Promise<RideWriteUpRecord | undefined>;
   /** What a copy has to hold before an erase may rest on it (#5068, `held.ts`). */
   readHoldings(owner: AthleteId): Promise<AthleteHoldings>;
+  /** Whether there is anything for an erase to remove (#5194, `held.ts`). */
+  holdsAnything(owner: AthleteId): Promise<boolean>;
 }
 
 /**
@@ -352,9 +354,8 @@ export interface TransferPort {
    * (#777), so an erase can forget them — `instance/instance-port.ts`
    * §`instanceEraser`. Required for `theme`'s reason: an erase mints a new
    * key, and a token left behind would sign in as the identity just erased.
-   * Whether one is held is asked too: it may be all there is to erase (#5097).
    */
-  readonly instance: DraftStore & { held(): boolean };
+  readonly instance: DraftStore;
   /**
    * The side-camera snapshots this tab holds in memory, waiting for a ride's
    * save (#1063, `camera/snapshot-keeper.ts`), so an erase throws them away
@@ -362,7 +363,7 @@ export interface TransferPort {
    * keeper was built — there is then nothing held to forget. How many are
    * waiting is asked before an erase that rests on a copy: none is in it (#5068).
    */
-  readonly heldSnapshots?: (DraftStore & { snapshotsWaiting(): number }) | undefined;
+  readonly heldSnapshots?: { forget(): void; snapshotsWaiting(): number } | undefined;
   /**
    * The iOS app's CoreBluetooth restoration hold (#1763), which keeps the
    * ride's sensors and the id of the recording they were held for on disk,
@@ -407,7 +408,12 @@ export interface TransferPort {
   readonly athleteRow: AthleteRecord;
 }
 
-/** What the erase needs of `routing/draft-storage.ts`. One method. */
+/**
+ * What the erase needs of each thing kept outside the store. ⚠️ `held` is asked
+ * because it may be all there is to erase (#5097, #5194): a thing that an erase
+ * forgets and cannot find is left on a device that holds nothing else.
+ */
 export interface DraftStore {
+  held(): boolean;
   forget(): void;
 }

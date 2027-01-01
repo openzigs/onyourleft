@@ -24,6 +24,8 @@
  * untouched, and a write-up saved by the old path still renders.
  */
 
+import { holdsStored } from '../stored-value';
+
 /** Where this device kept the hosted key before #1103. Read here only to delete it. */
 export const RETIRED_HOSTED_MODEL_STORAGE_KEY = 'oyl.hosted-model.v1';
 
@@ -91,9 +93,14 @@ export function forgetRetiredKeyNotice(storage: RetiredKeyStorage | undefined): 
  * `deleteAthlete` cannot see them.
  */
 export function retiredHostedKeyEraser(storage: RetiredKeyStorage | undefined): {
+  /** Whether the key or the note is there for `forget` to remove (#5194). */
+  held(): boolean;
   forget(): void;
 } {
   return {
+    held: () =>
+      holdsStored(storage, RETIRED_HOSTED_MODEL_STORAGE_KEY) ||
+      holdsStored(storage, RETIRED_KEY_NOTICE_STORAGE_KEY),
     forget: () => {
       try {
         storage?.removeItem(RETIRED_HOSTED_MODEL_STORAGE_KEY);
