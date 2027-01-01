@@ -125,6 +125,7 @@ import {
   EMPTY_CODE_TEXT,
   NOT_A_LINK_TEXT,
   RECOVERY_REFUSAL_TEXT,
+  reviewKeysIn,
   typedCode,
 } from './recovery-review';
 
@@ -583,6 +584,13 @@ export interface InstanceStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  /**
+   * How every key is found, for those that no list can name ({@link reviewKeysIn}).
+   * ⚠️ Asked of every storage: one without them would read as holding no review,
+   * and an erase would leave its key without a word.
+   */
+  readonly length: number;
+  key(index: number): string | null;
 }
 
 /**
@@ -1097,9 +1105,7 @@ export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undef
  */
 let instanceErasures = 0;
 
-export function instanceEraser(
-  storage: Pick<InstanceStorage, 'getItem' | 'removeItem'> | undefined,
-): {
+export function instanceEraser(storage: Omit<InstanceStorage, 'setItem'> | undefined): {
   /** Whether any of what `forget` removes is there (#5097). */
   held(): boolean;
   forget(): void;
@@ -1113,10 +1119,13 @@ export function instanceEraser(
     HYBRID_STATE_STORAGE_KEY,
   ];
   return {
-    held: () => keys.some((key) => (storage?.getItem(key) ?? null) !== null),
+    held: () =>
+      reviewKeysIn(storage).length > 0 ||
+      keys.some((key) => (storage?.getItem(key) ?? null) !== null),
     forget: () => {
       instanceErasures += 1;
-      for (const key of keys) storage?.removeItem(key);
+      // #5219: read before any goes, because a key's place moves when one before it does.
+      for (const key of [...keys, ...reviewKeysIn(storage)]) storage?.removeItem(key);
     },
   };
 }
@@ -2001,6 +2010,10 @@ function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
     getItem: (key) => kept.get(key) ?? null,
     setItem: (key, value) => void kept.set(key, value),
     removeItem: (key) => void kept.delete(key),
+    get length() {
+      return kept.size;
+    },
+    key: (index) => [...kept.keys()][index] ?? null,
   };
 }
 
@@ -2948,6 +2961,8 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       // comes back from the next card's flag, a verified hybrid statement, or
       // the probe (ADR 0109 D-5).
       storage.removeItem(HYBRID_STATE_STORAGE_KEY);
+      // #5219: a review's key names the instance and this device's key.
+      for (const key of reviewKeysIn(storage)) storage.removeItem(key);
       try {
         // #1210: signing out is sealed and device-signed, so the token alone
         // ends no session; a device with no pin signs out in plaintext.

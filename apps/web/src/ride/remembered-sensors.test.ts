@@ -69,6 +69,21 @@ describe('#2669 — what this phone remembers about a paired sensor', () => {
     ).toEqual([STRAP]);
   });
 
+  it.each([
+    ['another tab paired', JSON.stringify([{ id: KICKR, name: 'KICKR', role: 'trainer' }])],
+    ['this build cannot read', 'not a list'],
+  ])('says that it holds one that %s, and removes it — #5219', (_, text) => {
+    const device = storage();
+    const memory = createRememberedSensors(device);
+    expect(memory.held()).toBe(false);
+    device.rows.set(REMEMBERED_SENSORS_STORAGE_KEY, text);
+    expect(memory.list()).toEqual([]);
+    expect(memory.held()).toBe(true);
+    memory.forget();
+    expect([...device.rows.keys()]).toEqual([]);
+    expect(memory.held()).toBe(false);
+  });
+
   it('forgets every one on Erase everything, and the page’s copy with them', () => {
     const device = storage({ 'oyl.other': 'kept' });
     const memory = createRememberedSensors(device);
