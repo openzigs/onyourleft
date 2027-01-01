@@ -165,13 +165,13 @@ import type { CalorieInputsPort } from './athlete/calorie-inputs-port';
 import { calorieRiderFor } from './athlete/calorie-inputs';
 import type { WorkoutGoalsPort } from './workout-goals/workout-goals-port';
 import type { RiderTextPort } from './rider-text/rider-text-port';
-import { instanceEraser } from './instance/instance-port';
 import { loadedFromShell, type LoadedFrom } from './instance/instance-pin';
 import type { GhostPort } from './instance/ghost-port';
 import type { PacerPort } from './instance/pacer-port';
 import {
   deviceReplanPort,
   deviceRoutingPort,
+  signInEraser,
   signInStorage,
   type SignInParts,
 } from './sign-in-ports';
@@ -1179,7 +1179,7 @@ function buildTransferPort(
     drafts: browserDraftStorage(typeof localStorage === 'undefined' ? undefined : localStorage),
     theme: themeEraser(window),
     retiredHostedKey: retiredHostedKeyEraser(deviceRetiredKeyStorage()),
-    instance: instanceEraser(typeof localStorage === 'undefined' ? undefined : localStorage),
+    instance: signInEraser(),
     instanceAnalysis: instanceAnalysisEraser(
       typeof localStorage === 'undefined' ? undefined : localStorage,
     ),

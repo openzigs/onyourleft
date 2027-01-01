@@ -41,6 +41,7 @@ export interface RawServerConfig {
   readonly discordGuildId?: string | undefined;
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
+  readonly adminRiderPages?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
   readonly offBoxSeparate?: string | undefined;
@@ -142,6 +143,12 @@ export interface ServerConfig {
    * surface on the internet is the operator's choice to open.
    */
   readonly adminPages: boolean;
+  /**
+   * The admin pages about riders (#5122, ADR 0130 D-2.10): OFF unless the
+   * operator sets `OYL_INSTANCE_ADMIN_RIDER_PAGES=on`. It adds to
+   * {@link adminPages} and never stands in for it: with those off, nothing.
+   */
+  readonly adminRiderPages: boolean;
   /**
    * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
    * operator says so. On, the instance refuses every classical (`v: 1`)
@@ -332,6 +339,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const compression = onOff(raw.compression, 'OYL_INSTANCE_WS_COMPRESSION', problems);
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
+  const adminRiderPages = onOff(raw.adminRiderPages, 'OYL_INSTANCE_ADMIN_RIDER_PAGES', problems);
   const sealedRefuseV1 = onOff(
     raw.sealedRefuseV1,
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
@@ -520,6 +528,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       discord,
       tunnelReadyUrl,
       adminPages,
+      adminRiderPages,
       sealedRefuseV1,
       refuseHostedReplans,
       offBoxSeparate,

@@ -29,6 +29,7 @@ import { createSealed } from '../sealed/sealed.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import { ADMIN_COOKIE, createAdmin, LOOPBACK_COOKIE, type Admin } from './admin.ts';
+import { ADMIN_ROUTES } from './admin-routes.ts';
 import {
   softwareAuthenticator,
   type Bend,
@@ -329,6 +330,7 @@ export async function handlerOver(
     ownerKey: moderators.owner,
     secretKeySet: true,
     mainServesAdmin: true,
+    riderPages: false,
     roleOf: (athleteId) => identity.moderation.roleOf(athleteId),
     now,
     name: null,
@@ -576,4 +578,16 @@ export function overHttp(url: string): Handler {
       outgoing.end(body);
     });
   };
+}
+
+/** `run` with the row at `path` behind `OYL_INSTANCE_ADMIN_RIDER_PAGES`, as a page about riders is (#5122). */
+export async function behindTheSwitch<T>(path: string, run: () => T | Promise<T>): Promise<T> {
+  const row = ADMIN_ROUTES.find((each) => each.path === path) as { riderPages?: true } | undefined;
+  if (row === undefined || row.riderPages === true) throw new Error('no such row to put behind it');
+  row.riderPages = true;
+  try {
+    return await run();
+  } finally {
+    delete row.riderPages;
+  }
 }

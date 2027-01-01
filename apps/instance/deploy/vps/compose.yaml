@@ -142,6 +142,10 @@ services:
       # thing between them and /setup.
       OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: 172.30.90.1,fd6f:796c:7670::1
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
+      # #5122 (ADR 0130 D-2.10): the admin pages about riders. A fixed value,
+      # which no .env line changes: turning them on here is a reviewed change
+      # to this file, once the words in ADR 0130 D-11 are published.
+      OYL_INSTANCE_ADMIN_RIDER_PAGES: 'off'
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # On, for the alerting piece of #3507 to scrape from inside the box; the

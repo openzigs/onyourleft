@@ -32,6 +32,9 @@ const NONE: Counts = {
   refusedAddresses: 0,
   refusedChanges: 0,
   copiedPasskeys: 0,
+  ridersShown200: 0,
+  ridersShown1000: 0,
+  ridersShown5000: 0,
   reports: 0,
   notices: 0,
 };
@@ -48,6 +51,9 @@ const COUNT_OF: Readonly<Record<PhoneAlertKind, { count: keyof Counts; needs: nu
   'admin-passkey-copied': { count: 'copiedPasskeys', needs: 1 },
   'admin-sign-ins-refused': { count: 'refusedSignIns', needs: REFUSED_SIGN_INS },
   'admin-addresses-refused': { count: 'refusedAddresses', needs: REFUSED_SIGN_INS },
+  'admin-riders-shown-200': { count: 'ridersShown200', needs: 1 },
+  'admin-riders-shown-1000': { count: 'ridersShown1000', needs: 1 },
+  'admin-riders-shown-5000': { count: 'ridersShown5000', needs: 1 },
   report: { count: 'reports', needs: 1 },
   notice: { count: 'notices', needs: 1 },
 };
@@ -390,7 +396,9 @@ describe('what a push says (#5124)', () => {
   it('is plain ASCII in the title, and never a number, a link or an address', () => {
     for (const { title, message } of pushes) {
       expect(title).toMatch(/^[\x20-\x7e]+$/);
-      expect(`${title} ${message}`).not.toMatch(/[0-9@/<>{}$]|https?/);
+      // The one number a push holds is one of the three it is fixed at (#5119), never a count.
+      const fixed = /^The admin pages have shown riders’ details (?:200|1,000|5,000) times in /;
+      expect(`${title} ${message.replace(fixed, '')}`).not.toMatch(/[0-9@/<>{}$]|https?/);
     }
   });
 

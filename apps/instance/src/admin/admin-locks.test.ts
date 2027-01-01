@@ -31,6 +31,7 @@ import { LOOPBACK_COOKIE, READ_CHECK_SECONDS } from './admin.ts';
 import { ADMIN_ROUTES } from './admin-routes.ts';
 import {
   adminBrowser,
+  behindTheSwitch,
   cookieOf,
   csrfOnPage,
   handlerOver,
@@ -194,7 +195,22 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     expect(await opens(browser, session.token)).toBe(403);
   });
 
-  it('goes to Status when no page asked, and to the page of a form that did, having changed nothing', async () => {
+  it('goes to Status when the page that asked is one OYL_INSTANCE_ADMIN_RIDER_PAGES has since switched off (ADR 0130 D-2.10)', async () => {
+    const made = await world();
+    const browser = onServer(made);
+    const session = await staleSession(made, browser);
+    expect(await opens(browser, session.token, '/admin/log')).toBe(403);
+    await behindTheSwitch('/admin/log', async () => {
+      const answer = await browser.send('POST', '/admin/read-check', {
+        cookie: session.token,
+        form: await readForm(browser, session),
+      });
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get('location')).toBe('/admin/status');
+    });
+  });
+
+  it('goes to Status when no page asked, and to the page of a decision that could not show who waits', async () => {
     const made = await world();
     const browser = onServer(made);
     const session = await staleSession(made, browser);
@@ -211,7 +227,8 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     const waiting = await made.rider('Waiting');
     await inUseFor(made, browser, session.token, READ_CHECK_SECONDS);
     const fields = { athleteId: waiting.athleteId, reason: 'Known to the club' };
-    // Its own fresh check for the change does not open the page the change is answered with.
+    // Its own fresh check makes the change, and does not show anybody on the page it is answered with.
+    await made.rider('Still Waiting');
     const approve = await changeFromStatus(
       browser,
       session,
@@ -219,14 +236,17 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
       'registration_approve',
       fields,
     ).then(async (answer) => ({ status: answer.status, body: await answer.text() }));
-    expect(approve.status).toBe(403);
-    expect(approve.body).toContain('Your change was not made. Make it again after this check.');
-    expect(approve.body).not.toContain('Waiting');
+    expect(approve.status).toBe(200);
+    expect(approve.body).toContain('Approved.');
+    expect(approve.body).toContain('data-passkey="read"');
+    expect(approve.body).not.toContain('Still Waiting');
+    expect(await opens(browser, session.token, '/admin/log')).toBe(403);
+    expect(await opens(browser, session.token, '/admin/accounts')).toBe(403);
     expect(
       await made.freshRead(
         async (store) => (await store.getAthlete(waiting.athleteId))?.registrationState,
       ),
-    ).toBe('pending');
+    ).toBe('active');
     expect(await check()).toBe('/admin/accounts');
     // Gone back to once: a later check that no page asked for goes to Status again.
     expect(await check()).toBe('/admin/status');
@@ -626,8 +646,9 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
 
     // The guide's steps: a code, the address it prints, Add a passkey, confirm on the host, sign in.
     const session = await passkeySessionOn(browser, paths(made), clockOf(made));
-    for (const { path, kind } of ADMIN_ROUTES) {
-      if (kind === 'page') expect(await opens(browser, session.token, path), path).toBe(200);
+    for (const { path, kind, riderPages } of ADMIN_ROUTES) {
+      if (kind === 'page' && riderPages !== true)
+        expect(await opens(browser, session.token, path), path).toBe(200);
     }
     const listed = await (
       await browser.send('GET', '/admin/passkeys', { cookie: session.token })

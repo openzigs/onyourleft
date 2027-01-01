@@ -198,7 +198,7 @@ describe('#668 — the ride screen, in the states where its panels meet', () => 
 describe('#668 — an empty state offers its next step as a button', () => {
   const cases = [
     ['routes', 'Draw a route on this device'],
-    ['game', 'Import a GPX file on the Routes screen'],
+    ['game', 'Import a route file on the Routes screen'],
     ['game', 'Draw one on this device'],
     ['activities', 'Start a ride'],
     ['activities', 'Import or export files'],

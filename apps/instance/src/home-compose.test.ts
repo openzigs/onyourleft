@@ -87,6 +87,18 @@ describe('deploy/home/compose.yaml — registration (#775)', () => {
   });
 });
 
+describe('deploy/home/compose.yaml — the admin pages about riders (#5122, ADR 0130 D-9)', () => {
+  it('takes the setting from .env, and its template names it, off', () => {
+    const name = 'OYL_INSTANCE_ADMIN_RIDER_PAGES';
+    expect(setting(name)).toBe(`\${${name}:-off}`);
+    const example = readFileSync(
+      new URL('../deploy/home/instance.env.example', import.meta.url),
+      'utf8',
+    );
+    expect(example.match(new RegExp(`^${name}=.*$`, 'gm'))).toEqual([`${name}=off`]);
+  });
+});
+
 /** Every fixed address a service has, one per network it is on, as compose reads them. */
 const fixedAddresses = (name: string, text = RESOLVED): string[] =>
   [...service(name, text).matchAll(/ipv4_address: (\S+)/g)].map((match) => match[1] ?? '');

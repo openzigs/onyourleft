@@ -16,6 +16,7 @@
 import type { OperateAnalysisAnswer } from '@onyourleft/operate-text';
 import { describe, expect, it } from 'vitest';
 
+import { behindTheSwitch } from './admin-testing.ts';
 import {
   accountsBody,
   analysisBody,
@@ -28,7 +29,7 @@ import {
   type RoomAnswer,
   type ShellView,
 } from './pages.ts';
-import { ADMIN_STYLE } from './style.ts';
+import { ADMIN_SHEET, ADMIN_STYLE } from './style.ts';
 import { ADMIN_COLOURS, colourProperty } from './tokens.ts';
 
 const ROOMS: readonly RoomAnswer[] = [
@@ -72,6 +73,7 @@ const shell = (name: string | null = null): ShellView => ({
   path: '/admin/keys',
   strength: 'passkey',
   listener: 'tunnel',
+  riderPages: false,
   csrf: 'a'.repeat(64),
 });
 
@@ -88,6 +90,18 @@ const dangerCards = (html: string): string[] =>
   );
 
 describe('the header: the mark, the instance’s name and the section links as tabs (#2771)', () => {
+  it('links a section behind OYL_INSTANCE_ADMIN_RIDER_PAGES only with it on, and only on the server machine’s listener (#5122)', async () => {
+    const linked = (listener: ShellView['listener'], riderPages: boolean): boolean =>
+      shellPage({ ...shell(), listener, riderPages }, 'Keys', '').includes('href="/admin/log"');
+    expect(linked('tunnel', false)).toBe(true);
+    await behindTheSwitch('/admin/log', () => {
+      expect(linked('loopback', true)).toBe(true);
+      expect(linked('loopback', false)).toBe(false);
+      expect(linked('tunnel', true)).toBe(false);
+      expect(linked('tunnel', false)).toBe(false);
+    });
+  });
+
   it('draws the mark with its arrow hidden from assistive technology, the name escaped, and the current tab marked', () => {
     const html = shellPage(shell('Ride <Club> & "friends"'), 'Keys', '<p>Body.</p>');
     expect(html).toMatch(
@@ -240,6 +254,14 @@ const declarations = (selector: string): string => {
 };
 
 describe('/admin/admin.css (#2771)', () => {
+  it('holds the rules of one rider’s page (#5119), which the public pages do not', () => {
+    expect(ADMIN_SHEET.startsWith(ADMIN_STYLE)).toBe(true);
+    const own = ADMIN_SHEET.slice(ADMIN_STYLE.length);
+    expect(own).toContain('.closing:not([data-tall]) { position: sticky;');
+    expect(own).toMatch(/\.closing a, \.reach a \{[^}]*min-height: var\(--admin-target\)/);
+    expect(own).not.toMatch(/url\(|@import|@font-face|https?:|\/\//);
+  });
+
   it('asks for nothing of its own: no font file, no import, no other origin', () => {
     expect(ADMIN_STYLE).not.toMatch(/url\(|@import|@font-face|https?:|\/\//);
   });
