@@ -1756,10 +1756,14 @@ docker compose run --rm --no-deps --entrypoint node backup \
 
 The second command rotates the instance's key, as `deploy.sh` does after its own restore, and runs
 only when the restore succeeded. That the restore itself reports `"rotated":false` is expected: the
-`backup` service holds no secret. An instance that was never given `OYL_INSTANCE_SECRET_KEY`, or has
-made no keys yet, has nothing to rotate: the second command then fails and says so, and you can go
-on. If it fails on an instance that has keys, put right what it names and run it again, alone,
-before you start the instance.
+`backup` service holds no secret. If the second command fails, go by what it says:
+
+- **"This instance has made no keys yet"**: there is nothing to rotate, and you can go on.
+- **"`OYL_INSTANCE_SECRET_KEY` is not set"**: you can go on only if this instance has never had that
+  secret. On a VPS, and at home unless you set it yourself, the instance makes the secret on its
+  first start and keeps it in its secrets folder, so there this answer means that the secret was not
+  found. Put the folder right, and run the second command again, alone.
+- **Anything else**: put right what it names and run it again, alone, before you start the instance.
 
 Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again.
 When that file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in

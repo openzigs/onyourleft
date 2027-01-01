@@ -1398,10 +1398,14 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
-   apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out (the
-   snapshot restore failed, or the previous image did not come back ready), the clone is on
-   *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line: start the instance
-   that `.deployed` names again, or deploy forward, before anything else.
+   apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out, the
+   clone is on *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line:
+   - **The snapshot did not restore**: do not start any instance, and do not deploy forward. Put right
+     what the line names, check *copy* out again as in step 2, and repeat step 3: it does the same
+     restore first. [`docs/operating-an-instance.md`](../operating-an-instance.md) says more, under
+     "If `deploy.sh` says that the snapshot did not restore".
+   - **The previous image did not come back ready**: the snapshot is restored. Start the instance that
+     `.deployed` names again, or deploy forward, before anything else.
 5. Which key the box pins afterwards: the rollback checks *previous* out, so the box pins the key in
    *previous*'s tree.
    - From `T1` to `T0`: the **old** key. The next deploy must be a tag signed by the old key, and to
