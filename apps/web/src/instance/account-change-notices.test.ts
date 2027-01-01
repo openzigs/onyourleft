@@ -74,6 +74,17 @@ describe('a notice (#1193 draft wording)', () => {
     );
   });
 
+  it('says what the operator did, and of no key to revoke (#5119)', () => {
+    const text = (overrides: Partial<AccountChangeEntry>): string =>
+      noticeText(entry({ actorKey: null, ...overrides }), KEYS, 'mine', day);
+    expect(
+      text({ kind: 'key_revoked_by_operator', subjectKey: 'october', subjectAddedAt: 300 }),
+    ).toBe('On day 900 the operator of this server revoked the key added on day 300.');
+    expect(text({ kind: 'address_cleared_by_operator' })).toBe(
+      'On day 900 the operator of this server removed a recovery address, because the device that added it was revoked.',
+    );
+  });
+
   it('names a revoked key by the day it was added, from the entry, and never as this device', () => {
     // The owner's example, in the device's own calendar: local noon, so the
     // day is the same in every time zone a test runs in (#1511).

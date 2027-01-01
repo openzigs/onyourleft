@@ -165,6 +165,7 @@ import type {
 } from '../store/sql-store.ts';
 import { type RiderList, type RiderRecord, type ShownAddress } from '../store/one-rider.ts';
 import type { RidersPage, RidersQuery } from '../store/rider-admin.ts';
+import type { RiderToDecide } from '../store/rider-changes.ts';
 import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-kit.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { ADMIN_LANDING, ADMIN_ROUTES, isServed, type AdminRoute } from './admin-routes.ts';
@@ -195,6 +196,7 @@ import {
   readCheckBody,
   TYPE_IT_AGAIN_TEXT,
   readCheckRefusedBody,
+  outcomeHtml,
   shellPage,
   signInPage,
   mainAddressLine,
@@ -226,14 +228,32 @@ import {
   RIDER_HEADING,
   riderBody,
   riderClosedBody,
+  type RiderView,
 } from './rider-page.ts';
+import {
+  changeText,
+  decideBody,
+  decisionText,
+  isChangeReason,
+  LIFT_HEADING,
+  reportNamed,
+  START_AGAIN_FIRST_TEXT,
+  statementOf,
+  type RiderAfter,
+  SUSPEND_HEADING,
+  suspensionProblem,
+} from './rider-changes.ts';
+import { riderPath, type Closing } from './rider-closing.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
 import {
   createRiderData,
   isRiderSort,
   isRiderState,
   RIDER_DATA_ROUTE,
+  RIDER_DECIDE_DATA_ROUTE,
   RIDER_EMAIL_DATA_ROUTE,
+  RIDER_REVOKE_DATA_ROUTE,
+  RIDER_SESSIONS_DATA_ROUTE,
   RIDERS_DATA_ROUTE,
   type ConsentsInForce,
   type RiderCall,
@@ -241,6 +261,7 @@ import {
   type RiderDataOptions,
 } from './rider-routes.ts';
 import {
+  ADMIN_FORM_LIMIT_BYTES,
   ADMIN_CHALLENGE_SECONDS,
   ADMIN_CHANGES,
   bindingOf,
@@ -289,12 +310,7 @@ export const ADMIN_IDLE_SECONDS = 15 * 60;
 /** A session is over this long after it was opened, however it was used, in seconds. */
 export const ADMIN_LIFETIME_SECONDS = 2 * 60 * 60;
 
-/**
- * The largest form an `/admin` `POST` may send, in bytes: a code or a token,
- * or a passkey ceremony's response: a credential id of the longest WebAuthn
- * allows, its key and its client data come to about 2.2 KiB as base64url.
- */
-export const ADMIN_FORM_LIMIT_BYTES = 4096;
+export { ADMIN_FORM_LIMIT_BYTES };
 
 /** The most passkeys the owner may hold (ADR 0069 D-1). */
 export const MAX_ADMIN_PASSKEYS = 10;
@@ -379,6 +395,8 @@ export interface AdminSeam {
    * `not_found` for anybody and anywhere else.
    */
   riders(method: string, path: string, client: ClientInfo, call: RiderCall): Promise<Response>;
+  /** Writes the problem line of an error that a page answers for itself (#5119): its name, and no more. */
+  failed(error: unknown): void;
 }
 
 export interface AdminOptions {
@@ -560,6 +578,8 @@ const TYPED: ReadonlySet<AdminChange> = new Set([
   'registration_approve',
   'registration_refuse',
   'room_end',
+  'rider_suspend',
+  'rider_unsuspend',
 ]);
 
 /**
@@ -629,7 +649,19 @@ interface CameFrom {
   readonly account?: string | undefined;
   /** Which page of Accounts. */
   readonly page?: number;
+  /** The report a suspension answers, by its number. */
+  readonly report?: number | null | undefined;
 }
+
+/** What came of a change to one rider, in words that may depend on the rider as they are after it. */
+interface AfterChange {
+  readonly ok: boolean;
+  readonly text: (after: RiderAfter | null) => string;
+}
+
+/** The report's part of the address of the page to suspend an account. */
+const reportQuery = (report: number | null | undefined): string =>
+  typeof report === 'number' ? `?report=${String(report)}` : '';
 
 /** A field sent once, or `undefined`. */
 function single(form: URLSearchParams, name: string): string | undefined {
@@ -680,8 +712,15 @@ function labelFrom(form: URLSearchParams): string | undefined {
 /** A passkey id as {@link randomHex} writes 8 bytes. */
 const PASSKEY_ID = /^[0-9a-f]{16}$/;
 const REVOKE_PATH = /^\/admin\/passkeys\/([^/]+)\/revoke$/;
-/** One rider's page, its form, and the page it closes to (#5119). The id is used as it stands in the address, never decoded. */
-const RIDER_PATH = /^\/admin\/riders\/([^/]+)(?:\/(email|closed))?$/;
+/** One rider's page, its forms, and the page it closes to (#5119). The id is used as it stands in the address, never decoded. */
+const RIDER_ADDRESS =
+  /^\/admin\/riders\/([^/]+)(?:\/(email|suspend|unsuspend|end-sessions|revoke-device|closed))?$/;
+
+/** The forms of the page to suspend an account, whose typed text is lost where one is refused. */
+const LOSES_TEXT: ReadonlySet<string> = new Set([
+  '/admin/riders/{id}/suspend',
+  '/admin/riders/{id}/unsuspend',
+]);
 
 /** The page an address leads back to with an account's id in it. */
 const RIDER_PAGE = '/admin/riders/{id}';
@@ -1608,25 +1647,26 @@ export function createAdmin(options: AdminOptions): Admin {
       }
       return reads.allow(session.record.tokenSha256)
         ? undefined
-        : tooManyPages(row.ownAnswer === true);
+        : tooManyPages(row.ownAnswer === true || (posted && LOSES_TEXT.has(row.path)));
     }
 
     /**
      * The page that asks for the passkey, in place of the one `row` names,
      * which is where it leads back to: for one rider's page, with the id of
-     * its account, kept only when it has the shape of one, and for Accounts
-     * to the page of it that was asked for.
+     * its account, kept only when it has the shape of one, for the page to
+     * suspend it with the report's number too, and for Accounts to the page of
+     * it that was asked for.
      */
     async function askForPasskey(
       session: Session,
       row: AdminRoute,
       posted: boolean,
-      { account, page }: CameFrom,
+      { account, page, report }: CameFrom,
     ): Promise<Response> {
       refuse('read_locked');
       await store.noteAdminReadPage(
         session.record.tokenSha256,
-        page === undefined ? (row.page ?? row.path) : accountsPath(page),
+        page === undefined ? `${row.page ?? row.path}${reportQuery(report)}` : accountsPath(page),
         account !== undefined && ATHLETE_ID.test(account) ? account : null,
       );
       return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, posted), 403, true);
@@ -1775,9 +1815,10 @@ export function createAdmin(options: AdminOptions): Admin {
       session: Session,
       id: string,
       asked: RiderCall['body'] | 'email' | undefined,
+      notice: AfterChange | null = null,
     ): Promise<Response> {
       if (asked === undefined) return noSuchList();
-      const page = `/admin/riders/${encodeURIComponent(id)}`;
+      const page = riderPath(id);
       const answer = await view.seam.riders(
         'POST',
         asked === 'email' ? RIDER_EMAIL_DATA_ROUTE : RIDER_DATA_ROUTE,
@@ -1794,15 +1835,7 @@ export function createAdmin(options: AdminOptions): Admin {
         case 400:
           return noSuchList();
         case 410:
-          return plainAnswer(
-            {
-              title: 'No such account',
-              heading: 'There is no such account',
-              text: '<p>No account on this server has the id in this address.</p>',
-              next: GO_TO_RIDERS,
-            },
-            404,
-          );
+          return noSuchAccount();
         case 409:
           return plainAnswer(
             {
@@ -1825,32 +1858,24 @@ export function createAdmin(options: AdminOptions): Admin {
             { 'retry-after': String(((await answer.json()) as { readonly wait: number }).wait) },
           );
         default:
-          await askIfNeeded(session);
-          return plainAnswer(
-            {
-              title: 'Not read',
-              heading: 'This rider could not be read',
-              text: '<p>Nothing was changed. Try again.</p>',
-              next: GO_TO_RIDERS,
-            },
-            503,
-          );
+          return riderNotRead(session);
       }
       const shell = await shellOf('/admin/riders', session);
-      const { readAt, record, inForce, addresses } = (await answer.json()) as {
+      const { readAt, record, inForce, moderator, addresses } = (await answer.json()) as {
         readonly readAt: number;
         readonly record: RiderRecord;
         readonly inForce: ConsentsInForce;
+        readonly moderator: boolean;
         readonly addresses?: readonly ShownAddress[];
       };
       const older = asked === 'email' ? null : (asked.list as RiderList | null);
-      // Never as late as the sign-in's own end, two hours after it began.
-      const left = session.record.expiresAt - seconds();
-      const closes = Math.min(
-        RIDER_PAGE_SECONDS,
-        Math.max(left - BEFORE_THE_END_SECONDS, Math.ceil(left / 2)),
+      const closing = closingOf(
+        session,
+        id,
+        older === null
+          ? page
+          : `${page}?${new URLSearchParams({ list: older, before: String((asked as RiderCall['body']).before) }).toString()}`,
       );
-      const closed = `${page}/closed`;
       const body = riderBody({
         csrf: shell.csrf,
         readAt,
@@ -1858,24 +1883,272 @@ export function createAdmin(options: AdminOptions): Admin {
         inForce,
         addresses: addresses ?? null,
         older,
-        closing: {
-          closes,
-          warns: Math.max(0, closes - RIDER_WARNING_SECONDS),
-          hides: EMAIL_SECONDS,
-          closed,
-          stay:
-            closes < RIDER_PAGE_SECONDS
-              ? null
-              : older === null
-                ? page
-                : `${page}?${new URLSearchParams({ list: older, before: String((asked as RiderCall['body']).before) }).toString()}`,
-        },
+        closing,
+        who: whose(view, id, moderator),
+        notice:
+          notice === null
+            ? null
+            : {
+                ok: notice.ok,
+                text: notice.text({
+                  state: record.rider.state,
+                  who: whose(view, id, moderator),
+                }),
+              },
       });
       return adminResponse(shellPage(shell, RIDER_HEADING, body, true), 200, {
         ...HTML,
         // Where the script runs it takes this over, and hides the address in its place.
-        refresh: `${String(asked === 'email' ? Math.min(EMAIL_SECONDS, closes) : closes)};url=${closed}`,
+        refresh: `${String(asked === 'email' ? Math.min(EMAIL_SECONDS, closing.closes) : closing.closes)};url=${closing.closed}`,
       });
+    }
+
+    const whose = (view: PageCall, id: string, moderator: boolean): RiderView['who'] =>
+      id === view.caller.athleteId ? 'own' : moderator ? 'moderator' : 'rider';
+
+    const noSuchAccount = (): Response =>
+      plainAnswer(
+        {
+          title: 'No such account',
+          heading: 'There is no such account',
+          text: '<p>No account on this server has the id in this address.</p>',
+          next: GO_TO_RIDERS,
+        },
+        404,
+      );
+
+    /** The riders' seam refused: for the passkey, or for what no page says. */
+    async function riderNotRead(session: Session): Promise<Response> {
+      await askIfNeeded(session);
+      return plainAnswer(
+        {
+          title: 'Not read',
+          heading: 'This rider could not be read',
+          text: '<p>Nothing was changed. Try again.</p>',
+          next: GO_TO_RIDERS,
+        },
+        503,
+      );
+    }
+
+    /** When a page about the rider `id` closes, `stay` being its own address. */
+    function closingOf(session: Session, id: string, stay: string): Closing {
+      // Never as late as the sign-in's own end, two hours after it began.
+      const left = session.record.expiresAt - seconds();
+      const closes = Math.min(
+        RIDER_PAGE_SECONDS,
+        Math.max(left - BEFORE_THE_END_SECONDS, Math.ceil(left / 2)),
+      );
+      return {
+        closes,
+        warns: Math.max(0, closes - RIDER_WARNING_SECONDS),
+        hides: EMAIL_SECONDS,
+        closed: `${riderPath(id)}/closed`,
+        stay: closes < RIDER_PAGE_SECONDS ? null : stay,
+      };
+    }
+
+    /**
+     * The page of its own that suspends one rider's account, or lifts that
+     * (#5119). Its form is sent with the session's own answer of the passkey
+     * still good, as every form that names a rider is, and what was typed is
+     * lost where it is not. So the page opens only on an answer that lasts as
+     * long as the page does, and otherwise asks for the passkey first.
+     */
+    async function riderDecidePage(
+      view: PageCall,
+      session: Session,
+      id: string,
+      search: string,
+      report: number | null | undefined,
+    ): Promise<Response> {
+      if (report === undefined || search !== reportQuery(report)) return noSuchReport(id);
+      const answered = session.record.passkeyAnsweredAt ?? 0;
+      if (seconds() - answered > READ_CHECK_SECONDS - RIDER_PAGE_SECONDS) {
+        throw new PasskeyNeededError();
+      }
+      const answer = await view.seam.riders('POST', RIDER_DECIDE_DATA_ROUTE, view.client, {
+        caller: view.caller,
+        outside: false,
+        body: { id, reportId: report },
+      });
+      if (answer.status === 409) throw new PasskeyNeededError();
+      if (answer.status === 410) {
+        const { gone } = (await answer.json()) as { readonly gone: 'unknown' | 'no_report' };
+        return gone === 'unknown' ? noSuchAccount() : noSuchReport(id);
+      }
+      if (answer.status !== 200) return riderNotRead(session);
+      const { rider, moderator } = (await answer.json()) as {
+        readonly rider: RiderToDecide;
+        readonly moderator: boolean;
+      };
+      const shell = await shellOf('/admin/riders', session);
+      const closing = closingOf(session, id, `${riderPath(id)}/suspend${reportQuery(report)}`);
+      return adminResponse(
+        shellPage(
+          shell,
+          rider.state === 'suspended' ? LIFT_HEADING : SUSPEND_HEADING,
+          decideBody({ csrf: shell.csrf, rider, who: whose(view, id, moderator), closing }),
+          true,
+        ),
+        200,
+        { ...HTML, refresh: `${String(closing.closes)};url=${closing.closed}` },
+      );
+    }
+
+    const noSuchReport = (id: string): Response =>
+      plainAnswer(
+        {
+          title: 'No such report',
+          heading: 'There is no such open report',
+          text: '<p>The report is closed already, or is not about this rider. Nothing was changed.</p>',
+          next: ATHLETE_ID.test(id) ? { path: riderPath(id), label: BACK_TO_RIDER } : GO_TO_RIDERS,
+        },
+        404,
+      );
+
+    /** Where a refused form about the rider `id` leads back to. */
+    const backToRider = (id: string): { readonly path: string; readonly what: string } =>
+      ATHLETE_ID.test(id)
+        ? { path: riderPath(id), what: 'that rider’s page' }
+        : { path: '/admin/riders', what: 'Riders' };
+
+    /**
+     * What one rider's page is answered with after a change was sent from it:
+     * the page again, with what came of the change at its top. ⚠️ The change
+     * is decided by then, so a page that cannot be shown says that and no
+     * more, never that nothing was changed; the passkey check it may need is
+     * in its place, and leads back to the rider.
+     */
+    async function afterChange(
+      view: PageCall,
+      session: Session,
+      id: string,
+      notice: AfterChange,
+      status: number,
+    ): Promise<Response> {
+      let asks = false;
+      let gone = false;
+      try {
+        const drawn = await riderPage(view, session, id, { list: null, before: null }, notice);
+        if (drawn.status === 200) {
+          return new Response(drawn.body, { status, headers: drawn.headers });
+        }
+        // Erased since: that is why nothing was changed, and no link leads to its page.
+        gone = drawn.status === 404;
+        if (gone && !notice.ok) return drawn;
+      } catch (error) {
+        asks = error instanceof PasskeyNeededError;
+        if (!asks) view.seam.failed(error);
+      }
+      if (asks) {
+        await store
+          .noteAdminReadPage(session.record.tokenSha256, RIDER_PAGE, id)
+          .catch(() => undefined);
+      }
+      return saying(
+        session,
+        RIDER_HEADING,
+        (csrf) =>
+          `${outcomeHtml(notice.ok, notice.text(null))}${asks ? readCheckBody(csrf, false) : `<p class="reach"><a href="${gone ? GO_TO_RIDERS.path : riderPath(id)}">${gone ? GO_TO_RIDERS.label : BACK_TO_RIDER}</a></p>`}`,
+        status,
+        asks,
+      );
+    }
+
+    /**
+     * An account suspended, or that lifted (#5119, ADR 0130 D-6): through
+     * {@link gatedChange}, then ONE call of the moderation route the app uses,
+     * whose statement of reasons, notice to the rider and two log entries are
+     * its own.
+     */
+    async function riderDecided(
+      view: PageCall,
+      session: Session,
+      form: URLSearchParams,
+      owner: Owner,
+      id: string,
+      change: 'suspend' | 'unsuspend',
+    ): Promise<Response> {
+      const action = `rider_${change}` as const;
+      const gated = await gatedChange(
+        session,
+        form,
+        owner,
+        action,
+        backToRider(id),
+        (fields) =>
+          ATHLETE_ID.test(id) &&
+          fields.athleteId === id &&
+          suspensionProblem(action, fields, options.now()) === null,
+      );
+      if (gated instanceof Response) return gated;
+      const { fields } = gated;
+      const reportId = reportNamed(fields.reportId) ?? null;
+      let came: 'done' | 'refused' | 'unsure';
+      try {
+        const { status } = await view.seam.dispatch(
+          'POST',
+          `/v1/moderation/athletes/${id}/${change}`,
+          view.caller,
+          view.client,
+          {
+            reason: fields.reason,
+            ...(reportId === null ? {} : { reportId }),
+            ...(change === 'suspend' ? { statement: statementOf(fields) } : {}),
+          },
+        );
+        came = status === 200 ? 'done' : status >= 500 ? 'unsure' : 'refused';
+      } catch (error) {
+        // It may have failed after the change: the page for an error would say that nothing was changed.
+        view.seam.failed(error);
+        came = 'unsure';
+      }
+      return afterChange(
+        view,
+        session,
+        id,
+        {
+          ok: came === 'done',
+          text: (after) => decisionText(change, came, reportId, after),
+        },
+        { done: 200, refused: 409, unsure: 503 }[came],
+      );
+    }
+
+    /** One account's sessions ended, or one device of it revoked (#5119): the riders' own two routes. */
+    async function riderChanged(
+      view: PageCall,
+      session: Session,
+      form: URLSearchParams,
+      owner: Owner,
+      id: string,
+      change: 'sessions' | 'device',
+    ): Promise<Response> {
+      const gated = await gatedChange(
+        session,
+        form,
+        owner,
+        change === 'sessions' ? 'rider_end_sessions' : 'rider_revoke_device',
+        backToRider(id),
+        (fields) => fields.athleteId === id && isChangeReason(fields.why),
+      );
+      if (gated instanceof Response) return gated;
+      const { why, deviceKey } = gated.fields;
+      const answer = await view.seam.riders(
+        'POST',
+        change === 'sessions' ? RIDER_SESSIONS_DATA_ROUTE : RIDER_REVOKE_DATA_ROUTE,
+        view.client,
+        { caller: view.caller, outside: false, body: { id, why, deviceKey } },
+      );
+      if (answer.status === 410) return noSuchAccount();
+      if (answer.status !== 200 && answer.status !== 409) return riderNotRead(session);
+      const outcome = (await answer.json()) as
+        { readonly ended: number } | { readonly refused: 'own' | 'last_device' | 'no_device' };
+      const refused = 'refused' in outcome;
+      const text = (after: RiderAfter | null): string =>
+        changeText(change, refused ? outcome.refused : outcome, after);
+      return afterChange(view, session, id, { ok: !refused, text }, answer.status);
     }
 
     /**
@@ -1905,9 +2178,7 @@ export function createAdmin(options: AdminOptions): Admin {
         form,
         owner,
         'rider_email',
-        ATHLETE_ID.test(id)
-          ? { path: `/admin/riders/${id}`, what: 'that rider’s page' }
-          : { path: '/admin/riders', what: 'Riders' },
+        backToRider(id),
         (fields) => fields.athleteId === id,
       );
       return gated instanceof Response ? gated : riderPage(view, session, id, 'email');
@@ -2478,6 +2749,13 @@ export function createAdmin(options: AdminOptions): Admin {
         refuse('step_up');
         return jsonAnswer({ error: 'not_a_change' }, 400);
       }
+      if (action === 'rider_suspend' || action === 'rider_unsuspend') {
+        // Said here, where the text is still in the form, and nothing of it has been sent to be kept.
+        const problem = fresh(session)
+          ? suspensionProblem(action, fields, options.now())
+          : START_AGAIN_FIRST_TEXT;
+        if (problem !== null) return jsonAnswer({ say: problem }, 422);
+      }
       const at = seconds();
       const { challenge, sha } = await newChallenge();
       await store.issueAdminChallenge(
@@ -2681,12 +2959,12 @@ export function createAdmin(options: AdminOptions): Admin {
       if (back?.path === '/admin/accounts') {
         return seeOther(accountsPath(pageAsked(new URLSearchParams(query))));
       }
-      if (back?.path !== RIDER_PAGE) return seeOther(back?.path ?? ADMIN_LANDING);
-      // The one page whose address holds an id: its own route's path, with the id checked again.
+      if (back?.path.includes('{id}') !== true) return seeOther(back?.path ?? ADMIN_LANDING);
+      // The two pages whose address holds an id: the route's own path, with the id checked again.
       const { account } = recorded;
       return seeOther(
         account !== null && ATHLETE_ID.test(account)
-          ? RIDER_PAGE.replace('{id}', account)
+          ? `${back.path.replace('{id}', account)}${reportQuery(reportNamed(new URLSearchParams(query).get('report')))}`
           : '/admin/riders',
       );
     }
@@ -3193,7 +3471,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const path = url.pathname;
       const revokeId = REVOKE_PATH.exec(path)?.[1];
       // A path the table has as it is, such as the search, is never an id.
-      const rider = ROWS.has(path) ? null : RIDER_PATH.exec(path);
+      const rider = ROWS.has(path) ? null : RIDER_ADDRESS.exec(path);
       const riderId = rider?.[1];
       const route =
         revokeId !== undefined
@@ -3301,8 +3579,14 @@ export function createAdmin(options: AdminOptions): Admin {
       } else if (!openedHere(request, row)) {
         return notOpenedHere();
       }
+      const report =
+        route === `${RIDER_PAGE}/suspend` && request.method === 'GET'
+          ? reportNamed(url.searchParams.get('report'))
+          : null;
       const from: CameFrom =
-        route === '/admin/accounts' ? { page: pageAsked(url.searchParams) } : { account: riderId };
+        route === '/admin/accounts'
+          ? { page: pageAsked(url.searchParams) }
+          : { account: riderId, report };
       if (row.names === 'riders') {
         const refusal = await mayNotReadRiders(session, row, request.method === 'POST', from);
         if (refusal !== undefined) return refusal;
@@ -3315,15 +3599,13 @@ export function createAdmin(options: AdminOptions): Admin {
         if (route === '/admin/riders/{id}/closed') {
           return riderClosed(session, riderId as string);
         }
+        const view = { caller: callerOf(owner, session), client, seam };
         const opened =
           riderId === undefined
             ? signedInPage(path, url, owner, session, client, seam, outside)
-            : riderPage(
-                { caller: callerOf(owner, session), client, seam },
-                session,
-                riderId,
-                riderAsked(url.searchParams),
-              );
+            : route === RIDER_PAGE
+              ? riderPage(view, session, riderId, riderAsked(url.searchParams))
+              : riderDecidePage(view, session, riderId, url.search, report);
         return opened.catch(orAsk(session, row, false, from));
       }
       const analysisAction = ANALYSIS_ACTIONS.get(route);
@@ -3350,6 +3632,26 @@ export function createAdmin(options: AdminOptions): Admin {
             form,
             owner,
             riderId as string,
+          ).catch(orAsk(session, row, true, from));
+        case '/admin/riders/{id}/suspend':
+        case '/admin/riders/{id}/unsuspend':
+          return riderDecided(
+            { caller: callerOf(owner, session), client, seam },
+            session,
+            form,
+            owner,
+            riderId as string,
+            route === '/admin/riders/{id}/suspend' ? 'suspend' : 'unsuspend',
+          );
+        case '/admin/riders/{id}/end-sessions':
+        case '/admin/riders/{id}/revoke-device':
+          return riderChanged(
+            { caller: callerOf(owner, session), client, seam },
+            session,
+            form,
+            owner,
+            riderId as string,
+            route === '/admin/riders/{id}/end-sessions' ? 'sessions' : 'device',
           ).catch(orAsk(session, row, true, from));
         case '/admin/backups':
           return backupChange(session, form, owner, client, seam);

@@ -79,23 +79,22 @@ written to the server's operator log. From the app or the admin pages, a change 
 its entry: if the entry cannot be written, neither is the change. Only the operator command's
 migrations, backups and restores still stand if their entry cannot be written, and the command says
 so where it ran. A moderation decision, such as a suspension, is written to the server's moderation
-log and not to the operator log, except a registration decision made from the admin pages, which is
-written to both logs. Of the data on this page, the server's admin pages show the owner each consent
-you gave and when, with the version of the wording you gave your health data consent to, how much
-your account stores, as one number, and, while you are in an open room, which one. A rider's page
-also shows which room a report or decision came from, and says when a room reported them because a
-riding figure looked implausible, without the figure. The pages show nothing else of it, except the
-time of each of those and where somebody wrote about it in a report, an appeal or a decision. **When
-the owner looks riders up on the server's admin pages, that is logged**: when, which list or which
-rider's page, how many names it showed, whether a list was searched or narrowed, and each time an
-email address was shown, but never the words that were looked for. An entry about a list does not
-say who was on it. One about a rider's page or email address holds that rider's account id, and it
-stays when the account is erased. So does an entry for a time the address was asked for and not
-shown. A rider's page also names the accounts that reported the rider or decided about them. Its
-entry counts them, and does not say whose they are. When many riders have been shown in one day, the
-log notes that number too, and names no account. Other reading is not logged, and the owner, who
-signs in to the server itself, can also read its database and backup files directly, which leaves no
-entry anywhere.
+log. One made from the admin pages is written to both logs. Of the data on this page, the server's
+admin pages show the owner each consent you gave and when, with the version of the wording you gave
+your health data consent to, how much your account stores, as one number, and, while you are in an
+open room, which one. A rider's page also shows which room a report or decision came from, and says
+when a room reported them because a riding figure looked implausible, without the figure. The pages
+show nothing else of it, except the time of each of those and where somebody wrote about it in a
+report, an appeal or a decision. **When the owner looks riders up on the server's admin pages, that
+is logged**: when, which list or which rider's page, how many names it showed, whether a list was
+searched or narrowed, and each time an email address was shown, but never the words that were looked
+for. An entry about a list does not say who was on it. One about a rider's page or email address
+holds that rider's account id, and it stays when the account is erased. So does an entry for a time
+the address was asked for and not shown. A rider's page also names the accounts that reported the
+rider or decided about them. Its entry counts them, and does not say whose they are. When many
+riders have been shown in one day, the log notes that number too, and names no account. Other
+reading is not logged, and the owner, who signs in to the server itself, can also read its database
+and backup files directly, which leaves no entry anywhere.
 
 ## Who we share it with
 

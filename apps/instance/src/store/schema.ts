@@ -432,7 +432,8 @@ export interface AccountChangeTable {
   readonly athlete_id: string;
   readonly at: number;
   readonly kind: string;
-  readonly actor_key: string;
+  /** `null` for what the operator did (migration 0076), and for nothing else. */
+  readonly actor_key: string | null;
   /** The key added or revoked, where the change is about a key. */
   readonly subject_key: string | null;
   /** How a key was added: `link_code`, `recovery_code` or `email_token`. */

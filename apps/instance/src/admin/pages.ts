@@ -165,6 +165,7 @@ import {
   type OperatorSource,
 } from '../store/sql-store.ts';
 import { DAY_COUNTS, RIDERS_AN_ANSWER } from '../store/rider-admin.ts';
+import type { ChangeReason } from '../store/rider-changes.ts';
 import { sectionLinks } from './admin-routes.ts';
 import { cardWithCode, qrSvg } from './qr.ts';
 import { ADMIN_STYLE } from './style.ts';
@@ -750,6 +751,10 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   riders_shown: 'Many riders shown in a day',
   rider_opened: 'One rider’s page opened',
   rider_email_shown: 'Email address shown',
+  rider_suspended: 'Account suspended',
+  rider_unsuspended: 'Suspension lifted',
+  rider_sessions_ended: 'Rider signed out everywhere',
+  rider_device_revoked: 'Rider’s device revoked',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */
@@ -796,6 +801,16 @@ const RIDERS_SHOWN_WORDS = {
 const SESSIONS_ENDED_WORDS = {
   sessions_ended: (n: number) => counted(n, 'session ended', 'sessions ended'),
 };
+const RIDER_CHANGE_WORDS: Readonly<
+  Record<ChangeReason, string> & { ended: (n: number) => string }
+> = {
+  rider_asked: 'the rider asked',
+  device_lost: 'the device was lost',
+  account_misused: 'the account was misused',
+  other: 'another reason',
+  // It follows the reason, so it starts no sentence.
+  ended: (n) => (n === 0 ? 'no session ended' : SESSIONS_ENDED_WORDS.sessions_ended(n)),
+};
 const EARLIER_CODE_WORDS = { voided_unused: 'an earlier unused code stopped working' };
 
 /**
@@ -810,6 +825,8 @@ const DETAIL_WORDS: {
   rooms_listed: RIDERS_SHOWN_WORDS,
   riders_listed: { ...RIDERS_SHOWN_WORDS, searched: 'by search', filtered: 'by state' },
   rider_opened: { shown: RIDERS_SHOWN_WORDS.shown },
+  rider_sessions_ended: RIDER_CHANGE_WORDS,
+  rider_device_revoked: RIDER_CHANGE_WORDS,
   riders_shown: Object.fromEntries(
     DAY_COUNTS.map(({ riders, word }) => [
       word,
@@ -1341,7 +1358,7 @@ export const DECISION_NOT_SHOWN_TEXT =
  * page opens, which is what a screen reader then says: a `status` that is there
  * from the start is said by none.
  */
-const outcomeHtml = (done: boolean, text: string): string =>
+export const outcomeHtml = (done: boolean, text: string): string =>
   `<p class="${done ? 'notice' : 'problem'}" role="${done ? 'status' : 'alert'}" tabindex="-1" autofocus>${escapeHtml(text)}</p>\n`;
 
 function accountsNotice(notice: AccountsNotice | null): string {

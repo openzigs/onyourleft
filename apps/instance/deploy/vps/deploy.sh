@@ -1225,7 +1225,7 @@ verify_previous() {
 # started. <whose> says where the snapshot came from (#3998): ".deployed
 # names" for --rollback, "this deploy took" for a deploy's own.
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken report
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
   # #3869: what .deployed says, checked before anything uses it. Not the
   # image against the commit (#3898): both callers have refused a mismatch
@@ -1263,9 +1263,15 @@ back_to() {
   # replaces it.
   compose "${image}" stop instance backup > /dev/null 2>&1 || true
   if [ -n "${snapshot}" ]; then
-    compose "${image}" run --rm --no-deps --entrypoint node backup \
-      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force > /dev/null 2>&1 ||
+    report="$(compose "${image}" run --rm --no-deps --entrypoint node backup \
+      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force 2> /dev/null)" ||
       stop 'rollback -- the pre-deploy snapshot did not restore; the data is as the failed deploy left it (docs/operating-an-instance.md, "Restore")'
+    # Nothing of the report is printed but this (#5164): they are riders' files.
+    case "${report}" in
+      *'"oldFilesLeft":true'*)
+        pass 'rollback -- the files the snapshot replaced could not all be removed: remove blobs.replaced in the data volume by hand; the next restore tries that first, and stops if it cannot (docs/operating-an-instance.md, "Restore")'
+        ;;
+    esac
     # A restore ends by rotating the instance's encryption key (#1189, ADR
     # 0047 D-5), in the one service that holds the secrets.
     if compose "${image}" run --rm --no-deps -T instance node \
@@ -1324,7 +1330,7 @@ main() {
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
   ! unsafe_clone_config ||
-    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: do the checks of docs/self-hosting/vps.md section 6.3, step 2 first, then remove it (git --no-pager config --list --show-origin names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'

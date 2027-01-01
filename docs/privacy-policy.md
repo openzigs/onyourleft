@@ -544,14 +544,17 @@ fingerprint of an email address described under **How long it keeps things** bel
 used any of a new account's free write-ups. It also keeps the reports about you, the decisions about
 you with the reasons you were given, and your appeals with their answers. They have no end date
 today. Your account id stays in them, and then leads to no account. The reports you made yourself
-are deleted. It also keeps its operator log. Where the owner opened the page about you, or asked to
-see your email address, that entry holds your account id, and never your name or your address. These
-entries have no end date today. The app asks with a statement signed just then by this device's key,
-as well as its sign-in, so a sign-in taken from this device is not enough to erase your account.
-Erasing cannot reach a copy anybody already saved, or another instance. **Nothing on this device is
-deleted**: every ride stays here, and this device forgets the instance's address and its sign-in, as
-*Disconnect* does. If your account there was suspended, the same button is under **Decisions about
-your account**, on the same screen.
+are deleted. It also keeps its operator log. If the owner opened a page about you, asked to see your
+email address, suspended your account or lifted that, ended its sessions or revoked one of its
+devices on the admin pages, the entry holds your account id, and never your name, your address or
+anything the owner typed. An entry for a try that was refused can hold your account id too. For
+ended sessions and a revoked device, it also holds a reason from a short list, such as that a device
+was lost. These entries have no end date today. The app asks with a statement signed just then by
+this device's key, as well as its sign-in, so a sign-in taken from this device is not enough to
+erase your account. Erasing cannot reach a copy anybody already saved, or another instance.
+**Nothing on this device is deleted**: every ride stays here, and this device forgets the instance's
+address and its sign-in, as *Disconnect* does. If your account there was suspended, the same button
+is under **Decisions about your account**, on the same screen.
 
 **What only the operator can do.** On the Instance screen you can also revoke another of your
 devices, change your name there with *Change my name*, remove a hosted model key you stored there and
@@ -586,27 +589,26 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   or the admin pages, a change is kept only with its entry: if the entry cannot be written, neither
   is the change. Only the operator command's migrations, backups and restores still stand if their
   entry cannot be written, and the command says so where it ran. A moderation decision, such as a
-  suspension, is written to the server's moderation log and not to the operator log, except a
-  registration decision made from the admin pages, which is written to both logs. The admin pages
-  can show the owner your account: your name, username and account id, whether it is waiting,
-  active, suspended or refused, when it was made and how, whether you confirmed that you are 18 or
-  over, your devices, each consent you gave and when, with the version of the wording you gave your
-  health data consent to, and how much your account stores. They show your email address when the
-  owner asks for it. They also show reports about you, your appeals and what was decided, in the
-  words they were written in, and while you are in an open room, which one. They never show a
-  recorded ride, a place or a figure of your riding or your health, except where somebody wrote
-  about one in a report, an appeal or a decision. A rider's page also shows which room a report or
-  decision came from, and says when a room reported them because a riding figure looked implausible,
-  without the figure. **When the owner looks riders up on the server's admin pages, that is
-  logged**: when, which list or which rider's page, how many names it showed, whether a list was
-  searched or narrowed, and each time an email address was shown, but never the words that were
-  looked for. An entry about a list does not say who was on it. One about a rider's page or email
-  address holds that rider's account id, and it stays when the account is erased. So does an entry
-  for a time the address was asked for and not shown. A rider's page also names the accounts that
-  reported the rider or decided about them. Its entry counts them, and does not say whose they are.
-  When many riders have been shown in one day, the log notes that number too, and names no account.
-  Other reading is not logged, and the owner, who signs in to the server itself, can also read its
-  database and backup files directly, which leaves no entry anywhere.
+  suspension, is written to the server's moderation log. One made from the admin pages is written to
+  both logs. The admin pages can show the owner your account: your name, username and account id,
+  whether it is waiting, active, suspended or refused, when it was made and how, whether you
+  confirmed that you are 18 or over, your devices, each consent you gave and when, with the version
+  of the wording you gave your health data consent to, and how much your account stores. They show
+  your email address when the owner asks for it. They also show reports about you, your appeals and
+  what was decided, in the words they were written in, and while you are in an open room, which one.
+  They never show a recorded ride, a place or a figure of your riding or your health, except where
+  somebody wrote about one in a report, an appeal or a decision. A rider's page also shows which
+  room a report or decision came from, and says when a room reported them because a riding figure
+  looked implausible, without the figure. **When the owner looks riders up on the server's admin
+  pages, that is logged**: when, which list or which rider's page, how many names it showed, whether
+  a list was searched or narrowed, and each time an email address was shown, but never the words
+  that were looked for. An entry about a list does not say who was on it. One about a rider's page
+  or email address holds that rider's account id, and it stays when the account is erased. So does
+  an entry for a time the address was asked for and not shown. A rider's page also names the
+  accounts that reported the rider or decided about them. Its entry counts them, and does not say
+  whose they are. When many riders have been shown in one day, the log notes that number too, and
+  names no account. Other reading is not logged, and the owner, who signs in to the server itself,
+  can also read its database and backup files directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.
