@@ -335,10 +335,10 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     const terms = asProse(read('docs/hosted/terms-of-service.md'));
     expect(terms).not.toContain('the privacy policy says how long');
     expect(terms).toContain(
-      "the server host's own daily backup keeps them for the time its plan keeps it, as the privacy policy says",
+      "the server host's own automatic backup keeps them for the time its plan keeps it, as the privacy policy says",
     );
     expect(POLICY).toContain(
-      "the server's host keeps its own daily backup of the server for the time its plan keeps it",
+      "the server's host keeps its own automatic backup of the server for the time its plan keeps it",
     );
   });
 

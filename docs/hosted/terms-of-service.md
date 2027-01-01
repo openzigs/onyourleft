@@ -4,7 +4,7 @@
 > the owner ruled on 2026-12-04 that the hosted beta goes ahead without counsel (ADR 0105,
 > amendment of 2026-12-04, point 2).
 
-- **Date of this draft**: 2026-12-09.
+- **Date of this draft**: 2027-01-01.
 - **Issue**: [#3515](https://github.com/openzigs/onyourleft/issues/3515), under the hosted-service
   epic [#3504](https://github.com/openzigs/onyourleft/issues/3504). ADR 0105 D-4, D-8 and its
   amendment of 2026-12-04; ADR 0106 and its amendment of the same date.
@@ -83,10 +83,10 @@ are short on purpose. If anything here is unclear, write to us (section 12).
 ## 4. What is free, and what is not
 
 - **Signing up is free during the beta.** Sync, history and private rooms are free within this
-  server's limits, and each rider has 3 free AI write-ups on our key, given once, and, where this
-  server offers them, some minutes a month of the AI pacer and AI bots on our key. Nothing else runs
-  on our key. When the write-ups are used up, you can still use your own AI key; when the minutes
-  are, your rides carry on with the app's own pacer and bots.
+  server's limits. Where this server offers AI, each rider also has 3 free AI write-ups on our key,
+  given once, and, where it offers them, some minutes a month of the AI pacer and AI bots on our
+  key. Nothing else runs on our key. When the write-ups are used up, you can still use your own AI
+  key; when the minutes are, your rides carry on with the app's own pacer and bots.
 - **There is no paid plan yet.** No checkout is open, and we will not charge you anything under these
   terms. If a paid plan opens, it comes with its own terms of sale, which you would read and accept
   before paying anything.
@@ -150,7 +150,9 @@ take an intimate image down within 48 hours of a report.
 - The privacy policy says what this server keeps, who can read it and why. **The project runs this
   server and can read what you sync to it**; it reads it only to run the service you asked for, to
   answer your own request, or where the law requires it. It never sells it, never shows it to
-  advertisers and never trains an AI model on it.
+  advertisers and never trains an AI model on it. Its owner can look up your account: your name,
+  email address, devices, consents, and any reports, appeals and decisions, but not your recorded
+  rides. The privacy policy lists what is shown.
 - The Consumer Health Data page says how we treat your health data, and how to see it, take it out,
   have it deleted or appeal a refusal.
 - You own what you sync. You give us only the permission we need to keep it and run the features you
@@ -158,10 +160,11 @@ take an intimate image down within 48 hours of a report.
 
 ## 9. Ending your account
 
-- **You can leave at any time**: press **Delete my account on this instance** on the Instance screen.
-  This server deletes your account and what it holds about you at once, and the copies in our own
-  backups within 30 days; the server host's own daily backup keeps them for the time its plan keeps
-  it, as the privacy policy says. Your rides stay on your device.
+- **You can leave at any time**: press **Delete my account on this instance** on the Instance
+  screen. This server deletes your account and what it holds about you at once, and the copies in
+  our own backups within 30 days; the server host's own automatic backup keeps them for the time its
+  plan keeps it, as the privacy policy says. Reports about you, decisions about you and your appeals
+  stay; the privacy policy says what they hold. Your rides stay on your device.
 - **We can suspend or close an account** that breaks these terms (section 7 says how, and how to
   appeal).
 - **If we close the server**, we tell every rider by email at least **30 days** before, so that you

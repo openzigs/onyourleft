@@ -372,8 +372,11 @@ It also means **do not write a rider's personal details into a reason**. Write w
 
 Erasure deletes a rider's own reports and blocks. **Blocks other riders made of them are kept**
 (#899): a block is the blocker's row, and deleting it would shrink their list and tell them the id
-they blocked had been a real account. A block of an id nobody ever held is kept for the same reason.
-Reports other riders made **about** them stay in your queue, so you can still decide them.
+they blocked had been a real account. A block of an id nobody ever held is kept for the same
+reason. Reports other riders made **about** them stay in your queue, so you can still decide them,
+and so do the ones a room filed by itself. A report has no end date, decided or not: it goes only
+when the rider who made it erases their own account, and one a room filed never goes. The privacy
+policy tells riders all of this.
 
 ⚠️ **Migrating the database back past migration 0007 would delete the log**, so `migrate … down`
 refuses to undo 0007 while the log holds a single entry, and changes nothing.
