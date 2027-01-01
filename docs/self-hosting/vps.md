@@ -186,7 +186,7 @@ What it does, in short (the script's header says why for each):
       login and its old groups.
 
       ```bash
-      ssh -o ControlPath=none <ops user>@<the box's address>
+      ssh -o ControlPath=none <ops user>@<the address or tailnet name you logged in with>
       ```
 
       Then, in that session:
@@ -254,10 +254,12 @@ What it does, in short (the script's header says why for each):
    To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
    makes the ops user root without a password again, so do this step again afterwards.
 
-   **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
-   (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
-   changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
-   whole step again, with a new password.
+   **After a restore of the whole disk or a move to a new server, run `check.sh --inside` (section 4.2)
+   before anything else**: cloud-init runs its first-boot steps again when the instance ID changes, which can
+   write the rule back and lock the password again. **After `cloud-init clean`, run it after the first
+   restart**, not before: the steps run again at that restart. If the `sudo` line FAILs, do this whole step
+   again, with a new password. **A rebuild from the provider's stock image** is a new box: start at section 3
+   again.
 
    Nothing the project runs needs `sudo` without a password: its timers run as root from systemd, the
    login push runs from PAM, and `oyl-release` asks you for the password and sends it (section 6.4). What

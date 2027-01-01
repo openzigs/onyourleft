@@ -70,6 +70,40 @@ export function openDatabase(path: string, options: OpenOptions = {}): DatabaseS
   return database;
 }
 
+/**
+ * Hold the file at `path`, made if it is not there, against every other
+ * process, until the function answered is called or this process ends, however
+ * it ends (#5164). `undefined` when another holds it. It is SQLite's own file
+ * lock on a database nothing is ever written to, so a killed holder leaves
+ * nothing to clear, and a container and its host see the same one.
+ */
+export function holdFile(path: string): (() => void) | undefined {
+  const database = new DatabaseSync(path);
+  try {
+    // Its journal in memory: a full disk does not stop the lock, and no file is left beside.
+    database.exec('PRAGMA journal_mode = MEMORY');
+    database.exec('BEGIN EXCLUSIVE');
+  } catch (error) {
+    database.close();
+    if (sqliteCode(error) === SQLITE_BUSY) return undefined;
+    throw error;
+  }
+  return () => {
+    database.close();
+  };
+}
+
+/** SQLite's primary result codes this module's callers ask about. */
+export const SQLITE_BUSY = 5;
+export const SQLITE_CORRUPT = 11;
+export const SQLITE_NOTADB = 26;
+
+/** The primary result code of an error SQLite gave, or `undefined` for any other error. */
+export function sqliteCode(error: unknown): number | undefined {
+  const code = (error as { readonly errcode?: unknown } | null)?.errcode;
+  return typeof code === 'number' ? code & 0xff : undefined;
+}
+
 /** The `better-sqlite3`-shaped statement Kysely's driver expects. */
 function kyselyStatement(statement: StatementSync): SqliteStatement {
   const spread = (parameters: ReadonlyArray<unknown>): SQLInputValue[] =>

@@ -297,6 +297,9 @@ case "$*" in
   *' up -d backup caddy'*) [ "${FAKE_REST:-}" = fail ] && exit 1; exit 0 ;;
   *'exec -T caddy caddy reload '*) [ "${FAKE_RELOAD:-}" = fail ] && exit 1; exit 0 ;;
   *' up -d --no-deps '*alloy) [ "${FAKE_ALLOY:-}" = fail ] && exit 1; exit 0 ;;
+  *'cli.ts restore '*)
+    [ "${FAKE_RESTORE:-}" = fail ] && exit 1
+    printf '{"command":"restore","integrity":true%s}\n' "${FAKE_RESTORE_MORE:-}"; exit 0 ;;
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*)
     [ "${FAKE_SNAPSHOT:-}" = fail ] && exit 1
@@ -1279,6 +1282,24 @@ if [ "${code}" -eq 0 ] && log_has 'instance-key rotate' &&
   ok '--rollback rotates the instance key after the restore'
 else
   bad '--rollback rotates the instance key after the restore'
+fi
+
+# #5164: the restore's own words are hidden, so what it left is shown from its
+# report, and only then; nothing else of the report is printed.
+if ! grep -qF 'blobs.replaced' <<< "${out}"; then
+  ok '--rollback says nothing of old files when none are left'
+else
+  bad '--rollback says nothing of old files when none are left'
+fi
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+FAKE_RESTORE_MORE=',"oldFilesLeft":true' FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && grep -qF 'remove blobs.replaced in the data volume by hand' <<< "${out}" &&
+  ! grep -qF 'integrity' <<< "${out}"; then
+  ok '--rollback whose restore could not remove the old files says so, and carries on'
+else
+  bad '--rollback whose restore could not remove the old files says so, and carries on'
 fi
 
 new_box
