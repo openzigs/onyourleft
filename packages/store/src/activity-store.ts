@@ -329,8 +329,9 @@ export interface AthleteHoldings {
   readonly recordings: RecordingSessionListing;
   /**
    * The keys of rows that an erase would take and no list or export can hold:
-   * one whose date is damaged, so that it is in no index a list reads, and one
-   * that does not decode. ⚠️ Keys only, and never shown.
+   * one whose date is damaged, so that it is in no index a list reads, a lap
+   * whose number or ride is, and one that does not decode. ⚠️ Keys only, and
+   * never shown.
    */
   readonly unlisted: readonly string[];
 }
@@ -1210,6 +1211,7 @@ export class ActivityStore {
       'r',
       [
         this.#activities,
+        this.#laps,
         this.#routes,
         this.#workouts,
         this.#cameraFrames,
@@ -1264,6 +1266,22 @@ export class ActivityStore {
       for (const key of await table.where(all).equals(owner).primaryKeys())
         if (!listed.has(key)) unlisted.push(`${table.name} ${key}`);
     }
+    // A lap is listed by its ride and its number, so one with either damaged is
+    // in no ride's file, and nothing says so (#5098). One with a ride in
+    // Recently deleted is where it should be.
+    const rides = await this.#ridesInRecentlyDeleted(owner);
+    for (const ride of await this.#activities
+      .where(INDEX.activityByAthlete)
+      .equals(owner)
+      .primaryKeys())
+      rides.add(ride);
+    await this.#laps
+      .where(INDEX.lapByAthlete)
+      .equals(owner)
+      .each((row) => {
+        if (!rides.has(row.activityId) || !Number.isFinite(row.ordinal))
+          unlisted.push(`laps ${row.id}`);
+      });
     // The export says of each of these that it could not be read, and goes on.
     const check = (name: string, read: () => unknown): void => {
       try {
