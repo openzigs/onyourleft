@@ -215,6 +215,10 @@ export interface AccountStore {
     owner: AthleteId,
     options?: ListActivitiesOptions,
   ): Promise<ActivityListEntry[]>;
+  /** The rides that the list cannot place, because their date is damaged (#5257). */
+  listUndatedActivities(
+    owner: AthleteId,
+  ): Promise<readonly Pick<ActivityListEntry, 'id' | 'name'>[]>;
   /** What a copy has to hold before an erase may rest on it (#5068, `held.ts`). */
   readHoldings(owner: AthleteId): Promise<AthleteHoldings>;
   /** Whether there is anything for an erase to remove (#5194, `held.ts`). */
