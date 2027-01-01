@@ -495,7 +495,9 @@ test.describe('the rider in Settings in the browser copy — #5305', () => {
     await page.goto(`${server.origin}/${YOU}`);
     await look(page, 'realistic');
     await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
-    await expect(page.getByText(RIDER_PREVIEW_WORDS.notLoaded)).toBeHidden();
+    await expect(
+      page.getByText(RIDER_PREVIEW_WORDS.notLoaded).filter({ visible: true }),
+    ).toHaveCount(0);
     const asked = realistic();
     expect([...asked].sort()).toEqual(PICTURE);
     const bytes = server
@@ -550,7 +552,9 @@ test.describe('the rider in Settings in the browser copy — #5305', () => {
     });
     await page.goto(`${server.origin}/${YOU}`);
     await look(page, 'stylised');
-    await expect(page.getByText(RIDER_PREVIEW_WORDS.notLoaded)).toBeVisible();
+    await expect(
+      page.getByText(RIDER_PREVIEW_WORDS.notLoaded).filter({ visible: true }),
+    ).toHaveCount(1);
     await expect.poll(() => [...asked].sort()).toEqual(PICTURE);
     // Her file came. His is not asked for again on the way to her and back.
     for (const value of ['purple', 'female', 'male']) await choose(page, value);

@@ -148,14 +148,24 @@ export function RiderPreview({
     riding: rideInProgress?.() ?? false,
   }));
   const asked = previewWorld(situation);
-  const [shown, setShown] = useState<Shown>(() =>
-    typeof IntersectionObserver === 'function' ? 'waiting' : 'none',
-  );
+  const [{ shown, answers }, setPicture] = useState<{
+    readonly shown: Shown;
+    /** Whether it came to that after the rider made a choice here, and not as the page opened. */
+    readonly answers: boolean;
+  }>(() => ({
+    shown: typeof IntersectionObserver === 'function' ? 'waiting' : 'none',
+    answers: false,
+  }));
+  const chosen = useRef(false);
 
   const none = shown === 'none';
   // What was drawn, once it is known: an answer about a choice made over since says nothing.
   const tell = useCallback((world: RiderPreviewWorld | undefined): void => {
-    if (world !== undefined) setShown((was) => (was === 'none' ? was : world));
+    if (world === undefined) return;
+    const answers = chosen.current;
+    setPicture((was) =>
+      was.shown === 'none' || was.shown === world ? was : { shown: world, answers },
+    );
   }, []);
 
   // A turn button that goes takes focus with it: to the reason, which reading
@@ -193,7 +203,7 @@ export function RiderPreview({
     const gone = (): void => {
       if (left) return;
       hadFocus.current = figure.current?.contains(document.activeElement) ?? false;
-      setShown('none');
+      setPicture({ shown: 'none', answers: false });
     };
     const size = new ResizeObserver(() => {
       picture.current?.resize(drawn.clientWidth, drawn.clientHeight, window.devicePixelRatio);
@@ -264,6 +274,7 @@ export function RiderPreview({
   }
   const said = note();
   const failed = asked === 'realistic' && shown === 'stylised';
+  const notLoaded = <StatusMessage tone="info">{words.notLoaded}</StatusMessage>;
   return (
     <div
       className="oyl-rider-look"
@@ -290,37 +301,56 @@ export function RiderPreview({
             {shown === 'waiting' ? (
               <p className="oyl-rider-look__loading">{words.loading}</p>
             ) : null}
-            {/* Laid out from the start, unseen and unread, and the picture has its room until
-                it is wanted: the choices under it may not move then either (#5305). */}
+            {/* Its room is laid out from the start, unseen and unread, and the picture has it
+                until the note is wanted: the choices may not move then either (#5305). The note
+                is said where it answers a choice, in a live region that was there before it, and
+                not where the page opened with it (`StatusMessage` §`live`). */}
             {asked === 'realistic' ? (
-              <div
-                className="oyl-rider-look__failed"
-                style={{ visibility: failed ? 'visible' : 'hidden' }}
-              >
-                <StatusMessage tone="info">{words.notLoaded}</StatusMessage>
-              </div>
+              <>
+                <div
+                  className="oyl-rider-look__room"
+                  style={{ visibility: 'hidden' }}
+                  aria-hidden="true"
+                >
+                  {notLoaded}
+                </div>
+                <div className="oyl-rider-look__failed" role="status">
+                  {failed && answers ? notLoaded : null}
+                </div>
+                {failed && !answers ? (
+                  <div className="oyl-rider-look__failed">{notLoaded}</div>
+                ) : null}
+              </>
             ) : null}
-            <Button
-              variant="secondary"
-              onClick={() => {
-                turnBy(-PREVIEW_TURN_STEP);
-              }}
-            >
-              {words.turnLeft}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                turnBy(PREVIEW_TURN_STEP);
-              }}
-            >
-              {words.turnRight}
-            </Button>
+            <div className="oyl-rider-look__turns">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  turnBy(-PREVIEW_TURN_STEP);
+                }}
+              >
+                {words.turnLeft}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  turnBy(PREVIEW_TURN_STEP);
+                }}
+              >
+                {words.turnRight}
+              </Button>
+            </div>
           </div>
           <figcaption id={described}>{words.described({ body, kit, paint })}</figcaption>
         </figure>
       )}
-      <div ref={choices} className="oyl-rider-look__choices">
+      <div
+        ref={choices}
+        className="oyl-rider-look__choices"
+        onChange={() => {
+          chosen.current = true;
+        }}
+      >
         {said === undefined ? null : (
           <div ref={reason} tabIndex={none ? -1 : undefined} className="oyl-rider-look__note">
             <StatusMessage tone="info">{said}</StatusMessage>

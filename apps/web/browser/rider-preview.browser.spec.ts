@@ -365,10 +365,10 @@ test.describe('while it loads', () => {
   /** What each turn button can be pressed at: all of it, or what is drawn over it, at any of five places. */
   const overButtons = (page: Page): Promise<string[]> =>
     page.evaluate(() =>
-      [...document.querySelectorAll('.oyl-rider-look__stage > button')].map((button) => {
+      [...document.querySelectorAll('.oyl-rider-look__stage button')].map((button) => {
         button.scrollIntoView({ block: 'nearest' });
         const { left, top, width, height } = button.getBoundingClientRect();
-        const stage = button.parentElement?.getBoundingClientRect();
+        const stage = button.closest('.oyl-rider-look__stage')?.getBoundingClientRect();
         if (stage === undefined || stage.width < width) return 'cut off by its pane';
         for (const [across = 0, down = 0] of [
           [0.5, 0.5],
@@ -386,11 +386,67 @@ test.describe('while it loads', () => {
       }),
     );
 
+  /**
+   * What is not wholly inside the picture's frame, which cuts off what is not:
+   * each line of each turn button's words and of the note's, the buttons' and
+   * the note's own boxes, and a button too small to press or on the other one.
+   */
+  const outOfFrame = (page: Page): Promise<string[]> =>
+    page.evaluate((words) => {
+      const stage = document.querySelector('.oyl-rider-look__stage');
+      if (stage === null) throw new Error('no picture');
+      const frame = stage.getBoundingClientRect();
+      const wrong: string[] = [];
+      const hold = (what: string, box: DOMRect): void => {
+        const over = {
+          left: frame.left - box.left,
+          right: box.right - frame.right,
+          top: frame.top - box.top,
+          bottom: box.bottom - frame.bottom,
+        };
+        for (const [side, by] of Object.entries(over)) {
+          if (by > 0.5) wrong.push(`${what}: ${String(Math.round(by))} px past the ${side}`);
+        }
+      };
+      const all = (what: string, element: Element): void => {
+        hold(what, element.getBoundingClientRect());
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        for (const line of text.getClientRects()) hold(`${what}, its words`, line);
+      };
+      const buttons = [...stage.querySelectorAll('button')];
+      for (const button of buttons) {
+        all(button.textContent, button);
+        const { width, height } = button.getBoundingClientRect();
+        if (Math.min(width, height) < 44) wrong.push(`${button.textContent}: too small to press`);
+      }
+      const [one, other] = buttons.map((button) => button.getBoundingClientRect());
+      if (one === undefined || other === undefined) throw new Error('no turn buttons');
+      const across = Math.min(one.right, other.right) - Math.max(one.left, other.left);
+      const down = Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top);
+      if (across > 0 && down > 0) wrong.push('one turn button is on the other');
+      for (const note of stage.querySelectorAll('.oyl-status')) {
+        if (
+          note.textContent.includes(words) &&
+          note.checkVisibility({ visibilityProperty: true })
+        ) {
+          all('the note', note);
+        }
+      }
+      return [...new Set(wrong)];
+    }, WORDS.notLoaded);
+
   const LOADS = [
     ...SIZES.map((size) => ({ ...size, percent: 100, app: true, refused: false })),
     ...ROOMS.flatMap((size) =>
       [100, 150, 200].flatMap((percent) =>
         [false, true].map((refused) => ({ ...size, percent, app: false, refused })),
+      ),
+    ),
+    // The narrowest frame beside the choices. At 200 % the list leaves Settings' pane no width at all.
+    ...[768, 600].flatMap((height) =>
+      [100, 150].flatMap((percent) =>
+        [false, true].map((refused) => ({ width: 1024, height, percent, app: false, refused })),
       ),
     ),
   ];
@@ -413,8 +469,13 @@ test.describe('while it loads', () => {
       await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
       // Seen, and so asked for, before focus takes the page to a choice.
       await expect.poll(() => asked).toBe(true);
-      await expect(page.getByText(WORDS.loading)).toBeVisible();
-      // At large text a phone on its side leaves this column of Settings 16 px, whatever is in it.
+      const loading = page.getByText(WORDS.loading);
+      // At twice the text a phone on its side leaves this column of Settings no width at all.
+      const frame = await page.locator('.oyl-rider-look__stage').boundingBox();
+      expect(frame?.width === 0).toBe(height === 390 && percent === 200);
+      if (frame?.width === 0) await expect(loading).toHaveCount(1);
+      else await expect(loading).toBeVisible();
+      // And at half as large again, less than a button's.
       const each = height === 390 && percent > 100 ? 'cut off by its pane' : 'clear';
       expect(await overButtons(page), 'the turn buttons, while it loads').toEqual([each, each]);
 
@@ -432,16 +493,14 @@ test.describe('while it loads', () => {
       // The picture itself gives the note its room, and is all that may change.
       const still = (each: string): boolean => !refused || !each.startsWith('CANVAS');
       expect((await places(page)).filter(still)).toEqual(before.filter(still));
-      const note = page.getByText(WORDS.notLoaded);
-      if (!refused) {
-        await expect(note).toBeHidden();
-        return;
-      }
-      await expect(note).toBeVisible();
-      // All of the note is inside the frame, under a picture that is still one.
+      const note = page.locator('.oyl-rider-look__failed > .oyl-status').filter({ visible: true });
+      await expect(note).toHaveCount(refused ? 1 : 0);
+      if (each === 'clear') expect(await outOfFrame(page), 'cut off by the frame').toEqual([]);
+      if (!refused) return;
+      // The note is under a picture that is still one.
       const [stage, drawn, said] = await Promise.all(
-        ['.oyl-rider-look__stage', '.oyl-rider-look canvas', '.oyl-rider-look__failed'].map(
-          (each) => page.locator(each).boundingBox(),
+        [page.locator('.oyl-rider-look__stage'), page.locator('.oyl-rider-look canvas'), note].map(
+          (each) => each.boundingBox(),
         ),
       );
       if (!stage || !drawn || !said) throw new Error('nothing is laid out');
@@ -603,14 +662,14 @@ test('is the realistic rider in a browser, and the standard one off line, and sa
   await picture(page);
   await expect(page.locator('[data-oyl-rider-look="realistic"]')).toBeVisible();
   await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
-  await expect(page.getByText(WORDS.notLoaded)).toBeHidden();
+  await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state ?? 'none'))
     .toBe('activated');
   await context.setOffline(true);
   await page.reload();
   await picture(page);
-  await expect(page.getByText(WORDS.notLoaded)).toBeVisible();
+  await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(1);
   expect(await calls(page)).toBeGreaterThan(0);
 });
 
@@ -660,7 +719,7 @@ test.describe('in an installed app', () => {
     await page.route('**/realistic/**', (route) => route.abort());
     await open(page, { app: true });
     await picture(page);
-    await expect(page.getByText(WORDS.notLoaded)).toBeVisible();
+    await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(1);
     expect(await calls(page)).toBeGreaterThan(0);
   });
 });

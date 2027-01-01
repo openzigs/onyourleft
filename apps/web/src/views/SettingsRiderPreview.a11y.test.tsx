@@ -156,17 +156,24 @@ async function choose(value: string): Promise<void> {
 }
 
 /**
- * Whether a rider is told that the realistic files could not be had. The words
- * are laid out from the start, hidden, so that nothing moves when they show.
+ * Whether a rider is told that the realistic files could not be had. A hidden
+ * copy of the words holds their room from the start, and is not telling.
  */
 function saysNotLoaded(): boolean {
-  const note = document.querySelector('.oyl-rider-look__failed');
-  return (
-    note !== null &&
-    note.textContent.includes(WORDS.notLoaded) &&
-    getComputedStyle(note).visibility === 'visible'
+  const notes = queryAll(document.body, '.oyl-rider-look p').filter((each) =>
+    each.textContent.includes(WORDS.notLoaded),
   );
+  const shown = notes.filter((each) => getComputedStyle(each).visibility === 'visible');
+  expect(shown.length, 'said twice').toBeLessThan(2);
+  expect(notes.filter((each) => each.closest('[aria-hidden="true"]') === null)).toEqual(shown);
+  return shown.length === 1;
 }
+
+/** What the live regions of the picture hold. */
+const announced = (): string =>
+  queryAll(document.body, '.oyl-rider-look__picture [role="status"]')
+    .map((each) => each.textContent)
+    .join('');
 
 /** The picture's accessible description, by the id its canvas names. */
 function description(): string | null | undefined {
@@ -461,6 +468,31 @@ describe('the rider in Settings — #5170', () => {
     await comeIntoView();
     expect(renderer.made[0]?.world).toBe('realistic');
     expect(saysNotLoaded()).toBe(true);
+    expect(announced(), 'it was there as the page opened').toBe('');
+    // Nor for a choice after it, which did not bring it.
+    await choose('purple');
+    expect(saysNotLoaded()).toBe(true);
+    expect(announced()).toBe('');
+    expectClean('Settings, with the realistic rider not loaded');
+  });
+
+  it('announces that the realistic rider could not be loaded where a choice brought it — #5305', async () => {
+    const world = (each: 'realistic' | 'stylised'): Promise<typeof each> => Promise.resolve(each);
+    renderer.told.push(world('realistic'), world('stylised'), world('realistic'));
+    await open();
+    await comeIntoView();
+    // The region is there, and empty, before there is anything to say in it.
+    const region = document.querySelector('.oyl-rider-look__picture [role="status"]');
+    expect(region?.textContent).toBe('');
+    expect(saysNotLoaded()).toBe(false);
+    await choose('purple');
+    expect(saysNotLoaded()).toBe(true);
+    expect(announced()).toBe(`iNote: ${WORDS.notLoaded}`);
+    expect(document.querySelector('.oyl-rider-look__picture [role="status"]')).toBe(region);
+    expectClean('Settings, with the realistic rider not loaded for a choice');
+    await choose('green');
+    expect(saysNotLoaded()).toBe(false);
+    expect(announced()).toBe('');
   });
 
   it.each(['with no graphics context', 'when the system takes the context back'])(
