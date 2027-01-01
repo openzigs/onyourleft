@@ -87,7 +87,8 @@ last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
 # Its own name by expansion, not `basename`: check.sh runs a fake about a
 # hundred times a case, and that was a process each time (#4786).
 case "${0##*/}" in
-  id) cat "${F}/uid" ;;
+  # `id -u`, and `id -nG <user>`, which fails for a user the box has not got.
+  id) if [ "$1" = -nG ]; then cat "${F}/groups-$2" 2> /dev/null; else cat "${F}/uid"; fi ;;
   ufw) cat "${F}/ufw-status" ;;
   tailscale) cat "${F}/tailscale-prefs" ;;
   sshd) cat "${F}/sshd-T" ;;
@@ -436,6 +437,7 @@ kbdinteractiveauthentication no
 kexalgorithms sntrup761x25519-sha512@openssh.com
 versionaddendum none
 EOF
+  printf 'ops sudo users\n' | put groups-ops
   # As sudo 1.9.15 lists the rules of a user in Ubuntu's sudo group (#5067).
   put sudo-l-ops << 'EOF'
 Matching Defaults entries for ops on box:
@@ -783,8 +785,10 @@ INSIDE_NAMES=(
   "inside: mail links off until the App Link is verified (#3909)"
   "inside: sudo asks the ops user for a password"
   "inside: the instance pushes to a topic of its own, not the box's"
+  "inside: the ops user is in neither the docker nor the lxd group"
 )
 SUDO_PASSWORD="inside: sudo asks the ops user for a password"
+OPS_GROUPS="inside: the ops user is in neither the docker nor the lxd group"
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
 # INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
@@ -872,7 +876,7 @@ edit() {
 # so the whole suite and the five parts run each case alike.
 
 # The lines before the off-box backup's, which the three host parts run.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_instance_topic check_alerting_timers check_alloy_secrets'
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_ops_groups check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_instance_topic check_alerting_timers check_alloy_secrets'
 
 if part host; then
 
@@ -975,6 +979,7 @@ expect "inside: sudo lists nothing" "${SUDO_PASSWORD}"
 new_inside
 edit "${F}/sshd-T" 's/^allowusers ops/allowusers rider/'
 mv "${F}/sudo-l-ops" "${F}/sudo-l-rider"
+mv "${F}/groups-ops" "${F}/groups-rider"
 run_inside
 expect "inside: the user in AllowUsers is the one whose rules are read"
 
@@ -984,11 +989,46 @@ for names in '' $'allowusers ops\nallowusers rider' 'allowusers *'; do
   printf '%s\n' "${names}" >> "${F}/sshd-T.edit"
   mv "${F}/sshd-T.edit" "${F}/sshd-T"
   run_inside
-  expect "inside: AllowUsers does not name one user (${names//$'\n'/, })" "${SUDO_PASSWORD}"
-  if grep -qxF "FAIL ${SUDO_PASSWORD} -- sshd's AllowUsers does not name one user: run bootstrap.sh" <<< "${out}"; then
+  expect "inside: AllowUsers does not name one user (${names//$'\n'/, })" "${SUDO_PASSWORD}" "${OPS_GROUPS}"
+  if grep -qxF "FAIL ${SUDO_PASSWORD} -- sshd's AllowUsers does not name one user: run bootstrap.sh" <<< "${out}" &&
+    grep -qxF "FAIL ${OPS_GROUPS} -- sshd's AllowUsers does not name one user: run bootstrap.sh" <<< "${out}"; then
     ok "inside: AllowUsers does not name one user (${names//$'\n'/, }): the line says so"
   else
     bad "inside: AllowUsers does not name one user (${names//$'\n'/, }): the line says so"
+  fi
+done
+
+# #5084: a group added to the ops user after the bootstrap. Each line names the
+# command that takes it out, and never the user.
+REMOVE='sudo gpasswd -d <ops user>'
+for case in "ops sudo docker|${REMOVE} docker" "lxd ops sudo|${REMOVE} lxd" \
+  "ops docker sudo lxd|${REMOVE} docker && ${REMOVE} lxd"; do
+  new_inside
+  printf '%s\n' "${case%%|*}" > "${F}/groups-ops"
+  run_inside
+  expect "inside: the ops user's groups are ${case%%|*}" "${OPS_GROUPS}"
+  if grep -qxF "FAIL ${OPS_GROUPS} -- that is root without a password: take it out, then reboot, because an open session keeps its groups: ${case#*|}" <<< "${out}"; then
+    ok "inside: the ops user's groups are ${case%%|*}: the line names the command"
+  else
+    bad "inside: the ops user's groups are ${case%%|*}: the line names the command"
+  fi
+done
+
+new_inside
+printf 'ops sudo docker-users my-lxd\n' > "${F}/groups-ops"
+run_inside
+expect "inside: a group whose name only holds docker or lxd is neither"
+
+for groups in missing empty; do
+  new_inside
+  rm "${F}/groups-ops"
+  [ "${groups}" = missing ] || : > "${F}/groups-ops"
+  run_inside
+  expect "inside: the ops user's groups cannot be read (${groups})" "${OPS_GROUPS}"
+  if grep -qxF "FAIL ${OPS_GROUPS} -- the groups of the user in sshd's AllowUsers could not be read" <<< "${out}"; then
+    ok "inside: the ops user's groups cannot be read (${groups}): the line says so"
+  else
+    bad "inside: the ops user's groups cannot be read (${groups}): the line says so"
   fi
 done
 

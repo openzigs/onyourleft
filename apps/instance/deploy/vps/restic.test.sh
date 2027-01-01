@@ -809,6 +809,13 @@ new_case
 : > "${F}/fail-ping"
 run backup
 expect "backup: a ping that fails is a FAIL" 1 '^FAIL backup -- done, but its check could not be pinged'
+# The fake never waits; the real curl sleeps through a 429's whole Retry-After
+# unless --retry-max-time bounds it (#5082).
+if [ "$(grep -c '^curl .* --config -$' "${F}/calls")" = 1 ] && grep -qE '^curl .*--retry-max-time (1?[0-9]|20) .*--config -$' "${F}/calls"; then
+  ok "backup: a Retry-After of hours does not hold the ping up"
+else
+  bad "backup: a Retry-After of hours does not hold the ping up"
+fi
 
 new_case
 run forget

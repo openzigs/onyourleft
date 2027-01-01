@@ -49,8 +49,9 @@ account names, not the provider's account or project IDs (the hosted deploy rule
   runs with `sudo`. `lxd` counts even with no LXD on the box, because Ubuntu ships `lxd-installer`,
   which installs it on demand. The bootstrap stops if the ops user is in either group (section 3.1,
   step 2 takes it out). Outside them, a stolen SSH key is not root on its own: root also takes the sudo
-  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's stock image does not start that way**: its default user is root without a
-  password until you do section 3.1, step 2.
+  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's
+  stock image does not start that way**: its default user is root without a password until you do
+  section 3.1, step 2.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
   **expires** by default, and when the box's key expires it drops off the tailnet and SSH is gone until
@@ -141,7 +142,8 @@ What it does, in short (the script's header says why for each):
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user. It runs sshd as `ssh.service` instead of from
   Ubuntu's `ssh.socket`, ends an old sshd that still holds port 22, and keeps open sessions. Then it asks
-  the new sshd for its host key, and if none comes it puts the previous arrangement back;
+  the new sshd for its host key, at every address sshd listens on, and if one does not answer it puts
+  the previous arrangement back;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
   incoming, allow 80/tcp and 443/tcp, allow 22/tcp **only on the tailnet**, logging off. It compares
   rules by what they mean, not by how ufw words them, and never deletes the tailnet SSH rule;
@@ -269,10 +271,9 @@ What it does, in short (the script's header says why for each):
 
    Both read sudo's own answer (`sudo -l -U <ops user>`), so a rule counts in whichever file it is and
    however it names the user: by name, group, user ID, alias or `ALL`. A rule for one command counts too,
-   because many commands are a way to root. **They do not cover** other users' rules, the `docker` and
-   `lxd` groups (the bootstrap refuses those, `check.sh` does not look:
-   [#5084](https://github.com/openzigs/onyourleft/issues/5084)), changed PAM or polkit settings, or how long
-   sudo remembers a password.
+   because many commands are a way to root. The `docker` and `lxd` groups have a line of their own in
+   `check.sh --inside`, and the bootstrap stops at either. **Neither covers** other users' rules or
+   groups, changed PAM or polkit settings, or how long sudo remembers a password.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash
@@ -320,10 +321,14 @@ When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of 
 
 - **`the previous arrangement is back, and sshd answers`.** You can still log in. Prove it from a second
   terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
-  again.
-- **`the previous arrangement does not answer either`.** No new SSH login works, on the public address
-  or over the tailnet: a connection opens and is dropped at once, or is refused. **Keep your open
-  session.** The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
+  again. On a first run it also prints `SSH is not hardened`, because there is no earlier run's setting
+  to keep: password login and the old key exchanges are as the image left them until a run passes this
+  step. The run stops there, so it has not set up the firewall either. Scanners that keep public port 22 busy can be the whole reason, and then a later run can pass.
+- **`the previous arrangement does not answer at every address`.** sshd is silent at one or more of the addresses it
+  is set to listen on, so a new login may not work: a connection opens and is dropped at once, or is
+  refused. **Keep your open session.** An old `ListenAddress` for an address the box no longer has gives
+  the same line: `sudo sshd -T | grep -i listenaddress` lists them, and one that is wrong comes out of
+  its file in `/etc/ssh`. The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
   separation directory: /run/sshd` mean an old sshd still holds the port.
 
 A bootstrap from before #5069 could leave a stock Ubuntu 24.04 box that way with no warning but
@@ -406,9 +411,10 @@ sudo bash apps/instance/deploy/vps/check.sh --inside
 It checks ufw (deny incoming, logging off, only the three rules, and each of them for IPv6 too with
 `IPV6=yes`), sshd (no password or root login, hybrid post-quantum key exchange only (section 10),
 listening on the tailnet only), that `sudo` asks the ops user (the one name in sshd's `AllowUsers`)
-for a password whatever it runs (section 3.1, step 2), Tailscale SSH off, that
-nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
-two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
+for a password whatever it runs (section 3.1, step 2) and that the same user is in neither the `docker`
+nor the `lxd` group (section 2), Tailscale SSH off, that nothing listens publicly except 80 and 443,
+unattended upgrades (all three origins, a run in the last two days), core dumps and swap off, Docker's
+log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
 `DOCKER-USER`, `FORWARD` still jumping to that chain with nothing before the jump but Tailscale's
 `ts-forward`, its unit enabled, no rule in the chain logging, and both commands on the nft backend),
