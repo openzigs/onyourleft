@@ -1869,7 +1869,7 @@ describe('the ride’s season is the rider’s day at ride start (#1622)', () =>
     expect(seasonsHanded).toHaveLength(1);
     expect(seasonsHanded[0]?.holiday).toBeUndefined();
     // Mid-July on a northern route: summer, not the ghost's autumn.
-    expect(seasonsHanded[0]?.nature).toEqual({ autumn: 0, winter: 0 });
+    expect(seasonsHanded[0]?.nature).toEqual({ autumn: 0, winter: 0, snowMelted: 1 });
   });
 });
 
