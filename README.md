@@ -111,8 +111,9 @@ What to expect from a bulk import:
 
 - **Export** and **Export everything** give you **your own full copy**. It contains your real track,
   coordinate for coordinate, inside your privacy zones too: it is your own copy of your own data.
-  **Export everything** also holds the centres of your privacy zones, so keep that file to yourself.
-  FIT carries the most. Each format leaves something out, and the page says what before you export.
+  **Export everything** also holds the centres of your privacy zones, so keep what it saves to
+  yourself. FIT carries the most. Each format leaves something out. Choose one under **Export** and
+  the page says what.
 - **The copy for another service**, saved by the button beside **Export** on a ride's page, leaves
   out the parts inside your privacy zones. If you have a zone, it also leaves out the part of the
   ride before the first recorded position and after the last. With no privacy zone nothing is taken
