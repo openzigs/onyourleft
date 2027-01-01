@@ -7292,7 +7292,7 @@
     "/v1/events/{eventId}/join": {
       "post": {
         "operationId": "joinEvent",
-        "summary": "Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. Refused about the caller first: `cannot_take_part`, then `adult_unconfirmed`. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "summary": "Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. ⚠️ Served by no instance yet, whatever its settings: the limits of #5131 come first. Refused about the caller first: `cannot_take_part`, then `adult_unconfirmed`. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
         "parameters": [
           {
             "name": "eventId",

@@ -29,12 +29,15 @@ const ID = 'e1'.repeat(16);
 let directory: string | undefined;
 let running: StartedInstance | undefined;
 const clients: RoomClient[] = [];
+/** How far the instance's own clock is ahead of this machine's, in milliseconds. */
+let ahead = 0;
 afterEach(async () => {
   for (const client of clients.splice(0)) client.socket.terminate();
   await running?.stop();
   running = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
   directory = undefined;
+  ahead = 0;
 });
 
 const databasePath = (): string => join(directory ?? '', 'instance.sqlite');
@@ -81,6 +84,7 @@ async function serve(): Promise<string> {
     notices: 'notices',
     log: () => undefined,
     eventCheckPeriodMs: 100,
+    now: () => Date.now() + ahead,
   });
   await running.opened;
   await running.keysMaintained;
@@ -172,6 +176,22 @@ describe('an event’s room on the running instance', () => {
     expect(framesOf(annIn)[0]).toMatchObject({ tick: 1 });
     expect(annIn.messages.find((m) => m.type === 'welcome')).not.toHaveProperty('voiceInvite');
     expect(discord.ourChannels()).toEqual([]);
+  });
+
+  it('remembers who is connected for as long as they are, and a rider who never was for 10 minutes', async () => {
+    await planned(600);
+    const url = await serve();
+    const ann = await signIn(url);
+    const bob = await signIn(url);
+    const roomId = await joinEvent(url, ann);
+    expect(await joinEvent(url, bob)).toBe(roomId);
+    await take(url, ann, roomId);
+    ahead = 11 * 60_000;
+    // The instance forgets on its own round, and then its clock is right again.
+    await new Promise((done) => setTimeout(done, 500));
+    ahead = 0;
+    expect((await ticketFor(url, bob, roomId)).status).toBe(404);
+    expect((await ticketFor(url, ann, roomId)).status).toBe(200);
   });
 
   it('is ended, with the room’s own words, when an operator cancels it', async () => {

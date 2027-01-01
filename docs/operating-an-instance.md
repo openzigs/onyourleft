@@ -2557,7 +2557,7 @@ Running an instance for other people is a set of duties as well as a box:
   | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. It also answers `/` with a welcome page about that instance, draws these pages, `/legal` and `/terms` with that page's header and footer, and gives a browser a page rather than JSON at an address that is not there (#5114). And its main address then serves no admin pages, whatever `OYL_INSTANCE_ADMIN_PAGES` says: they open on the server machine's own listener alone (#5122). On your instance `/` has no route, as before. They are the project's documents, never yours |
   | `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE` | leave it empty (`off`). It stays off on the project's own hosted instance too until the page has had legal review (owner ruling of 2026-12-09, #3515); only then does that instance set `on`, and only with `OYL_INSTANCE_PROJECT_DOCUMENTS=on`: it then serves `/consumer-health-data` and lists it on `/legal`. Off, that path answers `not_found`, and the privacy policy at `/privacy` shows its links to the page as words, not links (#4052) |
   | `OYL_INSTANCE_PUBLIC_ROOMS` | `off` (the default) or `on`. **`on` refuses to start without the contact address and the accountable person.** On, an eligible adult can make a public room (at most 3 a day), and list and join them (#788); off, those routes answer as though they were not there |
-  | `OYL_INSTANCE_EVENTS` | `off` (the default) or `on`, apart from public rooms and with the same refusal to start. On, riders with an account can read the upcoming group rides you planned, and join them (#5129, #5130, below); off, those routes answer as though they were not there |
+  | `OYL_INSTANCE_EVENTS` | `off` (the default) or `on`, apart from public rooms and with the same refusal to start. On, riders with an account can read the upcoming group rides you planned (#5129, below); off, those routes answer as though they were not there |
 
   The app's *About* links to the page of the instance a rider connected to. The page says plainly
   what you have not set.
@@ -2577,13 +2577,13 @@ Running an instance for other people is a set of duties as well as a box:
   `--start` says its offset from UTC, and is at most 8 weeks ahead. `--laps <n>` takes the place of
   `--minutes`. `--seats` is 20 to 50, and 50 unless you say. `--drafting off` turns shelter off. Only
   group rides can be planned, not races. A cancelled ride tells riders so until its start has passed.
-  Riders can join from 30 minutes before the start until the planned length has passed. The first one
-  to join opens the ride's room, and it starts by the instance's clock, whoever is in it. Only riders
-  who have said they are 18 or over can join. Cancelling a ride ends its room within 15 seconds;
-  riders already on the road ride on alone. Who joined is kept in memory and in no table: after a
-  restart they join again, and the ride opens at the start line. ⚠️ Do not turn this on for riders you
-  do not know yet: the seats kept back for an event, and removing a rider from it for good, are still
-  to come (#5131).
+  ⚠️ No instance lets riders join one yet, whatever this is set to: the limits that keep a ride's
+  seats for it are still to come (#5131). Once it does: riders can join from 30 minutes before the
+  start until the planned length has passed. The first one to join opens the ride's room, and it
+  starts by the instance's clock, whoever is in it. Only riders who have said they are 18 or over can
+  join. Cancelling a ride ends its room within 15 seconds; riders already on the road ride on alone.
+  Who joined is kept in memory and in no table: after a restart they join again, and the ride opens at
+  the start line.
   An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
   restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR

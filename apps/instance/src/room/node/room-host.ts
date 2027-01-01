@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws';
 
 import {
   closeFrames,
+  FAILED,
   HELLO_EXPECTED,
   REFUSAL_CLOSE,
   TOO_SLOW,
@@ -146,6 +147,11 @@ export interface HostOptions {
    * so far, this one included. Counts only: no athlete, no name, no ticket.
    */
   readonly onProtocolClose?: (roomId: string, reason: string, count: number) => void;
+  /**
+   * Handling what one socket sent, or its closing, threw (#5130). That socket
+   * is closed `1011 failed`, and the host goes on for every other.
+   */
+  readonly onFailure?: (error: unknown) => void;
   /**
    * A lap race's item event on a tick (#1909), once for the room — the event
    * every connected rider's frame carries: a rider id, what happened and an
@@ -332,6 +338,8 @@ interface Connection {
   chain: Promise<void>;
   /** Pings sent since it last answered one or sent anything. */
   unanswered: number;
+  /** Handling something it sent failed (#5130): it is closing, and nothing more it sends is read. */
+  failed: boolean;
   /** Messages sent to it, closes included: tests compare it with what arrived. */
   sent: number;
   /** The room has welcomed it (#3749): its hello deadline is met. */
@@ -491,6 +499,7 @@ export class RoomHost {
       gone: false,
       chain: Promise.resolve(),
       unanswered: 0,
+      failed: false,
       sent: 0,
       seated: false,
       probation,
@@ -511,7 +520,9 @@ export class RoomHost {
       if (isBinary) return;
       const text = (data as Buffer).toString('utf8');
       if (!connection.seated && helloTicket(text) !== undefined) connection.greeting = true;
-      connection.chain = connection.chain.then(() => this.#receive(hosted, connection, text));
+      connection.chain = connection.chain
+        .then(() => this.#receive(hosted, connection, text))
+        .catch((error: unknown) => this.#failed(hosted, connection, error));
     });
     socket.on('pong', () => {
       connection.unanswered = 0;
@@ -520,8 +531,26 @@ export class RoomHost {
       // A socket error is followed by its close; the close is what is handled.
     });
     socket.on('close', () => {
-      connection.chain = connection.chain.then(() => this.#closed(hosted, connection));
+      connection.chain = connection.chain
+        .then(() => this.#closed(hosted, connection))
+        .catch((error: unknown) => this.#options.onFailure?.(error));
     });
+  }
+
+  /**
+   * Something `connection` sent could not be handled (#5130). Nothing else
+   * catches it, and an error nobody catches ends the worker and every room in
+   * it, so the one socket is closed instead. Its seat goes as any dropped
+   * rider's does, when its close arrives.
+   */
+  #failed(hosted: HostedRoom, connection: Connection, error: unknown): void {
+    this.#options.onFailure?.(error);
+    connection.failed = true;
+    if (connection.gone) return;
+    connection.sent += 1;
+    this.#closeSocket(connection.socket, FAILED.code, FAILED.reason);
+    this.#count(FAILED.reason);
+    this.#protocolClose(hosted, FAILED.reason);
   }
 
   /**
@@ -781,7 +810,7 @@ export class RoomHost {
   }
 
   async #receive(hosted: HostedRoom, connection: Connection, text: string): Promise<void> {
-    if (connection.gone) return;
+    if (connection.gone || connection.failed) return;
     const ticket = helloTicket(text);
     const ceiling = this.#options.seatCeiling;
     // #3749: with no ceiling a new seat is the room's to give; with one, only
@@ -899,8 +928,13 @@ export class RoomHost {
 
   /** One call to the core, what it says applied, and the next tick asked for. */
   #call(hosted: HostedRoom, run: (room: Room) => Outbound[]): void {
-    this.#apply(hosted, run(hosted.room));
-    this.#afterCall(hosted);
+    const out = run(hosted.room);
+    try {
+      this.#apply(hosted, out);
+    } finally {
+      // The room has taken the call whether or not all it said could be sent.
+      this.#afterCall(hosted);
+    }
   }
 
   #afterCall(hosted: HostedRoom): void {

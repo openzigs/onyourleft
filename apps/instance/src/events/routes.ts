@@ -140,10 +140,12 @@ export const EVENT_ROUTES: readonly Route[] = [
   },
   {
     ...EVENT,
+    // ⚠️ Not yet, switch or no switch: `config.ts` §`eventJoins`.
+    served: (config) => config.legal.events && config.eventJoins === true,
     method: 'POST',
     path: '/v1/events/{eventId}/join',
     operationId: 'joinEvent',
-    summary: `Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. Refused about the caller first: \`cannot_take_part\`, then \`adult_unconfirmed\`.${OFF}`,
+    summary: `Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. ⚠️ Served by no instance yet, whatever its settings: the limits of #5131 come first. Refused about the caller first: \`cannot_take_part\`, then \`adult_unconfirmed\`.${OFF}`,
     errors: [
       'unauthenticated',
       'account_unconfirmed',

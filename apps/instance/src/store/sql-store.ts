@@ -5243,6 +5243,15 @@ const roomFrom = (row: Selectable<RoomTable>): Room => ({
   physicsVersion: row.physics_version,
 });
 
+/**
+ * An event's room that is over keeps no copy of its course's grades (#5130):
+ * tens of kilobytes that nothing reads again, where a repeating event would
+ * leave them every week. The event's own row has them for the next room.
+ */
+async function letGradesGo(db: Kysely<InstanceDatabase>, roomId: string): Promise<void> {
+  await db.updateTable('room_course').set({ grades: '[]' }).where('room_id', '=', roomId).execute();
+}
+
 /** The events riders may see at `now` (#5129): see {@link SqlStore.listEvents}. */
 const shownAt = (now: number) =>
   sql<boolean>`((state in ('planned', 'moved') and ends_at > ${now}) or (state = 'cancelled' and starts_at > ${now}))`;
@@ -7598,6 +7607,7 @@ function storeOver(
               .set({ closed_at: wanted.at })
               .where('room_id', '=', open.room_id)
               .execute();
+            await letGradesGo(trx, open.room_id);
           }
           await trx
             .insertInto('room')
@@ -7889,8 +7899,10 @@ function storeOver(
           .set({ closed_at: at })
           .where('room_id', '=', roomId)
           .where('closed_at', 'is', null)
+          .returning('event_id')
           .executeTakeFirst();
-        return Number(updated.numUpdatedRows) > 0;
+        if (updated?.event_id != null) await letGradesGo(db, roomId);
+        return updated !== undefined;
       }),
 
     countOpenPrivateRoomsMadeBy: (athleteId) =>

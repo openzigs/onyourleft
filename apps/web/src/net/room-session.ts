@@ -680,11 +680,12 @@ export class RoomSession {
   /**
    * An upcoming group ride on its start line — #5130, ADR 0128 D-1.5: held
    * there by the room's word until its first frame, as a race's rider is, and
-   * by nothing in any other ride. ⚠️ A room that refused this rider, or that
+   * by nothing in any other ride, whatever its room sends. ⚠️ A room that refused this rider, or that
    * they lost for good, holds nobody: they ride on alone, from the line.
    */
   #rideStart(): RoomRace {
     const { kind } = this.#status;
+    if (this.#options.startsByClock !== true) return { kind: 'not-a-race' };
     if (this.#framed || kind === 'refused' || kind === 'gone' || kind === 'left') {
       return { kind: 'not-a-race' };
     }
@@ -696,9 +697,7 @@ export class RoomSession {
         ride: true,
       };
     }
-    return this.#options.startsByClock === true
-      ? { kind: 'waiting', ride: true }
-      : { kind: 'not-a-race' };
+    return { kind: 'waiting', ride: true };
   }
 
   /**

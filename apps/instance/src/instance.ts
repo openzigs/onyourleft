@@ -623,9 +623,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     ceilings: server.roomCeilings,
     lookup,
     admit: async (roomId, ticket, socketId) => {
-      const admission = await identity?.roomSessions.admit(roomId, ticket, socketId);
-      if (admission !== undefined) eventAdmissions.connected(socketId, admission.athleteId, roomId);
-      return admission;
+      // Before the wait, as `roomSessions.admit` does: a socket gone meanwhile
+      // is then not written down as one that is here.
+      eventAdmissions.arriving(socketId);
+      let admission;
+      try {
+        admission = await identity?.roomSessions.admit(roomId, ticket, socketId);
+        return admission;
+      } finally {
+        eventAdmissions.connected(socketId, admission?.athleteId, roomId);
+      }
     },
     onSocketSeated: (socketId) => identity?.roomSessions.seated(socketId),
     onSocketGone: (socketId) => {
@@ -1484,9 +1491,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           ending = true;
           try {
             for (const roomId of await eventStore.listOpenRoomsOfCancelledEvents()) {
-              await router.endRoom(roomId, () =>
-                eventRooms.end(roomId, (close) => close(eventStore)),
-              );
+              // One that cannot be ended is tried again next time, and keeps no other open.
+              await router
+                .endRoom(roomId, () => eventRooms.end(roomId, (close) => close(eventStore)))
+                .catch((error: unknown) => logUnhandled(log, null, error));
             }
           } catch (error) {
             logUnhandled(log, null, error);

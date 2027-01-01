@@ -501,7 +501,7 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       bodyLimitBytes: 256 * 1024,
       operateRooms: fakeRoomRouter(),
       ...PUBLIC_ROOMS_ON,
-      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true } },
+      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true }, eventJoins: true },
       analysis: {
         engine: INSTANT_ENGINE,
         available: () => true,

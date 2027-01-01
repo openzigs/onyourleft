@@ -530,6 +530,37 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
     expect(rider.closed).toBeUndefined();
   });
 
+  it('closes the one socket whose message it failed on, and rides on for the others — #5130', async () => {
+    const failures: unknown[] = [];
+    const closes: string[] = [];
+    let fails = false;
+    const { url } = await hosted(ride(), {
+      onFailure: (error) => failures.push(error),
+      onProtocolClose: (_room, reason) => closes.push(reason),
+      onSeats: () => {
+        if (!fails) return;
+        fails = false;
+        throw new RangeError('not for a log');
+      },
+    });
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => ann.frames.length > 0, 'Ann’s first frame', WAIT_MS);
+    const bob = client(url);
+    await bob.open;
+    fails = true;
+    bob.socket.send(helloText('ticket-bob'));
+    await until(() => failures.length > 0, 'the failure', WAIT_MS);
+    await until(() => bob.closed !== undefined, 'Bob’s socket to close', WAIT_MS);
+    expect(bob.closed).toEqual({ code: 1011 });
+    expect(closes).toEqual(['failed']);
+    expect(failures).toEqual([new RangeError('not for a log')]);
+    const before = ann.frames.length;
+    await until(() => ann.frames.length > before, 'another frame for Ann', WAIT_MS);
+    expect(ann.closed).toBeUndefined();
+  });
+
   it('lets a scheduled room go though the only socket it ever had said nothing — #5130', async () => {
     const { host, url } = await hosted(
       roomSettings({

@@ -38,8 +38,17 @@ export interface EventAdmissions {
   joined(athleteId: string, eventId: string, roomId: string): void;
   /** Whether `athleteId` may still come in to `eventId` without being asked again. */
   holds(athleteId: string, eventId: string): boolean;
-  /** `athleteId`'s ticket to `roomId` was spent on `socketId`: nothing, for a room no *Join* let them in to. */
-  connected(socketId: string, athleteId: string, roomId: string): void;
+  /**
+   * `socketId` has sent a ticket, and who it is for is being looked up. Said
+   * before the wait, so that a socket gone meanwhile is not connected after it.
+   */
+  arriving(socketId: string): void;
+  /**
+   * `athleteId`'s ticket to `roomId` was spent on `socketId`: nothing, for a
+   * room no *Join* let them in to, or for a socket gone since {@link arriving}.
+   * With no athlete, the ticket was good for nobody.
+   */
+  connected(socketId: string, athleteId: string | undefined, roomId: string): void;
   /** `socketId` is gone. */
   left(socketId: string): void;
   /** Forgets every entry that admits nobody any more. */
@@ -62,6 +71,7 @@ interface Entry {
 export function createEventAdmissions(now: () => number): EventAdmissions {
   const entries = new Map<string, Entry>();
   const bySocket = new Map<string, Entry>();
+  const arriving = new Set<string>();
 
   const good = (entry: Entry): boolean =>
     now() - entry.askedAtMs <= ASKED_AT_MOST_EVERY_MS &&
@@ -93,13 +103,18 @@ export function createEventAdmissions(now: () => number): EventAdmissions {
       const entry = entries.get(athleteId);
       return entry !== undefined && entry.eventId === eventId && good(entry);
     },
+    arriving(socketId) {
+      arriving.add(socketId);
+    },
     connected(socketId, athleteId, roomId) {
+      if (!arriving.delete(socketId) || athleteId === undefined) return;
       const entry = entries.get(athleteId);
       if (entry?.roomId !== roomId) return;
       entry.sockets.add(socketId);
       bySocket.set(socketId, entry);
     },
     left(socketId) {
+      arriving.delete(socketId);
       const entry = bySocket.get(socketId);
       if (entry === undefined) return;
       bySocket.delete(socketId);

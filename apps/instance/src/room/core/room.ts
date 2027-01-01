@@ -159,6 +159,7 @@ import {
   FLAG_FINISHED,
   FLAG_PLAUSIBILITY,
   INSTANCE_FULL_PROTOCOL_VERSION,
+  MAXIMUM_COUNTDOWN_MS,
   MAXIMUM_GAP_DECISECONDS,
   MAXIMUM_ITEM_EVENTS,
   MAXIMUM_RACE_OFFSET_CENTIMETRES,
@@ -557,7 +558,12 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       {
         kind: 'send',
         connection,
-        message: { type: 'countdown', startsInMs: Math.max(0, startsAtMs - nowMs) },
+        message: {
+          type: 'countdown',
+          // At most what the message can say: a clock set back while the
+          // room waits can leave more than that.
+          startsInMs: Math.min(MAXIMUM_COUNTDOWN_MS, Math.max(0, startsAtMs - nowMs)),
+        },
       },
     ];
   }

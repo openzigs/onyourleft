@@ -296,6 +296,13 @@ export type AnalysisModelEnv = Pick<
 
 /** A configuration the instance can start with. */
 export interface Config {
+  /**
+   * ⚠️ Whether *Join* on an upcoming group ride is served (#5130), beside the
+   * events' own switch. **No setting turns it on**: `readConfig` never gives
+   * it, so only a test has it, until the limits of ADR 0128 D-1.8 are built
+   * (#5131).
+   */
+  readonly eventJoins?: true;
   readonly host: string;
   readonly port: number;
   /** The full commit of this build, when known. */

@@ -11,7 +11,9 @@ import { openDatabase } from '../store/node-sqlite.ts';
 import type { PlannedEvent } from '../store/sql-store.ts';
 
 /** The options of a world whose operator turned events on, and nothing else. */
-export const EVENTS_ON = { config: { legal: { ...NO_LEGAL_SETTINGS, events: true } } } as const;
+export const EVENTS_ON = {
+  config: { legal: { ...NO_LEGAL_SETTINGS, events: true }, eventJoins: true },
+} as const;
 
 /** Unix seconds: the world's clock as it starts (`identity-testing.ts`). */
 export const WORLD_STARTS = 1_790_000_000;

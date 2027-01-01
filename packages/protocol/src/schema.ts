@@ -119,6 +119,9 @@ const RIDER_ID = { kind: 'integer', minimum: 0, maximum: 2_147_483_647 } as cons
  */
 export const MAXIMUM_GAP_DECISECONDS = 3_600_000;
 
+/** The most a `countdown` says is left, in milliseconds: an hour. */
+export const MAXIMUM_COUNTDOWN_MS = 3_600_000;
+
 /**
  * The most W/kg a standings row carries, in tenths: 100 W/kg, five times the
  * 18 W/kg five-second ceiling of ADR 0028 Q3. A room clamps a higher figure to
@@ -434,7 +437,7 @@ export const MESSAGE_FIELDS = {
   countdown: {
     // An hour at most: no room is configured with a longer countdown (#785), and an
     // event's is made at most 30 minutes before its start (#5130).
-    startsInMs: { shape: { kind: 'integer', minimum: 0, maximum: 3_600_000 } },
+    startsInMs: { shape: { kind: 'integer', minimum: 0, maximum: MAXIMUM_COUNTDOWN_MS } },
   },
   name: {
     riderId: { shape: RIDER_ID },

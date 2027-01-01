@@ -141,9 +141,14 @@ describe('the first *Join* makes the event’s one room (D-1.4)', () => {
     expect(roomOf(await w.call('POST', JOIN, { token }))).toBe(first);
     expect(roomOf(await w.call('POST', `/v1/events/${OTHER}/join`, { token }))).not.toBe(first);
     await w.rooms.roomLetGo(first, 'closed');
+    // A room that is over keeps no copy of the grades; the next has them from the event.
+    const gradesOf = async (roomId: string) =>
+      (await w.freshRead((store) => store.getRoomCourse(roomId)))?.grades;
+    expect(await gradesOf(first)).toEqual([]);
     const next = await w.call('POST', JOIN, { token });
     expect(next.status).toBe(200);
     expect(roomOf(next)).not.toBe(first);
+    expect(await gradesOf(roomOf(next))).toEqual(COURSE.grades);
   });
 
   it('closes a room of another release’s physics, which nothing here could open, and makes one', async () => {
@@ -228,6 +233,16 @@ describe('when *Join* is open', () => {
 });
 
 describe('who may join', () => {
+  it('is nobody yet on a running instance: the events’ own switch does not serve it', async () => {
+    const w = await start(20, { config: { legal: EVENTS_ON.config.legal } });
+    const { token } = await riderIn(w);
+    expect((await w.call('GET', `/v1/events/${ID}`, { token })).status).toBe(200);
+    const nowhere = await w.call('POST', '/v1/no-such-route', { token });
+    expect(nowhere.status).toBe(404);
+    expect(await w.call('POST', JOIN, { token })).toEqual(nowhere);
+    expect(rooms(w)).toEqual([]);
+  });
+
   it('needs the rider to have said they are 18 or over', async () => {
     const w = await start();
     const { token } = await riderIn(w, false);
@@ -323,6 +338,7 @@ describe('coming back, and the one question (D-16.4)', () => {
     database.close();
     const ann = await riderIn(w);
     const roomId = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    w.eventAdmissions.arriving('socket-1');
     w.eventAdmissions.connected('socket-1', ann.athleteId, roomId);
     expect(asked).toHaveLength(1);
     // From here the answer is no: her membership has ended.

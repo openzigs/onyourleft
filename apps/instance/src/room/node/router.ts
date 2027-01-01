@@ -1182,6 +1182,9 @@ export class RoomRouter {
           count: message.count,
         });
         return;
+      case 'failed':
+        this.#options.event?.('unhandled', { route: null, error: message.error });
+        return;
       case 'item-event':
         // A lap race's item event (#1909): the room, a rider id, what happened
         // and an item key — no athlete, no name, no place.

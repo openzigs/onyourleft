@@ -839,6 +839,8 @@ describe('a race, as the room says it — #785', () => {
     const clock = new ManualClock();
     const s = await joined(room, clock);
     room.send({ type: 'countdown', startsInMs: 5_000 });
+    // Nor held: this ride was not joined as one that starts by its room's clock.
+    expect(s.race()).toEqual({ kind: 'not-a-race' });
     room.frame(1, [frameRider(3, 4)]);
     expect(s.race()).toEqual({ kind: 'not-a-race' });
   });
@@ -848,9 +850,10 @@ describe('an upcoming group ride on its start line — #5130', () => {
   it('counts down on the room’s duration as a race does, and is over with the first frame', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
-    const s = await joined(room, clock);
-    // Any other ride is held by nothing.
-    expect(s.race()).toEqual({ kind: 'not-a-race' });
+    const s = session(room, clock, undefined, true);
+    await flush();
+    room.accept();
+    room.welcome(3);
     await clock.advance(2_000);
     room.send({ type: 'countdown', startsInMs: 10_000 });
     expect(s.race()).toEqual({ kind: 'counting', endsAtLocalMs: 12_000, ride: true });
@@ -876,8 +879,12 @@ describe('an upcoming group ride on its start line — #5130', () => {
   it('is held by no room that refused the rider, though it had counted them down', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
-    const s = await joined(room, clock);
+    const s = session(room, clock, undefined, true);
+    await flush();
+    room.accept();
+    room.welcome(3);
     room.send({ type: 'countdown', startsInMs: 60_000 });
+    expect(s.race().kind).toBe('counting');
     room.send({ type: 'refuse', reason: 'room-closed' });
     room.closeFromServer(4005, 'room-closed');
     expect(s.status.kind).toBe('refused');

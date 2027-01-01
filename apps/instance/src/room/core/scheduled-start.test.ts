@@ -6,6 +6,7 @@
  * rider starts, holds or delays it.
  */
 
+import { encodeMessage, type RoomMessage } from '@onyourleft/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { FLAT_COURSE, helloText, lastFrame, reportText, sentTo, testRoom } from './room-testing.ts';
@@ -30,6 +31,19 @@ describe.each(['ride', 'race'] as const)('a scheduled %s', (kind) => {
       type: 'countdown',
       startsInMs: 1,
     });
+  });
+
+  it('says an hour where more is left, as a clock set back leaves, and starts on its time', () => {
+    const room = ride({ kind, startsAtMs: 3 * 3_600_000 });
+    room.receive(1, helloText('ticket-ann'), 2.5 * 3_600_000);
+    room.disconnect(1, 2.5 * 3_600_000);
+    const back = room.receive(2, helloText('ticket-ann'), 3_600_000);
+    const said = sentTo(back, 2).find((m) => m.type === 'countdown');
+    expect(said).toEqual({ type: 'countdown', startsInMs: 3_600_000 });
+    // What the wire will carry, which is what a longer one is not.
+    expect(() => encodeMessage(said as RoomMessage)).not.toThrow();
+    room.tick(3 * 3_600_000 - 1);
+    expect(room.view().phase).toBe('countdown');
   });
 
   it('moves nobody before its time, whatever they pedal, and starts on it', () => {

@@ -305,7 +305,12 @@ describe('who is refused, before any event is read', () => {
   it('is off until the operator turns it on, and public rooms do not', async () => {
     for (const options of [
       { config: {} },
-      { config: { legal: { ...EVENTS_ON.config.legal, events: false, publicRooms: true } } },
+      {
+        config: {
+          ...EVENTS_ON.config,
+          legal: { ...EVENTS_ON.config.legal, events: false, publicRooms: true },
+        },
+      },
     ]) {
       const w = await start(options);
       const { token } = await riderIn(w);
