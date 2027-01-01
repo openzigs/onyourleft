@@ -66,10 +66,20 @@ export async function holdsAnything(
 }
 
 /** The recordings not yet saved as rides, which no export carries. */
-function unsaved({ sessions, unreadable }: AthleteHoldings['recordings']): readonly string[] {
-  return [...sessions.filter((recording) => recording.savedAs === undefined), ...unreadable].map(
+function unsaved(recordings: AthleteHoldings['recordings']): readonly string[] {
+  return [...recordingsToSave(recordings), ...recordings.unreadable].map(
     (recording) => `recording ${String(recording.id)}`,
   );
+}
+
+/**
+ * Those of them that the Ride screen can save, so the rider can put it right —
+ * #5189. One that cannot be read can only be discarded there.
+ */
+export function recordingsToSave({
+  sessions,
+}: AthleteHoldings['recordings']): AthleteHoldings['recordings']['sessions'] {
+  return sessions.filter((recording) => recording.savedAs === undefined);
 }
 
 /**

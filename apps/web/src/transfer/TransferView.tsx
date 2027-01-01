@@ -73,7 +73,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { heldInCopy, holdsAnything, stillHolds } from './held';
+import { heldInCopy, holdsAnything, recordingsToSave, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -132,6 +132,7 @@ import {
   eraseDecision,
   eraseDevice,
   eraseSentence,
+  recordingsNotInCopyText,
   type CopyState,
   type EraseRefusal,
 } from './erase-device';
@@ -1329,13 +1330,14 @@ function TakeEverythingPanel({
       const unchecked = ended.kind === 'unchecked';
       if (!unchecked) for (const mark of report.carried) carried.current.add(mark);
       const current = !stale && (await holdsEverything(carried.current, port));
+      const recordings = current ? 0 : await recordingsIn(port);
       if (current) saved = { at: new Date(), carried: carried.current };
       setArchived({
         tone:
           !unchecked && isWhole(report, format) && (current || report.continueAfter !== undefined)
             ? 'success'
             : 'warning',
-        text: archiveSentence(report, { format, resumed, current, stale, unchecked }),
+        text: archiveSentence(report, { format, resumed, current, stale, unchecked, recordings }),
       });
     } catch (error) {
       setArchived(ARCHIVE_NOT_SAVED[failureOf(error)]);
@@ -1500,7 +1502,10 @@ function TakeEverythingPanel({
         </StatusMessage>
       ) : null}
       {report === undefined ? null : (
-        <StatusMessage tone={report.failed === 0 ? 'success' : 'warning'} live>
+        <StatusMessage
+          tone={report.failed === 0 && report.unreadable === 0 ? 'success' : 'warning'}
+          live
+        >
           {everythingSentence(report, resumedRun)}
         </StatusMessage>
       )}
@@ -1563,6 +1568,15 @@ async function holdsEverything(carried: ReadonlySet<string>, port: TransferPort)
   }
 }
 
+/** How many recordings here could still be saved as rides. Not known is none. */
+async function recordingsIn(port: TransferPort): Promise<number> {
+  try {
+    return recordingsToSave((await port.store.readHoldings(port.athleteId)).recordings).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** What single rides lost in a format that holds the rest of them. */
 function lostIn(report: AccountExportReport): readonly string[] {
   return [...new Set(report.outcomes.flatMap((each) => each.lost))];
@@ -1576,6 +1590,7 @@ function isWhole(report: AccountExportReport, format: ActivityFileFormat): boole
   return (
     format === 'fit' &&
     report.failed === 0 &&
+    report.unreadable === 0 &&
     lostIn(report).length === 0 &&
     (report.continueAfter !== undefined || report.pictures.written === report.pictures.kept)
   );
@@ -1590,6 +1605,7 @@ export function archiveSentence(
     current = true,
     stale = false,
     unchecked = false,
+    recordings = 0,
   }: {
     readonly format?: ActivityFileFormat;
     /** An earlier file holds the rides before these. */
@@ -1600,6 +1616,8 @@ export function archiveSentence(
     readonly stale?: boolean;
     /** Whether the system took it and the app could not see all of it there. */
     readonly unchecked?: boolean;
+    /** How many recordings that no export carries could be saved as rides (#5189). */
+    readonly recordings?: number;
   } = {},
 ): string {
   const count = (many: number, one: string): string =>
@@ -1628,8 +1646,15 @@ export function archiveSentence(
       : [
           ...(missing === 0 ? [] : [`${count(missing, 'picture')} you kept did not fit in it.`]),
           ...(resumed && !stale ? ['That is the end of your library.'] : []),
-          ...(current || unchecked || !isWhole(report, format) ? [] : [COPY_NOT_CONFIRMED_TEXT]),
+          ...(current || unchecked || !isWhole(report, format)
+            ? []
+            : [
+                COPY_NOT_CONFIRMED_TEXT,
+                ...(recordings === 0 ? [] : [recordingsNotInCopyText(recordings)]),
+              ]),
         ]),
+    // #5208: a zone or a route that could not be read, whatever the format.
+    ...(report.unreadable === 0 ? [] : [COPY_NOT_CONFIRMED_TEXT]),
   ].join(' ');
 }
 
@@ -1676,7 +1701,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
     // the library is now behind you.
     parts.push('that is the end of your library');
   }
-  return `${parts.join('; ')}.`;
+  return `${parts.join('; ')}.${report.unreadable === 0 ? '' : ` ${COPY_NOT_CONFIRMED_TEXT}`}`;
 }
 
 /**

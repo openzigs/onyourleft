@@ -17,11 +17,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Download, type Page } from '@playwright/test';
 
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
 import { MAP_NOTICE_LABEL, MAP_NOTICE_TEXT } from '../src/map/MapHostNotice';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
+import { SEND_RIDE_LABEL, UPLOAD_PAGE_URL } from '../src/send-ride/send-ride';
 import { hrefFor, routeById } from '../src/shell/routes';
 import { carryOver } from '../tools/web-app/carry-over';
 import { filesUnder, namedByContents } from '../tools/web-app/web-app-build';
@@ -32,6 +33,17 @@ const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUTPUT = join(WEB, 'web-app', 'dist');
 const TILES = new URL(PUBLISHED_BASEMAP_URL).origin;
 const INSTANCE = routeById('instance');
+/** A made-up ride, from the importer's own fixtures. */
+const RIDE_FILE = join(
+  WEB,
+  '..',
+  '..',
+  'packages',
+  'fit',
+  'fixtures',
+  'corpus',
+  'nominal-ride.gpx',
+);
 
 let scratch: string;
 let first: string;
@@ -404,6 +416,66 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     expect(reloaded?.fromServiceWorker()).toBe(true);
     expect(reloaded?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'");
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+});
+
+test.describe('Send to Strava in the browser copy — #5103', () => {
+  // ⚠️ Nothing here may reach Strava. The address is answered below, and a request that
+  // is not answered there goes to a proxy that is not there, and fails.
+  test.use({ proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' } });
+
+  test('saves one file and opens the upload page once, with no opener and no referrer', async ({
+    page,
+    context,
+  }) => {
+    const violations = await watchPolicy(page);
+    const asked: { readonly url: string; readonly referrer: string | undefined }[] = [];
+    // The context's, which answers a new tab's first request too.
+    await context.route(/^https:\/\/([^/]+\.)?strava\.com\//, async (route) => {
+      const request = route.request();
+      asked.push({ url: request.url(), referrer: (await request.allHeaders())['referer'] });
+      await route.fulfill({ contentType: 'text/html', body: '<h1>Answered by the test</h1>' });
+    });
+    const downloads: Download[] = [];
+    page.on('download', (download) => downloads.push(download));
+    const tabs: Page[] = [];
+    context.on('page', (tab) => tabs.push(tab));
+
+    await page.goto(`${server.origin}/${hrefFor(routeById('transfer'))}`);
+    await page.locator('#oyl-import-files').setInputFiles(RIDE_FILE);
+    await page.getByRole('button', { name: 'Import 1 file' }).click();
+    await expect(page.getByRole('cell', { name: 'Imported', exact: true })).toBeVisible();
+    await page.goto(`${server.origin}/${hrefFor(routeById('activities'))}`);
+    await page.locator('main [data-oyl-pane="list"] a[data-oyl-select]').first().click();
+    const send = page.getByRole('button', { name: SEND_RIDE_LABEL });
+    await expect(send).toBeVisible();
+    expect(tabs).toEqual([]);
+    expect(downloads).toEqual([]);
+
+    await send.click();
+    await expect(page.locator('.oyl-send-ride__said')).toBeVisible();
+    await expect.poll(() => tabs.length).toBe(1);
+    const [tab] = tabs;
+    if (tab === undefined) throw new Error('no tab was opened');
+    await expect(tab.getByRole('heading', { name: 'Answered by the test' })).toBeVisible();
+    expect(tab.url()).toBe(UPLOAD_PAGE_URL);
+    expect(
+      await tab.evaluate(() => ({ opener: window.opener as unknown, from: document.referrer })),
+    ).toEqual({ opener: null, from: '' });
+    expect(asked).toEqual([{ url: UPLOAD_PAGE_URL, referrer: undefined }]);
+
+    await expect.poll(() => downloads.length).toBe(1);
+    expect(downloads[0]?.suggestedFilename()).toMatch(/\.fit$/);
+    // The bytes the rider was given: a FIT file says so at its ninth byte.
+    const saved = readFileSync((await downloads[0]?.path()) ?? '');
+    expect(saved.subarray(8, 12).toString('latin1')).toBe('.FIT');
+
+    // Still one of each, once the button is the rider's again; and the app stayed where it was.
+    await expect(send).toBeEnabled();
+    expect(tabs).toHaveLength(1);
+    expect(downloads).toHaveLength(1);
+    expect(new URL(page.url()).origin).toBe(server.origin);
+    expect(await violations()).toEqual([]);
   });
 });
 

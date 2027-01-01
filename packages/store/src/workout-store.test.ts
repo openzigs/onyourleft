@@ -23,7 +23,7 @@ import {
 } from '@onyourleft/domain';
 
 import { deleteActivityStore, openActivityStore } from './activity-store';
-import { StoreDecodeError, StoreReferentialError, StoreValidationError } from './errors';
+import { StoreDecodeError, StoreReferentialError } from './errors';
 import { athleteId, workoutId } from './ids';
 import { fromPersistedWorkout, toPersistedWorkout, type PersistedWorkout } from './persisted';
 import { SCHEMA_VERSIONS, STORES_V7, TABLE } from './schema';
@@ -232,7 +232,7 @@ describe('a row that is not a workout is refused rather than ridden', () => {
 
   it('refuses an id that is blank', () => {
     const row = { ...rowFor(toPersistedWorkout(workoutFor(ATHLETE_A)).blocks), id: '   ' };
-    expect(() => fromPersistedWorkout(row)).toThrow(StoreValidationError);
+    expect(() => fromPersistedWorkout(row)).toThrow(StoreDecodeError);
   });
 
   it('reads a row written before updatedAt existed as unedited', () => {
