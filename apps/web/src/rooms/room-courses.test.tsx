@@ -193,6 +193,11 @@ describe('the room’s route list holds the built-in courses — #4590, ADR 0115
     expect(document.body.textContent).toContain(ROOMS_WHAT_IS_SENT);
     expect(ROOMS_WHAT_IS_SENT).toContain('For a course that comes with the app');
     expect(ROOMS_WHAT_IS_SENT).toContain('not its roads');
+    // The other riders in a race see a flag while it runs, not only in its
+    // result: `RaceStandings.tsx` draws it on the rider's line.
+    expect(ROOMS_WHAT_IS_SENT).toContain(
+      'how many seconds ahead or behind them you are, and any flag the room raised for a figure past its limit, and after it its result: your name, place, time, watts per kilogram and any such flag. The route is deleted from the instance when the room is over',
+    );
   });
 });
 
