@@ -45,11 +45,11 @@
  *
  * ## What it gets wrong, stated
  *
- * The bicycle itself is drawn LEVEL on a road that climbs (`port.ts`
- * §`RiderMarker` carries a heading and no pitch), and the blob is level with
- * it, lifted {@link CONTACT_SHADOW_LIFT_METRES}. On a 10 % grade the uphill end
- * of a 1.7 m blob is 8 cm under the road surface and the depth test hides it —
- * which is where the wheel is buried too. And it is one ellipse for a shape
+ * The bicycle itself is drawn LEVEL on a road that climbs, so its uphill wheel
+ * is buried. ⚠️ **The shadow is not level with it, since #5026**
+ * ({@link onTheSlope}): it was, and on a 10 % grade the uphill end of a 1.7 m
+ * blob was 8 cm under the road, whose depth hid it along one straight line
+ * across the road. It is one ellipse for a shape
  * that is not one: a rider's shadow has a head and two wheels in it. The shadow
  * MAP rung (`quality.ts` §`RIDER_SHADOW_MAP_RUNG`) is what draws the real shape.
  *
@@ -246,4 +246,34 @@ export function placeContactShadow(
   into.halfAlong = BICYCLE_LENGTH_METRES / 2 + along / 2;
   into.halfAcross = FOOTPRINT_HALF_WIDTH_METRES + across / 2;
   return true;
+}
+
+/**
+ * Lays a shadow's quad on the road under its rider, where that road climbs —
+ * #5026. `matrix` is the sixteen numbers of the quad's own, column by column,
+ * that lays it level through the marker; each of its points is raised by what
+ * the road rises from the marker to there, and none is moved along the ground:
+ * the shadow's shape from above is as it was cast.
+ *
+ * ⚠️ The LENGTH it is cast to is still a level road's: a low sun up a climb
+ * throws a shorter one. Allocates nothing.
+ */
+export function onTheSlope(
+  matrix: { [index: number]: number },
+  marker: Pick<RiderMarker, 'x' | 'z' | 'headingX' | 'headingZ' | 'roadRise'>,
+): void {
+  const rise = marker.roadRise ?? 0;
+  if (rise === 0) return;
+  const x = rise * marker.headingX;
+  const z = rise * marker.headingZ;
+  for (let column = 0; column <= 8; column += 8) {
+    matrix[column + 1] =
+      (matrix[column + 1] as number) +
+      x * (matrix[column] as number) +
+      z * (matrix[column + 2] as number);
+  }
+  matrix[13] =
+    (matrix[13] as number) +
+    x * ((matrix[12] as number) - marker.x) +
+    z * ((matrix[14] as number) - marker.z);
 }

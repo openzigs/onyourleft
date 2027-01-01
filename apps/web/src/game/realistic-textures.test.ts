@@ -4424,6 +4424,20 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
       }
       return points * step * step;
     };
+    // #5026: and a wheel's shadow is no hoop: behind the rear hub, past the
+    // frame, where its spokes alone stand, it covers what they do.
+    // And so ahead of the front one, past the shoe.
+    const { AERO_FRONT_HUB_Z, AERO_REAR_HUB_Z, wheelHaze } = await import('./aero-bike');
+    for (const each of [day, dusk]) {
+      for (const [hub, off] of [
+        [AERO_REAR_HUB_Z, -0.15],
+        [AERO_FRONT_HUB_Z, 0.2],
+      ] as const) {
+        const cast = silhouettes.silhouetteCoverage(each, { x: 1, z: 0 }, 0.34, hub + off, 200);
+        expect(cast, String(hub)).toBeGreaterThan(0.6 * wheelHaze(Math.abs(off)));
+        expect(cast, String(hub)).toBeLessThan(0.5);
+      }
+    }
     // The road more than 0.9 covered in the shadow approved on 2026-11-28,
     // measured the same way on `main` at d392e176f, by the rider's heading.
     // ⚠️ At 45° the sun is in line with the bicycle and that build drew 2.10 m²:

@@ -109,8 +109,11 @@ describe('the ride clock outlives the ride screen', () => {
     const stub = stubRideController(ridingSnapshot());
     await openApp(stub);
     await tickFor(TICK_INTERVAL_MILLISECONDS);
+    expect(stub.calls.clocks).toBe(1);
     mounted?.unmount();
     mounted = undefined;
+    // And the controller is told: a trainer still walking up steps on it.
+    expect(stub.calls.clocks).toBe(0);
 
     const after = stub.calls.tick;
     await tickFor(TICK_INTERVAL_MILLISECONDS * 3);

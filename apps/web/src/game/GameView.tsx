@@ -465,6 +465,7 @@ import {
 import { GroupPlanner, groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
+  groupPullOffWithin,
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
@@ -7224,6 +7225,14 @@ function GameScreen({
           groupRide: racing === undefined && grouping !== undefined,
           // #4363: and this ride's own memory of its cars, the same every frame.
           movingCarMemory: (movingCarMemoryRef.current ??= movingCarMemory()),
+          // #4374: and whether a member may soon pull off into the cars' lane, so
+          // none that would meet them there comes into view. Optional the
+          // unsafe way round (`scene.ts`), so `group-ride-wiring.test.tsx`
+          // reads it back off every frame's input.
+          pullOffWithin:
+            racing === undefined && grouping !== undefined
+              ? (seconds) => groupPullOffWithin(grouping, seconds)
+              : undefined,
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
@@ -7540,7 +7549,11 @@ function GameScreen({
               names,
               world,
               view.hasContext
-                ? nameTags(frame, { width: world.clientWidth, height: world.clientHeight })
+                ? nameTags(
+                    frame,
+                    { width: world.clientWidth, height: world.clientHeight },
+                    view.drawnWorld,
+                  )
                 : [],
             );
           }

@@ -988,3 +988,68 @@ it('keeps no timer once the ride goes on or has ended', async () => {
   mounted = undefined;
   expect(vi.getTimerCount()).toBe(0);
 });
+
+/** Renders nothing until told to throw, which no boundary here catches. */
+function Crash({ now }: { readonly now: boolean }): null {
+  if (now) throw new Error('a render that throws');
+  return null;
+}
+
+describe('a crash that takes the whole page down on a descent lets the trainer go', () => {
+  it.each(['above the game', 'below the game'])(
+    'with the ride’s clock %s: the flat road and one Stop, in the same pass',
+    async (where) => {
+      const bench = await onTheBench();
+      const page = (crash: boolean) => {
+        const clock = <RideSession key="clock" controller={bench.controller} />;
+        const game = (
+          <GameView
+            key="game"
+            port={{
+              listRoutes: () => Promise.resolve([DESCENT]),
+              loadGhost: () => Promise.resolve(undefined),
+              readSensors: () => ({
+                rider: { power: watts(250), live: true, paired: true },
+                cadence: { value: 88, live: true, paired: true },
+                heartRate: { value: 142, live: true, paired: true },
+              }),
+            }}
+            trainer={trainer}
+            renderer={create}
+            now={clockNow}
+          />
+        );
+        return (
+          <>
+            {where === 'above the game' ? [clock, game] : [game, clock]}
+            <Crash now={crash} />
+          </>
+        );
+      };
+      const trainer = gameTrainerPortOver(bench.controller);
+      const create = () => Promise.resolve(renderer);
+      const clockNow = () => nowMs;
+      mounted = await mount(page(false));
+      await settle();
+      await press(
+        queryAll<HTMLButtonElement>(root(), 'button').find((each) =>
+          (each.textContent ?? '').startsWith('Ride '),
+        ),
+      );
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      await rideFor(15);
+      expect(bench.told().at(-1)).toBe('-6 %');
+
+      await expect(mounted.rerender(page(true))).rejects.toThrow('a render that throws');
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(mounted.container.textContent).toBe('');
+      const told = bench.told();
+      expect(told.slice(-2)).toStrictEqual(['0 %', 'stop']);
+      expect(told.filter((each) => each === 'stop')).toHaveLength(1);
+
+      // Nothing is left to send it, and nothing sends it twice.
+      await waitFor(10);
+      expect(bench.told()).toStrictEqual([]);
+    },
+  );
+});

@@ -69,7 +69,12 @@ const DAY: WorldStyle = {
     ambient: 0.4,
     direct: 0.9,
   },
-  snow: { bareColour: 0x777777, aboveSnowMetres: 2000, winterLoweringMetres: 300 },
+  snow: {
+    bareColour: 0x777777,
+    aboveSnowMetres: 2000,
+    winterLoweringMetres: 300,
+    summerRaisingMetres: 0,
+  },
 };
 
 /** sRGB channels of `colour`. */

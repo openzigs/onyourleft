@@ -538,6 +538,7 @@ import {
   CASTS_CONTACT_SHADOW,
   CONTACT_SHADOW_DARKNESS,
   CONTACT_SHADOW_LIFT_METRES,
+  onTheSlope,
   placeContactShadow,
   sunThrowPerMetre,
   type ContactShadow,
@@ -5327,7 +5328,9 @@ export class ContactShadowBelt {
       this.#position.set(shadow.x, shadow.y, shadow.z);
       this.#turn.setFromAxisAngle(this.#up, shadow.yaw);
       this.#stretch.set(shadow.halfAcross, 1, shadow.halfAlong);
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#stretch));
+      this.#matrix.compose(this.#position, this.#turn, this.#stretch);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       slot += 1;
     }
     this.#mesh.count = slot;
@@ -5342,6 +5345,9 @@ export class ContactShadowBelt {
     this.#material.dispose();
   }
 }
+
+/** Where the realistic bicycle's two hubs are along it. */
+const AERO_HUBS_Z = [AERO_REAR_HUB_Z, AERO_FRONT_HUB_Z] as const;
 
 /** The blob's instance attribute: how much of its rider is faded out — #2596. */
 const BLOB_FADED_ATTRIBUTE = 'oylFaded';
@@ -5633,7 +5639,9 @@ export class RiderSilhouetteBelt {
       }
       this.#position.set(marker.x, marker.y + CONTACT_SHADOW_LIFT_METRES, marker.z);
       this.#turn.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#unit));
+      this.#matrix.compose(this.#position, this.#turn, this.#unit);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       this.#throws.setXYZW(slot, this.#throw.x, this.#throw.z, faded, 0);
       slot += 1;
     }
@@ -7715,8 +7723,8 @@ export class HorizonRing {
    * Centres the ring on the camera, and colours it from this frame's world
    * and `horizon` — the colour the view's fog is this frame, in linear light.
    *
-   * `crestFloor` is the lowest any crest is drawn, in local metres, reached by
-   * lifting the whole ridge so its shape is kept: nothing in
+   * `crestFloor` is where the lowest crest is drawn, in local metres, reached by
+   * moving the whole ridge, up or down (#5026), so its shape is kept: nothing in
    * the stylised world, and in the realistic world the photograph's own
    * skyline (`realistic-light.ts` §`skylineCrestFloor`, #544) — which follows
    * the eye and binds on practically every realistic frame, so there the
@@ -7754,7 +7762,7 @@ export class HorizonRing {
     if (this.#built !== relief || this.#floor !== crestFloor) {
       this.#built = relief;
       this.#floor = crestFloor;
-      // #544: the WHOLE ridge is lifted until its lowest crest meets the
+      // #544: the WHOLE ridge is moved until its lowest crest meets the
       // floor, never each crest clamped to it — clamping flattened every low
       // crest onto one level line, which is a hard straight edge of its own.
       const lift = ridgeLift(relief.tops, crestFloor);
@@ -27123,8 +27131,8 @@ export class RealisticRiderBelt {
     rider.root.visible = false;
     const triangles = new Float32Array(corners);
     return {
-      day: softenedSilhouette(triangles, DAY_RIM),
-      dusk: softenedSilhouette(triangles, DUSK_RIM),
+      day: softenedSilhouette(triangles, DAY_RIM, AERO_HUBS_Z),
+      dusk: softenedSilhouette(triangles, DUSK_RIM, AERO_HUBS_Z),
     };
   }
 
@@ -40004,7 +40012,12 @@ class ThreeGameView implements GameView {
     horizonColour: UNSET_COLOUR,
     fogDensity: 0,
     sun: { x: 0, y: 1, z: 0, ambient: 0, direct: 0 },
-    snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
+    snow: {
+      bareColour: UNSET_COLOUR,
+      aboveSnowMetres: 0,
+      winterLoweringMetres: 0,
+      summerRaisingMetres: 0,
+    },
   };
   #widthCssPixels = 1;
   /** #4728: the frame the drawing buffer was last sized for, as {@link #applySize} left it. */
@@ -40300,7 +40313,14 @@ class ThreeGameView implements GameView {
     // #4865, #4886: the ground under its autumn and its bare trees as well.
     const now =
       this.#drawing === 'realistic'
-        ? groundNowIn(frame.world, this.#season.nature.autumn, winter, this.#leaves.bare)
+        ? groundNowIn(
+            frame.world,
+            this.#season.nature.autumn,
+            winter,
+            this.#leaves.bare,
+            // #5026: and with what a summer has melted of the snow above the tree line.
+            this.#season.nature.snowMelted,
+          )
         : groundNowIn(frame.world, 0, 0, 0);
     const { snowCover, drawn: ground } = now;
     // #4710: and the ground's photograph under that snow. @see snowedTexel

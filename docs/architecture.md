@@ -991,12 +991,15 @@ production caller**. Everything about the three file formats stays in the codec;
 the part the codec deliberately does not know about — the 1 Hz sample grid
 [ADR 0011](adr/0011-stream-storage.md) stores a ride on, and the store writes either side of it.
 
-Three things about it are load-bearing rather than incidental:
+Four things about it are load-bearing rather than incidental:
 
 - **The batch is per file.** `import-batch.ts` gives every file its own outcome, named by filename,
   and a failure is an outcome rather than an exception. A bulk export from another platform contains
-  files this project cannot read — a summary spreadsheet, a compressed ride, whatever else — and an
+  files this project cannot read — a summary spreadsheet, a picture, whatever else — and an
   importer that stops at the first one turns a decade of history into "import failed".
+- **A compressed ride is opened on the device, a piece at a time and up to the largest file the
+  importers read** — [#5284](https://github.com/openzigs/onyourleft/issues/5284).
+  `compressed-file.ts` does it for the Files screen alone. A `.zip` is named and not opened.
 - **A distance the file does not state is derived from the track, and only then** —
   [#231](https://github.com/openzigs/onyourleft/issues/231). GPX has no lap totals and no per-point
   cumulative distance, so a file carrying five thousand positions and nothing else imported as

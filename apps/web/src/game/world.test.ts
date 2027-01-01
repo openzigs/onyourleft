@@ -32,6 +32,7 @@ import {
 
 import { relativeLuminance } from '../design/contrast';
 import { CAMERA_BEHIND_METRES } from './camera';
+import { loadBuiltInPresets } from './presets/presets';
 import { CLEAR_DAY_LIGHT } from './realistic-look';
 import { VIEW_AHEAD_METRES, localGroundPosition } from './terrain';
 import {
@@ -559,6 +560,86 @@ describe('the sun', () => {
  * in (`three-renderer.ts` §`#stage`), with the winter `season.ts` §`natureOn`
  * gives the route's own hemisphere and latitude, as `GameView` hands it.
  */
+/**
+ * The snow above the tree line goes in summer — #5026, by the days and the
+ * heights the two Front Range stations `season.ts` §`SNOW_GOES_FROM_DAY` names
+ * have had it, and the built-in climb they stand beside.
+ */
+describe('the snow above the tree line through the year — #5026', () => {
+  const on = (month: number, day: number): CalendarDay => ({ year: 2026, month, day });
+  const coverOn = (profile: RouteProfile, day: CalendarDay): number => {
+    const nature = natureOn(day, routeHemisphere(profile), routeLatitudeMagnitude(profile));
+    return snowCoverIn(worldStyle(profile), nature.winter, nature.snowMelted);
+  };
+
+  it('lies at Echo Lake and Loveland Basin when the stations there have it', () => {
+    const echoLake = routeAt({ latitude: 39.66, altitude: 3249 });
+    const lovelandBasin = routeAt({ latitude: 39.67, altitude: 3478 });
+    for (const station of [echoLake, lovelandBasin]) {
+      for (const day of [on(1, 15), on(3, 1), on(4, 15)]) expect(coverOn(station, day)).toBe(1);
+      for (const day of [on(6, 15), on(7, 15), on(8, 15), on(9, 30)]) {
+        expect(coverOn(station, day)).toBe(0);
+      }
+      expect(coverOn(station, on(11, 1))).toBeGreaterThan(0.5);
+    }
+    expect(coverOn(echoLake, on(5, 1))).toBeGreaterThan(0.95);
+    expect(coverOn(echoLake, on(6, 1))).toBe(0);
+    expect(coverOn(lovelandBasin, on(6, 1))).toBeGreaterThan(0);
+  });
+
+  it('leaves Mount Blue Sky bare in July and white in January, its climb and its segment', async () => {
+    const climbs = (await loadBuiltInPresets()).filter((card) =>
+      card.route.id.startsWith('preset:mount-blue-sky'),
+    );
+    expect(climbs).toHaveLength(2);
+    for (const { route } of climbs) {
+      expect(coverOn(route.profile, on(7, 15))).toBe(0);
+      expect(coverOn(route.profile, on(1, 15))).toBe(1);
+      // And by part on the way, where its patches are (`snow-patches.ts`).
+      const may = coverOn(route.profile, on(5, 20));
+      expect(may).toBeGreaterThan(0);
+      expect(may).toBeLessThan(1);
+    }
+  });
+
+  it('keeps what lies all year, and never raises a start under the tree line', () => {
+    // A glacier's height in the Alps, in the Himalaya and on the equator.
+    for (const [latitude, altitude] of [
+      [46.5, 4200],
+      [30, 6800],
+      [0.5, 5600],
+    ] as const) {
+      expect(coverOn(routeAt({ latitude, altitude }), on(7, 15))).toBe(1);
+    }
+    for (let latitude = 0; latitude <= 89; latitude += 1) {
+      const { summerRaisingMetres } = worldStyle(routeAt({ latitude, altitude: 0 })).snow;
+      expect(summerRaisingMetres).toBeGreaterThan(0);
+    }
+    // Under the tree line nothing of this is drawn, on any day.
+    const valley = routeAt({ latitude: 46, altitude: 900 });
+    for (let month = 1; month <= 12; month += 1) {
+      const nature = natureOn(on(month, 15), 'north', 46);
+      expect(coverOn(valley, on(month, 15))).toBe(snowCoverIn(worldStyle(valley), nature.winter));
+    }
+  });
+
+  it('gives the ground, the grass and what is bare their colours with what has melted', () => {
+    const alpine = worldStyle(routeAt({ latitude: 40, altitude: 3200 }));
+    const july = groundNowIn(alpine, 0, 0, 0, 1);
+    expect(july).toEqual({
+      snowCover: 0,
+      drawn: alpine.snow.bareColour,
+      grass: alpine.snow.bareColour,
+      bare: alpine.snow.bareColour,
+    });
+    const may = groundNowIn(alpine, 0, 0, 0, 0.5);
+    expect(may.drawn).toBe(groundColourIn(alpine, 0, 0.5));
+    expect(may.grass).toBe(may.drawn);
+    expect(may.drawn).not.toBe(alpine.groundColour);
+    expect(may.drawn).not.toBe(alpine.snow.bareColour);
+  });
+});
+
 describe('the ground under the route’s own winter — #1623', () => {
   const on = (month: number, day: number): CalendarDay => ({ year: 2026, month, day });
   const winterOf = (profile: RouteProfile, day: CalendarDay): number =>
@@ -685,6 +766,20 @@ describe('the ground under the route’s own winter — #1623', () => {
     expect(now.drawn).toBe(grassInSeason(groundColourIn(cold, winter), 0.4 * shows, 0.8 * shows));
     expect(now.grass).toBe(grassInSeason(cold.groundColour, 0.4, 0.8));
     expect(now.bare).toBe(grassInSeason(cold.snow.bareColour, 0.4, 0.8));
+  });
+
+  it('turns no stone with the season: a high route’s ground is as grey in winter as in July — #5026', () => {
+    const high = worldStyle(routeAt({ latitude: 40, altitude: 3200 })).snow.bareColour;
+    expect(grassInSeason(high, 1, 0)).toBe(high);
+    expect(grassInSeason(high, 0, 1)).toBe(high);
+    // Half way up to stone it is still grass enough to turn, and less than in the valley.
+    const shift = (altitude: number): number => {
+      const july = worldStyle(routeAt({ latitude: 40, altitude })).snow.bareColour;
+      return (grassInSeason(july, 0, 1) >> 16) / (july >> 16);
+    };
+    expect(shift(0)).toBeGreaterThan(1.07);
+    expect(shift(1000)).toBeGreaterThan(1.02);
+    expect(shift(1000)).toBeLessThan(1.065);
   });
 
   it('dulls the grass under bare trees and yellows it a little, and never browns it — #4886', () => {
