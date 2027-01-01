@@ -568,6 +568,15 @@ for script in daily-check login-push; do
   fi
 done
 
+# One way to send a ping: daily-check.sh calls vps_ping and no curl of its own.
+# shellcheck disable=SC2016 # the script's own text, not an expansion here
+if grep -qF 'vps_ping "${HEALTHCHECKS_URL_FILE}"' "${HERE}/daily-check.sh" &&
+  ! grep -vE '^[[:space:]]*#' "${HERE}/daily-check.sh" | grep -qw curl; then
+  ok "daily-check: the ping goes through vps_ping, like the others"
+else
+  bad "daily-check: the ping goes through vps_ping, like the others"
+fi
+
 # --- host-metrics.sh ---------------------------------------------------------
 
 # A check.sh standing in for the real one: the three checks host-metrics.sh

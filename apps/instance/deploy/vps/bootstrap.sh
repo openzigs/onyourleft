@@ -702,14 +702,16 @@ sshd_free_port() {
 }
 
 # sshd_addresses: the addresses to ask sshd at on port 22, one a line. When the
-# drop-in names the tailnet's, that one alone: an answer anywhere else does not
+# drop-in names the tailnet's, those alone: an answer anywhere else does not
 # prove the one way in that is left once public 22 closes. Otherwise every
 # address that sshd reads from its whole configuration, because another file's
 # ListenAddress can take it off loopback (#5090), with loopback for a wildcard.
 # Loopback too when sshd -T says nothing. It needs /run/sshd, as sshd -t does.
+# On a box with IPv6 off, sshd still lists the IPv6 wildcard and there is no
+# ::1 to ask, so that one is left out when another address is there.
 sshd_addresses() {
   local at
-  at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null | head -n 1)"
+  at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null)"
   if [ -z "${at}" ]; then
     mkdir -p "${R}/run/sshd"
     at="$(sshd -T 2> /dev/null | awk '
@@ -719,22 +721,27 @@ sshd_addresses() {
         if ($2 == "::") $2 = "::1"
         print $2
       }')"
+    if [ ! -s "${R}/proc/net/if_inet6" ] && grep -qvx '::1' <<< "${at}"; then at="$(grep -vx '::1' <<< "${at}")"; fi
   fi
   printf '%s\n' "${at:-127.0.0.1}"
 }
 
-# sshd_answers: sshd gives its host key at one of sshd_addresses. A key means a
-# whole key exchange: an sshd that accepts a connection and drops it (#5069)
-# gives none. A line that starts with # is no key: a newer ssh-keyscan prints
-# sshd's greeting that way, on stdout. Asked ten times, because sshd turns some
-# connections away while scanners hold many open.
+# sshd_answers: sshd gives its host key at every one of sshd_addresses: an
+# answer at one says nothing of another, which can be the one the owner logs in
+# at. A key means a whole key exchange: an sshd that accepts a connection and
+# drops it (#5069) gives none. A line that starts with # is no key: a newer
+# ssh-keyscan prints sshd's greeting that way, on stdout. Each is asked ten
+# times, because sshd turns some connections away while scanners hold many open.
 sshd_answers() {
-  local at addresses
-  addresses="$(sshd_addresses)"
+  local at silent left
+  silent="$(sshd_addresses)"
   for _ in $(seq 10); do
-    for at in ${addresses}; do
-      grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at}" 2> /dev/null)" && return 0
+    left=''
+    for at in ${silent}; do
+      grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at}" 2> /dev/null)" || left="${left} ${at}"
     done
+    silent="${left}"
+    [ -n "${silent}" ] || return 0
     sleep 1
   done
   return 1
@@ -762,10 +769,10 @@ sshd_put_back() {
   # A first run has no settings of an earlier one to fall back on. A port that
   # scanners keep busy can be the only reason it ends here (#5090).
   if [ -z "${was_dropin}" ]; then
-    printf 'bootstrap: SSH is not hardened: this run took its new settings out again. Run it again once a new SSH login works\n' >&2
+    printf 'bootstrap: SSH is not hardened: this run took its new settings out again, and did not reach the firewall step. Run it again once a new SSH login works\n' >&2
   fi
   sshd_start "${unit}" && stop "sshd hardened" "$1; the previous arrangement is back, and sshd answers"
-  printf 'bootstrap: no new SSH login works. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
+  printf 'bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
   stop "sshd hardened" "$1, and the previous arrangement does not answer either"
 }
 

@@ -142,8 +142,8 @@ What it does, in short (the script's header says why for each):
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user. It runs sshd as `ssh.service` instead of from
   Ubuntu's `ssh.socket`, ends an old sshd that still holds port 22, and keeps open sessions. Then it asks
-  the new sshd for its host key, at an address sshd listens on, and if none comes it puts the previous
-  arrangement back;
+  the new sshd for its host key, at every address sshd listens on, and if one does not answer it puts
+  the previous arrangement back;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
   incoming, allow 80/tcp and 443/tcp, allow 22/tcp **only on the tailnet**, logging off. It compares
   rules by what they mean, not by how ufw words them, and never deletes the tailnet SSH rule;
@@ -323,10 +323,12 @@ When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of 
   terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
   again. On a first run it also prints `SSH is not hardened`, because there is no earlier run's setting
   to keep: password login and the old key exchanges are as the image left them until a run passes this
-  step. Scanners that keep public port 22 busy can be the whole reason, and then the next run passes.
-- **`the previous arrangement does not answer either`.** No new SSH login works, on the public address
-  or over the tailnet: a connection opens and is dropped at once, or is refused. **Keep your open
-  session.** The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
+  step. The run stops there, so it has not set up the firewall either. Scanners that keep public port 22 busy can be the whole reason, and then the next run passes.
+- **`the previous arrangement does not answer either`.** sshd is silent at one or more of the addresses it
+  is set to listen on, so a new login may not work: a connection opens and is dropped at once, or is
+  refused. **Keep your open session.** An old `ListenAddress` for an address the box no longer has gives
+  the same line: `sudo sshd -T | grep -i listenaddress` lists them, and one that is wrong comes out of
+  its file in `/etc/ssh`. The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
   separation directory: /run/sshd` mean an old sshd still holds the port.
 
 A bootstrap from before #5069 could leave a stock Ubuntu 24.04 box that way with no warning but

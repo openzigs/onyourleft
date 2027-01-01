@@ -27,13 +27,6 @@ R="${OYL_VPS_TEST_ROOT:-}"
 HEALTHCHECKS_URL_FILE="${R}/etc/onyourleft/healthchecks-url"
 NTFY_URL_FILE="${R}/etc/onyourleft/ntfy-url"
 
-# first_https <file>: its first line when that is an https URL, else nothing.
-first_https() {
-  local url
-  url="$(head -n 1 "$1" 2> /dev/null | tr -d '\r')"
-  case "${url}" in https://?*) printf '%s' "${url}" ;; esac
-}
-
 out="$(bash "${HERE}/check.sh" --inside 2>&1)"
 code=$?
 printf '%s\n' "${out}" | grep -E '^(PASS|FAIL) '
@@ -41,13 +34,11 @@ fails="$(grep -c '^FAIL ' <<< "${out}")"
 passes="$(grep -c '^PASS ' <<< "${out}")"
 
 if [ "${code}" -eq 0 ] && [ "${fails}" -eq 0 ] && [ "${passes}" -gt 0 ]; then
-  url="$(first_https "${HEALTHCHECKS_URL_FILE}")"
-  if [ -z "${url}" ]; then
+  if ! vps_url_config "${HEALTHCHECKS_URL_FILE}" > /dev/null; then
     printf 'FAIL daily check: healthchecks pinged -- no ping URL in %s\n' "${HEALTHCHECKS_URL_FILE#"${R}"}"
     exit 1
   fi
-  # --retry-max-time: no Retry-After holds the run up (#5082, lib.sh vps_ping).
-  if curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 --retry-max-time 20 -o /dev/null "${url}" > /dev/null 2>&1; then
+  if vps_ping "${HEALTHCHECKS_URL_FILE}"; then
     printf 'PASS daily check: healthchecks pinged\n'
     exit 0
   fi

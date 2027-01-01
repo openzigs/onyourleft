@@ -469,6 +469,9 @@ new_box() {
   write_fakes
   ROOT="${tmp}/root"
   S="${tmp}/state"
+  # The box has IPv6: the kernel lists ::1 first.
+  mkdir -p "${ROOT}/proc/net"
+  printf '00000000000000000000000000000001 01 80 10 80       lo\n' > "${ROOT}/proc/net/if_inet6"
   mkdir -p "${ROOT}/etc/default" "${ROOT}/etc/ufw" "${ROOT}/home/ops/.ssh" "${ROOT}/var/log" \
     "${S}/keys" "${S}/sessions"
   printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_CODENAME=noble\n' > "${ROOT}/etc/os-release"
@@ -1204,8 +1207,8 @@ printf 'other\n' > "${S}/old-sshd-name"
 : > "${S}/alias-loses-sshd"
 printf '%s\n' "${old}" > "${S}/old-sshd"
 run_bootstrap
-check "another program on port 22 is not ended; FAIL says no login works and names both ways back" \
-  '[ "${code}" -ne 0 ] && alive "${old}" && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && grep -q "^bootstrap: no new SSH login works. .*restart the box from the provider.*console with the break-glass password" <<< "${out}" && pass_or_fail_only && no_values'
+check "another program on port 22 is not ended; FAIL says a login may not work and names both ways back" \
+  '[ "${code}" -ne 0 ] && alive "${old}" && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && grep -q "^bootstrap: sshd does not answer at every address it is set to listen on, so a new SSH login may not work. .*restart the box from the provider.*console with the break-glass password" <<< "${out}" && pass_or_fail_only && no_values'
 end_stand_ins
 
 # The new arrangement does not work: what the box had comes back.
@@ -1246,12 +1249,12 @@ check "sshd does not answer at the tailnet address: systemd reads the new settin
   'reloads_first 2'
 
 new_box
-printf '19\n' > "${S}/keyscan-drops"
+printf '18\n' > "${S}/keyscan-drops"
 run_bootstrap
 check "sshd turns nine tries away (scanners) at both addresses and answers the tenth: no FAIL" '[ "${code}" -eq 0 ]'
 
 # #5090: another file's ListenAddress takes sshd off loopback.
-NOT_HARDENED='bootstrap: SSH is not hardened: this run took its new settings out again. Run it again once a new SSH login works'
+NOT_HARDENED='bootstrap: SSH is not hardened: this run took its new settings out again, and did not reach the firewall step. Run it again once a new SSH login works'
 for listen in 203.0.113.40 2001:db8::40; do
   new_box
   rm "${S}/sessions/3"
@@ -1288,6 +1291,23 @@ run_bootstrap
 check "sshd listens on every IPv6 address alone: IPv6 loopback is asked" \
   'grep -qx "PASS sshd hardened (changed)" <<< "${out}" && [ "$(sort -u "${S}/keyscan-asked")" = ::1 ]'
 
+# An answer at one address says nothing of the next.
+for silent in 203.0.113.40 198.51.100.40; do
+  new_box
+  printf '203.0.113.40\n198.51.100.40\n' > "${S}/sshd-listen"
+  printf '%s\n' "${silent}" > "${S}/no-key-from"
+  run_bootstrap
+  check "sshd listens at two addresses and is silent at one (${silent}): FAIL, ufw untouched" \
+    '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && ! grep -qF "${silent}" <<< "${out}"'
+done
+
+# IPv6 off: sshd still lists the IPv6 wildcard, and there is no ::1.
+new_box
+: > "${ROOT}/proc/net/if_inet6"
+printf '::1\n' > "${S}/no-key-from"
+run_bootstrap
+check "a box with IPv6 off: IPv4 loopback alone is asked, and the run passes" '[ "${code}" -eq 0 ]'
+
 # A port other than 22 is no way in: the firewall allows 22 alone.
 new_box
 printf '203.0.113.40:2222\n' > "${S}/sshd-listen"
@@ -1296,6 +1316,16 @@ printf '127.0.0.1\n' > "${S}/no-key-from"
 run_bootstrap
 check "sshd listens on another port alone: FAIL, ufw untouched" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL sshd hardened" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && ! grep -qF 203.0.113.40 "${S}/keyscan-asked"'
+
+# The move to the tailnet only, silent at the tailnet IPv6 address alone.
+new_box
+rm "${S}/sessions/3"
+run_bootstrap
+session 3 "${TS4}"
+printf '%s\n' "${TS6}" > "${S}/no-key-from"
+run_bootstrap
+check "sshd answers at the tailnet IPv4 address and not at the IPv6 one: FAIL, and public 22 stays open" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- sshd did not answer after the restart${ANSWERS_AGAIN}" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules"'
 
 # The move to the tailnet only, with another file's address that does answer:
 # the tailnet address is the one that has to.
@@ -1310,6 +1340,20 @@ check "sshd answers at another file's address and not at the tailnet one: FAIL, 
   '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- sshd did not answer after the restart${ANSWERS_AGAIN}" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
 check "the settings of an earlier run are back: the run does not say SSH is not hardened" \
   '! grep -qF "SSH is not hardened" <<< "${out}"'
+
+# The other way round, once public 22 is closed: the tailnet address answers
+# and the other one does not.
+new_box
+rm "${S}/sessions/3"
+printf '203.0.113.40\n' > "${S}/sshd-listen"
+run_bootstrap
+session 3 "${TS4}"
+run_bootstrap
+printf '203.0.113.40\n' > "${S}/no-key-from"
+: > "${S}/actions"
+run_bootstrap
+check "sshd answers at the tailnet addresses and not at another file's: the next run passes, and nothing is restarted" \
+  '[ "${code}" -eq 0 ] && ! grep -qE "^systemctl (re)?start ssh" "${S}/actions" && ! grep -qx "allow 22/tcp" "${S}/ufw-rules"'
 
 # A first run on a port that scanners keep busy: all its tries (two addresses,
 # ten times) are turned away, then the previous arrangement answers.
