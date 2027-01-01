@@ -457,6 +457,42 @@ describe('the report a room files when a rider breaches a power ceiling — #789
   );
 });
 
+describe('a rider over the power limits, reported by the room itself', () => {
+  // The privacy policy says "In a group ride or a race" (#5174):
+  // `apps/web/src/privacy/moderation-data-policy.test.ts` holds it to that.
+  it.each(['ride', 'race'] as const)(
+    'flags them in a group ride as in a race: a %s',
+    async (kind) => {
+      const flags: Parameters<NonNullable<HostOptions['onFlag']>>[1][] = [];
+      let nowMs = 0;
+      const { host, url } = await hosted(
+        roomSettings({ kind, ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 }),
+        { now: () => nowMs, driven: true, onFlag: (_room, flag) => flags.push(flag) },
+      );
+      const ann = client(url);
+      await ann.open;
+      ann.socket.send(helloText('ticket-ann'));
+      await until(() => host.view('conformance')?.seats.length === 1, 'seated');
+      host.start('conformance');
+      for (let second = 1; second <= 12 && flags.length === 0; second += 1) {
+        nowMs = second * 1000 - 500;
+        ann.socket.send(reportText(second, nowMs, 2_400));
+        await new Promise((done) => setTimeout(done, 5));
+        nowMs = second * 1000;
+        host.tick('conformance');
+      }
+      expect(flags).toEqual([
+        {
+          athleteId: 'ann',
+          durationSeconds: 5,
+          ceilingWattsPerKilogram: 18,
+          tick: expect.any(Number) as number,
+        },
+      ]);
+    },
+  );
+});
+
 describe('the owner’s view of a room, and ending it — #2612', () => {
   /** A 400 m race two riders are riding, a few seconds in: each has a place and a power. */
   async function aRaceUnderWay() {

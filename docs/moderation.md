@@ -372,8 +372,21 @@ It also means **do not write a rider's personal details into a reason**. Write w
 
 Erasure deletes a rider's own reports and blocks. **Blocks other riders made of them are kept**
 (#899): a block is the blocker's row, and deleting it would shrink their list and tell them the id
-they blocked had been a real account. A block of an id nobody ever held is kept for the same reason.
-Reports other riders made **about** them stay in your queue, so you can still decide them.
+they blocked had been a real account. A block of an id nobody ever held is kept for the same
+reason. Reports other riders made **about** them stay in your queue, so you can still decide them,
+and so do the ones a room filed by itself. A report has no end date, decided or not: it goes only
+when the rider who made it erases their own account, and one a room filed never goes. The privacy
+policy tells riders all of this.
+
+**A report a room made itself about them stays too, without its two figures** (#5309): the power
+limit in W/kg they went past, and for how many seconds. Those are health data, so they go with the
+account, from the report's flag and from its reason, which then reads *In a room: a plausibility
+flag*. The room, the time and how you decided the report stay. Migration 0078 does the same, when
+you update, for accounts erased before it, and undoing it puts nothing back. ⚠️ **What you typed
+yourself stays as you wrote it**: a reason, or the facts of a statement, that repeats a figure keeps
+it, so write *over the room's power limit* and not the number. An app up to v0.11.0 shows
+such a report as *from account a-room*, which is nobody's account: the room made it. Nothing else on
+its screen changes, and the report can be decided there.
 
 ⚠️ **Migrating the database back past migration 0007 would delete the log**, so `migrate … down`
 refuses to undo 0007 while the log holds a single entry, and changes nothing.
@@ -413,7 +426,7 @@ A room is a group ride or a race (#784, #785). Moderation reaches into rooms in 
 |---|---|---|---|
 | A rider in the room | report another rider, by their seat, with one of three fixed reasons: an offensive display name, cheating, or something else about how they rode | `POST /v1/rooms/{roomId}/reports` | not logged: it is a report, and it reaches your queue with the room's id and the second of the ride it was made in. It counts toward the rider's 5 reports an hour. No screenshot and no position are ever sent |
 | A rider in a race, once it is over | block another rider from the race's result, by the row it names them on (#1516): the same block as *Block* above, for a rider the app knows only by name. Only a row the result names to them blocks anybody. No list or export of the rider's blocks carries that rider's id: it is listed, exported and undone by its handle and the name shown. The answer names nobody, and the blocked rider is not told | `POST /v1/rooms/{roomId}/blocks` | not logged: a block is the rider's own row |
-| The room itself | file a **plausibility flag** as a report, once for each power ceiling a rider breaches (ADR 0028 D-2) | the room's worker, on its own | not logged: a report with **no reporter**, the ceiling's duration and W/kg in it, and never the power trace |
+| The room itself | file a **plausibility flag** as a report, once for each power ceiling a rider breaches (ADR 0028 D-2) | the room's worker, on its own | not logged: a report with **no reporter**, the ceiling's duration and W/kg in it until the rider erases their account, and never the power trace |
 | The **host** of a private room (the rider who made it) | remove a rider from their own room | `POST /v1/rooms/{roomId}/remove`, by seat, with a reason | `host_remove_from_room`, with the room |
 | **You**, the moderator | remove a rider from **any** room, deciding a report if you name it, with a statement of reasons the rider is shown (#1384) | `POST /v1/moderation/rooms/{roomId}/athletes/{athleteId}/remove` | `remove_from_room`, with the room |
 | **You** | hide a display name across the instance, or suspend an account: every one of its keys is refused, in rooms as everywhere | the routes above | `hide_display_name`, `suspend` |

@@ -1703,7 +1703,11 @@ If you change `OYL_BACKUP_KEEP` or `OYL_BACKUP_INTERVAL_SECONDS`, keep their pro
 yours to check. Count the other places a snapshot lands too: `OYL_OFFBOX_DIR` keeps the same number,
 the `pre-deploy` folder keeps the last three deploys' snapshots however old they are, and a copy you
 make by hand or with `rclone` is yours to delete. Restoring one needs no extra step for notifier
-details: the instance erases whatever is due again when it starts.
+details: the instance erases whatever is due again when it starts. ⚠️ **An account erased after the
+backup was taken is back in the restored instance, whole**, with the figures in a room's reports about
+it: erase it again ([below](#erasing-a-riders-account-when-they-email-to-ask)), which takes both. An
+account erased before the backup stays erased, and `migrate` empties the figures (#5309) in a backup
+from before migration 0078.
 
 ⚠️ **A backup kept only on the box it backs up is not a backup** of the box. `OYL_OFFBOX_DIR` is a
 drive or a share that survives the machine: a USB drive that is unplugged and kept elsewhere, or a
@@ -1761,9 +1765,50 @@ A rollback by `deploy.sh` runs the restore of the image it goes back to. So the 
 the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
 restores the way the image before it did.
 
-It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
-`OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the
-`backup` service, which holds no secret, and so rotates afterwards in the `instance` service.
+**If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in
+place is the new build's data, or the snapshot's without all its files. Put right what the line
+names.
+
+- **After `deploy.sh --rollback`**, run that again: it does the same restore first, and everything
+  after it. When the line gives no reason, run only the first of the two commands below, to see the
+  restore's whole output, and then `deploy.sh --rollback` again.
+- **After a deploy that went back by itself**, `.deployed` does not name that snapshot, and
+  `--rollback` would go back to an older one. Restore the one the line names by hand, in the folder
+  of `compose.yaml` (on a VPS, with `sudo` before each `docker`), and do the steps after it:
+
+```bash
+docker compose run --rm --no-deps --entrypoint node backup \
+  src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force &&
+  docker compose run --rm --no-deps -T instance node \
+    src/operator/cli.ts instance-key rotate
+```
+
+The second command rotates the instance's key, as `deploy.sh` does after its own restore, and runs
+only when the restore succeeded. That the restore itself reports `"rotated":false` is expected: the
+`backup` service holds no secret. If the second command fails, go by what it says:
+
+- **"This instance has made no keys yet"**: there is nothing to rotate, and you can go on.
+- **"`OYL_INSTANCE_SECRET_KEY` is not set"**: you can go on only if this instance has never had that
+  secret. On a VPS, and at home unless you set it yourself, the instance makes the secret on its
+  first start and keeps it in its secrets folder, so there this answer means that the secret was not
+  found. Put the folder right (the emergency kit holds the secret) and run the second command again,
+  alone, **before you start the instance**: a start without the file makes a new secret, which does
+  not open the keys.
+- **Anything else**: put right what it names and run it again, alone, before you start the instance.
+
+Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again.
+When that file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in
+`.env` names the image from before. At home, run `bash deploy.sh --image <image>` with the image
+that the line "rolling back to" named.
+
+When the reason says that nothing in place was changed, or that the database is still there with
+everything it held, the data from after the snapshot is still whole, and restoring gives it up. That
+is not so when it also says that an earlier restore stopped part way.
+
+Once its files are in place, a restore **rotates the instance's encryption key** ("The instance's
+keys", above), which needs `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s
+rollback restores in the `backup` service, which holds no secret, and so rotates afterwards in the
+`instance` service.
 
 A restore has been **performed** in a test, not only written: `apps/instance/src/operator/commands.test.ts`
 backs up a populated instance while it is open and writing, restores the snapshot into an empty
@@ -1854,7 +1899,8 @@ how many device keys, activities, open rooms it made and race results it holds, 
 coordinate. With `--confirm` it erases that account exactly as a rider's own erasure from the app does
 (`DELETE /v1/account`): every room it made is ended and its route deleted first, then every file no
 other rider also sent, then every row the account owns. The moderation log is kept, as it is for any
-erasure. It reads the account back as gone, and prints the same counts with `"erased": true`.
+erasure, and so is a room's own report about the rider, without its two power figures
+([moderation](moderation.md)). It reads the account back as gone, and prints the same counts with `"erased": true`.
 
 A code that is not the shape of one, matches no account on this instance, or was already used
 **erases nothing**, and the command says which. If you take codes by mail, ask the rider for a code
@@ -2439,7 +2485,8 @@ first asks for your passkey, which needs the page's one script.
   refused, what you typed is not kept, and the page says so.
 - **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
   with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
-  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
+  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. The VPS compose file
+  fixes this setting at `off`, so the line in the `.env` does nothing there. It opens only on the
   server machine's own address (*Admin pages on the server machine*, below), never through a tunnel, and only
   for the owner. Each line says the name and account id, whether the account is active, waiting for
   approval, suspended or refused, when it was made and how it joined, how many of its devices work, how many
