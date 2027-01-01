@@ -836,28 +836,39 @@ describe('a library too large for one file — #5068', () => {
     const ride = rideFor(ATHLETE_A, { id: activityId('a-ride') });
     await harness.write(async (store) => store.putActivity(ride));
     await damageRow('activities', { startedAt: null });
-    const stop = new AbortController();
-    const run = async (signal?: AbortSignal, after?: AccountExportCursor) =>
-      harness.read(async (store) =>
+    const run = async (stopAt?: number, after?: AccountExportCursor) => {
+      const stop = new AbortController();
+      if (stopAt === 0) stop.abort();
+      return harness.read(async (store) =>
         exportEverything({
           store,
           athleteId: ATHLETE_A,
           format: 'fit',
           after,
-          ...(signal === undefined ? {} : { signal }),
+          signal: stop.signal,
           onProgress: ({ completed }) => {
-            if (completed === at) stop.abort();
+            if (completed === stopAt) stop.abort();
           },
           onFile: () => undefined,
         }),
       );
-    const first = await run(stop.signal);
+    };
+    const first = await run(at);
     expect(first.outcomes.map((each) => each.kind)).toStrictEqual(kinds);
     // The last ride with a date, whatever was finished after it.
     expect(first.continueAfter).toBeDefined();
-    const second = await run(undefined, first.continueAfter);
-    expect(second.outcomes.map((each) => each.kind)).toStrictEqual(['failed', 'failed']);
-    expect(second.continueAfter).toBeUndefined();
+    // Stopped again, before or among the two, it is still the same place.
+    for (const [again, ended] of [
+      [0, ['cancelled', 'cancelled']],
+      [1, ['failed', 'cancelled']],
+    ] as const) {
+      const stopped = await run(again, first.continueAfter);
+      expect(stopped.outcomes.map((each) => each.kind)).toStrictEqual(ended);
+      expect(stopped.continueAfter).toStrictEqual(first.continueAfter);
+    }
+    const last = await run(undefined, first.continueAfter);
+    expect(last.outcomes.map((each) => each.kind)).toStrictEqual(['failed', 'failed']);
+    expect(last.continueAfter).toBeUndefined();
   });
 
   it.each([

@@ -1241,8 +1241,11 @@ export async function exportEverything(
     // stopped part-way. Both mean "there is more of your history than this
     // archive holds", which is the only thing the sentence claims.
     continueAfter:
-      (more || cancelled > 0) && lastFinished !== undefined
-        ? { startedAt: lastFinished.startedAt, activityId: lastFinished.id }
+      more || cancelled > 0
+        ? lastFinished === undefined
+          ? // Stopped before a ride with a date was finished: where this run began.
+            options.after
+          : { startedAt: lastFinished.startedAt, activityId: lastFinished.id }
         : undefined,
   };
 }
