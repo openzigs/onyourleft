@@ -101,10 +101,12 @@ async function seed(names: readonly string[]): Promise<void> {
 async function archive(
   app: AppFiles,
   options: Partial<ArchiveOptions> = {},
+  /** The store as the export is given it, where that is not the store itself. */
+  over: (store: ArchiveOptions['store']) => ArchiveOptions['store'] = (store) => store,
 ): Promise<ArchiveOutcome> {
   return harness.read(async (store) =>
     exportArchive({
-      store,
+      store: over(store),
       athleteId: ATHLETE_A,
       format: 'gpx',
       openFile: app.saver.openFile,
@@ -543,6 +545,8 @@ describe('a library too large for one file — #5068', () => {
     readonly [member: string]: unknown;
   }
   const LEFT_OUT = { unreadable: RIDER_TEXTS_UNREADABLE } as const;
+  /** A setting of a later version of the app, which this one does not know. */
+  const FRIENDS = { visibility: 'friends' } as const;
   type Damaged = Readonly<Record<string, unknown>>;
 
   /** A list without the damaged row, and after the good ones what stands for it. */
@@ -571,6 +575,13 @@ describe('a library too large for one file — #5068', () => {
       'a ride',
       'activities',
       { elapsedTime: null },
+      [1, 1, 0],
+      ridesWith(() => ({ ...notWritten, rideFacts: null }), 'id'),
+    ],
+    [
+      'a ride shared with friends',
+      'activities',
+      FRIENDS,
       [1, 1, 0],
       ridesWith(() => ({ ...notWritten, rideFacts: null }), 'id'),
     ],
@@ -619,8 +630,11 @@ describe('a library too large for one file — #5068', () => {
     ],
     ['a privacy zone', 'privacyZones', { radius: null }, [2, 0, 1], without('privacyZones')],
     ['a segment', 'segments', { name: 5 }, [2, 0, 1], without('segments')],
+    ['a segment shared with friends', 'segments', FRIENDS, [2, 0, 1], without('segments')],
     ['a route', 'routes', { name: 5 }, [2, 0, 1], without('routes')],
+    ['a route shared with friends', 'routes', FRIENDS, [2, 0, 1], without('routes')],
     ['a workout', 'workouts', { name: 5 }, [2, 0, 1], without('workouts')],
+    ['a workout with no block', 'workouts', { blocks: [null] }, [2, 0, 1], without('workouts')],
     [
       'the framing reference',
       'framingReferences',
@@ -632,6 +646,13 @@ describe('a library too large for one file — #5068', () => {
       'the device’s key',
       'deviceKeys',
       { publicKey: 5 },
+      [2, 0, 1],
+      () => ({ deviceKey: LEFT_OUT }),
+    ],
+    [
+      'the device’s key with no date',
+      'deviceKeys',
+      { createdAt: Number.NaN },
       [2, 0, 1],
       () => ({ deviceKey: LEFT_OUT }),
     ],
@@ -698,6 +719,22 @@ describe('a library too large for one file — #5068', () => {
           ]),
         ].sort(),
       );
+    },
+  );
+
+  it.each(['getDeviceKey', 'getActivityRecord', 'listPrivacyZones'] as const)(
+    'stops at a fault that is not a damaged row: %s — #5208',
+    async (broken) => {
+      await seedEveryTable(harness, ATHLETE_A);
+      const over = (store: ArchiveOptions['store']): ArchiveOptions['store'] =>
+        new Proxy(store, {
+          get(target, name) {
+            if (name === broken) return () => Promise.reject(new TypeError('a fault'));
+            const value: unknown = Reflect.get(target, name);
+            return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+          },
+        });
+      await expect(archive(scriptedAppFiles(), {}, over)).rejects.toThrow('a fault');
     },
   );
 
