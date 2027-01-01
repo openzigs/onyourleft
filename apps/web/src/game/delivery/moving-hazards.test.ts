@@ -43,6 +43,7 @@ import {
   obstacleAcross,
   obstacleAlong,
   obstacleFootprint,
+  obstacleReach,
   ONCOMING_PASSING_GAP_METRES,
   ONCOMING_RIDER_METRES_PER_SECOND,
   ONCOMING_SWERVE_METRES,
@@ -117,6 +118,10 @@ const PLACEMENTS: readonly (readonly Obstacle[])[] = [
   ),
 ];
 
+/** Where along the route a rider has passed `hazard`, metres: a slow car (#4556) drives on ahead of them. */
+const passedBy = (hazard: Obstacle): number =>
+  hazard.pace === undefined ? hazard.along + 5 : obstacleReach(hazard).to + 2;
+
 const isMoving = (obstacle: Obstacle): boolean => MOVING_HAZARD_KINDS.includes(obstacle.kind);
 
 /** Speeds from the slowest avoidable to the fastest, half a metre a second apart, ends included. */
@@ -180,7 +185,7 @@ function ride(
 function rideAlone(hazard: Obstacle, speed: number, lateral: number): boolean {
   const obstacles = [hazard];
   let state = startObstacles(obstacles);
-  const to = hazard.along + 5;
+  const to = passedBy(hazard);
   for (let along = hazard.along - MOVING_HAZARD_SIGHT_METRES - 1; along < to;) {
     along += speed * DELIVERY_TICK_SECONDS;
     const step = stepObstacles(state, { rider: { along, lateral, speed }, obstacles });
@@ -386,7 +391,7 @@ describe('every moving hazard is said before it can touch the rider — #2364, A
             start += speed * DELIVERY_TICK_SECONDS;
           }
           for (const lane of lanes) {
-            const { warnedAt, crashedAt } = ride(near, speed, lane, start, hazard.along + 5);
+            const { warnedAt, crashedAt } = ride(near, speed, lane, start, passedBy(hazard));
             const crashed = crashedAt.get(at);
             if (crashed === undefined) continue;
             met.add(hazard.kind);
@@ -429,6 +434,8 @@ describe('every moving hazard is said before it can touch the rider — #2364, A
       'A rider coming the other way, in the left lane.',
       'A rider coming the other way, in the right lane.',
     ]);
+    // #4556: ADR 0114 D-10.4's words; it is always in the rider's own lane.
+    expect([...(said.get('slow-car') ?? [])]).toStrictEqual(['Slow car ahead.']);
   });
 });
 
@@ -470,9 +477,14 @@ describe('no moving hazard enters a lane a standing obstacle blocks — #2364', 
         const path: (readonly [number, number])[] = [];
         let along = hazard.along - MOVING_HAZARD_SIGHT_METRES;
         for (let seconds = 0; ; seconds += DELIVERY_TICK_SECONDS) {
-          const at = obstacleAlong(hazard, seconds);
+          // #4556: a slow car is placed by the rider's own metres, not by the seconds.
+          const since =
+            hazard.pace === undefined
+              ? seconds
+              : along - (hazard.along - MOVING_HAZARD_SIGHT_METRES);
+          const at = obstacleAlong(hazard, since);
           if (along - RIDER_BEHIND_METRES > at + shape.halfLength) break;
-          path.push([at, obstacleAcross(hazard, seconds)]);
+          path.push([at, obstacleAcross(hazard, since)]);
           along += AVOIDABLE_SLOWEST_METRES_PER_SECOND * DELIVERY_TICK_SECONDS;
         }
         swept += path.length;

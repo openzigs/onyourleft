@@ -1986,6 +1986,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         before, so the wheels never rolled. Its indicator is
                         lit steadily under reduced motion
                         (`DeliveryDrawInput.steadyIndicators`)
+                        ⚠️ **A slow car ahead (#4556, ADR 0114 D-10) is
+                        moved by the DRAWN rider's distance, never by a
+                        clock**: `delivery/obstacles.ts` §`slowCarAt` takes
+                        metres, `sinceSetGoing` gives an obstacle its seconds
+                        or, for this one, its metres, and a caller that hands
+                        it seconds draws a car nobody meets. It is met once,
+                        in the rider's lane, passed in the middle or the left,
+                        and drawn as the car pulling out is
+                        (`three-renderer.ts` §`drawnAsKind`, so no triangle
+                        and no call) with both lamps flashing. It needs a
+                        stretch of 180 m and every shipped level's are 143 to
+                        167 m, so `stretchesFor` lengthens its own and shares
+                        what is left among the others, none under 120 m
                         Since #2577 a parcel's landing is SHOWN for 1.5 s
                         (`ride-round.ts` §`DeliveryRide.landed`, with the
                         points it moved the score by): a `delivered` ring on

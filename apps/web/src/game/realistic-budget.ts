@@ -2717,7 +2717,7 @@ export function environmentMapBytes(skyWidth: number): number {
  * pinned Chromium, the Mac and tablet Mali GPUs all report), so the next
  * feature has room without packing again. A `mat4` is four slots, anything
  * else one. `three-renderer.ts` §`DELIVERY_PIECE_ATTRIBUTE` says how the belt's
- * obstacles fit: 14 slots with the realistic cars, 11 without (as
+ * obstacles fit: 14 slots with the realistic cars, 12 without (as
  * `delivery-car.test.ts` counts them). #2847's atlas coordinate and body
  * ride in components of attributes already bound, so the cars' three bodies
  * and their picture take no slot of their own.

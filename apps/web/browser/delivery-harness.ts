@@ -604,7 +604,9 @@ function kinds(world: 'stylised' | 'realistic'): Record<ProbedKind, readonly boo
 /** #2506's reading: a car pulling out's body at {@link KIND_POINTS}, and whether each car paints a hazard marker's middle. */
 interface PullingOutReading {
   readonly body: readonly boolean[];
-  readonly marker: { readonly 'parked-car': boolean; readonly 'car-pulling-out': boolean };
+  /** #4556: a slow car ahead's, which is drawn as one. */
+  readonly slow: readonly boolean[];
+  readonly marker: Readonly<Record<'parked-car' | 'car-pulling-out' | 'slow-car', boolean>>;
 }
 
 /**
@@ -615,11 +617,16 @@ interface PullingOutReading {
 const MARKER_POINT = [0, 2.7] as const;
 
 function pullingOut(world: 'stylised' | 'realistic'): PullingOutReading {
-  const marker = (kind: 'parked-car' | 'car-pulling-out'): boolean =>
+  const marker = (kind: 'parked-car' | 'car-pulling-out' | 'slow-car'): boolean =>
     deliveryKindProbe(canvas(256, 256), world, kind, [MARKER_POINT], MARKER_POINT[1])[0] === true;
   return {
     body: deliveryKindProbe(canvas(256, 256), world, 'car-pulling-out', KIND_POINTS),
-    marker: { 'parked-car': marker('parked-car'), 'car-pulling-out': marker('car-pulling-out') },
+    slow: deliveryKindProbe(canvas(256, 256), world, 'slow-car', KIND_POINTS),
+    marker: {
+      'parked-car': marker('parked-car'),
+      'car-pulling-out': marker('car-pulling-out'),
+      'slow-car': marker('slow-car'),
+    },
   };
 }
 

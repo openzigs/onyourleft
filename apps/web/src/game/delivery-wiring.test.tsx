@@ -3419,6 +3419,7 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
     dog: 110,
     'car-pulling-out': 102,
     'oncoming-rider': 55,
+    'slow-car': 1,
   };
 
   /** The first seed whose round on `level` the unsteered rider crashes into a `kind` on. */
@@ -3775,6 +3776,94 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
     expect(steady.every((piece) => piece.car?.indicator !== undefined)).toBe(true);
     expect(steady.every((piece) => piece.car?.indicatorSeconds === undefined)).toBe(true);
     expect(Math.max(...steady.map((piece) => piece.car?.travelledMetres ?? 0))).toBeCloseTo(8, 6);
+  });
+
+  /** How far along the route `at` is, on the nearest stretch of the road a frame drew. */
+  function alongRoad(
+    centre: SceneFrame['corridor']['centre'],
+    at: { readonly x: number; readonly z: number },
+  ): number {
+    let [nearest, along] = [Infinity, Number.NaN];
+    for (let index = 1; index < centre.length; index += 1) {
+      const from = centre[index - 1] as (typeof centre)[number];
+      const to = centre[index] as (typeof centre)[number];
+      const [dx, dz] = [to.x - from.x, to.z - from.z];
+      const length = Math.hypot(dx, dz);
+      if (length === 0) continue;
+      const share = Math.min(
+        1,
+        Math.max(0, ((at.x - from.x) * dx + (at.z - from.z) * dz) / (length * length)),
+      );
+      const off = Math.hypot(at.x - from.x - share * dx, at.z - from.z - share * dz);
+      if (off >= nearest) continue;
+      [nearest, along] = [off, from.along + share * (to.along - from.along)];
+    }
+    return along;
+  }
+
+  // Ridden only to the crash and on past the car, as the cases above.
+  it('hands the view a slow car ahead where the DRAWN rider puts it, its hazard lights on, held while a crash into it holds the rider â€” #4556', async () => {
+    const { seed, frame } = crashingRide(
+      MOVING_LEVEL,
+      'slow-car',
+      EARLY_CRASH_SEEDS['slow-car'] ?? 1,
+    );
+    const drawn: SceneFrame[] = [];
+    const { started } = await rideLevel(
+      'normal',
+      MOVING_LEVEL,
+      seed,
+      frame + 25,
+      FRAME_MS,
+      new Map(),
+      undefined,
+      drawn,
+    );
+    const [round] = started as (DeliveryRide | undefined)[];
+    let going = 0;
+    let waiting = 0;
+    let heldFrames = 0;
+    let beside = 0;
+    for (const [at, each] of drawn.entries()) {
+      const rider = each.markers.find((marker) => marker.kind === 'rider');
+      // The rider may pass one of the round's and ride into another.
+      const car = each.delivery?.obstacles.find(
+        (piece) => piece.kind === 'slow-car' && piece.car?.indicator !== undefined,
+      );
+      const index = car?.index ?? -1;
+      const pace = round?.obstacles[index]?.pace;
+      if (rider === undefined || car?.car === undefined || pace === undefined) {
+        waiting += (each.delivery?.obstacles ?? []).filter(
+          (piece) => piece.kind === 'slow-car' && piece.car?.travelledMetres === 0,
+        ).length;
+        continue;
+      }
+      going += 1;
+      expect(car.car.indicator).toBe('both');
+      const across = (car.x - rider.x) * rider.headingZ - (car.z - rider.z) * rider.headingX;
+      const ahead = (car.x - rider.x) * rider.headingX + (car.z - rider.z) * rider.headingZ;
+      const closed = car.car.travelledMetres * (1 / pace - 1);
+      // Each on the frame's own road: the car 90 m less what the rider DRAWN has
+      // closed of it. Moved by the round's newest step instead, up to 0.4 m out.
+      const between = alongRoad(each.corridor.centre, car) - alongRoad(each.corridor.centre, rider);
+      expect(Math.abs(between - (90 - closed))).toBeLessThan(0.1);
+      // Drawn beside the car they hit as they ride on past it, never one inside the other.
+      if (Math.abs(ahead) < 3) {
+        beside += 1;
+        expect(Math.abs(across)).toBeGreaterThan(
+          OBSTACLE_KINDS['slow-car'].halfWidth + RIDER_HALF_WIDTH_METRES,
+        );
+      }
+      if (rider.crash === undefined) continue;
+      const before = drawn[at - 1]?.delivery?.obstacles.find((piece) => piece.index === index);
+      const moved = car.car.travelledMetres - (before?.car?.travelledMetres ?? 0);
+      // Within a centimetre, where a frame of riding moves it half a metre.
+      if (Math.abs(moved) < 0.01) heldFrames += 1;
+    }
+    expect(waiting).toBeGreaterThan(5);
+    expect(going).toBeGreaterThan(30);
+    expect(heldFrames).toBeGreaterThan(5);
+    expect(beside).toBeGreaterThan(0);
   });
 
   // Ridden only to the crash and through its stop, as the cases above.

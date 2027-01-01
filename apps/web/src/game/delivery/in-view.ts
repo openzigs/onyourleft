@@ -118,6 +118,9 @@ import {
   drawnObstacleAcross,
   obstacleAcross,
   obstacleAlong,
+  sinceSetGoing,
+  slowCarAt,
+  slowCarPassedAfter,
   type HeldRider,
   type Obstacle,
   type ObstacleState,
@@ -166,6 +169,12 @@ export interface DeliveryDrawInput {
    * within the reveal distance as a house's is (#2366). None unless given.
    */
   readonly noDelivery?: readonly DeliveryTarget[];
+  /**
+   * #4556: where the rider is DRAWN this frame, metres along the route
+   * (`ride-round.ts` §`drawnRiderDistance`), which is what moves a slow car
+   * ahead. `riderAlong` unless given.
+   */
+  readonly drawnAlong?: number;
   /**
    * #2366: the rider's distance after the last step that ran, metres, and how
    * near a house they must be for its marker to be drawn. Without a reveal
@@ -263,12 +272,11 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
 
   const obstacles: DeliveryObstaclePiece[] = [];
   const { obstacleState } = input;
+  const drawnAlong = input.drawnAlong ?? riderAlong ?? -Infinity;
   input.obstacles.forEach((obstacle, index) => {
     const started = obstacleState.startedAt[index];
-    const seconds =
-      started === undefined
-        ? 0
-        : (obstacleState.tick - started + sinceStep) * DELIVERY_TICK_SECONDS;
+    // Seconds, and for a slow car the rider's metres. @see sinceSetGoing
+    const seconds = sinceSetGoing(obstacle, index, obstacleState, drawnAlong, sinceStep) ?? 0;
     // #2364: another rider is drawn where they have ridden to.
     const at = roadPlaceAt(corridor, obstacleAlong(obstacle, seconds));
     if (at === undefined) return;
@@ -293,6 +301,34 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
           ...(started === undefined || input.steadyIndicators === true
             ? {}
             : { indicatorSeconds: seconds }),
+        },
+      });
+      return;
+    }
+    // #4556, ADR 0114 D-10: a slow car ahead drives with the rider, its hazard
+    // lights on from when it is set going until the rider has passed it.
+    if (obstacle.pace !== undefined) {
+      const car = slowCarAt(obstacle, seconds);
+      const lit = started !== undefined && seconds < slowCarPassedAfter(obstacle);
+      obstacles.push({
+        ...placed(at, car.across, 0, -car.heading),
+        kind: obstacle.kind,
+        index,
+        car: {
+          travelledMetres: car.travelled,
+          // Its speed is the rider's share, which no clock here says; at it a
+          // body leans by under a degree, so it is drawn level.
+          speedMetresPerSecond: 0,
+          steerRadians: car.steer,
+          braking: 0,
+          ...(lit ? { indicator: 'both' } : {}),
+          // The flash alone is on the round's tick: it says nothing of where the car is.
+          ...(lit && input.steadyIndicators !== true
+            ? {
+                indicatorSeconds:
+                  (obstacleState.tick - started + sinceStep) * DELIVERY_TICK_SECONDS,
+              }
+            : {}),
         },
       });
       return;

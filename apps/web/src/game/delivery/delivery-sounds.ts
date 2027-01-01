@@ -37,9 +37,10 @@
  *   also passed unserved plays the miss once, never twice.
  * - `delivery-crash`: a crash was counted.
  * - `hazard-dog`, `hazard-car`, `hazard-rider`: a moving hazard was set going
- *   (#2364), the moment it is said.
+ *   (#2364), the moment it is said. `hazard-car` is the car pulling out's and
+ *   the slow car's (#4556, ADR 0114 D-10.5).
  * - `car-engine` (#2992): a car pulling out started to drive out, its own
- *   `startAfter` after it was set going.
+ *   `startAfter` after it was set going. Never a slow car's.
  */
 
 import type { GameEffectName } from '../audio-port';
@@ -53,6 +54,7 @@ const HAZARD_SOUND: Partial<Readonly<Record<ObstacleKind, GameEffectName>>> = {
   dog: 'hazard-dog',
   'car-pulling-out': 'hazard-car',
   'oncoming-rider': 'hazard-rider',
+  'slow-car': 'hazard-car',
 };
 
 /** Seconds since `obstacle` was set going at `tick`, or `undefined` while it waits. */

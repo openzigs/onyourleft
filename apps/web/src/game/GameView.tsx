@@ -7442,6 +7442,8 @@ function GameScreen({
                   // #2366: in rain or at dusk a marker shows once the rider is closer,
                   // and the frame carries the weather for the rain and the light.
                   riderAlong: round.along,
+                  // #4556: and where they are drawn, which is what moves a slow car ahead.
+                  drawnAlong: roundDrawnDistance,
                   revealMetres: round.revealMetres,
                   weather: round.weather,
                   sinceStep: simulation.pendingSecondsAt(at) / SIMULATION_STEP_SECONDS,

@@ -36,7 +36,16 @@ describe('the realistic page’s Delivery round — #1815', () => {
     expect(round.obstacles).toHaveLength(20);
     // #2367: the moving hazards and the tighter targets too, as the hardest level has them.
     expect(new Set(round.obstacles.map((obstacle) => obstacle.kind))).toEqual(
-      new Set(['bin', 'trolley', 'cone', 'parked-car', 'dog', 'car-pulling-out', 'oncoming-rider']),
+      new Set([
+        'bin',
+        'trolley',
+        'cone',
+        'parked-car',
+        'dog',
+        'car-pulling-out',
+        'oncoming-rider',
+        'slow-car',
+      ]),
     );
     expect(new Set(round.markers.map((marker) => marker.kind))).toEqual(
       new Set(['house', 'mailbox', 'no-delivery']),

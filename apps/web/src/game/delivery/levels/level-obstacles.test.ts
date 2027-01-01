@@ -31,7 +31,10 @@ import {
   levelCarCount,
   levelMovingCount,
   levelObstacleMix,
+  MOVING_HAZARD_KINDS,
   OBSTACLE_SIGHT_METRES,
+  obstacleReach,
+  obstacleSightMetres,
 } from '../obstacles';
 import { startDeliveryRide } from '../ride-round';
 import { TARGET_WINDOW_HALF_METRES } from '../targets';
@@ -105,6 +108,9 @@ interface Placed {
   readonly obstacles: number;
   readonly cars: number;
   readonly spanMetres: number;
+  /** #4556: how many of its moving hazards are slow cars, and how many it has. */
+  readonly slowCars: number;
+  readonly moving: number;
 }
 
 /** What each of `seeds`' rounds places on the level `id`, each round checked as it is placed. */
@@ -139,15 +145,21 @@ function placedOn(id: string, seeds: readonly number[]): readonly Placed[] {
       obstacles: ride.obstacles.length,
       cars: ride.obstacles.filter((obstacle) => obstacle.kind === 'parked-car').length,
       spanMetres: last + TARGET_WINDOW_HALF_METRES,
+      slowCars: ride.obstacles.filter((obstacle) => obstacle.kind === 'slow-car').length,
+      moving: ride.obstacles.filter((obstacle) => MOVING_HAZARD_KINDS.includes(obstacle.kind))
+        .length,
     });
     // None in sight at the start, none in sight of the one before (the clear-lane
     // rule is `obstacles.test.ts`' sweep over the same placement).
     let before = -Infinity;
     for (const obstacle of ride.obstacles) {
       expect(obstacle.along).toBeGreaterThanOrEqual(OBSTACLE_SIGHT_METRES);
-      expect(obstacle.along - before).toBeGreaterThanOrEqual(OBSTACLE_SIGHT_METRES);
-      before = obstacle.along;
+      expect(obstacle.along - before).toBeGreaterThanOrEqual(obstacleSightMetres(obstacle));
+      // #4556, ADR 0114 D-10.6: past the whole way of a slow car before it, so
+      // nothing stands in its lane or the one it is passed in.
+      before = obstacle.pace === undefined ? obstacle.along : obstacleReach(obstacle).to;
     }
+    expect(before).toBeLessThanOrEqual(last + TARGET_WINDOW_HALF_METRES + 1e-6);
   }
   return placed;
 }
@@ -190,6 +202,22 @@ describe('a level round’s obstacles — #2969, more of them and more often car
     }
   });
 
+  /** #4556: over the first 60 seeds, each level's share of its moving hazards that are slow cars, a quarter being the rule. */
+  for (const id of LEVEL_IDS) {
+    it(`gives ${id} slow cars ahead, where it has moving hazards, in their share — #4556`, () => {
+      const rounds = SEED_CHUNKS.slice(0, 2).flatMap((seeds) => placedOn(id, seeds));
+      const sum = (of: (each: Placed) => number): number =>
+        rounds.reduce((total, each) => total + of(each), 0);
+      const [slow, moving] = [sum((each) => each.slowCars), sum((each) => each.moving)];
+      if (PROPOSED[id].moving === 0) {
+        expect(slow).toBe(0);
+        return;
+      }
+      expect(slow).toBeGreaterThan(0);
+      expect(slow / moving).toBeLessThan(0.5);
+    });
+  }
+
   for (const id of LEVEL_IDS) {
     for (const seeds of SEED_CHUNKS) {
       it(`places its density over the round, three in four standing ones cars, and at least its floor on ${id} at every seed from ${span(seeds)}`, () => {
@@ -208,6 +236,7 @@ describe('a level round’s obstacles — #2969, more of them and more often car
               ),
             ),
           );
+          expect(placed.moving, id).toBe(levelMovingCount(mix, placed.obstacles));
           expect(placed.cars, id).toBe(
             levelCarCount(placed.obstacles - levelMovingCount(mix, placed.obstacles)),
           );

@@ -277,7 +277,13 @@ test.describe('Delivery’s belt — #1814', () => {
       const read = await page.evaluate((w) => window.__oylDelivery?.pullingOut(w), world);
       console.log(`#2506 ${world} car pulling out: ${JSON.stringify(read)}`);
       expect(read?.body).toEqual([true, false, true]);
-      expect(read?.marker).toEqual({ 'parked-car': false, 'car-pulling-out': true });
+      // #4556: and a slow car ahead as the car pulling out is.
+      expect(read?.slow).toEqual(read?.body);
+      expect(read?.marker).toEqual({
+        'parked-car': false,
+        'car-pulling-out': true,
+        'slow-car': true,
+      });
     });
   }
 
