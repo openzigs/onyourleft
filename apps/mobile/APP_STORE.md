@@ -94,7 +94,7 @@ A PACER OR A GROUP
 Choose to ride against a pacer or with a group before you press Ride. The app remembers your pacer for next time, and says why when a ride offers neither.
 
 A RIDE'S FILE FOR ANOTHER SITE
-A new button on each ride saves its file, leaves out the parts inside your privacy zones, and opens another cycling site's upload page. You choose the file there. The app sends nothing itself.
+A new button on each ride saves its file and opens another cycling site's upload page. You choose the file there. The app sends nothing itself.
 ```
 
 ### Keywords
