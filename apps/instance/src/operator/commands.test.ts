@@ -822,14 +822,10 @@ describe('a restore that is cut short (#5164)', () => {
     await doneAgain(data, snapshot);
   });
 
-  it('refuses a second restore into the same place while one runs, and a link at its lock is not followed', async () => {
-    const { root, data, snapshot } = await killedInstance();
+  it('refuses a second restore into the same place while one runs, and opens nothing for it', async () => {
+    const { data, snapshot } = await killedInstance();
+    const before = await bytesOf(data.database, '-wal');
     const lock = `${data.database}.restore-lock`;
-    const elsewhere = join(root, 'elsewhere');
-    await symlink(elsewhere, lock);
-    await doneAgain(data, snapshot);
-    expect(existsSync(elsewhere)).toBe(false);
-    const held = await bytesOf(data.database);
     const release = holdFile(lock);
     expect(release).toBeDefined();
     // Held without a write, so that a full disk does not stop it.
@@ -837,12 +833,19 @@ describe('a restore that is cut short (#5164)', () => {
     const second = cutRestore(data, snapshot, {});
     expect(second.status).toBe(1);
     expect(second.stderr).toContain('Another restore into the same place is still running');
-    // Nor does a refusal of another kind, a missing --force, open the database meanwhile.
+    // Nor for one that would be refused anyway, for want of --force.
     expect((await inProcess(data, 'restore', snapshot)).stderr).toContain('Another restore');
-    expect(await bytesOf(data.database)).toEqual(held);
-    expect(existsSync(`${data.database}-wal`)).toBe(false);
+    expect(await bytesOf(data.database, '-wal')).toEqual(before);
     release?.();
     await doneAgain(data, snapshot);
+  });
+
+  it('does not follow a link at its lock', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const elsewhere = join(root, 'elsewhere');
+    await symlink(elsewhere, `${data.database}.restore-lock`);
+    await doneAgain(data, snapshot);
+    expect(existsSync(elsewhere)).toBe(false);
   });
 
   const bytesOf = (database: string, ...suffixes: string[]) =>
