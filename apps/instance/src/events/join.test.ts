@@ -16,6 +16,7 @@ import {
   testDevice,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
+import { planFor } from '../room/room-plan.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import { EVENT_JOINS_PER_ATHLETE } from './events.ts';
 import { COURSE, eventFixture, EVENTS_ON, everyRow, WORLD_STARTS } from './events-testing.ts';
@@ -113,6 +114,30 @@ describe('the first *Join* makes the event’s one room (D-1.4)', () => {
       capacity: 30,
       drafting: true,
     });
+  });
+
+  it.each([
+    { loop: true, drafting: false },
+    { loop: false, drafting: true },
+  ])('gives the room the event’s own loop and drafting: $loop, $drafting', async (plan) => {
+    const w = await start();
+    const id = 'e3'.repeat(16);
+    await w.freshRead((store) =>
+      store.putEvent(
+        eventFixture({ id, startsAt: WORLD_STARTS + 60, endsAt: WORLD_STARTS + 3_660, ...plan }),
+      ),
+    );
+    const { token } = await riderIn(w);
+    const joined = await w.call('POST', `/v1/events/${id}/join`, { token });
+    expect((joined.body as { drafting: boolean }).drafting).toBe(plan.drafting);
+    const roomId = roomOf(joined);
+    // Read back as what hands the room to a worker, and a member its road, do.
+    const made = await w.freshRead((store) => store.getPrivateRoom(roomId));
+    expect(made?.routeLoop).toBe(plan.loop);
+    const room = await w.freshRead((store) => store.getRoom(roomId));
+    if (room === undefined) throw new Error('no room was made');
+    const course = await w.freshRead((store) => store.getRoomCourse(roomId));
+    expect(planFor(room, course, 'any-seated-rider')?.drafting).toBe(plan.drafting);
   });
 
   it('holds one open room to an event by a key of the table, not by care', async () => {

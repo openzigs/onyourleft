@@ -536,6 +536,17 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         are NOT signed by the instance (no ADR gives it a key);
                         `docs/architecture.md` §"A rider's room" says why.
                         Migration 0013 holds it, after #926's 0012
+    src/events/         upcoming group rides (ADR 0128, epic #5111), behind
+                        `OYL_INSTANCE_EVENTS`, off by default and fixed at
+                        `off` in the hosted template. `plan.ts` checks what
+                        the operator's `event-add` is given, the course's
+                        figures from `apps/web/event-courses.json` included:
+                        no rider plans one. `participation.ts` is the ONE
+                        answer to *may this rider take part*; `routes.ts` has
+                        the sealed reads, which leave no row that says who
+                        asked (`route-kit.ts` §`leavesNoTrace`) and answer
+                        about one event in one size. The `event` row names no
+                        rider
     src/voice/          a Discord voice channel per private room (#874,
                         spike 0017 option A): `discord.ts` the ONE module
                         that talks to Discord — REST over the platform's

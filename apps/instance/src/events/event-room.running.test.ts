@@ -171,6 +171,17 @@ async function joinEvent(url: string, rider: Rider, id = ID): Promise<string> {
   return joined.body.roomId as string;
 }
 
+/** The instance's clock put `ms` ahead and back, until `seen` of a round it made meanwhile. */
+async function aheadUntil(ms: number, what: string, seen: () => Promise<boolean>): Promise<void> {
+  for (const started = Date.now(); Date.now() - started < 4_000;) {
+    ahead = ms;
+    await new Promise((done) => setTimeout(done, 150));
+    ahead = 0;
+    if (await seen()) return;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
 const framesOf = (client: RoomClient) => client.messages.filter((m) => m.type === 'frame');
 
 describe('an event’s room on the running instance', () => {
@@ -207,11 +218,10 @@ describe('an event’s room on the running instance', () => {
     const roomId = await joinEvent(url, ann);
     expect(await joinEvent(url, bob)).toBe(roomId);
     await take(url, ann, roomId);
-    ahead = 11 * 60_000;
     // The instance forgets on its own round, and then its clock is right again.
-    await new Promise((done) => setTimeout(done, 500));
-    ahead = 0;
-    expect((await ticketFor(url, bob, roomId)).status).toBe(404);
+    await aheadUntil(11 * 60_000, 'him forgotten', async () => {
+      return (await ticketFor(url, bob, roomId)).status === 404;
+    });
     expect((await ticketFor(url, ann, roomId)).status).toBe(200);
   });
 

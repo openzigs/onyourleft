@@ -351,7 +351,7 @@ export interface PrivateRoomTable {
    * 0068): `NULL` for a room on its creator's own route. Never geometry.
    */
   readonly built_in_course: string | null;
-  /** The event the room was made from (#5130, migration 0074): `NULL` for a room a rider made. Unique over open rooms. */
+  /** The `event` the room was made from (#5130): `NULL` for a room a rider made. Unique over open rooms. */
   readonly event_id: string | null;
 }
 
