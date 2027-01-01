@@ -569,6 +569,15 @@ describe('a library too large for one file — #5068', () => {
       ),
     });
   const notWritten = { written: false, reason: RIDE_UNREADABLE_TEXT };
+  /** A ride with no date has no place among the others, so it comes last (#5257). */
+  const undated = (whole: Manifest, row: Damaged): object => ({
+    activities: [
+      ...whole.activities.filter((each) => each.activityId !== row['id']),
+      ...whole.activities
+        .filter((each) => each.activityId === row['id'])
+        .map((each) => ({ ...each, ...notWritten, rideFacts: null })),
+    ],
+  });
 
   it.each([
     [
@@ -577,6 +586,14 @@ describe('a library too large for one file — #5068', () => {
       { elapsedTime: null },
       [1, 1, 0],
       ridesWith(() => ({ ...notWritten, rideFacts: null }), 'id'),
+    ],
+    ['a ride with no date', 'activities', { startedAt: null }, [1, 1, 0], undated],
+    [
+      'a ride whose date is not a number',
+      'activities',
+      { startedAt: Number.NaN },
+      [1, 1, 0],
+      undated,
     ],
     [
       'a ride shared with friends',
@@ -631,10 +648,13 @@ describe('a library too large for one file — #5068', () => {
     ['a privacy zone', 'privacyZones', { radius: null }, [2, 0, 1], without('privacyZones')],
     ['a segment', 'segments', { name: 5 }, [2, 0, 1], without('segments')],
     ['a segment shared with friends', 'segments', FRIENDS, [2, 0, 1], without('segments')],
+    ['a segment with no date', 'segments', { createdAt: null }, [2, 0, 1], without('segments')],
     ['a route', 'routes', { name: 5 }, [2, 0, 1], without('routes')],
     ['a route shared with friends', 'routes', FRIENDS, [2, 0, 1], without('routes')],
+    ['a route with no date', 'routes', { createdAt: null }, [2, 0, 1], without('routes')],
     ['a workout', 'workouts', { name: 5 }, [2, 0, 1], without('workouts')],
     ['a workout with no block', 'workouts', { blocks: [null] }, [2, 0, 1], without('workouts')],
+    ['a workout with no date', 'workouts', { createdAt: null }, [2, 0, 1], without('workouts')],
     [
       'the framing reference',
       'framingReferences',
@@ -738,12 +758,15 @@ describe('a library too large for one file — #5068', () => {
     },
   );
 
-  it('holds the good picture beside one that this build cannot read — #5208', async () => {
+  it.each([
+    ['bytes', { bytes: 5 }],
+    ['date', { capturedAt: null }],
+  ])('holds the good picture beside one whose %s this build cannot read', async (_, damage) => {
     await harness.write(async (store) => {
       await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
       await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
     });
-    await damageRow('cameraFrames', { bytes: 5 });
+    await damageRow('cameraFrames', damage);
     const app = scriptedAppFiles();
     const ended = await archive(app, { format: 'fit' });
     expect(ended).toMatchObject({
@@ -780,6 +803,63 @@ describe('a library too large for one file — #5068', () => {
     expect(after).toBeUndefined();
   });
 
+  it('names a ride with no date once, in the file that ends the library — #5257', async () => {
+    await seed(['One', 'Two', 'Three']);
+    await damageRow('activities', { startedAt: null });
+    const files: (readonly string[])[] = [];
+    let after: AccountExportCursor | undefined;
+    for (let page = 0; page < 2; page += 1) {
+      const report = await harness.read(async (store) =>
+        exportEverything({
+          store,
+          athleteId: ATHLETE_A,
+          format: 'fit',
+          limit: 1,
+          after,
+          onFile: () => undefined,
+        }),
+      );
+      files.push(report.outcomes.map((each) => each.kind));
+      after = report.continueAfter;
+    }
+    expect(files).toStrictEqual([['exported'], ['exported', 'failed']]);
+    expect(after).toBeUndefined();
+  });
+
+  it.each([
+    ['before', 2, ['exported', 'exported', 'cancelled', 'cancelled']],
+    ['between', 3, ['exported', 'exported', 'failed', 'cancelled']],
+  ] as const)('goes on after a stop %s two rides with no date — #5257', async (_, at, kinds) => {
+    await seed(['One', 'Two', 'Three']);
+    await damageRow('activities', { startedAt: null });
+    // Its key puts it first, so this is the one that is damaged next.
+    const ride = rideFor(ATHLETE_A, { id: activityId('a-ride') });
+    await harness.write(async (store) => store.putActivity(ride));
+    await damageRow('activities', { startedAt: null });
+    const stop = new AbortController();
+    const run = async (signal?: AbortSignal, after?: AccountExportCursor) =>
+      harness.read(async (store) =>
+        exportEverything({
+          store,
+          athleteId: ATHLETE_A,
+          format: 'fit',
+          after,
+          ...(signal === undefined ? {} : { signal }),
+          onProgress: ({ completed }) => {
+            if (completed === at) stop.abort();
+          },
+          onFile: () => undefined,
+        }),
+      );
+    const first = await run(stop.signal);
+    expect(first.outcomes.map((each) => each.kind)).toStrictEqual(kinds);
+    // The last ride with a date, whatever was finished after it.
+    expect(first.continueAfter).toBeDefined();
+    const second = await run(undefined, first.continueAfter);
+    expect(second.outcomes.map((each) => each.kind)).toStrictEqual(['failed', 'failed']);
+    expect(second.continueAfter).toBeUndefined();
+  });
+
   it.each([
     ['privacyZones', { radius: null }, async (store) => store.listPrivacyZones(ATHLETE_A)],
     ['routes', { name: 5 }, async (store) => store.listRoutes(ATHLETE_A)],
@@ -804,6 +884,23 @@ describe('a library too large for one file — #5068', () => {
     await damageRow('laps', { ordinal: null });
     const { unlisted } = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
     expect(unlisted).toStrictEqual([]);
+  });
+
+  it('says nothing of a picture with no date whose ride is in Recently deleted — #5257', async () => {
+    const ride = rideFor(ATHLETE_A);
+    await harness.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putCameraFrame({
+        ...cameraFrameFor(ATHLETE_A),
+        source: 'snapshot',
+        activityId: ride.id,
+      });
+      await store.moveActivityToRecentlyDeleted(ATHLETE_A, ride.id, ride.startedAt);
+    });
+    await damageRow('cameraFrames', { capturedAt: null });
+    expect(await archive(scriptedAppFiles(), { format: 'fit' })).toMatchObject({
+      report: { pictures: { kept: 0, written: 0 }, unreadable: 0 },
+    });
   });
 
   it('does not hold the picture after the last one that a file takes', async () => {

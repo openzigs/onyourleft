@@ -1319,26 +1319,39 @@ export class ActivityStore {
     return false;
   }
 
-  /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
-  async #unlistedRows(owner: AthleteId): Promise<string[]> {
-    const unlisted: string[] = [];
-    // IndexedDB leaves a row out of an index whose key it cannot make, and each
-    // of these is listed by its date.
-    for (const [table, all, dated] of [
-      [this.#activities, INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt],
-      [this.#routes, INDEX.routeByOwner, INDEX.routeByOwnerAndCreatedAt],
-      [this.#workouts, INDEX.workoutByOwner, INDEX.workoutByOwnerAndCreatedAt],
-      [this.#segments, INDEX.segmentByCreator, INDEX.segmentByCreatorAndCreatedAt],
-    ] as const) {
-      const listed = new Set<unknown>(
+  /**
+   * The rows of this athlete's that no list by date has: IndexedDB leaves a row
+   * out of an index whose key it cannot make, as with a damaged date.
+   */
+  async #undated<Row>(
+    table: Table<Row, string>,
+    all: string,
+    dated: string,
+    owner: AthleteId,
+  ): Promise<string[]> {
+    return this.#db.transaction('r', table, async () => {
+      const listed = new Set(
         await table
           .where(dated)
           .between([owner, Dexie.minKey], [owner, Dexie.maxKey], true, true)
           .primaryKeys(),
       );
-      for (const key of await table.where(all).equals(owner).primaryKeys())
-        if (!listed.has(key)) unlisted.push(`${table.name} ${key}`);
-    }
+      const keys = await table.where(all).equals(owner).primaryKeys();
+      return keys.filter((key) => !listed.has(key));
+    });
+  }
+
+  /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
+  async #unlistedRows(owner: AthleteId): Promise<string[]> {
+    const unlisted: string[] = [];
+    for (const [table, all, dated] of [
+      [this.#activities, INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt],
+      [this.#routes, INDEX.routeByOwner, INDEX.routeByOwnerAndCreatedAt],
+      [this.#workouts, INDEX.workoutByOwner, INDEX.workoutByOwnerAndCreatedAt],
+      [this.#segments, INDEX.segmentByCreator, INDEX.segmentByCreatorAndCreatedAt],
+    ] as const)
+      for (const key of await this.#undated<unknown>(table, all, dated, owner))
+        unlisted.push(`${table.name} ${key}`);
     // A lap is listed by its ride and its number, so one with either damaged is
     // in no ride's file, and nothing says so (#5098). One with a ride in
     // Recently deleted is where it should be, whatever its number.
@@ -1783,6 +1796,23 @@ export class ActivityStore {
         name: typeof name === 'string' ? name : '',
         summary,
       };
+    });
+  }
+
+  /**
+   * The rides of this athlete's that {@link ActivityStore.listActivityEntries}
+   * cannot list, because their date is damaged (#5257). None can be read.
+   */
+  async listUndatedActivities(
+    owner: AthleteId,
+  ): Promise<readonly Pick<ActivityListEntry, 'id' | 'name'>[]> {
+    const [all, dated] = [INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt];
+    const ids = await this.#undated(this.#activities, all, dated, owner);
+    return (await this.#activities.bulkGet(ids)).flatMap((row) => {
+      const name: unknown = row?.name;
+      return row === undefined
+        ? []
+        : [{ id: row.id as ActivityId, name: typeof name === 'string' ? name : '' }];
     });
   }
 
@@ -2480,6 +2510,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.segmentByCreatorAndCreatedAt;
+      for (const id of await this.#undated(this.#segments, INDEX.segmentByCreator, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedSegment, onUnreadable);
   }
 
@@ -2568,6 +2603,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.routeByOwnerAndCreatedAt;
+      for (const id of await this.#undated(this.#routes, INDEX.routeByOwner, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedRoute, onUnreadable);
   }
 
@@ -2709,6 +2749,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.workoutByOwnerAndCreatedAt;
+      for (const id of await this.#undated(this.#workouts, INDEX.workoutByOwner, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedWorkout, onUnreadable);
   }
 
@@ -2921,6 +2966,12 @@ export class ActivityStore {
         query = query.limit(limit);
       }
       const rows = await query.toArray();
+      if (onUnreadable !== undefined) {
+        const [all, dated] = [INDEX.cameraFrameByAthlete, INDEX.cameraFrameByAthleteAndCapturedAt];
+        const undated = await this.#undated(this.#cameraFrames, all, dated, owner);
+        for (const row of await this.#cameraFrames.bulkGet(undated))
+          if (row !== undefined && !away.has(row.activityId ?? '')) onUnreadable(row.id);
+      }
       return decodeEach(rows, fromPersistedCameraFrame, onUnreadable);
     });
   }

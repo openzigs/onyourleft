@@ -157,6 +157,7 @@ function bindStore(real: ActivityStore): PersistentStore {
     getActivity: async (owner, id) => real.getActivity(owner, id),
     listActivitySummaries: async (owner, options) => real.listActivitySummaries(owner, options),
     listActivityEntries: async (owner, options) => real.listActivityEntries(owner, options),
+    listUndatedActivities: async (owner) => real.listUndatedActivities(owner),
     findActivityByOriginalFileHash: async (owner, sha256) =>
       real.findActivityByOriginalFileHash(owner, sha256),
     listRouteAttempts: async (owner, route, limit) => real.listRouteAttempts(owner, route, limit),

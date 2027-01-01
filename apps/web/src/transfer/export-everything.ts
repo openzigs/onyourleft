@@ -918,6 +918,10 @@ export async function exportEverything(
   });
   const wanted = entries.slice(0, limit);
   const more = entries.length > limit;
+  // #5257: with no date these have no place in the list, so they come after the
+  // last of it, in the run that reaches its end. Each is said to be missing.
+  const undated = more ? [] : await store.listUndatedActivities(athleteId);
+  const rides = [...wanted, ...undated.map((ride) => ({ ...ride, summary: undefined }))];
 
   let unreadableRows = 0;
   const unreadable = (): Unreadable => {
@@ -968,7 +972,7 @@ export async function exportEverything(
     return `${name}.${format}`;
   };
 
-  for (const entry of wanted) {
+  for (const entry of rides) {
     const { summary } = entry;
     const fileName = uniqueName(fileStemOf(entry));
     // Checked at the top, so a cancelled ride is one no file was handed over
@@ -983,7 +987,7 @@ export async function exportEverything(
         signedRecord: undefined,
       };
       outcomes.push(outcome);
-      options.onProgress?.({ completed: outcomes.length, total: wanted.length, outcome });
+      options.onProgress?.({ completed: outcomes.length, total: rides.length, outcome });
       continue;
     }
 
@@ -1089,7 +1093,7 @@ export async function exportEverything(
       rideFacts: summary?.rideFacts === undefined ? null : manifestFactsOf(summary.rideFacts),
     });
     outcomes.push(outcome);
-    options.onProgress?.({ completed: outcomes.length, total: wanted.length, outcome });
+    options.onProgress?.({ completed: outcomes.length, total: rides.length, outcome });
   }
 
   const [athlete, deviceKey, privacyZones, segments, routes, workouts, framingReference] =
@@ -1219,9 +1223,11 @@ export async function exportEverything(
   // screen invites exactly that by offering Stop and then "run it again to
   // continue". A cancelled ride is one that has not been exported, so the
   // cursor must not have passed it.
-  const lastFinished = wanted.find(
-    (ride) => ride.id === outcomes.filter((each) => each.kind !== 'cancelled').at(-1)?.activityId,
+  // Nor one with no date, which no cursor can name: a run after this one finds it again.
+  const finished = new Set(
+    outcomes.filter((each) => each.kind !== 'cancelled').map((each) => each.activityId),
   );
+  const lastFinished = wanted.filter((ride) => finished.has(ride.id)).at(-1);
   return {
     outcomes,
     exported: outcomes.filter((each) => each.kind === 'exported').length,
