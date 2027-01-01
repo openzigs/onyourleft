@@ -99,9 +99,9 @@ place they are.
 - **The rider who made a private room can remove you from it.** That is their choice, not a
   moderator's decision, so it comes with no written reasons and no appeal. If you think it was
   abuse, report it (section 5).
-- **A race checks power.** If a rider's power goes over what this instance accepts as possible for
-  a person, the race marks it beside their name, for everybody in the race, and tells the
-  moderator. A mark is not a decision. A person looks at it.
+- **Group rides and races check power.** If a rider's power goes over what this instance accepts as
+  possible for a person, the instance tells the moderator. In a race, it also shows a mark beside
+  their name, for everybody in the race. A mark is not a decision. A person looks at it.
 - **You can block another rider** from a race's result. From your next ride, neither of you is
   named to the other in a race, and a public room keeps you apart. The rider is not told. You can
   undo a block on the Instance screen.
@@ -137,7 +137,7 @@ You must also not:
   receiving the report.
 - If you give an email address on the notice page, we write to you to say we have it, and again to say
   what we decided. The instance itself sends no email: a person writes.
-- **A person decides every report.** No automated tool decides anything. The race's check on power
+- **A person decides every report.** No automated tool decides anything. The check on power
   (section 3) is the only automatic check, and a person decides what to do about it.
 - We aim to decide a report within 7 days. There is one moderator and nobody covers for them. If
   they will be away for longer than that, public rooms are switched off until they are back.

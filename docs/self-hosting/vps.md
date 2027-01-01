@@ -1903,7 +1903,7 @@ There are three places the data is, and they are kept apart:
 
 1. **The local snapshots**, in the backup directory on the box (`OYL_BACKUP_DIR`).
 2. **The restic set** on B2, encrypted with the restic password.
-3. **The provider's daily disk backup** of the whole box. Keep it on: it is the fastest way back from a
+3. **The provider's automatic disk backup** of the whole box. Keep it on: it is the fastest way back from a
    broken box, and it is not a replacement for the other two. **Set it to keep images by age, 7 days
    or fewer** (not 7 images by count: one that skips a day then holds the oldest for longer): it copies the local snapshots and `pre-deploy/` with the rest of the disk, and the 30-day
    bound below counts on it. Nothing on the box can read that setting back, so check it in the
