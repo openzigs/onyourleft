@@ -44,7 +44,7 @@ import {
   poolProbes,
   poolsInView,
 } from './mapped-pools';
-import { climbLoop, switchbacks } from './road-signs-fixtures-testing';
+import { climbLoop, fallLoop, switchbacks } from './road-signs-fixtures-testing';
 import { doubledBackDescentRoute, hairpinRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
@@ -61,6 +61,7 @@ import {
   type VillageStreet,
 } from './streets';
 import { POOL_WATER_SHORE } from './waterways';
+import { inParts } from '../testing/in-parts';
 import type { WorldCorridor } from './world-data/corridor';
 
 interface Fixture {
@@ -749,21 +750,74 @@ describe('the review of #4357: descending, a loop, and a metre at a time', () =>
     },
   );
 
-  /** Each frame of the descent, 2 m apart, with the streets of it whose tails are cut. */
-  const cutFrames = (): {
-    frame: ReturnType<typeof frameOf>;
-    from: number;
-    cut: VillageStreet[];
-  }[] => {
-    const frames = [];
+  /** A frame of the descent with a street in it whose tail is cut. */
+  interface CutFrame {
+    readonly frame: ReturnType<typeof frameOf>;
+    readonly from: number;
+    readonly cut: readonly VillageStreet[];
+  }
+  /** How much of the descent one case rides, metres. */
+  const PART_METRES = 200;
+  /**
+   * The descent ridden once for the cases below, a frame every 2 m: those with
+   * a street whose tail is cut, and the most any pavement behind the near end
+   * is over the drawn ground. In parts, because each case rode it all and ran
+   * past a test's 5 s under coverage.
+   */
+  const descent = inParts(function* (): Generator<
+    undefined,
+    { readonly frames: readonly CutFrame[]; readonly over: number; readonly read: number },
+    undefined
+  > {
+    const frames: CutFrame[] = [];
+    let over = Number.NEGATIVE_INFINITY;
+    let read = 0;
     for (let at = 20; at < DESCENDING.until; at += 2) {
+      if (at > 20 && (at - 20) % PART_METRES === 0) yield;
       const frame = frameOf(DESCENDING, at, 40);
       const from = (frame.corridor.centre[0] as { along: number }).along;
       const cut = frame.streets.filter((street) => street.cutAt !== undefined);
       if (cut.length > 0) frames.push({ frame, from, cut });
+      const ground = groundHeightReader(frame.terrain.mesh);
+      for (const street of frame.streets) {
+        if (street.from >= from) continue;
+        const { positions } = street.pavement;
+        for (let vertex = 0; vertex < positions.length; vertex += 3) {
+          const [x, y, z] = [0, 1, 2].map((axis) => positions[vertex + axis] as number) as [
+            number,
+            number,
+            number,
+          ];
+          const beside = roadBeside(DESCENDING, x, z);
+          if (beside === undefined || beside.along >= from) continue;
+          const under = ground(x, z);
+          if (Number.isNaN(under)) continue;
+          read += 1;
+          over = Math.max(over, y - under);
+        }
+      }
     }
-    return frames;
-  };
+    return { frames, over, read };
+  });
+  const cutFrames = (): readonly CutFrame[] => descent.end().frames;
+
+  it.each(
+    Array.from(
+      { length: Math.ceil((DESCENDING.until - 20) / PART_METRES) - 1 },
+      (_, part) => part + 1,
+    ),
+  )('rides the descent for the cases after it, part %i', (part) => {
+    descent.to(part);
+  });
+
+  it('leaves no corner of a pavement in the air behind the near end, a frame every 2 m', () => {
+    // The pavement's outer edge is what stands highest over ground that falls
+    // away from the road, so it is asked as well as the line people walk on.
+    const { over, read } = descent.end();
+    expect(read).toBeGreaterThan(1_000);
+    expect(over).toBeLessThanOrEqual(PAVEMENT_OFF_GROUND_METRES);
+  });
+
   /** Each face of a pavement as its corners and the way it looks. */
   const facesOf = ({ pavement }: VillageStreet): Set<string> => {
     const faces = new Set<string>();
@@ -884,6 +938,27 @@ describe('the review of #4357: descending, a loop, and a metre at a time', () =>
           expect(at - (ats[each - 1] as number)).toBeGreaterThanOrEqual(TAIL_CUT_METRES);
       });
     }
+  });
+
+  it('cuts the same tails on a loop’s second lap as on its first', () => {
+    // A street a frame holds is the first lap's, whichever lap the rider is on.
+    const profile = fallLoop();
+    const total: number = profile.totalDistance;
+    const fixture = fixtureOf('fallLoop()', profile, 6, true, total * 2);
+    const tails = (lap: number): (readonly number[])[] => {
+      const found: (readonly number[])[] = [];
+      // From where they are all ahead, as every lap comes to them: a tail stays
+      // cut until its street is.
+      frameOf(fixture, lap * total + 200);
+      for (let at = lap * total + 400; at < lap * total + 700; at += 6) {
+        const { streets } = frameOf(fixture, at);
+        found.push(streets.flatMap(({ cutAt }) => (cutAt === undefined ? [] : [cutAt])));
+      }
+      return found;
+    };
+    const first = tails(0);
+    expect(first.filter((cut) => cut.length > 0).length).toBeGreaterThan(5);
+    expect(tails(1)).toEqual(first);
   });
 
   it('leaves nobody and no tree on a tail that is cut off', () => {
