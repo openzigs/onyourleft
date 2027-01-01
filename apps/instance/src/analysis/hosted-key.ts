@@ -343,6 +343,23 @@ export async function jobKeyHolder(
 }
 
 /**
+ * Whether the rider's hosted consent is for the key and the service a job of theirs would run on
+ * now, as {@link jobHostedKeyState} asks before it opens the shared key (#5119): what the owner's
+ * page about them says. It reads, and withdraws nothing.
+ */
+export async function hostedConsentInForce(
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey' | 'getHostedConsent'>,
+  athleteId: string,
+  shared: boolean,
+): Promise<boolean> {
+  const consent = await store.getHostedConsent(athleteId);
+  if (consent === undefined) return false;
+  const holder = await jobKeyHolder(store, athleteId, shared);
+  if (holder.on === 'none' || !sameHostedOrigin(consent.origin, holder.row.url)) return false;
+  return holder.on === 'own' || holder.row.athleteId === athleteId || consent.shared === true;
+}
+
+/**
  * Where a job's reservation on the project's key is looked up and, for a job
  * that runs on the rider's own key, released (#3513): the store's lookup and
  * `allowance.ts` §`HostedAllowance.release`.

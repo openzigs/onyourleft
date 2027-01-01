@@ -12,7 +12,7 @@ import type { SigningKey } from '@onyourleft/domain';
 import type { ActivityStore, AthleteId } from '@onyourleft/store';
 
 import type { LoadedFrom } from './instance/instance-pin';
-import { heldInstanceSession, heldSealedSession } from './instance/instance-port';
+import { heldInstanceSession, heldSealedSession, instanceEraser } from './instance/instance-port';
 import { createRoutingPort, type RoutingPort } from './instance/routing-port';
 import { jobSessionOf } from './ride-analysis/instance-job';
 import { inBrowserCopy } from './support/release-channel';
@@ -32,10 +32,20 @@ export interface SignInParts {
  * Where a sign-in to an instance is kept. `undefined` where there is no
  * `localStorage`, and in the copy that opens in a browser: that offers no
  * instance (ADR 0123 D-7), so a sign-in its address already holds builds
- * nothing. ⚠️ *Erase everything* reads `localStorage` itself, and removes it.
+ * nothing. ⚠️ *Erase everything* removes it there all the same ({@link signInEraser}).
  */
 export function signInStorage(): Storage | undefined {
   return typeof localStorage === 'undefined' || inBrowserCopy() ? undefined : localStorage;
+}
+
+/**
+ * What *Erase everything* asks and forgets of the sign-in. ⚠️ Over
+ * `localStorage` itself and not {@link signInStorage}: the copy that opens in a
+ * browser offers no instance, and a sign-in its address holds is still this
+ * rider's to remove (#5097).
+ */
+export function signInEraser(): ReturnType<typeof instanceEraser> {
+  return instanceEraser(typeof localStorage === 'undefined' ? undefined : localStorage);
 }
 
 /**

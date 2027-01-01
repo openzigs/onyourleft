@@ -329,8 +329,9 @@ export interface AthleteHoldings {
   readonly recordings: RecordingSessionListing;
   /**
    * The keys of rows that an erase would take and no list or export can hold:
-   * one whose date is damaged, so that it is in no index a list reads, and one
-   * that does not decode. ⚠️ Keys only, and never shown.
+   * one whose date is damaged, so that it is in no index a list reads, a lap
+   * whose number or ride is, and one that does not decode. ⚠️ Keys only, and
+   * never shown.
    */
   readonly unlisted: readonly string[];
 }
@@ -1210,6 +1211,7 @@ export class ActivityStore {
       'r',
       [
         this.#activities,
+        this.#laps,
         this.#routes,
         this.#workouts,
         this.#cameraFrames,
@@ -1244,6 +1246,49 @@ export class ActivityStore {
     );
   }
 
+  /**
+   * Whether {@link ActivityStore.deleteAthlete} would remove anything of this
+   * athlete's — #5194. The bare row that every start of the app makes is not
+   * something; what the rider set on it is. Reads no other row, so one that
+   * cannot be read still counts.
+   */
+  async holdsAnything(owner: AthleteId): Promise<boolean> {
+    const bare = ['id', 'displayName', 'createdAt'];
+    for (const [field, value] of Object.entries((await this.#athletes.get(owner)) ?? {}))
+      if (!bare.includes(field) && value !== undefined) return true;
+    const owned: readonly (readonly [string, string])[] = [
+      [TABLE.activities, INDEX.activityByAthlete],
+      [TABLE.laps, INDEX.lapByAthlete],
+      [TABLE.privacyZones, INDEX.privacyZoneByAthlete],
+      [TABLE.streamSets, INDEX.streamSetByAthlete],
+      [TABLE.streamBlobs, INDEX.streamBlobByAthlete],
+      [TABLE.recordingSessions, INDEX.recordingSessionByAthlete],
+      [TABLE.recordingChunks, INDEX.recordingChunkByAthlete],
+      [TABLE.deviceKeys, ':id'],
+      [TABLE.activityRecords, INDEX.activityRecordByAthlete],
+      [TABLE.segments, INDEX.segmentByCreator],
+      [TABLE.segmentEfforts, INDEX.effortByAthlete],
+      [TABLE.matchCheckpoints, ':id'],
+      [TABLE.routes, INDEX.routeByOwner],
+      [TABLE.workouts, INDEX.workoutByOwner],
+      [TABLE.cameraFrames, INDEX.cameraFrameByAthlete],
+      [TABLE.framingReferences, ':id'],
+      [TABLE.sideCameraReports, INDEX.sideCameraReportByAthlete],
+      [TABLE.rideWriteUps, INDEX.rideWriteUpByAthlete],
+      [TABLE.syncBases, INDEX.syncBaseByAthlete],
+      [TABLE.riderTexts, INDEX.riderTextByAthlete],
+      [TABLE.trustedDeviceKeys, INDEX.trustedDeviceKeyByAthlete],
+      [TABLE.workoutGoals, ':id'],
+      [TABLE.recentlyDeleted, INDEX.recentlyDeletedByAthlete],
+      [TABLE.worldCorridors, INDEX.worldCorridorByOwner],
+      [TABLE.riddenBlocks, INDEX.riddenBlockByOwner],
+      [TABLE.trimKeys, ':id'],
+    ];
+    for (const [table, index] of owned)
+      if ((await this.#db.table(table).where(index).equals(owner).count()) > 0) return true;
+    return false;
+  }
+
   /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
   async #unlistedRows(owner: AthleteId): Promise<string[]> {
     const unlisted: string[] = [];
@@ -1264,6 +1309,21 @@ export class ActivityStore {
       for (const key of await table.where(all).equals(owner).primaryKeys())
         if (!listed.has(key)) unlisted.push(`${table.name} ${key}`);
     }
+    // A lap is listed by its ride and its number, so one with either damaged is
+    // in no ride's file, and nothing says so (#5098). One with a ride in
+    // Recently deleted is where it should be, whatever its number.
+    const away = await this.#ridesInRecentlyDeleted(owner);
+    const rides = new Set<string>(
+      await this.#activities.where(INDEX.activityByAthlete).equals(owner).primaryKeys(),
+    );
+    await this.#laps
+      .where(INDEX.lapByAthlete)
+      .equals(owner)
+      .each((row) => {
+        if (away.has(row.activityId)) return;
+        if (!rides.has(row.activityId) || !Number.isFinite(row.ordinal))
+          unlisted.push(`laps ${row.id}`);
+      });
     // The export says of each of these that it could not be read, and goes on.
     const check = (name: string, read: () => unknown): void => {
       try {

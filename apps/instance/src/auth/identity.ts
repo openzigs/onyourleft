@@ -541,6 +541,11 @@ export interface IdentityOptions {
    * refuse every rider for good, and it is not applied.
    */
   readonly refuseWhileUnclaimed?: boolean;
+  /**
+   * Whether a new account keeps how it joined (#5119, ADR 0130 D-7): only
+   * with the admin pages about riders switched on.
+   */
+  readonly keepsHowJoined?: boolean;
 }
 
 export type Outcome<T> =
@@ -1694,6 +1699,13 @@ export function createIdentity(options: IdentityOptions): Identity {
     const athleteId = randomHex(16);
     const at = seconds();
     const registrationState = !moderator && registration === 'approval' ? 'pending' : 'active';
+    // #5119 (ADR 0130 D-7): one word, and only where the owner's pages about riders show it.
+    const joined: { joinedBy?: 'invitation' | 'approval' | 'open' } =
+      options.keepsHowJoined !== true || moderator
+        ? {}
+        : invited
+          ? { joinedBy: 'invitation' }
+          : { joinedBy: registrationState === 'pending' ? 'approval' : 'open' };
     // Not bound: confirmed later, by whoever reads the mailbox (#865). So the
     // answer cannot depend on whether somebody already holds the address.
     const confirmation =
@@ -1722,6 +1734,7 @@ export function createIdentity(options: IdentityOptions): Identity {
             }
           : {}),
         ...(username === undefined ? {} : { username }),
+        ...joined,
         ...(invited
           ? { inviteCodeSha256: await sha256Hex(normalisedCode(fields.inviteCode as string)) }
           : {}),

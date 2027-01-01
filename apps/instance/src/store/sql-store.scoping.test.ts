@@ -539,6 +539,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   touchAdminSession: { notAScopedRead: 'a write, by the token (#2641)' },
   noteAdminReadPage: { notAScopedRead: 'a write, by the token (#5122)' },
+  forgetAdminPasskeyAnswer: { notAScopedRead: 'a write, by the token (#5119)' },
   recordAdminReadCheck: {
     notAScopedRead: 'a write, by the token and the passkey that opened its session (#5122)',
   },
@@ -590,6 +591,16 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead:
       'the phone alerts’ counts across the instance, no row of anybody (#5124); sql-store.alerts.test.ts',
   },
+  listRidersForOwner: {
+    notAScopedRead:
+      'every account, for the owner alone, who is checked in its own transaction (#5119); rider-admin.test.ts',
+  },
+  readRiderForOwner: {
+    notAScopedRead:
+      'one account, for the owner alone, who is checked in its own transaction; that it is that account’s alone is rider-admin.test.ts’s (#5119)',
+  },
+  showRiderEmailToOwner: { notAScopedRead: 'the same, with its email addresses (#5119)' },
+  recordListing: { notAScopedRead: 'a log write, with no row of anybody (#5119)' },
   operateJobs: {
     notAScopedRead:
       'the owner’s Operate read of every athlete’s jobs, naming none of them: own or another’s (#2610); operate/analysis-models-route.test.ts',

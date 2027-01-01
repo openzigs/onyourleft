@@ -64,6 +64,11 @@ export interface AthleteTable {
    * Added by migration 0059.
    */
   readonly health_data_consent_version: Generated<string | null>;
+  /**
+   * How the account joined, or `null`: not kept (#5119, ADR 0130 D-7). Added
+   * by the migration `athlete-joined-by`.
+   */
+  readonly joined_by: Generated<'invitation' | 'approval' | 'open' | null>;
 }
 
 /**
@@ -525,6 +530,12 @@ export interface OperatorLogTable {
    * `NULL`. ⚠️ No route returns it: a read of this table names its columns.
    */
   readonly passkey_id: string | null;
+  /**
+   * The account an entry about one rider is about (the migration
+   * `operator-log-account`, ADR 0130 D-6), or `NULL`. Plain text and no
+   * foreign key. ⚠️ No route returns it.
+   */
+  readonly account_id: Generated<string | null>;
 }
 
 /**
@@ -559,8 +570,12 @@ export interface AdminSessionTable {
   readonly expires_at: number;
   /** When its passkey last answered in it (migration 0071, ADR 0130 D-6); `NULL` for a code's. */
   readonly passkey_answered_at: number | null;
+  /** How many riders its pages have shown since that answer (#5119, migration `operator-log-account`). */
+  readonly riders_shown: number;
   /** The route table's path of the page that asked for a read check, or `NULL`. */
   readonly read_page: string | null;
+  /** The account that page is about, or `NULL` (#5119, migration `admin-read-account`). */
+  readonly read_account: string | null;
 }
 
 /** The one name the admin listener's pages are served at (#5122, migration 0071, ADR 0130 D-2.9). */
@@ -1034,7 +1049,7 @@ export interface HostedAiMonthTable {
   readonly month: string;
   readonly reserved: number;
   readonly spent: number;
-  /** How much of `spent` is an estimate (#5167, migration 0073). */
+  /** How much of `spent` is an estimate (#5167, migration 0077). */
   readonly estimated: Generated<number>;
 }
 

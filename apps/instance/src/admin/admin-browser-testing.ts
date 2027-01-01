@@ -26,6 +26,8 @@ import { readServerConfig } from '../server-config.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import { migrateForDeploy } from '../store/serving.ts';
+import type { Athlete } from '../store/sql-store.ts';
+import type { JoinedBy } from '../store/rider-admin.ts';
 import { registrationFixture } from '../store/testing/index.ts';
 
 /** The owner's account, as a sign-in from the app would have made it. */
@@ -61,14 +63,52 @@ export interface AdminBrowserInstance {
  */
 export async function startAdminInstance({
   loopback = false,
-}: { readonly loopback?: boolean } = {}): Promise<AdminBrowserInstance> {
+  riders = [],
+}: {
+  readonly loopback?: boolean;
+  /** Made-up accounts beside the owner's; with any, the pages about riders are switched on (#5119). */
+  readonly riders?: readonly (Athlete & {
+    readonly joinedBy?: JoinedBy;
+    readonly adultConfirmedAt?: number;
+    /** A recovery address, confirmed. */
+    readonly email?: string;
+    /** A hosted model key of their own, and the consent to its service. */
+    readonly ownService?: true;
+  })[];
+} = {}): Promise<AdminBrowserInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-admin-browser-'));
   const path = join(directory, 'instance.sqlite');
   const paths = { database: path, blobs: join(directory, 'blobs') };
   await migrateForDeploy(path);
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
+  for (const rider of riders) {
+    const { joinedBy, adultConfirmedAt, ...athlete } = rider;
+    await store.registerAthlete({
+      ...registrationFixture(athlete.id),
+      athlete,
+      ...(joinedBy === undefined ? {} : { joinedBy }),
+      ...(adultConfirmedAt === undefined ? {} : { adultConfirmedAt }),
+    });
+  }
   await store.close();
+  const file = openDatabase(path);
+  try {
+    for (const { id, email, ownService } of riders) {
+      if (ownService === true) {
+        file.exec(
+          `insert into athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) values ('${id}', 'https://service.example/v1', 'm', x'00', x'00', 1);
+           insert into athlete_hosted_consent (athlete_id, origin, recorded_at) values ('${id}', 'https://service.example', 1790000000)`,
+        );
+      }
+      if (email === undefined) continue;
+      file
+        .prepare('insert into recovery_email (athlete_id, address, confirmed_at) values (?, ?, 1)')
+        .run(id, email);
+    }
+  } finally {
+    file.close();
+  }
   // The origin names a port held for the whole test, across the restart: the
   // instance listens on 0 behind it (#3939).
   const held = await heldLoopbackPort();
@@ -80,6 +120,7 @@ export async function startAdminInstance({
       roomWorkers: '1',
       adminPages: 'on',
       ...(loopback ? { adminLoopbackPort: '1' } : {}),
+      ...(riders.length > 0 ? { adminRiderPages: 'on' } : {}),
     },
     1,
   );

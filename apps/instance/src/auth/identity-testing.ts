@@ -39,7 +39,12 @@ import {
   type AnalysisJobs,
   type AnalysisJobsOptions,
 } from '../analysis/jobs.ts';
-import { importSecretKey, jobHostedKeyState, ownHostedKeyState } from '../analysis/hosted-key.ts';
+import {
+  hostedConsentInForce,
+  importSecretKey,
+  jobHostedKeyState,
+  ownHostedKeyState,
+} from '../analysis/hosted-key.ts';
 import { createHostedSettings } from '../analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowanceOptions } from '../analysis/allowance.ts';
 import { hostedBehindMasking, readMaskingGuard } from '../analysis/hosted.ts';
@@ -770,6 +775,11 @@ export async function startIdentityInstance(
       ...(adminOptions.kitSecrets === undefined ? {} : { kitSecrets: adminOptions.kitSecrets }),
       // #2650: the world's keys, as `instance.ts` hands them.
       instanceKeys,
+      // #5119: over the world's own store and tactics, as `instance.ts` asks.
+      consentsInForce: async (athleteId) => ({
+        writeUps: await hostedConsentInForce(store, athleteId, shareModelKey === true),
+        tactics: (await tactics.status({ athleteId })).consented,
+      }),
     });
     return madeAdmin.value;
   };

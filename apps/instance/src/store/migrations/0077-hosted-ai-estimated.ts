@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0073 (#5167): **`hosted_ai_month.estimated`** — how much of the
+ * Migration 0077 (#5167): **`hosted_ai_month.estimated`** — how much of the
  * month's `spent` is an estimate, in micro-dollars: jobs and calls on the
  * project's key that were sent and whose cost the model service did not say.
  * It is part of `spent` and never added to it. No rider is in it.

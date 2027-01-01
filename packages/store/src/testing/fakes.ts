@@ -150,6 +150,7 @@ function bindStore(real: ActivityStore): PersistentStore {
       real.setActivityRideFacts(owner, activity, facts),
     getAthlete: async (id) => real.getAthlete(id),
     readHoldings: async (owner) => real.readHoldings(owner),
+    holdsAnything: async (owner) => real.holdsAnything(owner),
     deleteAthlete: async (id, condition) => real.deleteAthlete(id, condition),
     putActivity: async (record) => real.putActivity(record),
     putFinishedRide: async (ride) => real.putFinishedRide(ride),

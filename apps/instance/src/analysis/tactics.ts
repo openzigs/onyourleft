@@ -332,7 +332,7 @@ export interface TacticsStatus {
 }
 
 export interface Tactics {
-  status(caller: Caller): Promise<TacticsStatus>;
+  status(caller: Pick<Caller, 'athleteId'>): Promise<TacticsStatus>;
   /** Record the caller's consent naming this instance and its local model address now. */
   recordConsent(
     caller: Caller,
