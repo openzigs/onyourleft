@@ -428,6 +428,87 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(page.getByLabel('Words or account id')).toHaveValue('example w');
   });
 
+  test('Sign-ins, on the server machine: riders’ and the owner’s own, the filter, the older page and the failures, and no width it runs out of (#5122)', async ({
+    page,
+  }) => {
+    await instance.close();
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: [
+        {
+          id: 'example1',
+          displayName: `Example${'W'.repeat(57)}`,
+          createdAt: 1_790_000_000,
+          registrationState: 'active',
+        },
+      ],
+      entries: `
+        insert into sign_in (athlete_id, at, kind, why, device_key, device_kind, country)
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 60)
+        select 'example1', unixepoch() - 3600 - i, 'refused', 'registration_refused',
+          (select public_key from device_key where athlete_id = 'example1'), 'android_app', 'NL' from n;
+        insert into sign_in_count (hour, reason, count)
+        values (unixepoch() - 7200 - unixepoch() % 3600, 'past_limit', 1234567);`,
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    await instance.confirm((await instance.passkeys())[0]?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+
+    await page.getByRole('link', { name: 'Sign-ins', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/sign-ins`);
+    await expect(page.getByText('62 sign-ins. 50 on this page')).toBeVisible();
+    // The newest is the owner's own, just now, and it has the passkey's id.
+    const newest = page
+      .getByRole('region', { name: 'Sign-ins', exact: true })
+      .getByRole('row')
+      .nth(1);
+    await expect(newest).toContainText('With a passkey');
+    await expect(newest).toContainText((await instance.passkeys())[0]?.id as string);
+
+    const boxes = [
+      page.getByRole('region', { name: 'Sign-ins', exact: true }),
+      page.getByRole('region', { name: 'Failed sign-ins' }),
+    ];
+    const beyond = async () =>
+      Promise.all(
+        boxes.map((box) => box.evaluate((region) => region.scrollWidth - region.clientWidth)),
+      );
+    const wider = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    for (const width of [1280, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, [0, 0], 0]);
+    }
+    // With the text at twice its size too.
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, [0, 0], 0]);
+    }
+
+    await page.getByRole('link', { name: 'Older sign-ins' }).click();
+    await expect(page.getByText('62 sign-ins. 12 on this page')).toBeVisible();
+    await page.getByLabel('Country').fill('nl');
+    await page.getByLabel('How').selectOption('Refused');
+    await page.getByRole('button', { name: 'Show sign-ins' }).click();
+    await expect(page.getByText('60 sign-ins match. 50 on this page')).toBeVisible();
+    await expect(page.getByLabel('Country')).toHaveValue('NL');
+  });
+
   test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({
     page,
   }) => {

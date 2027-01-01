@@ -11227,7 +11227,8 @@
                               "rider_unsuspended",
                               "rider_sessions_ended",
                               "rider_device_revoked",
-                              "audit_opened"
+                              "audit_opened",
+                              "sign_ins_listed"
                             ]
                           },
                           "detail": {

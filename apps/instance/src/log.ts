@@ -135,6 +135,17 @@ export const LOGGED_ITEM_KEYS: ReadonlySet<string> = new Set([
 ]);
 export const LOGGED_ITEM_EVENTS: ReadonlySet<string> = new Set(['pick-up', 'use', 'hit']);
 
+/** Why a file of countries is not used, as `auth/country-file.ts` spells it: {@link LOGGED_CLOSE_REASONS}' way. */
+export const LOGGED_FILE_PROBLEMS: ReadonlySet<string> = new Set([
+  'not_a_file',
+  'unreadable',
+  'too_large',
+  'too_many_rows',
+  'not_a_row',
+  'out_of_order',
+  'empty',
+]);
+
 /**
  * A room's id as `rooms/rooms.ts` mints it: 16 random bytes, lowercase hex. It
  * names no athlete and is not a credential.
@@ -252,6 +263,15 @@ export const EVENT_KEYS: ReadonlyMap<
     'security-txt',
     {
       variable: (value) => value === 'OYL_INSTANCE_SECURITY_EXPIRES',
+    },
+  ],
+  // #5122: the file of countries read, refused or not there. A count and a
+  // closed word only: never its path, a row of it or an address.
+  [
+    'country-file',
+    {
+      rows: isCount,
+      problem: (value) => typeof value === 'string' && LOGGED_FILE_PROBLEMS.has(value),
     },
   ],
   // #2784 (ADR 0080 D-2): where the first-run setup is and where its code

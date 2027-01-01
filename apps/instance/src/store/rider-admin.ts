@@ -65,6 +65,7 @@ const COUNTED: readonly OperatorAction[] = [
   'accounts_listed',
   'rooms_listed',
   'riders_listed',
+  'sign_ins_listed',
   'rider_opened',
 ];
 
@@ -216,11 +217,11 @@ export async function recordListing(
 }
 
 /** The entry of a list that shows `shown` riders, and {@link noteShown} after it. */
-async function logListing(
+export async function logListing(
   trx: Transaction<InstanceDatabase>,
   append: AppendEntry,
   lookUp: LookUp,
-  action: 'accounts_listed' | 'rooms_listed' | 'riders_listed',
+  action: 'accounts_listed' | 'rooms_listed' | 'riders_listed' | 'sign_ins_listed',
   shown: number,
   words: readonly ('searched' | 'filtered')[] = [],
 ): Promise<void> {

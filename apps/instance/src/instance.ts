@@ -19,6 +19,7 @@ import {
   type PhoneAlerts,
 } from './alerts/phone-alerts.ts';
 import { pushToNtfy, readPhoneTopic, type SendPush } from './alerts/phone-push.ts';
+import { createCountryFile } from './auth/country-file.ts';
 import { createIdentity, type Identity } from './auth/identity.ts';
 import { createRateLimiters, sweepPeriodMs, type RateLimiters } from './auth/rate-limit.ts';
 import { ROOM_SESSIONS_PERIOD_MS } from './auth/room-sessions.ts';
@@ -917,6 +918,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       keysTimer.unref();
     };
     keysMaintained = maintainKeys();
+    // #5122 (ADR 0130 D-4): looked at only where a sign-in's record would keep a country.
+    const countries =
+      server.signInRecords && server.countryFile !== null
+        ? createCountryFile({
+            path: server.countryFile,
+            report: (found) => {
+              logEvent(log, 'country-file', { ...found });
+            },
+          })
+        : undefined;
     if (server.origin !== null) {
       identity = createIdentity({
         store,
@@ -928,7 +939,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #5119 (ADR 0130 D-7): kept only while the pages that show it are on.
         keepsHowJoined: server.adminPages && server.adminRiderPages,
         // #5122 (ADR 0130 D-9): a record of each sign-in, only where the operator said so.
-        ...(server.signInRecords ? { signInRecords: {} } : {}),
+        ...(server.signInRecords
+          ? { signInRecords: countries === undefined ? {} : { countryOf: countries.countryOf } }
+          : {}),
         // #3743: where a queued mail's unexpected failure is logged.
         log,
         // #3781: a mail the full queue dropped, counted in /metrics.
@@ -1446,6 +1459,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         void accounts.sweepSignIns(ADMIN_IDLE_SECONDS).catch((error: unknown) => {
           logUnhandled(log, null, error);
         });
+        // A newer file of countries put in the place of the last is taken up here.
+        void countries?.refresh();
       };
       sweepSignIns();
       const stopSweepingSignIns = sweepOnBoundaries(
@@ -1508,6 +1523,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         instanceKeys: keys,
         // #2781: the emergency kit's, offered on the loopback listener only.
         kitSecrets: options.kitSecrets ?? [],
+        // #5122: what the Sign-ins page says is kept here.
+        signIns: () => ({ kept: server.signInRecords, countries: countries?.inUse() === true }),
         // #5119: asked as a write-up and a bot's tactics ask.
         consentsInForce: async (athleteId) => ({
           writeUps: await hostedConsentInForce(

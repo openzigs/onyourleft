@@ -12,6 +12,7 @@ import type { AuditQuery } from './audit.ts';
 import { openDatabase } from './node-sqlite.ts';
 import { EMAILS_AN_HOUR, LOG_ROWS_SHOWN, ROWS_SHOWN, type RiderQuery } from './one-rider.ts';
 import type { LookUp, RidersQuery } from './rider-admin.ts';
+import type { SignInsQuery } from './sign-ins-page.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -36,6 +37,14 @@ const EVERY_ENTRY: AuditQuery = {
   outcome: null,
   search: null,
   before: null,
+};
+const EVERY_SIGN_IN: SignInsQuery = {
+  from: null,
+  until: null,
+  kind: null,
+  country: null,
+  who: null,
+  after: null,
 };
 const tokenOf = (athlete: string): string => (athlete === ATHLETE_A ? '0' : '1').repeat(64);
 const keyOf = (athlete: string): string => registrationFixture(athlete).key.publicKey;
@@ -155,6 +164,7 @@ describe('listRidersForOwner (#5119)', () => {
       () => rider(h, ATHLETE_B, null, asked),
       () => email(h, ATHLETE_B, asked),
       () => h.write((store) => store.readAuditForOwner(asked, EVERY_ENTRY)),
+      () => h.write((store) => store.listSignInsForOwner(asked, EVERY_SIGN_IN)),
     ]) {
       await expect(reading()).rejects.toMatchObject({ name: 'NotTheOwnerError', message: '' });
     }
@@ -188,6 +198,7 @@ describe('listRidersForOwner (#5119)', () => {
     expect(await rider(h, 'nobody')).toBe('ask');
     expect(await email(h, ATHLETE_B)).toBe('ask');
     expect(await h.write((store) => store.readAuditForOwner(OWNER, EVERY_ENTRY))).toBe('ask');
+    expect(await h.write((store) => store.listSignInsForOwner(OWNER, EVERY_SIGN_IN))).toBe('ask');
     for (const action of ['accounts_listed', 'rooms_listed'] as const) {
       const asked = lookUp(ATHLETE_A, keyOf(ATHLETE_A));
       expect(await h.write((store) => store.recordListing(asked, action, 1))).toBe('ask');

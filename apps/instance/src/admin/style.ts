@@ -238,7 +238,7 @@ const RIDER_PAGE_RULES = `
 textarea { font: inherit; display: block; width: 100%; max-width: 68ch; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
 `;
 
-/** The Audit log alone (#5123): its two days, and the widths of a table with sentences in it. */
+/** The Audit log (#5123): the widths of a table with sentences in it; and its two days, which Sign-ins has too. */
 const AUDIT_RULES = `
 input[type=date] { font: inherit; font-size: min(1em, 6.5vw); width: 100%; min-width: 0; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
 .audit-filters > div { min-width: 0; }
@@ -257,8 +257,15 @@ input[type=date] { font: inherit; font-size: min(1em, 6.5vw); width: 100%; min-w
 }
 `;
 
+/** Sign-ins alone (#5122). Not in `ADMIN_STYLE`, which every page of the public site carries. */
+const SIGN_INS_RULES = `
+.sign-ins td { overflow-wrap: anywhere; }
+.sign-ins td a { display: inline-flex; align-items: center; min-height: var(--admin-target); }
+.sign-ins td:nth-child(2) > code { display: block; padding: 0; font-size: 0.8125rem; background: transparent; color: var(--oyl-color-ink-muted); user-select: all; }
+`;
+
 /** The whole of `/admin/admin.css`. */
-export const ADMIN_SHEET = `${ADMIN_STYLE}${RIDER_PAGE_RULES}${AUDIT_RULES}`;
+export const ADMIN_SHEET = `${ADMIN_STYLE}${RIDER_PAGE_RULES}${AUDIT_RULES}${SIGN_INS_RULES}`;
 
 /** One colour drawn on another, and the ratio WCAG 2.2 AA asks of the pair. */
 export interface AdminContrastPair {

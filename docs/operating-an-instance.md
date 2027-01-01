@@ -2348,7 +2348,7 @@ first asks for your passkey, which needs the page's one script.
   lifetime of its own, so it goes when the browser closes. The instance ends it after **15 minutes
   without use** and **2 hours after sign-in** whatever its use, and on **Sign out**. It keeps only
   the token's SHA-256. A session opened with a code can **add one passkey** and read the pages
-  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Rooms, Log and Audit log.
+  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Sign-ins, Rooms, Log and Audit log.
 - **Passkeys** ([#2642](https://github.com/openzigs/onyourleft/issues/2642), ADR 0069 D-1). Signed
   in with a code, open **Passkeys** and **Add a passkey**: the browser asks your authenticator (a
   phone, a security key, the computer's own) to make one, with user verification, Ed25519 or ES256
@@ -2362,7 +2362,7 @@ first asks for your passkey, which needs the page's one script.
   admin-passkeys confirm <id>` confirms it. An edge that swapped its own passkey in while you
   enrolled cannot run that.
 - **A page that names a rider asks for your passkey every 15 minutes, and after 200 riders have been shown**
-  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Rooms, Log
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Sign-ins, Rooms, Log
   and Audit log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
   the check the page then asks for. After the check you are back on the page you asked for. That check
   changes nothing and is never taken for a change's. At most 60 such pages open in a minute.
@@ -2398,6 +2398,22 @@ first asks for your passkey, which needs the page's one script.
   always recorded. A sign-in that failed and belongs to no account is one number for the hour and the reason. A
   rider's own records are in the export of their account. Turning the setting off stops new ones, and
   what is kept still goes after its 90 days.
+- **Countries of sign-ins** ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-4) are
+  *Unknown* until you give the instance a file to look them up in. DB-IP publishes one each month, *IP to Country
+  Lite* in CSV, free and with no account, under CC BY 4.0. Put it where the instance can read it, packed (`.csv.gz`)
+  or not, and set `OYL_INSTANCE_COUNTRY_FILE` in the `.env` to its whole path as the instance sees it, such as
+  `/data/countries.csv.gz`. The address is looked up on your own machine and is not kept. The instance downloads
+  nothing: to take up a newer file, put it in the old one's place under the same name, in one move, and it is
+  read within the hour. A file that cannot be read as such a list is refused whole with a `country-file` line in the
+  log, and the one before it stays in use. At most 16 MiB packed, 128 MiB unpacked and 2 million lines are read.
+- **Sign-ins** ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-7) lists the sign-ins of
+  the last 90 days, 50 to a page, newest first: when, who, how, the kind of device the app said it was and the
+  country. It opens where Riders does, on the same terms and with the same setting, and each opening is in the
+  operator log as *Sign-ins looked up*, with the number of riders it showed. Sign-ins to the admin pages are
+  there too, each with its passkey's id as the Passkeys page lists it. You can choose days, a way of signing in, a
+  country, and riders or the admin pages. Below the list are the failed sign-ins, as a number for each hour and
+  reason. One sign-in lasts up to 30 days, so the page does not say who used the app on a day. With the records
+  off it says that riders' sign-ins are not kept here.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
   key, when it was added, and whether it was revoked; the form that revokes a device holds its whole public key, unseen), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
@@ -2452,7 +2468,7 @@ first asks for your passkey, which needs the page's one script.
   passkey opened. On the host, `admin-passkeys revoke <id>` does the same with nothing but the
   shell; lost every passkey, mint a code and add one again.
 - **With no passkey support**, or with the page's script blocked, the pages that name no
-  rider still read with a one-time code. Accounts, Riders, Rooms, Log and Audit log need a confirmed passkey, and no
+  rider still read with a one-time code. Accounts, Riders, Sign-ins, Rooms, Log and Audit log need a confirmed passkey, and no
   change can be made.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
@@ -2481,11 +2497,11 @@ first asks for your passkey, which needs the page's one script.
   such check in the last 15 minutes, after the 200 riders one check allows, or without a confirmed passkey (`read_locked`)) with how many there were
   and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
-  used, which is kept in the database and shown on the Audit log page alone.
+  used, which is kept in the database and shown on the Audit log and Sign-ins pages alone.
   **Opening a page that shows riders is logged too**
-  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
-  `riders_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
-  address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for.
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed`,
+  `riders_listed` and `sign_ins_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
+  address or a bookmark. For Riders it also says `searched` or `filtered`, and for Sign-ins `filtered`, and never what was searched for.
   `rider_opened` is one rider's page, with how many accounts it named (`shown`: the rider and everybody else on it, once each), and `rider_email_shown` each email address shown. These two name the
   account they are about, by its id, on that rider's page and the Audit log page and nowhere else: the Log page and the app show the
   entry without it. They stay when the account is erased. `refused` is an id that no account has, or an

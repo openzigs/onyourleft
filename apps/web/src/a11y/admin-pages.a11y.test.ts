@@ -265,6 +265,10 @@ interface OneRiderPage {
 }
 
 /** `apps/instance` §`admin/rider-changes.ts` (#5119), as far as it is used here. */
+interface SignInsPages {
+  signInsBody(view: Readonly<Record<string, unknown>>): string;
+}
+
 interface RiderChanges {
   decideBody(view: Readonly<Record<string, unknown>>): string;
   readonly SUSPEND_HEADING: string;
@@ -279,6 +283,7 @@ interface AuditPages {
 
 let auditPages: AuditPages;
 let riderPages: RiderPages;
+let signInsPages: SignInsPages;
 let riderChanges: RiderChanges;
 let oneRiderPage: OneRiderPage;
 let routes: AdminRoutes;
@@ -287,15 +292,26 @@ let tokens: AdminTokens;
 
 beforeAll(async () => {
   auditPages = (await import(/* @vite-ignore */ join(ADMIN, 'audit-page.ts'))) as AuditPages;
-  [pages, riderPages, oneRiderPage, riderChanges, routes, style, tokens] = (await Promise.all([
-    import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'rider-page.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'rider-changes.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'admin-routes.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'style.ts')),
-    import(/* @vite-ignore */ join(ADMIN, 'tokens.ts')),
-  ])) as [AdminPages, RiderPages, OneRiderPage, RiderChanges, AdminRoutes, AdminStyle, AdminTokens];
+  [pages, riderPages, signInsPages, oneRiderPage, riderChanges, routes, style, tokens] =
+    (await Promise.all([
+      import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'sign-ins-page.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'rider-page.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'rider-changes.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'admin-routes.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'style.ts')),
+      import(/* @vite-ignore */ join(ADMIN, 'tokens.ts')),
+    ])) as [
+      AdminPages,
+      RiderPages,
+      SignInsPages,
+      OneRiderPage,
+      RiderChanges,
+      AdminRoutes,
+      AdminStyle,
+      AdminTokens,
+    ];
 });
 
 const NOW = Date.parse('2026-11-14T21:00:00.000Z');
@@ -556,6 +572,66 @@ const SCRIPTED_RIDER = {
   devices: 2,
   openReports: 1,
   adultConfirmed: true,
+};
+/** The Sign-ins page (#5122), as the Riders page is. */
+const signInsPage = (
+  shown: Readonly<Record<string, unknown>>,
+  query: Readonly<Record<string, unknown>> = {},
+  name: string | null = null,
+): string =>
+  pages.shellPage(
+    { ...shell('/admin/sign-ins', name, 'passkey'), listener: 'loopback', riderPages: true },
+    'Sign-ins',
+    signInsPages.signInsBody({
+      query: {
+        from: null,
+        until: null,
+        kind: null,
+        country: null,
+        who: null,
+        after: null,
+        ...query,
+      },
+      shown,
+    }),
+  );
+const A_SIGN_IN = {
+  who: 'riders',
+  id: 2,
+  at: 1_763_110_000,
+  accountId: '0a'.repeat(16),
+  displayName: 'Sam',
+  kind: 'new_device',
+  why: null,
+  device: 'android_app',
+  country: 'GB',
+};
+const SIGN_INS_LISTED = {
+  kind: 'page',
+  readAt: 1_763_120_000,
+  kept: true,
+  countries: true,
+  signIns: [
+    A_SIGN_IN,
+    { ...A_SIGN_IN, id: 1, displayName: AWKWARD_NAME, kind: 'refused', why: 'suspended' },
+    { who: 'admins', id: 9, at: 1_763_100_000, how: 'passkey', passkeyId: 'a1'.repeat(8) },
+    { who: 'admins', id: 8, at: 1_763_090_000, how: 'code', passkeyId: null },
+  ],
+  total: 54,
+  next: { at: 1_763_090_000, who: 'admins', id: 8 },
+  failures: [
+    { hour: 1_763_110_800, reason: 'bad_signature', count: 1_200 },
+    { hour: 1_763_107_200, reason: 'past_limit', count: 1 },
+  ],
+  failureLines: 60,
+};
+const NO_SIGN_INS = {
+  ...SIGN_INS_LISTED,
+  signIns: [],
+  total: 0,
+  next: null,
+  failures: [],
+  failureLines: 0,
 };
 /** One rider's page (#5119), as the list's is. */
 const riderPage = (
@@ -827,6 +903,32 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['nobody yet', () => ridersPage({ ...RIDERS_LISTED, riders: [], total: 0, next: null })],
     ['a next page that is gone', () => ridersPage({ kind: 'gone' }, { after: 'a' })],
     ['unreadable', () => ridersPage({ kind: 'unreadable' })],
+  ],
+  '/admin/sign-ins': [
+    ['the first page', () => signInsPage(SIGN_INS_LISTED)],
+    [
+      'the last page, filtered, an awkward name',
+      () =>
+        signInsPage(
+          { ...SIGN_INS_LISTED, next: null },
+          {
+            from: 1_762_992_000,
+            until: 1_763_164_800,
+            kind: 'renewed',
+            country: 'GB',
+            who: 'riders',
+            after: { at: 1_763_110_000, who: 'riders', id: 4 },
+          },
+          AWKWARD_NAME,
+        ),
+    ],
+    [
+      'nothing yet, with no file of countries',
+      () => signInsPage({ ...NO_SIGN_INS, countries: false }),
+    ],
+    ['nothing that matches', () => signInsPage(NO_SIGN_INS, { country: 'FR' })],
+    ['riders’ not kept here', () => signInsPage({ ...NO_SIGN_INS, kept: false, countries: false })],
+    ['unreadable', () => signInsPage({ kind: 'unreadable' })],
   ],
   '/admin/audit': [
     ['the newest page', () => auditPage(AUDIT_SHOWN)],

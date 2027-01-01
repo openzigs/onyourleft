@@ -780,6 +780,11 @@ export async function startIdentityInstance(
         writeUps: await hostedConsentInForce(store, athleteId, shareModelKey === true),
         tactics: (await tactics.status({ athleteId })).consented,
       }),
+      // #5122: what the world was given, as `instance.ts` says what the settings are.
+      signIns: () => ({
+        kept: rest.signInRecords !== undefined,
+        countries: rest.signInRecords?.countryOf !== undefined,
+      }),
     });
     return madeAdmin.value;
   };

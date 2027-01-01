@@ -248,9 +248,11 @@ import { riderPath, type Closing } from './rider-closing.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
 import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
 import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
+import { signInsAsked, signInsBody, type SignInsShown, type SignInsView } from './sign-ins-page.ts';
 import {
   AUDIT_DATA_ROUTE,
   createRiderData,
+  SIGN_INS_DATA_ROUTE,
   isRiderSort,
   isRiderState,
   RIDER_DATA_ROUTE,
@@ -457,6 +459,8 @@ export interface AdminOptions {
   readonly kitSecrets?: readonly SecretFromFile[];
   /** Whether a rider's consents are for what is in use now (#5119). Absent, there is no AI here, and none is. */
   readonly consentsInForce?: RiderDataOptions['consentsInForce'];
+  /** What the Sign-ins page says is kept here (#5122). Absent, nothing is. */
+  readonly signIns?: RiderDataOptions['signIns'];
 }
 
 export interface Admin {
@@ -2218,6 +2222,42 @@ export function createAdmin(options: AdminOptions): Admin {
       );
     }
 
+    /** Sign-ins (#5122, ADR 0130 D-7): one page of them, through the riders' own seam, as {@link ridersPage} is. */
+    async function signInsPage(
+      view: PageCall,
+      shell: ShellView,
+      session: Session,
+      address: URLSearchParams,
+    ): Promise<Response> {
+      const query = signInsAsked(address);
+      if (query === undefined) {
+        return plainAnswer(
+          {
+            title: 'Not a list of sign-ins',
+            heading: 'There is no such list',
+            text: '<p>This address does not ask for a list this page can show. A day is written like 2026-12-31, and a country is two letters.</p>',
+            next: { path: '/admin/sign-ins', label: 'Go to Sign-ins' },
+          },
+          400,
+        );
+      }
+      const answer = await view.seam.riders('POST', SIGN_INS_DATA_ROUTE, view.client, {
+        caller: view.caller,
+        outside: view.outside === true,
+        body: { ...query },
+      });
+      if (answer.status === 404) await askIfNeeded(session);
+      const shown: SignInsView['shown'] =
+        answer.status === 200
+          ? { kind: 'page', ...((await answer.json()) as Omit<SignInsShown, 'kind'>) }
+          : { kind: 'unreadable' };
+      return adminResponse(
+        shellPage(shell, 'Sign-ins', signInsBody({ query, shown })),
+        shown.kind === 'page' ? 200 : 503,
+        HTML,
+      );
+    }
+
     /**
      * The Audit log (#5123, ADR 0130 D-7): one page of both logs, read through
      * the riders' own seam. A search is the answer to its form, because its
@@ -2298,6 +2338,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const view = { caller: callerOf(owner, session), client, seam, outside };
       if (path === '/admin/riders') return ridersPage(view, session, listAsked(url.searchParams));
       if (path === '/admin/audit') return auditPage(view, session, auditAsked(url.searchParams));
+      if (path === '/admin/sign-ins') return signInsPage(view, shell, session, url.searchParams);
       if (path === '/admin/status')
         return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
@@ -3781,6 +3822,7 @@ export function createAdmin(options: AdminOptions): Admin {
           readCheckSeconds: READ_CHECK_SECONDS,
           consentsInForce:
             options.consentsInForce ?? (() => Promise.resolve({ writeUps: false, tactics: false })),
+          signIns: options.signIns ?? (() => ({ kept: false, countries: false })),
         });
 
   return {
