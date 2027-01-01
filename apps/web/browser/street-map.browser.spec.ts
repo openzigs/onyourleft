@@ -292,6 +292,14 @@ for (const viewport of VIEWPORTS) {
 /** The tile's least width (`theme.css` §"THE COMPACT ROUTE PANEL"): 6 rem. */
 const TILE_LEAST_PIXELS = 96;
 
+/**
+ * #5027: whether the gradient is drawn beside the map rather than over it: on
+ * every phone, which is every viewport here but a tablet's and the middle band.
+ */
+function besideTheMap(viewport: { readonly width: number; readonly height: number }): boolean {
+  return viewport.width < 736 || viewport.height <= 480;
+}
+
 /** The recent graph beside the tile, when drawn (`theme.css` §"THE COMPACT ROUTE PANEL"): 12 rem. */
 const GRAPH_PIXELS = 192;
 
@@ -351,8 +359,9 @@ for (const viewport of VIEWPORTS) {
       `the compact panel ${JSON.stringify(route)} in the full ${JSON.stringify(fullRoute)}`,
     );
     expect(route.width * route.height).toBeLessThan(fullRoute.width * fullRoute.height);
-    // A corner tile: the panel is its tile and the panel's own padding and
-    // border (8 px and 1 px each side), and no empty width beside it. The
+    // A corner tile: the panel is its tile — on a phone with the gradient
+    // beside it (#5027) — and the panel's own padding and border (8 px and
+    // 1 px each side), and no empty width beside it. The
     // recent graph (#2078) is in the DOM as on a real ride; where the
     // stylesheet hides it the panel is the tile, and where it draws it the
     // panel is the graph's 12 rem wide, never the full panel's width.
@@ -365,7 +374,8 @@ for (const viewport of VIEWPORTS) {
     expect(graph, 'the recent graph is in the compact panel, as on a real ride').toBeDefined();
     const graphWidth = graph?.shown === true ? GRAPH_PIXELS : 0;
     expect(
-      route.width - Math.max(tile.width, graphWidth),
+      route.width -
+        Math.max(besideTheMap(viewport) ? grade.right - tile.left : tile.width, graphWidth),
       `the panel is ${route.width.toFixed(1)} px for a ${tile.width.toFixed(1)} px tile ` +
         `(graph ${graph?.shown === true ? 'drawn' : 'hidden'})`,
     ).toBeLessThanOrEqual(PANEL_EDGE_PIXELS + 0.5);
@@ -387,9 +397,25 @@ for (const viewport of VIEWPORTS) {
       Math.abs(tile.width - Math.max(tile.height, TILE_LEAST_PIXELS)),
       `the tile is ${tile.width.toFixed(1)} × ${tile.height.toFixed(1)} px`,
     ).toBeLessThanOrEqual(0.5);
-    // The label is on the tile, whole, and clear of the rider's mark under it.
-    within(grade, tile, `the label ${JSON.stringify(grade)} on the tile ${JSON.stringify(tile)}`);
-    expect(grade.bottom, 'the label ends above the rider’s mark').toBeLessThanOrEqual(mark.top);
+    if (besideTheMap(viewport)) {
+      // #5027: on a phone the label is beside the tile, over none of the map.
+      within(grade, route, `the label ${JSON.stringify(grade)} in ${JSON.stringify(route)}`);
+      expect(grade.left, 'the label begins after the map').toBeGreaterThanOrEqual(tile.right);
+    } else {
+      // The label is on the tile, whole, and clear of the rider's mark under it.
+      within(grade, tile, `the label ${JSON.stringify(grade)} on the tile ${JSON.stringify(tile)}`);
+      expect(grade.bottom, 'the label ends above the rider’s mark').toBeLessThanOrEqual(mark.top);
+    }
+    // #5027: ground with no map data reads as the land, not as a black hole.
+    expect(
+      await page.evaluate(() => {
+        const box = document.querySelector('.oyl-hud__street-map');
+        const land = document.querySelector('.oyl-hud__street-map-land');
+        if (box === null || land === null) return undefined;
+        return getComputedStyle(box).backgroundColor === getComputedStyle(land).fill;
+      }),
+      'the map’s ground is the land’s colour',
+    ).toBe(true);
     // The mark is still in the middle of the tile.
     expect(Math.abs(mark.left + mark.width / 2 - (tile.left + tile.width / 2))).toBeLessThanOrEqual(
       1,
@@ -537,6 +563,13 @@ for (const viewport of TEXT_SIZE_VIEWPORTS) {
       expect(measured.value).toBe('-19.9');
       const step = textSizeApplies(viewport) ? TABLET_TEXT_STEPS[size] : 1;
       expect(measured.digits, `the digits at ${size}`).toBeCloseTo(TILE_DIGITS_PIXELS * step, 1);
+      if (besideTheMap(viewport)) {
+        // #5027: beside the tile, whole in the panel.
+        expect(label.left, `${size}: left`).toBeGreaterThanOrEqual(tile.right);
+        expect(label.right, `${size}: right`).toBeLessThanOrEqual(panel.right + 0.5);
+        expect(label.bottom, `${size}: bottom`).toBeLessThanOrEqual(panel.bottom + 0.5);
+        continue;
+      }
       // Whole on the tile, and clear of the rider's mark under it.
       expect(label.left, `${size}: left`).toBeGreaterThanOrEqual(tile.left - 0.5);
       expect(label.top, `${size}: top`).toBeGreaterThanOrEqual(tile.top - 0.5);
@@ -862,6 +895,11 @@ for (const viewport of OUTLINE_VIEWPORTS) {
           `${(tile.bottom - tile.top).toFixed(0)} px tile, label ${height.toFixed(0)} px at ` +
           `${(label.top - tile.top).toFixed(1)}`,
       );
+      if (besideTheMap(viewport)) {
+        // #5027: beside the tile, so over no part of the map, the mark included.
+        expect(label.left, `${place.name}: left`).toBeGreaterThanOrEqual(tile.right);
+        continue;
+      }
       // The place is the one named: under the label's corner, the mark is in
       // the band a label at the top of the tile covers.
       if (place.top) {
