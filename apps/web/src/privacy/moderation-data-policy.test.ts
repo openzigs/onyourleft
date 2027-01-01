@@ -131,6 +131,13 @@ describe('what the admin pages show the owner (#5119, ADR 0130 D-11)', () => {
     );
   });
 
+  it('says in the same paragraph what the owner can do to an account from there, and that each is logged', () => {
+    // Straight after a rider's page, so that "From there" is that page.
+    expect(asProse(POLICY)).toContain(
+      "A rider's page also shows which room a report or decision came from, and says when a room reported them because a riding figure looked implausible, without the figure. From there the owner can also suspend your account or lift that, end its sign-ins, or revoke one of its devices. Each is logged. When the owner looks riders up",
+    );
+  });
+
   it('is on the health data page as what of that data they show, and not as none of it', () => {
     expect(HEALTH_PAGE).toContain(
       "Of the data on this page, the server's admin pages show the owner each consent you gave and when",
