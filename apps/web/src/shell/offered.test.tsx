@@ -54,7 +54,16 @@ import './lazy/routes';
 import './lazy/more';
 
 /** The routes of the two hidden features. */
-const HIDDEN: readonly RouteId[] = ['camera', 'side-camera', 'instance', 'moderation', 'operate'];
+const HIDDEN: readonly RouteId[] = [
+  'camera',
+  'side-camera',
+  'instance',
+  'moderation',
+  'operate',
+  // #5132: a planned group ride is on an instance.
+  'upcoming',
+  'upcoming-event',
+];
 
 /** Every address a link to a hidden route could carry. */
 const HIDDEN_HREFS = HIDDEN.map((id) => hrefFor(routeById(id)));

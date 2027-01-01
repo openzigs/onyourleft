@@ -2,7 +2,8 @@
 
 /**
  * The Ride group's views — Ride, the trainer game, Workouts, the
- * open-world ride's start (#2889) and Find your threshold (#3683).
+ * open-world ride's start (#2889), Find your threshold (#3683) and the
+ * group rides planned on the rider's server (#5132).
  *
  * One module per navigation group (#674), so the bundler writes each group
  * into a chunk of its own that `AppShell` loads with `import()` only when a
@@ -16,3 +17,5 @@ export { GameView } from '../../game/GameView';
 export { WorkoutsView } from '../../views/WorkoutsView';
 export { FindThresholdView } from '../../views/FindThresholdView';
 export { OpenWorldStartView } from '../../views/OpenWorldStartView';
+export { UpcomingView } from '../../views/UpcomingView';
+export { UpcomingEventView } from '../../views/UpcomingEventView';

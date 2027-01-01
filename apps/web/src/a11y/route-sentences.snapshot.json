@@ -1422,6 +1422,20 @@
     "Every time you have ridden this stretch of road, and how two of those efforts compare.",
     "!Heads up: No segment on this device has that address."
   ],
+  "upcoming empty": [
+    "Upcoming",
+    "Group rides on your server.",
+    "This device is not signed in to an instance.",
+    "Connect to one on the Settings screen.",
+    "Connect to an instance"
+  ],
+  "upcoming-event empty": [
+    "Group ride",
+    "On your server",
+    "This device is not signed in to an instance.",
+    "Connect to one on the Settings screen.",
+    "Connect to an instance"
+  ],
   "not-found empty": [
     "That page does not exist",
     "The address in the bar does not match any page in this app.",
@@ -4536,6 +4550,52 @@
     "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch loop 3",
     "Compare the two selected efforts",
     "Select two efforts to compare where the time went."
+  ],
+  "upcoming populated": [
+    "Upcoming",
+    "Group rides on your server.",
+    "Tonight Wednesday 30 December",
+    "19:00",
+    "Group ride",
+    "45 min · Kestrel Loop",
+    "47 m climb a lap · Starts in 18 min",
+    "See ride: Group ride",
+    "Saturday 2 January",
+    "9:00",
+    "Long Slow Saturday",
+    "90 min · Fieldfare Circuit",
+    "89 m climb a lap · Join opens 30 minutes before.",
+    "See ride: Long Slow Saturday",
+    "Sunday 3 January",
+    "10:00",
+    "Sunday Social",
+    "60 min · Bellwether Loop",
+    "8 m climb a lap · Join opens 30 minutes before.",
+    "See ride: Sunday Social",
+    "© OpenStreetMap contributors"
+  ],
+  "upcoming-event populated": [
+    "Group ride",
+    "On your server",
+    "Upcoming",
+    "Tonight 19:00",
+    "Starts in 18 min",
+    "Length",
+    "45 min",
+    "Course",
+    "Kestrel Loop",
+    "One lap",
+    "4.0 km",
+    "Climb a lap",
+    "47 m",
+    "Steepest",
+    "7.9 %",
+    "How it works",
+    "Join up to 30 minutes early and warm up on the start line.",
+    "The ride starts by itself.",
+    "Everybody rides at their own speed.",
+    "On the road, other riders see you as “A rider”.",
+    "© OpenStreetMap contributors"
   ],
   "not-found populated": [
     "That page does not exist",

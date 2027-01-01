@@ -1353,6 +1353,7 @@ const SEALED_PORTS = {
   ghosts: 'rider ghost',
   pacers: 'AI pacer',
   tactics: 'lap race tactics',
+  events: 'upcoming group rides',
 } as const satisfies { readonly [K in keyof SealedPorts]-?: string };
 
 /** {@link SEALED_PORTS}, for the room ports. */
@@ -1627,25 +1628,24 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
   const sidePairingSlot = lateParts.sidePairing
     ? lateSlot<SidePairingPort>('side camera pairing')
     : undefined;
-  viewsAlsoWaitFor(
-    loadOnce(async () => {
-      const late = await import('./late-ports');
-      const built = late.buildLatePorts(
-        {
-          store: localStore,
-          loadedFrom: loadedFrom(),
-          camera,
-          rideController,
-          riderAnalysis,
-          sideReports,
-        },
-        lateParts,
-      );
-      if (built.sealed !== undefined) sealed?.fill(built.sealed);
-      if (built.stored !== undefined) stored?.fill(built.stored);
-      if (built.sidePairing !== undefined) sidePairingSlot?.fill(built.sidePairing);
-    }),
-  );
+  const latePorts = loadOnce(async () => {
+    const late = await import('./late-ports');
+    const built = late.buildLatePorts(
+      {
+        store: localStore,
+        loadedFrom: loadedFrom(),
+        camera,
+        rideController,
+        riderAnalysis,
+        sideReports,
+      },
+      lateParts,
+    );
+    if (built.sealed !== undefined) sealed?.fill(built.sealed);
+    if (built.stored !== undefined) stored?.fill(built.stored);
+    if (built.sidePairing !== undefined) sidePairingSlot?.fill(built.sidePairing);
+  });
+  viewsAlsoWaitFor(latePorts);
   const instance = sealed?.ports.instance;
   const moderation = sealed?.ports.moderation;
   const operate = sealed?.ports.operate;
@@ -1656,6 +1656,16 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
   const instanceAnalysis = sealed?.ports.instanceAnalysis;
   const sidePictures = sealed?.ports.sidePictures;
   const tactics = sealed?.ports.tactics;
+  const events = sealed?.ports.events;
+  // #5132: whether the navigation shows Upcoming. Asked only once the late
+  // ports are here, because the shell itself may not read a stand-in.
+  const upcomingShown =
+    events === undefined
+      ? undefined
+      : async (): Promise<boolean> => {
+          await latePorts();
+          return events.shown();
+        };
   const room = stored?.ports.room;
   const rooms = stored?.ports.rooms;
   const sidePairing = sidePairingSlot?.port;
@@ -1753,6 +1763,8 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           {...(room === undefined ? {} : { room })}
           {...(rooms === undefined ? {} : { rooms })}
           {...(tactics === undefined ? {} : { tactics })}
+          {...(events === undefined ? {} : { events })}
+          {...(upcomingShown === undefined ? {} : { upcomingShown })}
           // #623: the stored kit colour, undefaulted — `game/bicycle.ts`
           // §`riderKitFor` is the one place a missing one becomes the house kit.
           {...(athlete?.kitColour === undefined ? {} : { kitColour: athlete.kitColour })}

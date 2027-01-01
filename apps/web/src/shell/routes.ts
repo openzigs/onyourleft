@@ -51,6 +51,8 @@ export type RouteId =
   | 'route-builder'
   | 'route-editor'
   | 'workouts'
+  | 'upcoming'
+  | 'upcoming-event'
   | 'find-threshold'
   | 'game'
   | 'open-world'
@@ -104,7 +106,8 @@ export type RouteId =
  * every other route here.
  *
  * - `dashboard` drops it too, for a grid of cards rather than one column —
- *   the home screen (#428), which a landscape tablet should fill.
+ *   the home screen (#428), which a landscape tablet should fill, and since
+ *   #5132 the planned group rides, a card for each.
  *
  * ⚠️ The trainer game is declared `prose`, and the measure is not what it
  * gets on a wide window: its *ride* is a fixed full-bleed stage (#423) which
@@ -849,6 +852,40 @@ export const SEGMENT_DETAIL_ROUTE: RouteDefinition = {
 };
 
 /**
+ * The group rides planned on the rider's server (#5132, ADR 0128 D-3.8).
+ *
+ * In the Ride group and **not in {@link ROUTES}**: every rider has the pages
+ * of that list, and this one is for a rider signed in to an instance that
+ * plans rides. `AppShell.tsx` §`SectionNav` adds it to Ride's row for them
+ * alone, so a rider with no instance is shown nothing of it. In
+ * {@link ALL_ROUTES}, so every audit covers it unasked.
+ */
+export const UPCOMING_ROUTE: RouteDefinition = {
+  id: 'upcoming',
+  group: 'ride',
+  layout: 'dashboard',
+  path: '/ride/upcoming',
+  navLabel: 'Upcoming',
+  title: 'Upcoming',
+  summary: 'Group rides on your server.',
+};
+
+/**
+ * One planned group ride (#5132), reached from {@link UPCOMING_ROUTE}. Its
+ * `h1` is the ride's name once the instance has told it (`AppShell.tsx`), and
+ * this title until then and in the document's own title.
+ */
+export const UPCOMING_EVENT_ROUTE: RouteDefinition = {
+  id: 'upcoming-event',
+  group: 'ride',
+  layout: 'dashboard',
+  path: '/ride/upcoming/:event',
+  navLabel: 'Group ride',
+  title: 'Group ride',
+  summary: 'On your server',
+};
+
+/**
  * Where an unrecognised fragment lands.
  *
  * Not in {@link ROUTES}, because it is not navigable *to* — it has no
@@ -884,6 +921,8 @@ export const ALL_ROUTES: readonly RouteDefinition[] = [
   OPEN_WORLD_ROUTE,
   ACTIVITY_DETAIL_ROUTE,
   SEGMENT_DETAIL_ROUTE,
+  UPCOMING_ROUTE,
+  UPCOMING_EVENT_ROUTE,
   NOT_FOUND_ROUTE,
 ];
 
@@ -1303,6 +1342,11 @@ export function gamePlayFromHash(hash: string): GameMode | undefined {
 /** The link to one segment's effort history (#67). */
 export function hrefForSegment(id: string): string {
   return hrefFor(SEGMENT_DETAIL_ROUTE, id);
+}
+
+/** The link to one planned group ride (#5132). */
+export function hrefForEvent(eventId: string): string {
+  return hrefFor(UPCOMING_EVENT_ROUTE, eventId);
 }
 
 /** The navigable routes of one group, in {@link ROUTES} order. */

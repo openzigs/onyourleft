@@ -42,7 +42,16 @@ afterEach(() => {
   globalThis.location.hash = '';
 });
 
-const HIDDEN: readonly RouteId[] = ['camera', 'side-camera', 'instance', 'moderation', 'operate'];
+const HIDDEN: readonly RouteId[] = [
+  'camera',
+  'side-camera',
+  'instance',
+  'moderation',
+  'operate',
+  // #5132: a planned group ride is on an instance.
+  'upcoming',
+  'upcoming-event',
+];
 
 /** The screens iOS draws with a section or a link left out. */
 const NARROWED: readonly RouteId[] = [

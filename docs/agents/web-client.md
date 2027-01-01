@@ -965,6 +965,15 @@ apps/                 AGPL-3.0-or-later, without exception
                         ship without a caller; adding a quantity to the switch
                         means adding its labels AND its factors to the scan, and
                         #325 is the first time that has actually been done
+    src/upcoming/       the upcoming group rides of the rider's server (#5132,
+                        ADR 0128): when one is, in the device's zone and by the
+                        INSTANCE's clock (`event-time.ts`), where it has got to
+                        and the words for it (`event-stage.ts`), its course's
+                        outline and hills from this app's own copy
+                        (`course-shape.ts`, `CourseArt.tsx`). What is asked and
+                        checked is `instance/events-port.ts`. ⚠️ Nothing here
+                        is kept on the device, and a device with no signed-in
+                        instance asks nothing
     src/views/          one component per route (#48)
     src/views/settings/ Settings' groups (#3642, epic #3640): `groups.ts` is
                         the list — id, label (the row's name AND the group's

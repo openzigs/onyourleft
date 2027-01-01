@@ -291,7 +291,8 @@ describe('the table itself', () => {
 
   it('gives every route a summary, so no view is a bare heading', () => {
     for (const route of ALL_ROUTES) {
-      expect(route.summary.length, `${route.id} has no summary`).toBeGreaterThan(20);
+      // #5132: the shortest is a planned ride's, *On your server*, as ADR 0128 D-13 has it.
+      expect(route.summary.length, `${route.id} has no summary`).toBeGreaterThanOrEqual(14);
     }
   });
 
@@ -450,9 +451,11 @@ describe('which routes are read and which are operated (#422)', () => {
     }
   });
 
-  it('lays out the home screen as cards, and nothing else — #428', () => {
+  it('lays out the home screen and the planned rides as cards, and nothing else — #428, #5132', () => {
     expect(ALL_ROUTES.filter((route) => route.layout === 'dashboard').map((r) => r.id)).toEqual([
       'home',
+      'upcoming',
+      'upcoming-event',
     ]);
   });
 });
