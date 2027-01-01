@@ -20,7 +20,7 @@ import {
 } from '../instance/events-testing';
 import { hrefForEvent, routeById, UPCOMING_EVENT_ROUTE, UPCOMING_ROUTE } from '../shell/routes';
 import { openRoute } from '../testing/hierarchy-walk';
-import { queryAll, settledWhen, type Mounted } from '../testing/mount';
+import { queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import '../shell/lazy/ride';
 
@@ -169,7 +169,23 @@ describe('the list', () => {
     const before = list.mock.calls.length;
     document.dispatchEvent(new Event('visibilitychange'));
     await settledWhen(() => list.mock.calls.length > before, 'the question');
+    await settle();
     expect(text()).toContain('Evening Spin');
+  });
+
+  it('shows its list no longer to a rider whose sign-in has ended', async () => {
+    let signedIn = true;
+    const list = (): Promise<EventsAnswer> =>
+      Promise.resolve(
+        signedIn
+          ? { kind: 'listed', now: () => NOW, mayTakePart: true, events: SCRIPTED_EVENTS }
+          : { kind: 'refused', reason: 'not-signed-in' },
+      );
+    await open('list', scriptedEvents(undefined, { list }), 'Evening Spin');
+    signedIn = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settledWhen(() => !text().includes('Evening Spin'), 'the list gone');
+    expect(text()).toContain('not signed in');
   });
 
   it('marks a cancelled ride in words, and not by its faded picture alone', async () => {

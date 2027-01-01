@@ -30,7 +30,7 @@ export interface Asked<T> {
  * next, or every render asks. An answer that comes after the screen has gone,
  * or after a later question's, is dropped.
  */
-export function useAnswer<T extends { readonly kind: string }>(
+export function useAnswer<T extends { readonly kind: string; readonly reason?: unknown }>(
   ask: () => Promise<T>,
   everyMs: number = EVENTS_STAND_MS,
 ): Asked<T> {
@@ -44,7 +44,8 @@ export function useAnswer<T extends { readonly kind: string }>(
     void ask().then((next) => {
       if (mine !== latest.current) return;
       // A server that will not be asked again so soon has taken nothing back.
-      setAnswer((held) => (held !== undefined && next.kind === 'refused' ? held : next));
+      // Any other refusal has: a sign-in that ended is shown no list.
+      setAnswer((held) => (held !== undefined && next.reason === 'rate-limited' ? held : next));
     });
   }, [ask]);
 
