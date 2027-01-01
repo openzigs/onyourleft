@@ -1318,8 +1318,14 @@ export class ActivityStore {
    * The rows that name no athlete of this device, and whether it has an athlete
    * other than this one — #5209, #5274. Either nothing can be read as the owner,
    * and then IndexedDB leaves the row out of the index, or it is a text that is
-   * nobody's: every write asks for the athlete first, and an erase takes their
-   * rows with them, so only damage leaves one. No scoped read sees either kind.
+   * nobody's. A write needs the athlete's row, or a row of theirs (a ride, a
+   * route), and an erase takes all of them, so only damage leaves one. The one
+   * write that asks for neither is a built-in route's map cache: one that lands
+   * just after its athlete's erase is a leftover, and should go too. No scoped
+   * read sees either kind.
+   *
+   * Damage in the table of athletes itself cannot be told from a second athlete,
+   * so there both kinds stay (#5294).
    *
    * ⚠️ Such a row says of nobody that it is theirs. With no other athlete here it
    * can only be this one's, and an erase removes it. With another it may be a
