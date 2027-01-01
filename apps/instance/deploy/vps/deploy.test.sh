@@ -1337,7 +1337,7 @@ for says in 'stopped at /data/blobs/objects/ab.' '\033[2J cleared it.' '\302\233
   for locale in C en_US.UTF-8; do
     LC_ALL="${locale}" FAKE_RESTORE=fail FAKE_RESTORE_SAYS="The restore ${says}" FAKE_RUNNING=1 run_deploy --rollback
     if [ "${code}" -ne 0 ] && clean_output && ! grep -qF 'Container' <<< "${out}" &&
-      grep -qF 'did not restore. The restore gave no reason. Do not start' <<< "${out}"; then
+      grep -qF 'did not restore. The restore gave no reason: restore pre-deploy/snapshot-test by hand to see its whole output. Do not start' <<< "${out}"; then
       ok "--rollback shows only plain text with no path from a failed restore (${says}, ${locale})"
     else
       bad "--rollback shows only plain text with no path from a failed restore (${says}, ${locale})"

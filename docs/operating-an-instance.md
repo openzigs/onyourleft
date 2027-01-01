@@ -1736,11 +1736,12 @@ A rollback by `deploy.sh` runs the restore of the image it goes back to. So the 
 the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
 restores the way the image before it did.
 
-**If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in place
-is the new build's data, or the snapshot's without all its files. Put right what the line names. After
-`deploy.sh --rollback`, run that again: it does the same restore first. After a deploy that went back by
-itself, `.deployed` does not name that snapshot, and `--rollback` would go back to an older one. Restore
-the one the line names by hand, in the folder of `compose.yaml` (with `sudo` on a VPS):
+**If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in
+place is the new build's data, or the snapshot's without all its files. Put right what the line
+names. When it gives no reason, the first command below shows the restore's whole output. After
+`deploy.sh --rollback`, run that again: it does the same restore first. After a deploy that went
+back by itself, `.deployed` does not name that snapshot, and `--rollback` would go back to an older
+one. Restore the one the line names by hand, in the folder of `compose.yaml` (with `sudo` on a VPS):
 
 ```bash
 docker compose run --rm --no-deps --entrypoint node backup \
@@ -1750,12 +1751,14 @@ docker compose run --rm --no-deps -T instance node \
 ```
 
 The second command rotates the instance's key, as `deploy.sh` does after its own restore. Then start
-the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again. At home, run
-`bash deploy.sh --image <image>` with the image that the line "rolling back to" named.
+the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again. When that
+file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in `.env` names
+the image from before. At home, run `bash deploy.sh --image <image>` with the image that the line
+"rolling back to" named.
 
-When the reason says that nothing in place was changed, or that the database is still there with everything it
-held, the data from after the snapshot is still whole, and restoring gives it up. That is not so when
-it also says that an earlier restore stopped part way.
+When the reason says that nothing in place was changed, or that the database is still there with
+everything it held, the data from after the snapshot is still whole, and restoring gives it up. That
+is not so when it also says that an earlier restore stopped part way.
 
 Once its files are in place, a restore **rotates the instance's encryption key** ("The instance's
 keys", above), which needs `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s

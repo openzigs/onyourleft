@@ -1217,8 +1217,8 @@ verify_previous() {
   pass 'rollback -- the previous tag verified again: signed by the pinned release key, its commit on main'
 }
 
-# restore_said <output>: why a restore failed and what is in place, in the
-# command's own sentence (#5203), or that it gave none. Only a line that
+# restore_said <output> <snapshot>: why a restore failed and what is in place,
+# in the command's own sentence (#5203), or how to see it. Only a line that
 # begins as its messages do, and never one with a path in it, or a byte that is
 # not printable ASCII once its apostrophes are plain: the rest of the output is
 # Compose's, or names what this may not.
@@ -1233,7 +1233,7 @@ restore_said() {
       'The restore '* | 'Another restore '* | 'The snapshot'* | 'That is not a snapshot'*) said="${line}" ;;
     esac
   done <<< "$1"
-  printf '%s' "${said:-The restore gave no reason.}"
+  printf '%s' "${said:-The restore gave no reason: restore pre-deploy/$2 by hand to see its whole output.}"
 }
 
 # back_to <image> <commit> <snapshot> <tag> <from> <left> <whose>: the
@@ -1288,7 +1288,7 @@ back_to() {
   if [ -n "${snapshot}" ]; then
     report="$(compose "${image}" run --rm --no-deps --entrypoint node backup \
       src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force 2>&1)" ||
-      stop "rollback -- the pre-deploy snapshot did not restore. $(restore_said "${report}") Do not start the instance before a restore has finished: put that right, then ${again} (docs/operating-an-instance.md, \"Restore\")"
+      stop "rollback -- the pre-deploy snapshot did not restore. $(restore_said "${report}" "${snapshot}") Do not start the instance before a restore has finished: put that right, then ${again} (docs/operating-an-instance.md, \"Restore\")"
     # Nothing of the report is printed but this (#5164): they are riders' files.
     case "${report}" in
       *'"oldFilesLeft":true'*)
