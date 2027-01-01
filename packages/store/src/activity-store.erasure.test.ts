@@ -437,3 +437,197 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
     }
   });
 });
+
+describe('a row whose owner cannot be read — #5209', () => {
+  /** What a row's owner can be damaged to, that IndexedDB will still store. */
+  const DAMAGES: readonly (readonly [string, unknown])[] = [
+    ['null', null],
+    ['left out', undefined],
+    ['empty', ''],
+    ['a number', 7],
+    ['an object', {}],
+  ];
+
+  /** The parts of each table's primary key. */
+  const KEYS = new Map<string, readonly string[]>();
+  {
+    const declared = new Dexie('only-declared');
+    SCHEMA_VERSIONS.forEach((stores, index) => {
+      declared.version(index + 1).stores(stores);
+    });
+    for (const table of declared.tables)
+      KEYS.set(table.name, [table.schema.primKey.keyPath ?? []].flat());
+  }
+  /** The tables that can hold one: in the rest the owner is the key, or a part of it. */
+  const CAN_HOLD_ONE = tablesInSchema().filter(
+    (table) =>
+      !KEYED_BY_ATHLETE.has(table) &&
+      !ATHLETE_KEYS.some((field) => KEYS.get(table)?.includes(field)),
+  );
+
+  let harness: StoreHarness;
+  beforeEach(async () => {
+    resetFixtureIds();
+    harness = createStoreHarness();
+    await seedAthletes(harness);
+    await harness.write(async (store) => {
+      await store.deleteAthlete(ATHLETE_B);
+      await store.deleteAthlete(ATHLETE_C);
+    });
+    await seedEveryTable(harness, ATHLETE_A);
+  });
+  afterEach(async () => {
+    await harness.destroy();
+  });
+
+  type Row = Record<string, unknown>;
+  const whose = (row: Row): string | undefined =>
+    ATHLETE_KEYS.find((field) => row[field] === ATHLETE_A);
+
+  /** Damage the owner of the first of A's rows in `table`, and answer its key. */
+  async function damageOwner(table: string, damage: unknown = null): Promise<unknown> {
+    await harness.discard();
+    return withRaw(harness.databaseName, async (database) => {
+      const rows = (await database.table(table).toArray()) as Row[];
+      const row = rows.find((each) => whose(each) !== undefined);
+      const field = row === undefined ? undefined : whose(row);
+      if (row === undefined || field === undefined) throw new Error(`no row in ${table}`);
+      return database.table(table).put({ ...row, [field]: damage });
+    });
+  }
+
+  /** The keys in a table, read behind the store's back. */
+  async function keysIn(table: string): Promise<readonly unknown[]> {
+    await harness.discard();
+    return withRaw(harness.databaseName, async (database) =>
+      database.table(table).toCollection().primaryKeys(),
+    );
+  }
+
+  const holdings = async (): Promise<AthleteHoldings> =>
+    harness.read(async (store) => store.readHoldings(ATHLETE_A));
+  /** What is counted as in no copy, of one table. */
+  const countedIn = async (table: string): Promise<readonly string[]> =>
+    (await holdings()).unlisted.filter((each) => each.startsWith(`${table} `));
+  const erase = async (athlete = ATHLETE_A): Promise<unknown> =>
+    harness.write(async (store) => store.deleteAthlete(athlete));
+  const addB = async (): Promise<void> => {
+    await harness.write(async (store) =>
+      store.ensureAthlete({
+        id: ATHLETE_B,
+        displayName: 'B',
+        createdAt: unixSeconds(1_760_000_000),
+      }),
+    );
+  };
+
+  it('can be in sixteen tables, and the database refuses one in the rest', async () => {
+    expect(CAN_HOLD_ONE).toHaveLength(16);
+    for (const table of tablesInSchema().filter((each) => !CAN_HOLD_ONE.includes(each))) {
+      const [key = ''] = KEYS.get(table) ?? [];
+      await harness.discard();
+      await withRaw(harness.databaseName, async (database) => {
+        const row = (await database.table(table).toCollection().first()) as Row;
+        await expect(database.table(table).put({ ...row, [key]: null }), table).rejects.toThrow();
+      });
+    }
+  });
+
+  it.each(CAN_HOLD_ONE)(
+    'in %s, is counted as in no copy, and goes with the only athlete here',
+    async (table) => {
+      expect((await holdings()).unlisted).toStrictEqual([]);
+      const key = await damageOwner(table);
+      // That one and no other: not the rest of A's, and nothing of B's.
+      expect(await countedIn(table)).toStrictEqual([`${table} ${JSON.stringify(key)}`]);
+      expect(await keysIn(table)).toContainEqual(key);
+      await erase();
+      for (const each of tablesInSchema()) expect(await keysIn(each), each).toStrictEqual([]);
+      expect((await holdings()).unlisted).toStrictEqual([]);
+    },
+  );
+
+  it.each(CAN_HOLD_ONE)(
+    'in %s, is counted and stays while another athlete is here, and goes with the last',
+    async (table) => {
+      await addB();
+      await seedEveryTable(harness, ATHLETE_B);
+      await harness.discard();
+      const before = await censusOf(harness.databaseName);
+      const key = await damageOwner(table);
+      // That one and no other: not the rest of A's, and nothing of B's.
+      expect(await countedIn(table)).toStrictEqual([`${table} ${JSON.stringify(key)}`]);
+      await erase();
+      await harness.discard();
+      const after = await censusOf(harness.databaseName);
+      for (const each of tablesInSchema()) {
+        const theirs = before.get(each)?.get(ATHLETE_B) ?? 0;
+        expect(after.get(each)?.get(ATHLETE_B), each).toBe(theirs);
+        // Nothing but B's, and the one row that names nobody.
+        expect(await keysIn(each), each).toHaveLength(theirs + (each === table ? 1 : 0));
+      }
+      expect(await keysIn(table)).toContainEqual(key);
+      await erase(ATHLETE_B);
+      for (const each of tablesInSchema()) expect(await keysIn(each), each).toStrictEqual([]);
+    },
+  );
+
+  it.each(tablesInSchema())(
+    'stays when one row in %s is all that names another athlete',
+    async (table) => {
+      const damaged = table === 'privacyZones' ? 'routes' : 'privacyZones';
+      const key = await damageOwner(damaged);
+      await withRaw(harness.databaseName, async (database) => {
+        const row = (await database.table(table).toArray()).find((each: Row) =>
+          Object.values(each).includes(ATHLETE_A),
+        ) as Row | undefined;
+        if (row === undefined) throw new Error(`no row in ${table}`);
+        await database.table(table).put(
+          Object.fromEntries(
+            Object.entries(row).map(([field, value]) => [
+              field,
+              // B's own row under another key, where the key is not the athlete's.
+              value === ATHLETE_A ? ATHLETE_B : KEYS.get(table)?.[0] === field ? 'only' : value,
+            ]),
+          ),
+        );
+      });
+      await erase();
+      expect(await keysIn(damaged)).toStrictEqual([key]);
+      expect(await keysIn(table)).toHaveLength(1);
+    },
+  );
+
+  it.each(DAMAGES)('is one whose owner is %s', async (_, damage) => {
+    const key = await damageOwner('routes', damage);
+    expect(await countedIn('routes')).toStrictEqual([`routes ${JSON.stringify(key)}`]);
+    await erase();
+    expect(await keysIn('routes')).toStrictEqual([]);
+  });
+
+  it('is something to erase, when it is all there is, and not while another athlete is here', async () => {
+    await damageOwner('privacyZones');
+    await withRaw(harness.databaseName, async (database) => {
+      for (const table of database.tables) if (table.name !== 'privacyZones') await table.clear();
+      const zones = database.table('privacyZones');
+      await zones.where('athleteId').equals(ATHLETE_A).delete();
+    });
+    const holds = async (): Promise<boolean> =>
+      harness.read(async (store) => store.holdsAnything(ATHLETE_A));
+    expect(await keysIn('privacyZones')).toHaveLength(1);
+    expect(await holds()).toBe(true);
+    await addB();
+    expect(await holds()).toBe(false);
+  });
+
+  it('stops an erase whose caller saw the device before the damage', async () => {
+    const checked = (await holdings()).unlisted.length;
+    await damageOwner('routes');
+    await expect(
+      harness.write(async (store) =>
+        store.deleteAthlete(ATHLETE_A, { onlyIf: (held) => held?.unlisted.length === checked }),
+      ),
+    ).rejects.toThrow(StoreConflictError);
+    expect(await keysIn('routes')).not.toHaveLength(0);
+  });
+});
