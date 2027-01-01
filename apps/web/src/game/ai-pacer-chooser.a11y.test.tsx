@@ -185,6 +185,10 @@ describe('the AI pacer on the project’s hosted instance, on its own key — #4
     mounted = await aiPacerOn(hostedOffering());
     const asked = mounted.container.textContent ?? '';
     expect(asked).toContain('asks the AI service at https://models.example on its own key');
+    // #4002: the service's own checks may keep a flagged request, whatever it is asked.
+    expect(asked).toContain(
+      'is asked to keep none of it, but may keep a request its safety checks flag.',
+    );
     expect(asked).toContain('monthly AI minutes');
     expect(asked).toContain('heart rate');
     expect(formatViolations(auditAccessibility(document))).toBe('');
