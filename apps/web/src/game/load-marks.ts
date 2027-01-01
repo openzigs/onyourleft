@@ -25,7 +25,7 @@
  * long while the page's long tasks are short is time the page spent waiting
  * for the graphics side.
  *
- * ⚠️ **`prepare`'s six parts are written at every warm-up of every ride**
+ * ⚠️ **`prepare`'s seven parts are written at every warm-up of every ride**
  * (`staging` to `gpu`: `three-renderer.ts` §`ThreeGameView.prepare`), not only
  * behind a realistic ride's loading screen: a ride in the simple world warms
  * up too, and a ride whose realistic world arrives after it started warms up
@@ -59,6 +59,8 @@ export const LOAD_MARK_PREFIX = 'oyl-load:';
  * - `first-use`: each program's first use, a few a task, where the driver
  *   links off the main thread; next to nothing elsewhere, where `programs`
  *   has done it (#4761).
+ * - `textures`: the scene's textures uploaded, a few a task, those of what
+ *   the first frame does not show among them (#4709).
  * - `first-draw`: the warm-up draw's own call. Until #4761 it held every
  *   program's first use, and so the links on a driver that links on the main
  *   thread.
@@ -74,6 +76,7 @@ export type LoadPart =
   | 'programs'
   | 'links'
   | 'first-use'
+  | 'textures'
   | 'first-draw'
   | 'gpu'
   | 'whole';

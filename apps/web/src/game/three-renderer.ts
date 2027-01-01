@@ -10636,8 +10636,8 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
  * samples them — `WebGLRenderer.initTexture` — so the browser gate can read
  * back what each upload was: the loaded world's, or `textures` for a control.
  *
- * @unwired reached only from the browser gate's harness; the product uploads a
- * texture on the first frame that draws it, as three does unasked
+ * @unwired reached only from the browser gate's harness; the product uploads
+ * what its scene holds before the ride ({@link texturesInTasks})
  */
 export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Texture[]): number {
   if (!(view instanceof ThreeGameView)) return 0;
@@ -40960,6 +40960,9 @@ class ThreeGameView implements GameView {
    *    an object at a time; with it, after the links, where it waits for
    *    none. Until #4761 the draw below did it for every program in its one
    *    task: 1.9 s of a tablet's load with nothing drawn.
+   *    **And each texture of the scene uploaded, a few a task**
+   *    ({@link texturesInTasks}, #4709): the draw below uploads only what it
+   *    shows, and a ride's first distant trees are not in it.
    * 3. **One render with the scissor at a single pixel, then a fence.** The
    *    draw is what the other two cannot reach: the depth programs the riders
    *    are cast into the map with, which three makes only inside
@@ -41052,6 +41055,13 @@ class ThreeGameView implements GameView {
       const used = loadPart('first-use');
       await usedInTasks(uses, () => this.#destroyed);
       used();
+      if (this.#destroyed) {
+        return;
+      }
+      // #4709: and the textures of what this frame does not show.
+      const uploaded = loadPart('textures');
+      await texturesInTasks(renderer, this.#scene, () => this.#destroyed);
+      uploaded();
       if (this.#destroyed) {
         return;
       }
@@ -42533,6 +42543,67 @@ export async function usedInTasks(uses: FirstUses, stopped: () => boolean): Prom
     await nextTask();
     if (stopped()) return;
     if (uses.finishedBy(performance.now() + LOADING_SLICE_MS)) return;
+  }
+}
+
+/** Every texture `material` samples that its own fields, its uniforms or its layers name. */
+function texturesWornBy(material: Material): readonly Texture[] {
+  const uniforms = (material as Partial<ShaderMaterial>).uniforms ?? {};
+  return [
+    ...(Object.values(material) as readonly unknown[]),
+    ...Object.values(uniforms).map((uniform): unknown => uniform.value),
+    ...(LAYER_TEXTURES.get(material) ?? []),
+  ].filter((value: unknown): value is Texture => {
+    const texture = value as Partial<Texture> | null | undefined;
+    // One the GPU draws into itself has nothing to upload.
+    return texture?.isTexture === true && texture.isRenderTargetTexture !== true;
+  });
+}
+
+/**
+ * **The scene's textures uploaded before the ride, hidden objects' too, a
+ * slice a task** (`steps.ts` §`LOADING_SLICE_MS`) — #4709.
+ *
+ * three uploads a texture at the first draw that samples it, in that frame.
+ * The warm-up draw therefore uploads what the ride's first frame shows and
+ * nothing else, and a belt's mesh is hidden while it holds nothing: in a
+ * made-up dense town (counted 2026-12-31) the pictures the distant trees are
+ * drawn with came into view 7.8 s after the start and put 17 MB through one
+ * frame, with four more kinds of tree in the minute after it. They are a
+ * ride's own textures, inside `realistic-budget.ts`
+ * §`REALISTIC_TEXTURE_MEMORY_BYTES`, which counts every one as held.
+ *
+ * ⚠️ **Each slice reads the scene as it stands**, for
+ * {@link compiledInTasks}'s reason: a texture of a mesh that has gone since
+ * is never uploaded after it was let go.
+ *
+ * Settles once none is left, or as soon as `stopped` answers true.
+ */
+export async function texturesInTasks(
+  renderer: Pick<WebGLRenderer, 'initTexture'>,
+  scene: Object3D,
+  stopped: () => boolean,
+): Promise<void> {
+  const uploaded = new Set<Texture>();
+  for (;;) {
+    await nextTask();
+    if (stopped()) return;
+    const until = performance.now() + LOADING_SLICE_MS;
+    const left = new Set<Texture>();
+    scene.traverse((object) => {
+      const worn = (object as Partial<Mesh>).material ?? [];
+      for (const material of Array.isArray(worn) ? worn : [worn]) {
+        for (const texture of texturesWornBy(material)) {
+          if (!uploaded.has(texture)) left.add(texture);
+        }
+      }
+    });
+    if (left.size === 0) return;
+    for (const texture of left) {
+      uploaded.add(texture);
+      renderer.initTexture(texture);
+      if (performance.now() >= until) break;
+    }
   }
 }
 

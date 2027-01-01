@@ -4776,6 +4776,16 @@ describe('the generated trees, loaded and drawn through the product’s own path
         );
       });
 
+      // #4709: uploaded before a ride, both of its layers' pictures: three sees
+      // the first layer's on the material, and the second's are the merge's own.
+      const uploaded = new Set<unknown>();
+      await renderer.texturesInTasks(
+        { initTexture: (texture) => uploaded.add(texture) },
+        { traverse: (visit: (each: unknown) => void) => visit(levels.full[0]?.[0]) } as never,
+        () => false,
+      );
+      expect(uploaded.size).toBe(2 * 2);
+
       // #5002: one far mesh for the kind, whatever number of trees it has.
       expect(new Set(levels.impostor.filter((mesh) => mesh !== undefined)).size).toBe(1);
 
@@ -8692,6 +8702,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     readonly inTheCallingTask: number;
     /** How many programs `after` wrote: what the ride did once it was prepared. */
     readonly writtenAfter: number;
+    /** How many textures were given their storage in each task of `prepare`, and how many by `after`. */
+    readonly storedIn: readonly number[];
+    readonly storedAfter: number;
     /** The clock at each program written from `prepare`'s call to its end, and at each draw. */
     readonly programsAt: readonly number[];
     readonly drawnAt: readonly number[];
@@ -8729,6 +8742,7 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     const programsAt: number[] = [];
     const drawnAt: number[] = [];
     const usedAt: number[] = [];
+    let stored = 0;
     let completionAsks = 0;
     let linkedAt: number | undefined;
     const counting = new Proxy(context, {
@@ -8754,6 +8768,12 @@ describe('the realistic world is made ready a part a task — #4709', () => {
               clock += 1;
               usedAt.push(clock);
             }
+            return call(...args);
+          };
+        }
+        if (property.startsWith('texStorage')) {
+          return (...args: unknown[]): unknown => {
+            stored += 1;
             return call(...args);
           };
         }
@@ -8795,13 +8815,16 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       const inTheCallingTask = programsAt.length - before;
       const writtenIn: number[] = [];
       const usedIn: number[] = [];
+      const storedIn: number[] = [];
       while (!settled) {
         const had = programsAt.length;
+        const storedBefore = stored;
         const used = usedAt.length;
         await nextTask();
         for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
         if (programsAt.length > had) writtenIn.push(programsAt.length - had);
         if (usedAt.length > used) usedIn.push(usedAt.length - used);
+        if (stored > storedBefore) storedIn.push(stored - storedBefore);
       }
       await prepared;
       const timed = performance
@@ -8809,10 +8832,13 @@ describe('the realistic world is made ready a part a task — #4709', () => {
         .filter((each) => each.name.startsWith(LOAD_MARK_PREFIX))
         .sort((a, b) => a.startTime - b.startTime);
       const whenPrepared = programsAt.length;
+      const storedThen = stored;
       after?.(view, frame);
       return {
         inTheCallingTask,
         writtenAfter: programsAt.length - whenPrepared,
+        storedIn,
+        storedAfter: stored - storedThen,
         programsAt: programsAt.slice(before, whenPrepared),
         drawnAt,
         usedAt: usedAt.slice(usedBefore),
@@ -8858,6 +8884,7 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       'programs',
       'links',
       'first-use',
+      'textures',
       'first-draw',
       'gpu',
     ]);
@@ -8940,6 +8967,34 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     expect(late.length).toBe(inTheDraw);
     // Non-vacuity: the part named for it is where the scene's were finished.
     expect(scene.filter((at) => within(used, at)).length).toBeGreaterThan(20);
+  });
+
+  it('uploads no texture on a frame of the ride, whatever comes into view first — #4709', async () => {
+    // three uploads a texture on the first frame that shows it. In a made-up
+    // dense town the distant trees' pictures came into view 7.8 s after the
+    // start: 17 MB in one frame, and four more kinds of tree after it.
+    const town = mixedTownFixture();
+    const start = atStartLine(town.profile);
+    const drawnKinds = new Set<string>();
+    const { storedIn, storedAfter } = await preparedTown(false, (view) => {
+      for (const at of [50, 400, 800, 1_200, 1_600, 2_000, 2_400]) {
+        const frame = retainedFrame(
+          sceneFrame({
+            profile: town.profile,
+            origin: town.origin,
+            state: { ...start, ride: { ...start.ride, distance: metres(at) } },
+            structureItems: REALISTIC_STRUCTURE_ITEMS,
+          }),
+        );
+        for (const item of frame.scatter) drawnKinds.add(item.kind);
+        view.render(frame);
+      }
+    });
+    // Non-vacuity: the ride went past trees, and the warm-up did upload, over several tasks.
+    expect(drawnKinds.size).toBeGreaterThan(1);
+    expect(storedIn.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(40);
+    expect(storedIn.length).toBeGreaterThan(20);
+    expect(storedAfter).toBe(0);
   });
 
   it('writes no program in the frame the ride’s first water comes into view — #4761', async () => {
