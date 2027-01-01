@@ -944,19 +944,21 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
 brought: a clone whose origin served something other than the project's `main` could pin another key
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
-case. They run with the clone's own git configuration, so they do not cover a clone changed on the
-box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
-nothing in its configuration that runs a program, only `.sample` hooks; its comparison with a signed tag
-comes after the first deploy), and stop if any fails. Then,
+case. Their options keep git from starting a program the clone names, but git still reads the clone's own
+configuration, so they do not cover a clone changed on the box itself: for that, first run the checks in
+section 6.3, step 2 (no replace refs, no graft file, nothing in its configuration that runs a program,
+only `.sample` hooks), and stop if any fails. Its comparison with a signed tag has nothing to compare
+yet, because this clone is on no tag. If anybody else may have changed the clone, do not check it here:
+replace it with a fresh clone of your first signed tag, as that step says. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
 
 ```bash
-git fetch origin main
-git fsck --no-dangling                           # names no bad object
-git checkout --detach <that commit id>
-git status --porcelain --untracked-files=no      # prints nothing
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null fetch origin main
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null fsck --no-dangling   # names no bad object
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null checkout --detach <that commit id>
+git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no --ignore-submodules=dirty   # prints nothing
 cat apps/instance/deploy/vps/release-key-fingerprint.txt
 ```
 
@@ -1018,8 +1020,9 @@ upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObje
 (an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
-worktree's `config.worktree`, with `nothing was changed`. `git --no-pager config --list --show-origin` shows
-what to remove and which file it is in.
+worktree's `config.worktree`, with `nothing was changed`. Do the checks of section 6.3, step 2 first: they
+read the clone's own files before any git runs there. Then `git --no-pager config --list --show-origin`
+shows what to remove and which file it is in.
 
 Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
 running now. A deploy that did not come up would roll back to these. The image must be the one built from
@@ -1133,7 +1136,12 @@ image `.deployed` names, and where section 8.3's timers are installed,
   later.
 - **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
-  for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
+  for you, with or without the timers. **First decide whether somebody else may still be using the box**: a
+  login push you did not cause, or a process, a user or a file you cannot explain. If so, check no file
+  there: they can change one after you read it, and the tools you read it with. Log out, and follow
+  [the runbook](vps-runbooks.md#2-incident-the-box-may-be-compromised), which copies the disk and then cuts
+  the box off or powers it off before anything is read. Otherwise go on. **If it names `.git` or the
+  clone's folder**, what git answers there
   may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
   git's own files without git, runs git so that it starts nothing they name, and compares the files with the
   released ones. If it finds anything,
@@ -1369,7 +1377,38 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
      `git tag -v` shows a line `tag <tag>` and a good signature by the release key's fingerprint, as your
      own computer shows it. `diff` prints nothing, except `Only in` for a file or folder you put in the
      clone yourself. It leaves out the names that only the box has: your settings, the secrets and the
-     deploy's record. Then go back to the clone (`cd <the clone's folder>`), and remove the new folder.
+     deploy's record. **It compares content, not modes or owners**: a file that somebody else owns or can
+     write to prints nothing. `deploy.sh` looks for that write on the few files and folders root reads there,
+     and says `FAIL clone` (section 6.2); nothing looks at the rest. Then go back to the clone
+     (`cd <the clone's folder>`), and remove the new folder.
+
+     **If this clone is on no tag** (it was cloned from `main`, or a commit was checked out by hand), there
+     is no release to compare it with. Replace it with a fresh clone of a signed tag before you deploy
+     anything from it: the tag `.deployed` records as running, or your first one before the first deploy. Do
+     it between two backups (`systemctl list-timers` shows the next one) and when the rooms list is empty.
+
+     ```bash
+     cd <the clone's folder>/..
+     git clone --branch <tag> https://github.com/openzigs/onyourleft.git onyourleft-new
+     git -C onyourleft-new tag -v <tag>        # a good signature by the release key, as above
+     mv <the clone's folder> onyourleft-old
+     mv onyourleft-new <the clone's folder>
+     cd <the clone's folder>/apps/instance/deploy/vps
+     old=<the clone's folder>/../onyourleft-old/apps/instance/deploy/vps
+     for name in .env .deployed secrets secrets-restic secrets-alloy; do
+       if [ -e "$old/$name" ]; then sudo mv "$old/$name" .; fi
+     done
+     ```
+
+     Go on past `git tag -v` only if it is right. Read `.env` by eye: it is the one file here that no
+     release can vouch for. Then, if the stack is running, start Caddy and Alloy again, because both still
+     read the old folder (leave `alloy` out until section 7.3 is done):
+
+     ```bash
+     sudo docker compose up -d --no-deps --force-recreate caddy alloy
+     ```
+
+     Then deploy that tag (section 6.2), and remove `onyourleft-old` once `check.sh --inside` passes.
 
    Then check that the clone has no changes to tracked files: `git --no-pager
    -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
@@ -1395,7 +1434,8 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    (`sed -n 's/^image=//p' apps/instance/deploy/vps/.deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
-   runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
+   runs. Check the running commit out again: `git --no-pager -c core.fsmonitor=false
+   -c core.hooksPath=/dev/null checkout --detach "$(sed -n 's/^commit=//p'
    apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out (the
    snapshot restore failed, or the previous image did not come back ready), the clone is on
    *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line: start the instance

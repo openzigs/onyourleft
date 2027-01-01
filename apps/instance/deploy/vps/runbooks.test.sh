@@ -1122,5 +1122,49 @@ for line in 'can show you whether' 'counts erase requests' 'tells you who' 'with
   fi
 done
 
+# --- docs/self-hosting/vps.md: commands that check the clone (#5165) --------------
+
+# One form for each git command typed in the clone on the box: nothing the
+# clone names is started by it. A command is a line of a code block, or code in
+# a sentence that gives git an argument; `git fsck` alone is a name.
+GUIDE="${ROOT}/docs/self-hosting/vps.md"
+# in_clone <file>: each git command in the guide that reads or changes the
+# clone, one a line, with a sentence's line breaks read as spaces.
+in_clone() {
+  {
+    awk '/^ *```/ { on = !on; next } on' "$1"
+    awk '/^ *```/ { on = !on; next } !on' "$1" | tr -s ' \n' '  ' | grep -oE '`git [^`]+`' | tr -d '`'
+  } | sed 's/^ *//' | grep -E '^git (-[^ ]+ |core\.[^ ]+ )*(status|diff|checkout|fetch|fsck|config|for-each-ref) .'
+}
+# loose <file>: those not in the form.
+loose() {
+  in_clone "$1" | grep -vE '^git --no-pager (-c core\.fsmonitor=false -c core\.hooksPath=/dev/null (status|diff) .*--ignore-submodules=dirty|-c core\.fsmonitor=false -c core\.hooksPath=/dev/null (checkout|fetch|fsck) |(config|for-each-ref) )'
+}
+found="$(in_clone "${GUIDE}" | grep -c .)"
+wrong="$(loose "${GUIDE}")"
+if [ "${found}" -ge 11 ] && [ -z "${wrong}" ]; then
+  ok 'the guide: every git command that checks the clone is in the one form'
+else
+  bad 'the guide: every git command that checks the clone is in the one form' "${found} found
+${wrong}"
+fi
+
+# The command deploy.sh prints is the guide's, letter for letter.
+printed="$(grep -oE "remove it \(git [^)]* names it\)" "${HERE}/deploy.sh" | sed 's/^remove it (//; s/ names it)$//')"
+if [ -n "${printed}" ] && grep -qF -- "nothing in its configuration runs a program: \`${printed}\`" "${GUIDE}"; then
+  ok "the guide: section 6.3, step 2 and deploy.sh's refusal give the same git config command"
+else
+  bad "the guide: section 6.3, step 2 and deploy.sh's refusal give the same git config command" "${printed}"
+fi
+
+guide="$(tr -s ' \n' '  ' < "${GUIDE}")"
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+for line in '**If this clone is on no tag**' \
+  'Replace it with a fresh clone of a signed tag before you deploy anything from it' \
+  '**It compares content, not modes or owners**' \
+  '**First decide whether somebody else may still be using the box**'; do
+  if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi
+done
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
