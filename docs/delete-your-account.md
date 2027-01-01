@@ -57,12 +57,15 @@ you as "a rider".
 - **Reports about you, decisions about you and your appeals.** The instance keeps each report
   somebody else made about you, or a room's check on power made, until the rider who made it erases
   their own account; the decisions about you, with the reasons you were given; and your appeals,
-  with their answers. A report a room's check made holds the power limit you went over and for how
-  many seconds: the limit and the seconds are erased from it. Your account id stays in them, and
-  then leads to no account. They have no end date today. The reports you made yourself are deleted.
-- **The instance's operator log.** Where the owner opened the page about you, or asked to see your
-  email address, that entry holds your account id, and never your name or your address. These
-  entries have no end date today.
+  with their answers. Your account id stays in them, and then leads to no account. They have no end
+  date today. A report from a room's check also holds the power limit you went over and for how many
+  seconds. Both are erased when you delete your account. The reports you made yourself are deleted.
+- **The instance's operator log.** If the owner opened a page about you, asked to see your email
+  address, suspended your account or lifted that, ended its sessions or revoked one of its devices
+  on the admin pages, the entry holds your account id, and never your name, your address or anything
+  the owner typed. An entry for a try that was refused can hold your account id too. For ended
+  sessions and a revoked device, it also holds a reason from a short list, such as that a device was
+  lost. These entries have no end date today.
 - **On an instance that offers free write-ups, a fingerprint of your email address, if your account
   used any of a new account's free write-ups.** It is a hash made with a key the server keeps, never
   the address itself, with a count of how many were used, and nothing else: not your account, not

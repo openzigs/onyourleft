@@ -1695,11 +1695,46 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. It removes the database there with every file SQLite
-reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes every file SQLite reads as part of the
+database there (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one, and then
+puts the checked copy over the database in one rename. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
+
+**If a restore stops part way**, do the same restore again, with `--force`, before you start the
+instance: it clears what the first one left. At every moment there is a whole database in place, the
+one that was there or the snapshot's ([#5164](https://github.com/openzigs/onyourleft/issues/5164)),
+unless the one that was there could not be read to begin with. The database goes first and the
+riders' files after it, so a restore that stopped between the two has the snapshot's database and
+not all its files. Do not start the instance in between.
+
+Changes still only in the old database's `-wal` file are put into it first. If that cannot be done,
+because the disk is full, the file may not be written or another program has it open, the restore
+stops and nothing is lost. If it can never be done, a failing disk for example, and you can do
+without those changes, move `instance.sqlite` and its `-wal` and `-shm` files somewhere else
+together, then restore.
+
+A restore that fails is written to the operator log too, unless an `instance.sqlite-journal` is
+beside the database: opening the database would play that file into it, so the restore leaves both
+closed and says so. Two restores cannot run into one place at once: `instance.sqlite.restore-lock`,
+an empty file, stays beside the database for that. The files' folder cannot be a volume of its own,
+since a volume cannot be renamed: the restore refuses one before it changes anything. Set
+`OYL_INSTANCE_BLOBS` to a folder inside that volume, and once the restore has finished, remove the
+old files at the top of the volume by hand: they are riders' files from before.
+
+**The files it replaces** are moved to `blobs.replaced`, beside the new ones, and removed at the
+end. If they cannot all be removed, the restore is complete all the same, says so, and has
+`"oldFilesLeft":true` in its report. Remove that folder by hand: it holds riders' files from before.
+The next restore tries that first, and stops if it cannot. A copy of the snapshot that a stopped
+restore could not remove (`instance.sqlite.restoring`, `blobs.restoring`) holds riders' data too: a
+stopped restore's message names it, and the next restore tries to remove it first and stops if it
+cannot. Then remove it by hand. A restore needs room for a second copy of the data, and for a third
+while `blobs.replaced` is still there.
+
+A rollback by `deploy.sh` runs the restore of the image it goes back to. So the first rollback after
+the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
+restores the way the image before it did.
 
 It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
 `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the
@@ -2283,8 +2318,9 @@ session can **approve or refuse** each, with a reason, through the same moderati
 Moderation screen uses; the decision is written to the moderation log and, as
 `registration_decided`, to the operator log in the same transaction. After a decision you are on the same page
 of the queue, where the riders behind have moved up. If somebody else decides meanwhile, go back to the first page
-to see who moved up. Suspensions and invitations stay
-on the app's Moderation screen; and since [#2647](https://github.com/openzigs/onyourleft/issues/2647)
+to see who moved up. Suspending an account and lifting
+that are on a rider's own page (below) and on the app's Moderation screen, and invitations stay on that
+screen; and since [#2647](https://github.com/openzigs/onyourleft/issues/2647)
 **Backups** (`/admin/backups`): the newest 50 records the backup service wrote, each in the app's
 words with its database SHA-256, the snapshots it removed and the free space where snapshots and
 their off-box copies go, and the steps to restore the newest snapshot on the host. A passkey session
@@ -2390,7 +2426,7 @@ first asks for your passkey, which needs the page's one script.
   no file of it to download.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
-  key, when it was added, and whether it was revoked), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
+  key, when it was added, and whether it was revoked; the form that revokes a device holds its whole public key, unseen), the consents, how much the account stores, the reports about the rider, their appeals, what moderators
   decided about them, and what an admin did with this account, your own look-ups included. Reports, appeals and
   decisions are in the words they were written in, and each says whose words they are. Of a report a room made
   by itself, it says so and shows no figure. When a reporter's account is erased, their reports go with it, and so
@@ -2402,8 +2438,25 @@ first asks for your passkey, which needs the page's one script.
   account with more than 20 cannot be shown them here. After 2 minutes the address is hidden again and you stay where you are.
   The page closes by itself after 12 minutes. It says so 2 minutes before, and one press on **Stay on this page** opens it
   again, which is logged and may ask for your passkey. If you press nothing, it goes to a page that names nobody and leads back to
-  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again. Nothing can be changed here,
-  and an account cannot be deleted here.
+  that rider. After that every page about riders asks for your passkey first. Near the end of the 2 hours of a sign-in it closes sooner, and says that you have to sign in again.
+  An account cannot be deleted here.
+- **What you can change about one rider**, from that rider's page. Each change asks for your passkey for that one
+  change, says at the top of the page what came of it, and is logged. None can be made on your own account: use the app for that.
+  - **End sessions** signs every device of the rider out once. A device that is still set up signs in again by itself.
+  - **Revoke**, beside a device that works, stops that device for good. A recovery address that it added in the last
+    7 days goes with it, as when the rider revokes a device. The last working device cannot be revoked here, because the
+    rider could be left with no way in. Both work on a deputy's account too. The rider's app lists the change and says that the operator made it. An app from
+    before this version does not list it, so write to the rider when you can.
+  - **Suspend this account** and **Lift the suspension** open a page of their own. They are the same actions as on the app's
+    Moderation screen, with the same statement of reasons, notice to the rider and entry in the moderation log.
+    A suspension opened from a report closes that report. A moderator's account cannot be suspended.
+    The page shows only the name, the account id, the state and the number of the report. The texts are shorter than in the app:
+    300 characters for the reason, 800 for the facts and 300 each for the law and the terms. The page counts bytes as well, so
+    a long text in a script such as Greek or Japanese may be too long before that. It says so, and the text stays in the form.
+  - ⚠️ **What you type on that page is kept nowhere until you send it.** The page closes after 12 minutes, as a rider's page does,
+    and the text is gone. It says so at its start. 2 minutes before, it says to send the text or to copy it. If you
+    write slowly, write the text somewhere else first and paste it. The page opens only when your passkey answered in the last
+    3 minutes, and asks for it first when it did not. When you cancel the passkey check of the change, or it fails, the text stays in the form.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,
   and nothing is read. So is a browser that does not say where a page was opened from.
@@ -2454,7 +2507,11 @@ first asks for your passkey, which needs the page's one script.
   added up over every session, a rider's own page by the accounts it named. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
   day for each, and your phone is told if you set that up. The Log page writes these details in words
   (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has
-  words. The app shows the codes. `migrate … down` refuses to undo the migration that
+  words. The app shows the codes. **A change to one rider** is logged as `rider_suspended`, `rider_unsuspended`,
+  `rider_sessions_ended` or `rider_device_revoked`, and names the account in the same way. The last two say why, as one of
+  `rider_asked`, `device_lost`, `account_misused` and `other`, and how many sessions ended (`ended`). No entry says which
+  device it was or what you typed: the reason for a suspension is in the moderation log. `migrate … down` refuses to undo
+  migration 0076 while a rider's list of account changes holds one that the operator made. `migrate … down` refuses to undo the migration that
   adds the account an entry is about while an entry names one. So after the first such entry, going back to
   an earlier version means restoring a backup from before it. It also refuses to undo
   migration 0072 while an entry names a passkey, and before that 0044 while the log holds an admin entry.

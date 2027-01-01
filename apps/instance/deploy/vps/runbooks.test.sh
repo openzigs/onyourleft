@@ -1126,5 +1126,223 @@ for line in 'can show you whether' 'counts erase requests' 'tells you who' 'with
   fi
 done
 
+# --- docs/self-hosting/vps.md: commands that check the clone (#5165) --------------
+
+# One form for each git command typed in the clone on the box: the clone's own
+# hooks, file monitor and pager are off. The page says that this is all it
+# covers, and that the checks of section 6.3, step 2 come first for the rest. A command is
+# a line of a code block, or code in a sentence that gives git an argument;
+# `git fsck` alone is a name.
+GUIDE="${ROOT}/docs/self-hosting/vps.md"
+# in_clone <file>: each git command in the guide that reads or changes the
+# clone, one a line, with a sentence's line breaks read as spaces.
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+in_clone() {
+  {
+    awk '/^ *```/ { on = !on; next } on' "$1"
+    awk '/^ *```/ { on = !on; next } !on' "$1" | tr -s ' \n' '  ' | grep -oE '`git [^`]+`' | tr -d '`'
+  } | sed 's/^ *//' | grep -E '^git (-[^ ]+ |core\.[^ ]+ )*(status|diff|checkout|fetch|fsck|config|for-each-ref) .'
+}
+# loose <file>: those not in the form.
+loose() {
+  in_clone "$1" | grep -vE '^git --no-pager (-c core\.fsmonitor=false -c core\.hooksPath=/dev/null (status|diff) .*--ignore-submodules=dirty|-c core\.fsmonitor=false -c core\.hooksPath=/dev/null (checkout|fetch|fsck) |(config|for-each-ref) )'
+}
+found="$(in_clone "${GUIDE}" | grep -c .)"
+wrong="$(loose "${GUIDE}")"
+if [ "${found}" -ge 11 ] && [ -z "${wrong}" ]; then
+  ok 'the guide: every git command that checks the clone is in the one form'
+else
+  bad 'the guide: every git command that checks the clone is in the one form' "${found} found
+${wrong}"
+fi
+
+# The command deploy.sh prints is the guide's, letter for letter.
+printed="$(grep -oE "remove it \(git [^)]* names it\)" "${HERE}/deploy.sh" | sed 's/^remove it (//; s/ names it)$//')"
+if [ -n "${printed}" ] && grep -qF -- "nothing in its configuration runs a program: \`${printed}\`" "${GUIDE}"; then
+  ok "the guide: section 6.3, step 2 and deploy.sh's refusal give the same git config command"
+else
+  bad "the guide: section 6.3, step 2 and deploy.sh's refusal give the same git config command" "${printed}"
+fi
+
+guide="$(tr -s ' \n' '  ' < "${GUIDE}")"
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+for line in '**If this clone is on no tag**' \
+  'Replace it with a fresh clone of a signed tag before you deploy anything from it' \
+  '**It compares content, not modes or owners**' \
+  '**First decide whether somebody else may still be using the box**'; do
+  if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi
+done
+
+# The clone on no tag: the signature is judged before anything moves, and the
+# block that moves it is run here as the page prints it, in folders of its own.
+no_tag="$(awk '/\*\*If this clone is on no tag\*\*/ { on = 1 } /^   Then check that the clone has no changes/ { on = 0 } on' "${GUIDE}")"
+# no_tag_block <n>: its nth code block.
+no_tag_block() { awk -v n="$1" '/^ *```/ { if (!on) at++; on = !on; next } on && at == n' <<< "${no_tag}" | sed 's/^     //'; }
+verified="$(no_tag_block 1)"
+moves="$(no_tag_block 2)"
+between="$(awk '/^ *```/ { if (!on) at++; on = !on; next } !on && at == 1' <<< "${no_tag}" | tr -s ' \n' '  ')"
+if grep -qF 'tag -v <tag>' <<< "${verified}" && ! grep -qE '(^|[ ;&|(])(mv|rm|cp|sudo) ' <<< "${verified}" &&
+  grep -qF '**Stop here, and go on only if it is right**' <<< "${between}" && grep -qF 'mv -T onyourleft-new' <<< "${moves}"; then
+  ok 'a clone on no tag: the signature is judged in a block of its own, before the block that moves anything'
+else
+  bad 'a clone on no tag: the signature is judged in a block of its own, before the block that moves anything' "${verified}"
+fi
+
+mv_tmp="${tmp}/no-tag"
+mkdir -p "${mv_tmp}/bin"
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "${mv_tmp}/bin/sudo"
+# mv is the box's own; a Mac's has no -T, so there it is done by hand. Both
+# fail a move that has ${FAIL_MV} in it, and run ${AFTER_MV} after each other.
+cat > "${mv_tmp}/bin/mv" << 'EOF'
+#!/usr/bin/env bash
+if [ -n "${FAIL_MV:-}" ] && [[ "$*" == *"${FAIL_MV}"* ]]; then exit 1; fi
+if /bin/mv --version > /dev/null 2>&1; then
+  /bin/mv "$@" || exit 1
+else
+  if [ "$1" = -T ]; then
+    shift
+    [ ! -d "$2" ] || rmdir "$2" 2> /dev/null || exit 1
+  fi
+  /bin/mv "$@" || exit 1
+fi
+eval "${AFTER_MV:-:}"
+EOF
+# find, then ${AFTER_FIND}.
+# shellcheck disable=SC2016 # the stand-in expands it
+printf '#!/usr/bin/env bash\n/usr/bin/find "$@"\neval "${AFTER_FIND:-:}"\n' > "${mv_tmp}/bin/find"
+chmod +x "${mv_tmp}"/bin/*
+# replace_clone <case> [command run in the old deploy folder first]: the block,
+# on a clone with settings and secrets and a new one beside it. Sets out, code,
+# box (the folder both are in) and to (the deploy folder at the clone's path).
+replace_clone() {
+  mkdir -p "${mv_tmp}/$1"
+  box="$(cd "${mv_tmp}/$1" && pwd -P)"
+  to="${box}/clone/apps/instance/deploy/vps"
+  mkdir -p "${to}/secrets" "${to}/secrets-restic" "${box}/onyourleft-new/apps/instance/deploy/vps"
+  printf 'old\n' > "${to}/deploy.sh"
+  printf 'new\n' > "${box}/onyourleft-new/apps/instance/deploy/vps/deploy.sh"
+  for path in .env .deployed secrets/key secrets-restic/key; do printf '%s\n' "${path}" > "${to}/${path}"; done
+  (cd "${to}" && eval "${2:-:}")
+  out="$(BOX="${box}" PATH="${mv_tmp}/bin:${PATH}" bash -c "${moves//"<the clone's folder>"/${box}/clone}" 2>&1)"
+  code=$?
+}
+# untouched: nothing moved.
+untouched() { [ "$(cat "${to}/deploy.sh")" = old ] && [ -e "${to}/secrets/key" ] && [ -d "${box}/onyourleft-new" ]; }
+
+replace_clone moved
+if [ "${code}" -eq 0 ] && [ "$(cat "${to}/deploy.sh")" = new ] && [ "$(cat "${to}/.env")" = .env ] &&
+  [ "$(cat "${to}/secrets/key")" = secrets/key ] && [ "$(cat "${box}/onyourleft-old/apps/instance/deploy/vps/deploy.sh")" = old ] &&
+  [ "${out}" = "moved: .env
+moved: .deployed
+moved: secrets
+moved: secrets-restic
+done: everything arrived, as plain files and folders" ]; then
+  ok 'a clone on no tag: the block puts the new clone in place, with the settings, the record and the secrets'
+else
+  bad 'a clone on no tag: the block puts the new clone in place, with the settings, the record and the secrets' "${out}"
+fi
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone twice 'mkdir "${box}/onyourleft-old"'
+if [ "${code}" -ne 0 ] && [ "${out}" = 'STOP: onyourleft-old is already there; nothing was moved' ] && untouched; then
+  ok 'a clone on no tag: an onyourleft-old that is already there stops it before anything moves'
+else
+  bad 'a clone on no tag: an onyourleft-old that is already there stops it before anything moves' "${out}"
+fi
+for link in .env secrets/key secrets-alloy; do
+  replace_clone "link-${link//\//-}" "rm -rf ${link}; ln -s /nowhere ${link}"
+  if [ "${code}" -ne 0 ] && grep -q '^STOP: not a plain file or folder: .*; nothing was moved$' <<< "${out}" &&
+    [ "$(cat "${to}/deploy.sh")" = old ] && [ -d "${box}/onyourleft-new" ]; then
+    ok "a clone on no tag: a link at ${link} stops it before anything moves"
+  else
+    bad "a clone on no tag: a link at ${link} stops it before anything moves" "${out}"
+  fi
+done
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone no-new 'rm -rf "${box}/onyourleft-new"'
+if [ "${code}" -ne 0 ] && [ "${out}" = 'STOP: onyourleft-new is not there; nothing was moved' ] && [ "$(cat "${to}/deploy.sh")" = old ]; then
+  ok 'a clone on no tag: with no new clone to put in place it stops before anything moves'
+else
+  bad 'a clone on no tag: with no new clone to put in place it stops before anything moves' "${out}"
+fi
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone link-above 'cd "${box}/clone" && mv apps real && ln -s real apps'
+if [ "${code}" -ne 0 ] && grep -q '^STOP: the way to the deploy folder has a link in it.*; nothing was moved$' <<< "${out}" &&
+  [ "$(grep -c . <<< "${out}")" = 1 ] && untouched; then
+  ok 'a clone on no tag: a link above the deploy folder stops it before anything moves'
+else
+  bad 'a clone on no tag: a link above the deploy folder stops it before anything moves' "${out}"
+fi
+# A file name can hold what a terminal obeys.
+# shellcheck disable=SC2016 # replace_clone expands it
+replace_clone escaped 'ln -s /nowhere "$(printf "secrets/a\033[2Jb\nSTOP: c")"'
+if [ "${code}" -ne 0 ] && [ "$(grep -c . <<< "${out}")" = 1 ] && grep -qF '[2Jb\nSTOP: c' <<< "${out}" &&
+  ! grep -q "$(printf '\033')" <<< "${out}"; then
+  ok 'a clone on no tag: a name that find reports is printed escaped, on one line'
+else
+  bad 'a clone on no tag: a name that find reports is printed escaped, on one line' "$(cat -v <<< "${out}")"
+fi
+# onyourleft-old turns up after it was looked for.
+# shellcheck disable=SC2016 # the stand-in for find expands it
+AFTER_FIND='mkdir -p "${BOX}/onyourleft-old/x"' replace_clone late-old
+if [ "${code}" -ne 0 ] && [ "$(tail -n 1 <<< "${out}")" = 'STOP: a command failed; nothing was moved' ] && untouched; then
+  ok 'a clone on no tag: an onyourleft-old made meanwhile does not take the clone into it'
+else
+  bad 'a clone on no tag: an onyourleft-old made meanwhile does not take the clone into it' "${out}"
+fi
+# The same for the second folder move: the path is taken again meanwhile.
+# shellcheck disable=SC2016 # the stand-in for mv expands it
+AFTER_MV='mkdir -p "${BOX}/clone/x"' replace_clone late-clone
+half='STOP: a command failed; the clone was moved: deploy nothing, and keep onyourleft-old'
+if [ "${code}" -ne 0 ] && [ "$(tail -n 1 <<< "${out}")" = "${half}" ] && [ -d "${box}/onyourleft-new" ] && [ ! -e "${box}/clone/onyourleft-new" ]; then
+  ok 'a clone on no tag: a folder made meanwhile at the path of the clone does not take the new one into it'
+else
+  bad 'a clone on no tag: a folder made meanwhile at the path of the clone does not take the new one into it' "${out}"
+fi
+FAIL_MV=secrets-restic replace_clone half-way
+if [ "${code}" -ne 0 ] && [ "${out}" = "moved: .env
+moved: .deployed
+moved: secrets
+${half}" ] && [ -e "${box}/onyourleft-old/apps/instance/deploy/vps/secrets-restic/key" ]; then
+  ok 'a clone on no tag: a later move that fails half-way ends in one STOP line that says so'
+else
+  bad 'a clone on no tag: a later move that fails half-way ends in one STOP line that says so' "${out}"
+fi
+# The box as that try left it: another try moves nothing, and says so.
+out="$(PATH="${mv_tmp}/bin:${PATH}" bash -c "${moves//"<the clone's folder>"/${box}/clone}" 2>&1)"
+if [ "${out}" = 'STOP: onyourleft-old is already there; nothing was moved' ] &&
+  [ -e "${box}/onyourleft-old/apps/instance/deploy/vps/secrets-restic/key" ] && [ -e "${to}/secrets/key" ]; then
+  ok 'a clone on no tag: a second try after that moves nothing'
+else
+  bad 'a clone on no tag: a second try after that moves nothing' "${out}"
+fi
+# Somebody puts a link in after the look before the moves.
+# shellcheck disable=SC2016 # the stand-in for mv expands it
+AFTER_MV='d="${BOX}/clone/apps/instance/deploy/vps/secrets-restic"; if [ -d "$d" ]; then ln -sfn /nowhere "$d/late"; fi' replace_clone late-link
+if [ "${code}" -ne 0 ] && grep -q '^STOP: not a plain file or folder: .*late; the clone was moved' <<< "${out}" && ! grep -q '^done' <<< "${out}"; then
+  ok 'a clone on no tag: it looks for links again after the moves'
+else
+  bad 'a clone on no tag: it looks for links again after the moves' "${out}"
+fi
+# shellcheck disable=SC2016 # the stand-in for mv expands it
+AFTER_MV='rm -rf "${BOX}/clone/apps/instance/deploy/vps/.env"' replace_clone lost
+if [ "${code}" -ne 0 ] && grep -q '^STOP: not everything arrived; the clone was moved' <<< "${out}"; then
+  ok 'a clone on no tag: a name that did not arrive is a STOP'
+else
+  bad 'a clone on no tag: a name that did not arrive is a STOP' "${out}"
+fi
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+for line in "Their options switch off the clone's own hooks, file monitor and pager, and nothing else." \
+  'So run the checks in section 6.3, step 2 first' \
+  'The first check below looks for the keys that do, before any git runs, so do it first' \
+  'no line that sets a `COMPOSE_` or `DOCKER_` name' \
+  'if one is missing, deploy nothing and keep `onyourleft-old`' \
+  'Go on only after the `done:` line.' \
+  '**If a try ended part-way, finish it by hand.**' \
+  'puts it back, and you can start again' \
+  'read `.env` and `.deployed` again, now in the new clone**' \
+  'Remove `onyourleft-old` only when `check.sh --inside` passes and'; do
+  if grep -qF -- "${line}" <<< "${guide}"; then ok "the guide: ${line}"; else bad "the guide: ${line}" 'vps.md has no such line'; fi
+done
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

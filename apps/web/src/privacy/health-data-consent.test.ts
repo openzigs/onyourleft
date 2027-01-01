@@ -218,14 +218,14 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
 
   it('says what the operator log keeps of a rider after their account is erased (#5119)', () => {
     expect(POLICY).toContain(
-      'It also keeps its operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.',
+      'It also keeps its operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.',
     );
   });
 
   it('says the same on the page about deleting an account, under what is kept (#5119)', () => {
     const page = asProse(read('docs/delete-your-account.md'));
     expect(page.slice(page.indexOf('Kept:'))).toContain(
-      "The instance's operator log. Where the owner opened the page about you, or asked to see your email address, that entry holds your account id, and never your name or your address. These entries have no end date today.",
+      "The instance's operator log. If the owner opened a page about you, asked to see your email address, suspended your account or lifted that, ended its sessions or revoked one of its devices on the admin pages, the entry holds your account id, and never your name, your address or anything the owner typed. An entry for a try that was refused can hold your account id too. For ended sessions and a revoked device, it also holds a reason from a short list, such as that a device was lost. These entries have no end date today.",
     );
   });
 
@@ -272,7 +272,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     );
   });
 
-  it('says an app or admin change is kept only with its log entry, and a registration decision goes to both logs (delivery review findings 1 and 5)', () => {
+  it('says an app or admin change is kept only with its log entry, and a decision made from the admin pages goes to both logs (delivery review findings 1 and 5; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain('If that entry cannot be written, the change still happens');
       expect(text).not.toContain('if that entry cannot be written, the change still happens');
@@ -282,9 +282,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
       expect(text).toContain(
         "Only the operator command's migrations, backups and restores still stand if their entry cannot be written",
       );
-      expect(text).toContain(
-        'a registration decision made from the admin pages, which is written to both logs',
-      );
+      expect(text).toContain('One made from the admin pages is written to both logs.');
     }
   });
 
@@ -314,11 +312,12 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('puts a moderation decision in the moderation log and not the operator log, but a registration decision in both (delivery review nit 4 of the third fix round)', () => {
+  it('puts a moderation decision in the moderation log, and one made from the admin pages in both (delivery review nit 4 of the third fix round; #5119)', () => {
     for (const text of [POLICY, asProse(PAGE)]) {
       expect(text).not.toContain("written to the server's moderation log instead");
+      expect(text).not.toContain('and not to the operator log');
       expect(text).toContain(
-        "is written to the server's moderation log and not to the operator log, except a registration decision made from the admin pages, which is written to both logs.",
+        "A moderation decision, such as a suspension, is written to the server's moderation log. One made from the admin pages is written to both logs.",
       );
     }
   });
