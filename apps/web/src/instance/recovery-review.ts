@@ -199,9 +199,9 @@ const REVIEW_STORAGE_PREFIX = 'oyl.instance.review.v1.';
 
 /** Every review's key on this device, whichever instance and key it names (#5219). */
 export function reviewKeysIn(
-  storage: Partial<Pick<Storage, 'key' | 'length'>> | undefined,
+  storage: Pick<Storage, 'key' | 'length'> | undefined,
 ): readonly string[] {
-  return Array.from({ length: storage?.length ?? 0 }, (_, index) => storage?.key?.(index)).filter(
+  return Array.from({ length: storage?.length ?? 0 }, (_, index) => storage?.key(index)).filter(
     (key): key is string => key?.startsWith(REVIEW_STORAGE_PREFIX) === true,
   );
 }

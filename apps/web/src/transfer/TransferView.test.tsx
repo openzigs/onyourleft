@@ -93,7 +93,12 @@ import {
   NO_FILE_JOB_HEADING,
   TransferView,
 } from './TransferView';
-import { ERASE_CANNOT_REACH, ERASE_REFUSAL_TEXT, ERASE_REMOVES } from './erase-device';
+import {
+  COPY_NOT_CONFIRMED_TEXT,
+  ERASE_CANNOT_REACH,
+  ERASE_REFUSAL_TEXT,
+  ERASE_REMOVES,
+} from './erase-device';
 import { FILE_JOBS } from './file-jobs';
 import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
@@ -1912,6 +1917,7 @@ describe('everythingSentence', () => {
     cancelled: 0,
     signedRecords: 0,
     pictures: { kept: 0, written: 0 },
+    unreadable: 0,
     carried: [],
     continueAfter: undefined,
   };
@@ -1925,6 +1931,12 @@ describe('everythingSentence', () => {
 
   it('counts the signed records that went with the rides', () => {
     expect(everythingSentence({ ...clean, signedRecords: 2 })).toContain('2 signed records');
+  });
+
+  it('says that the files are not all of it when something else could not be read — #5208', () => {
+    expect(everythingSentence({ ...clean, unreadable: 1 })).toBe(
+      `Saved 3 rides. ${COPY_NOT_CONFIRMED_TEXT}`,
+    );
   });
 
   it('says one record in the singular', () => {
@@ -2073,7 +2085,44 @@ describe('TransferView — did you mean a route?', () => {
     expect(rides).toHaveLength(1);
   });
 
-  it('offers nothing for a file that was never a GPX', async () => {
+  /** Import one real file of the shared corpus, and press the button that it is offered. */
+  const pressRouteFrom = async (name: string): Promise<void> => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    const corpus = join(import.meta.dirname, '../../../../packages/fit/fixtures/corpus');
+    await choose([new File([readFileSync(join(corpus, name))], name)]);
+    await activateWithKeyboard(buttonNamed('Import 1 file'));
+    await runToCompletion(finished, 'the batch to finish');
+    // Both of this screen's sentences promise it only of a file with a track.
+    const said = document.body.textContent?.replace(/\s+/g, ' ');
+    expect(said).toContain(
+      'every GPX, TCX or FIT file you choose here that has a GPS track can be made into one below',
+    );
+    expect(said).toContain(
+      'Any GPX, TCX or FIT file you just chose that has a GPS track can be made into one here',
+    );
+    await activateWithKeyboard(buttonNamed(`Make a route from ${name}`));
+  };
+
+  it.each(['nominal-ride.gpx', 'nominal-ride.tcx', 'nominal-outdoor-ride.fit'])(
+    'makes a route from %s, one of the three types its words name — #5205',
+    async (name) => {
+      await pressRouteFrom(name);
+      await waitForBody('as a route');
+      expect(await storedRoutes()).toHaveLength(1);
+    },
+  );
+
+  it.each(['indoor-no-position.tcx', 'indoor-trainer-no-position.fit'])(
+    'makes none from %s, a ride with no GPS track, as its words say — #5205',
+    async (name) => {
+      await pressRouteFrom(name);
+      await waitForBody(`${name} has no route in it that this app can follow.`);
+      expect(await storedRoutes()).toHaveLength(0);
+    },
+  );
+
+  it('offers nothing for a file that is none of the three', async () => {
     const port = await openPort();
     mounted = await mount(<TransferView selection="import" port={port} />);
 

@@ -47,7 +47,7 @@
  *       entitlements read with `codesign` and every one in the committed
  *       allow-list {@link RELEASE_ENTITLEMENTS}, not debuggable, its bundle ID
  *       and version the release's, and its build number the one the workflow
- *       derived for the run (#1779)
+ *       derived for the run (#1779), with no AccessorySetupKit key (#5033)
  *
  * ⚠️ macOS only, like the job: `plutil` and `xcrun simctl` are Apple's. The
  * decisions — what a version string, a plist, a device list or a `launchctl`
@@ -333,15 +333,25 @@ export function builtAppProblems(info, expected = EXPECTED) {
     );
   }
 
-  for (const key of Object.keys(plist)) {
-    if (key.startsWith(ACCESSORY_SETUP_KEY_PREFIX)) {
-      problems.push(
-        `${key} is declared, which takes pairing away from the app's own list (ADR 0120)`,
-      );
-    }
-  }
+  problems.push(...accessorySetupProblems(plist));
 
   return problems;
+}
+
+/**
+ * Every AccessorySetupKit key an app declares — asked of the built app and of
+ * the signed one (#5033), since a release can be started from a branch whose
+ * built app no pull request's job has read.
+ *
+ * @param {Record<string, unknown>} plist
+ * @returns {string[]}
+ */
+function accessorySetupProblems(plist) {
+  return Object.keys(plist)
+    .filter((key) => key.startsWith(ACCESSORY_SETUP_KEY_PREFIX))
+    .map(
+      (key) => `${key} is declared, which takes pairing away from the app's own list (ADR 0120)`,
+    );
 }
 
 /** Where the export-compliance answer is recorded (#1777), from the root. */
@@ -894,6 +904,7 @@ export function signedAppProblems(
           `not the run's ${signed.buildNumber}`,
       );
     }
+    problems.push(...accessorySetupProblems(plist));
   }
 
   const entitlements = signed.entitlements;

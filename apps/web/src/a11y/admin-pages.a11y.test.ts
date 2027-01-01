@@ -195,6 +195,7 @@ interface AccountsView {
         readonly adultConfirmed: boolean;
       }[]
     | undefined;
+  readonly waiting: { readonly total: number; readonly page: number };
   readonly asks?: boolean;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
@@ -503,6 +504,7 @@ const accountsPage = (
     pages.accountsBody({
       status: SCRIPTED_STATUS,
       registrations: WAITING,
+      waiting: { total: WAITING.length, page: 1 },
       strength,
       csrf: 'a'.repeat(64),
       notice: null,
@@ -809,6 +811,10 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     [
       'nothing readable',
       () => accountsPage('passkey', { status: undefined, registrations: undefined }),
+    ],
+    [
+      'a page in the middle of many who wait',
+      () => accountsPage('passkey', { waiting: { total: 250, page: 3 } }),
     ],
     [
       'approved, and the passkey asked for before it shows who waits',
