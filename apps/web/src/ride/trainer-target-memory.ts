@@ -54,6 +54,7 @@ import type { UnixSeconds, Watts } from '@onyourleft/domain';
 import type { DeviceId } from '@onyourleft/sensors';
 
 import type { PreferenceStorage } from '../game/hud/announce-preference';
+import { holdsStored } from '../stored-value';
 
 /** What this module asks of a `Storage`: a preference's two, and the erase's one. */
 export type TrainerTargetStorage = PreferenceStorage & Pick<Storage, 'removeItem'>;
@@ -84,6 +85,8 @@ export interface TrainerTargetMemory {
    * {@link REMEMBERED_TARGET_MAX_AGE_SECONDS} before `now`. Never throws.
    */
   recall(id: DeviceId, now: UnixSeconds): Watts | undefined;
+  /** Whether {@link forget} has anything to remove, here or on the device (#5194). Never throws. */
+  held(): boolean;
   /** *Erase everything*: forget every trainer, here and on the device. Never throws. */
   forget(): void;
 }
@@ -164,6 +167,7 @@ export function createTrainerTargetMemory(
         ? (entry.watts as Watts)
         : undefined;
     },
+    held: () => entries.size > 0 || holdsStored(storage, TRAINER_TARGETS_STORAGE_KEY),
     forget(): void {
       entries.clear();
       try {

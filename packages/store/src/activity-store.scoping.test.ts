@@ -115,7 +115,7 @@ import type {
 } from './records';
 import type { TrimKeyRecord } from './identity';
 import type { AthleteId } from './ids';
-import { circuitRouteId, levelRouteId, privacyZoneId, segmentEffortId } from './ids';
+import { athleteId, circuitRouteId, levelRouteId, privacyZoneId, segmentEffortId } from './ids';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -456,6 +456,15 @@ const PROBES: readonly ScopingProbe[] = [
     async run(store, mine, theirs) {
       const rows = await store.listActivitySummaries(mine.owner);
       everyRowBelongsTo(rows, mine.owner);
+      expect(rows.map((row) => row.id)).not.toContain(theirs.ride.id);
+    },
+  },
+  {
+    member: 'listActivityEntries',
+    leaks: 'the id and the name of every ride on the device, readable or not',
+    async run(store, mine, theirs) {
+      const rows = await store.listActivityEntries(mine.owner);
+      expect(rows.map((row) => row.id)).toContain(mine.ride.id);
       expect(rows.map((row) => row.id)).not.toContain(theirs.ride.id);
     },
   },
@@ -808,6 +817,17 @@ const PROBES: readonly ScopingProbe[] = [
       expect(held.rides.map((row) => row.id)).toContain(mine.ride.id);
       expect([...held.pictures].sort()).toStrictEqual([mine.frame.id, mine.snapshot.id].sort());
       expect(held.pictures).not.toContain(theirs.frame.id);
+    },
+  },
+  {
+    member: 'holdsAnything',
+    leaks:
+      'whether another athlete has anything on the device, which would offer this one an erase',
+    async run(store, mine, theirs) {
+      await expect(store.holdsAnything(mine.owner)).resolves.toBe(true);
+      await expect(store.holdsAnything(theirs.owner)).resolves.toBe(true);
+      // And nothing for one who has nothing, in a store full of their rows.
+      await expect(store.holdsAnything(athleteId('nobody'))).resolves.toBe(false);
     },
   },
   {

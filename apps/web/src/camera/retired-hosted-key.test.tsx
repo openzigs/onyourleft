@@ -133,4 +133,16 @@ describe('an erase', () => {
     expect(localStorage.getItem(RETIRED_HOSTED_MODEL_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(RETIRED_KEY_NOTICE_STORAGE_KEY)).toBeNull();
   });
+
+  it.each([RETIRED_HOSTED_MODEL_STORAGE_KEY, RETIRED_KEY_NOTICE_STORAGE_KEY])(
+    'finds %s when it is all there is — #5219',
+    (key) => {
+      const eraser = retiredHostedKeyEraser(localStorage);
+      expect(eraser.held()).toBe(false);
+      localStorage.setItem(key, 'yes');
+      expect(eraser.held()).toBe(true);
+      eraser.forget();
+      expect(eraser.held()).toBe(false);
+    },
+  );
 });

@@ -347,6 +347,19 @@ export const COPY_NOT_CONFIRMED_TEXT =
   'on this device now.';
 
 /**
+ * Said after {@link COPY_NOT_CONFIRMED_TEXT} once an export has ended and there
+ * are recordings that were never saved as rides, which no export carries — #5189.
+ * It is true beside any other reason too. ⚠️ Draft wording for the maintainer.
+ */
+export function recordingsNotInCopyText(count: number): string {
+  return count === 1
+    ? 'This device holds a recording that is not saved as a ride, and no export carries it. ' +
+        'Save or discard it on the Ride screen, then export again.'
+    : `This device holds ${String(count)} recordings that are not saved as rides, and no export ` +
+        'carries them. Save or discard them on the Ride screen, then export again.';
+}
+
+/**
  * What *Erase this device* says about a copy, in the apps — #5068. ⚠️ The second
  * sentence is for a rider who exported with a version that said *Saved* and
  * saved nothing: 0.10.0 and every one before it.

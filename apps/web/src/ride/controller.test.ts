@@ -2536,6 +2536,7 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
           remembered.push(target);
         },
         recall: () => undefined,
+        held: () => false,
         forget: () => undefined,
       },
     });

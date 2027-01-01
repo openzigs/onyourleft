@@ -32,7 +32,11 @@
 
 import type { ActivityId } from '@onyourleft/store';
 
-import { ActivityExportError, type ExportFaultCode } from '../transfer/export-activity';
+import {
+  ActivityExportError,
+  RIDE_UNREADABLE_TEXT,
+  type ExportFaultCode,
+} from '../transfer/export-activity';
 import { exportSharedActivity, type SharedExport } from '../transfer/export-shared';
 import { FILE_SAVED_TEXT, NOT_SAVED, trySave, type SaveSaid } from '../transfer/save-file';
 
@@ -68,8 +72,6 @@ const FAULT_TEXT: Readonly<Record<ExportFaultCode, string>> = {
   'all-in-a-zone': 'All of this ride is inside your privacy zones.',
 };
 
-const COULD_NOT_READ = 'This device could not read the ride.';
-
 /** Said of a browser's, which tells a page no more than that it has the file. */
 const BROWSER_HAS_IT = 'Your browser has this ride’s file, and usually saves it in Downloads.';
 
@@ -85,7 +87,8 @@ export async function sendRide(port: SendRidePort, id: ActivityId): Promise<Send
   } catch (error) {
     // The code's own words and never the error's: a message from deeper down
     // may be about a coordinate (ADR 0004 decision D).
-    const why = error instanceof ActivityExportError ? FAULT_TEXT[error.code] : COULD_NOT_READ;
+    const why =
+      error instanceof ActivityExportError ? FAULT_TEXT[error.code] : RIDE_UNREADABLE_TEXT;
     return {
       said: { ...NOT_SAVED.failed, text: `${NOT_SAVED.cancelled.text} ${why}` },
       linked: false,

@@ -17,6 +17,7 @@ import type { UnixSeconds } from '@onyourleft/domain';
 import type {
   ActivityId,
   ActivityRecord,
+  ActivityListEntry,
   ActivitySummary,
   AthleteId,
   AthleteRecord,
@@ -32,6 +33,7 @@ import type {
   LapRecord,
   ListActivitiesOptions,
   NewFinishedRide,
+  OnUnreadable,
   PrivacyZoneRecord,
   RouteId,
   RouteRecord,
@@ -100,10 +102,22 @@ export interface AccountStore {
    * discard the display name, the creation instant and the thresholds.
    */
   ensureAthlete(record: AthleteRecord): Promise<AthleteRecord>;
-  listPrivacyZones(owner: AthleteId): Promise<PrivacyZoneRecord[]>;
-  listSegments(owner: AthleteId, limit?: number): Promise<SegmentRecord[]>;
-  listRoutes(owner: AthleteId, limit?: number): Promise<RouteRecord[]>;
-  listWorkouts(owner: AthleteId, limit?: number): Promise<WorkoutRecord[]>;
+  /**
+   * The rows this build cannot read go to `onUnreadable`, here and in the lists
+   * below; without it one of them throws (#5208).
+   */
+  listPrivacyZones(owner: AthleteId, onUnreadable?: OnUnreadable): Promise<PrivacyZoneRecord[]>;
+  listSegments(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<SegmentRecord[]>;
+  listRoutes(owner: AthleteId, limit?: number, onUnreadable?: OnUnreadable): Promise<RouteRecord[]>;
+  listWorkouts(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<WorkoutRecord[]>;
   getDeviceKey(owner: AthleteId): Promise<DeviceKeyRecord | undefined>;
   /**
    * The signed record for one ride, or `undefined` — #221, ADR 0019.
@@ -144,7 +158,11 @@ export interface AccountStore {
    * owner's ruling of 2026-10-30): a snapshot follows its ride out of the
    * export, and back into it when the ride is restored.
    */
-  listCameraFrames(owner: AthleteId, limit?: number): Promise<CameraFrameRecord[]>;
+  listCameraFrames(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<CameraFrameRecord[]>;
   /**
    * How many pictures this athlete has kept — **all of them**, whatever the
    * export's own budget is.
@@ -192,8 +210,15 @@ export interface AccountStore {
    * about, #801's criterion. Read per ride, like the report.
    */
   getRideWriteUp(owner: AthleteId, activity: ActivityId): Promise<RideWriteUpRecord | undefined>;
+  /** `listActivitySummaries`, with a ride that cannot be read in its place (#5208). */
+  listActivityEntries(
+    owner: AthleteId,
+    options?: ListActivitiesOptions,
+  ): Promise<ActivityListEntry[]>;
   /** What a copy has to hold before an erase may rest on it (#5068, `held.ts`). */
   readHoldings(owner: AthleteId): Promise<AthleteHoldings>;
+  /** Whether there is anything for an erase to remove (#5194, `held.ts`). */
+  holdsAnything(owner: AthleteId): Promise<boolean>;
 }
 
 /**
@@ -352,9 +377,8 @@ export interface TransferPort {
    * (#777), so an erase can forget them — `instance/instance-port.ts`
    * §`instanceEraser`. Required for `theme`'s reason: an erase mints a new
    * key, and a token left behind would sign in as the identity just erased.
-   * Whether one is held is asked too: it may be all there is to erase (#5097).
    */
-  readonly instance: DraftStore & { held(): boolean };
+  readonly instance: DraftStore;
   /**
    * The side-camera snapshots this tab holds in memory, waiting for a ride's
    * save (#1063, `camera/snapshot-keeper.ts`), so an erase throws them away
@@ -362,7 +386,7 @@ export interface TransferPort {
    * keeper was built — there is then nothing held to forget. How many are
    * waiting is asked before an erase that rests on a copy: none is in it (#5068).
    */
-  readonly heldSnapshots?: (DraftStore & { snapshotsWaiting(): number }) | undefined;
+  readonly heldSnapshots?: { forget(): void; snapshotsWaiting(): number } | undefined;
   /**
    * The iOS app's CoreBluetooth restoration hold (#1763), which keeps the
    * ride's sensors and the id of the recording they were held for on disk,
@@ -407,7 +431,12 @@ export interface TransferPort {
   readonly athleteRow: AthleteRecord;
 }
 
-/** What the erase needs of `routing/draft-storage.ts`. One method. */
+/**
+ * What the erase needs of each thing kept outside the store. ⚠️ `held` is asked
+ * because it may be all there is to erase (#5097, #5194): a thing that an erase
+ * forgets and cannot find is left on a device that holds nothing else.
+ */
 export interface DraftStore {
+  held(): boolean;
   forget(): void;
 }
