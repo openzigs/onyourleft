@@ -1636,7 +1636,7 @@ describe('exporting the side camera’s reports (#388)', () => {
    * rethrow. A plain `Error` is the store or this client being broken, and an
    * export that swallowed it would list the ride as having no report.
    */
-  it.each(['getSideCameraReport', 'getRideWriteUp'] as const)(
+  it.each(['getSideCameraReport', 'getRideWriteUp', 'listLaps'] as const)(
     'does not swallow an error from %s that is not a row it cannot decode',
     async (method) => {
       await seedLibrary(1);

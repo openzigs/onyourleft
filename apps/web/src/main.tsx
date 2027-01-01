@@ -558,7 +558,12 @@ async function buildPlatform(
       // #1755: Android's alone; the iOS app keeps the first-press rule.
       menuMusicAutoplay: shellMenuMusicAutoplay(capacitor, mobile),
       // #1763: a no-op unless this is the iOS app holding sensors.
-      restorationHold: { forget: () => rideController.forgetHold() },
+      restorationHold: {
+        // #5194: iOS keeps the hold and cannot be asked at once. What it names is:
+        // the recording is in the store, and the sensors are remembered.
+        held: () => false,
+        forget: () => rideController.forgetHold(),
+      },
       // #2047: the plugin reads no Battery Service, so the shell shows no level.
       battery: undefined,
     };

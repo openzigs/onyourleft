@@ -96,6 +96,7 @@ import type {
 } from './instance-analysis-port';
 import { readRideInput, type RideInputStore } from './read-input';
 import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
+import { holdsStored } from '../stored-value';
 
 /** A write-up record whose text passed the screen (#798). */
 export type ScreenedRideWriteUp = Omit<RideWriteUpRecord, 'text'> & {
@@ -122,10 +123,15 @@ const STORED_JOB_ID = /^[0-9a-f]{32}$/;
  * export does not include it: it lists only jobs in flight, by id —
  * `docs/privacy-policy.md` says exactly that.
  */
-export function instanceAnalysisEraser(storage: Pick<Storage, 'removeItem'> | undefined): {
+export function instanceAnalysisEraser(
+  storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined,
+): {
+  /** Whether there is a note for `forget` to remove (#5194). */
+  held(): boolean;
   forget(): void;
 } {
   return {
+    held: () => holdsStored(storage, PENDING_JOBS_STORAGE_KEY),
     forget: () => {
       try {
         storage?.removeItem(PENDING_JOBS_STORAGE_KEY);

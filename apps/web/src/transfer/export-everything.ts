@@ -137,7 +137,12 @@ import {
 } from '@onyourleft/store';
 
 import { webCryptoDigest } from './browser';
-import { ActivityExportError, exportActivity, fileStemOf } from './export-activity';
+import {
+  ActivityExportError,
+  exportActivity,
+  fileStemOf,
+  RIDE_UNREADABLE_TEXT,
+} from './export-activity';
 import type { ActivityFileFormat } from './file-format';
 import type { AccountStore, DownloadableFile, TransferStore } from './store-port';
 
@@ -840,7 +845,7 @@ export function pictureMark(id: string): string {
  * Export every ride this athlete has, plus the manifest.
  *
  * **Never throws for anything one ride did.** A ride whose streams cannot be
- * encoded is a `failed` outcome and the export carries on — an archive missing
+ * encoded, or whose laps cannot be read, is a `failed` outcome and the export carries on — an archive missing
  * one ride is worth having and an export that aborts on the first bad ride is
  * not. The only exceptions that escape are the ones that mean this client is
  * broken.
@@ -972,20 +977,25 @@ export async function exportEverything(
         signedRecord: recordName,
       };
     } catch (error) {
-      // Narrowed to the exporter's own error rather than catching everything:
-      // a `TypeError` here means this code is wrong, and swallowing it would
-      // turn a bug in the client into a rider's ride quietly going missing.
-      if (!(error instanceof ActivityExportError)) {
+      // Narrowed to the exporter's own error, and to a row this build cannot
+      // read (#5206: one damaged lap stopped the whole library), rather than
+      // catching everything: a `TypeError` here means this code is wrong, and
+      // swallowing it would turn a bug in the client into a rider's ride
+      // quietly going missing.
+      if (error instanceof StoreDecodeError) {
+        reason = RIDE_UNREADABLE_TEXT;
+      } else if (error instanceof ActivityExportError) {
+        reason = error.message;
+      } else {
         throw error;
       }
       written = false;
-      reason = error.message;
       outcome = {
         activityId: summary.id,
         fileName,
         kind: 'failed',
         lost: [],
-        reason: error.message,
+        reason,
         signedRecord: recordName,
       };
     }

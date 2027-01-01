@@ -148,7 +148,7 @@ async function open(
     }
   });
   const store = await made.write((handle) => Promise.resolve(handle));
-  const forget = { forget: () => undefined };
+  const forget = { held: () => false, forget: () => undefined };
   const port: TransferPort = {
     store,
     athleteId: ATHLETE_A,
@@ -161,7 +161,7 @@ async function open(
     drafts: forget,
     theme: forget,
     retiredHostedKey: forget,
-    instance: { ...forget, held: () => false },
+    instance: forget,
     instanceAnalysis: forget,
     trainerTargets: forget,
     rememberedSensors: forget,
@@ -750,6 +750,27 @@ describe('erase, in an app — #5068', () => {
     await erase();
     await until(() => screen().includes('holds nothing about you'), 'the erase');
     expect(await held(port)).toBe(0);
+  });
+
+  it('goes on past a ride with a lap it cannot read, says so, and asks for the box — #5206', async () => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    const ride = rideFor(ATHLETE_A, { name: 'With a lap', hasPosition: true });
+    const lap = lapFor(ride, 1);
+    await harness?.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 30 }));
+      await store.putLap(lap);
+    });
+    await spoil('laps', lap.id, { distance: null });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain('One file with 2 rides was saved');
+    expect(screen()).toContain('1 ride could not be put in it, and the file says which.');
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(3);
   });
 
   it('erases no ride written between the check and the erase', async () => {
