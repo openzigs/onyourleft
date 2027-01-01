@@ -40955,11 +40955,19 @@ class ThreeGameView implements GameView {
    *    destroyed, the context is lost, or {@link PREPARE_FENCE_LIMIT_MS}.
    *    **And each program's first use, a few a task** ({@link FirstUses},
    *    #4761): three reads a program's uniforms back at its first draw, and
-   *    the driver answers once it has linked. Without that extension it
-   *    links on the main thread, so this is done as each program is written,
-   *    an object at a time; with it, after the links, where it waits for
-   *    none. Until #4761 the draw below did it for every program in its one
-   *    task: 1.9 s of a tablet's load with nothing drawn.
+   *    the driver answers once it has linked. Until #4761 the draw below did
+   *    it for every program in its one task: 1.9 s of a tablet's load with
+   *    nothing drawn.
+   *    ⚠️ **On every driver the page waits for no link, and for nothing else
+   *    the graphics side has in hand.** A read back is answered only after
+   *    every command sent before it, so one made early waits for all of them
+   *    in one task: the sky's prefilter, the shade's first window and every
+   *    upload, as well as the links. Without the extension #4761 first read
+   *    each program back as it was written, and a tablet's `programs` then
+   *    held one task of 1.74 s. So three waits here are fences, polled with
+   *    the thread free: for what the view's build and step 1 sent, before
+   *    the first program is written; for the links, after the last; and for
+   *    the draw.
    * 3. **One render with the scissor at a single pixel, then a fence.** The
    *    draw is what the other two cannot reach: the depth programs the riders
    *    are cast into the map with, which three makes only inside
@@ -40982,8 +40990,7 @@ class ThreeGameView implements GameView {
    * that covers no pixel, which is why it is one), and SwiftShader offers no
    * `KHR_parallel_shader_compile`, so dropping {@link programsLinked} leaves the gate
    * green — the programs are then linked, blocking, at their first use
-   * (since #4761 as each is written, a few a task, and no longer inside the
-   * warm-up render). What {@link programsLinked} buys is a main thread that
+   * (since #4761 a few a task, and no longer inside the warm-up render). What {@link programsLinked} buys is a main thread that
    * keeps running while a phone links them, and only the tablet can show it.
    *
    * ⚠️ **It warms the CURRENT rung only.** A step down later — `surfaceDetail`
@@ -41022,18 +41029,23 @@ class ThreeGameView implements GameView {
       // view going away. @see programsLinked
       // #4709: and a slice a task, not the whole scene in this one.
       const gl = renderer.getContext();
-      // #4761: each program's first use ahead of the draw. Where the driver
-      // links on the main thread, as each is written; where it links off it,
-      // once they have linked, so that no link is waited for here.
-      const uses = new FirstUses(() => renderer.info.programs ?? []);
-      const linksOffThread = gl.getExtension('KHR_parallel_shader_compile') !== null;
+      // #4761: what the view's build and the staging asked of the graphics
+      // side is waited for first, with the thread free. Writing the programs
+      // reads one of three's own back (the sky's cube map), and a read waits
+      // for every command sent before it.
+      const queued = loadPart('queued');
+      await gpuFinished(gl, () => this.#destroyed);
+      queued();
+      if (this.#destroyed) {
+        return;
+      }
       const written = loadPart('programs');
       await compiledInTasks(
         renderer,
         this.#scene,
         this.#camera,
         () => this.#destroyed,
-        linksOffThread ? undefined : uses,
+        () => gl.flush(),
       );
       written();
       if (this.#destroyed) {
@@ -41049,8 +41061,10 @@ class ThreeGameView implements GameView {
       if (this.#destroyed) {
         return;
       }
+      // #4761: each program's first use ahead of the draw, and after the
+      // links, so that no link is waited for here on any driver.
       const used = loadPart('first-use');
-      await usedInTasks(uses, () => this.#destroyed);
+      await usedInTasks(new FirstUses(() => renderer.info.programs ?? []), () => this.#destroyed);
       used();
       if (this.#destroyed) {
         return;
@@ -42319,9 +42333,9 @@ class ThreeGameView implements GameView {
 }
 
 /**
- * How long {@link ThreeGameView.prepare} waits on each of its two waits — the
- * programs' links and the GPU finishing its warm-up draw — before it lets the
- * ride draw anyway: **10 s**. Part T's stall was about 5 s on the Pixel Tablet,
+ * How long {@link ThreeGameView.prepare} waits on each of its three waits —
+ * what the GPU had in hand, the programs' links and its warm-up draw — before
+ * it lets the ride draw anyway: **10 s**. Part T's stall was about 5 s on the Pixel Tablet,
  * and a warm-up that outlived twice that is not one a rider should wait out
  * with no world.
  */
@@ -42330,15 +42344,14 @@ export const PREPARE_FENCE_LIMIT_MS = 10_000;
 /** How often {@link gpuFinished} and {@link programsLinked} look again. */
 const PREPARE_FENCE_POLL_MS = 16;
 
-/** How many of a scene's drawn objects one call of three's `compile` is handed by {@link compiledInTasks}. */
-const COMPILE_BATCH = 8;
-
 /**
- * And how many where each program is finished as it is written
- * ({@link FirstUses}): **one**, so that what the page then waits for is that
- * object's programs and no other's — #4761.
+ * How many of a scene's drawn objects one call of three's `compile` is handed
+ * by {@link compiledInTasks}: **2**. A call cannot be put down, and with 8 a
+ * made-up dense town's longest task of it was 202 to 294 ms on a desktop
+ * slowed four times, against 132 to 150 ms with 2, for the same time in all
+ * (three loads each, 2026-12-31, #4761).
  */
-const FINISHED_COMPILE_BATCH = 1;
+const COMPILE_BATCH = 2;
 
 /**
  * A few of a scene's drawn objects, as three's `compile` walks an object that
@@ -42353,6 +42366,17 @@ class CompileSlice extends Object3D {
   override traverse(callback: (object: Object3D) => void): void {
     for (const each of this.drawn) callback(each);
   }
+}
+
+/**
+ * Whether preparing `object` has three turn the sky's photograph into a cube
+ * map, which it does the first time a material that reflects it is prepared.
+ */
+function reflectsThePhotograph(object: Object3D): boolean {
+  const worn = (object as Partial<Mesh>).material;
+  const material = (Array.isArray(worn) ? worn[0] : worn) as
+    { readonly envMap?: Texture | null } | undefined;
+  return material?.envMap?.mapping === EquirectangularReflectionMapping;
 }
 
 /** Whether three's `compile` prepares a material for `object`: its own test. */
@@ -42379,8 +42403,8 @@ function isCompiled(object: Object3D): boolean {
  * and puts the work down between batches once a slice is spent
  * (`steps.ts` §`LOADING_SLICE_MS`).
  *
- * **The programs are the ones one pass builds, in the order it builds them**:
- * the same objects in the scene's own order, each prepared against the
+ * **The programs are the ones one pass builds**: the same objects in the
+ * scene's own order, but for one put first (below), each prepared against the
  * scene's lights, fog and environment, which `compile` reads from its target.
  * `compiled-in-tasks.test.ts` holds what `compile` is handed, and the browser
  * gate that a prepared view builds no program in its ride
@@ -42391,15 +42415,15 @@ function isCompiled(object: Object3D): boolean {
  * disposes materials, and a list made at the start would then prepare
  * programs for materials nothing draws.
  *
- * ## And each program finished as it is written — #4761
+ * ⚠️ **What reflects the sky's photograph goes first** — #4761. three draws
+ * the cube map it reflects there and then, with a program of its own that it
+ * reads back at once, and the page waits for every link sent before it. In
+ * the scene's order that was the 56th program of 72, and the one wait left:
+ * 207 to 252 ms of 301 to 323, drawn in software.
  *
- * Handed `uses`, this hands three one object at a time
- * ({@link FINISHED_COMPILE_BATCH}) and does the first use of the programs it
- * wrote ({@link FirstUses}) before the next: for a driver that links on the
- * main thread, where what the page waits for at a program's first use is
- * every link asked for before it. What a slice wrote and had no time left to
- * finish is finished at the start of the next, before anything more is
- * written. The objects, their order and their target are the same.
+ * `sent` is called at the end of every slice that prepared something: the
+ * view flushes there (#4761), so that the graphics side links what one slice
+ * wrote while the next is being written, and is never handed the lot at once.
  *
  * Settles once nothing is left, or as soon as `stopped` answers true: the
  * view is gone, and nothing more is prepared.
@@ -42409,32 +42433,31 @@ export async function compiledInTasks(
   scene: Object3D,
   camera: Camera,
   stopped: () => boolean,
-  uses?: FirstUses,
+  sent: () => void = () => undefined,
 ): Promise<void> {
   const prepared = new Set<Object3D>();
   const slice = new CompileSlice();
-  const batch = uses === undefined ? COMPILE_BATCH : FINISHED_COMPILE_BATCH;
   for (;;) {
     // The first of them too: what staged the frame is not run together with it.
     await nextTask();
     if (stopped()) return;
     const until = performance.now() + LOADING_SLICE_MS;
-    // #4761: what an earlier slice wrote and had no time left to finish.
-    if (uses !== undefined && !uses.finishedBy(until)) continue;
     const left: Object3D[] = [];
     scene.traverse((object) => {
       if (isCompiled(object) && !prepared.has(object)) left.push(object);
     });
     if (left.length === 0) return;
+    // A stable sort: the rest keep the scene's order.
+    left.sort((a, b) => Number(reflectsThePhotograph(b)) - Number(reflectsThePhotograph(a)));
     let from = 0;
     do {
-      slice.drawn = left.slice(from, from + batch);
+      slice.drawn = left.slice(from, from + COMPILE_BATCH);
       for (const each of slice.drawn) prepared.add(each);
       renderer.compile(slice, camera, scene as Scene);
-      from += batch;
-      if (uses !== undefined && !uses.finishedBy(until)) break;
+      from += COMPILE_BATCH;
     } while (from < left.length && performance.now() < until);
     slice.drawn = [];
+    sent();
   }
 }
 
@@ -42458,7 +42481,7 @@ interface UsedProgram {
  * which is that same first use: three keeps what it read, so the draw reads
  * nothing again, and the program is the one it draws with. One program a
  * call, so that the caller can put the work down between two
- * ({@link compiledInTasks}, {@link usedInTasks}).
+ * ({@link usedInTasks}).
  *
  * ⚠️ **What it cannot reach**: a program three writes only as it draws with
  * it. Three kinds are left, and why each is not written ahead:
@@ -42570,13 +42593,16 @@ function settledWhen(done: () => boolean): Promise<void> {
  * draws its world. This polls the same status and stops on all three: the
  * view gone (`stopped`), the context lost, and the limit.
  *
- * Settles at once where there is no `KHR_parallel_shader_compile` to poll:
- * since #4761 every program there has linked before this is called, on the
- * main thread and a few a task, at the first use {@link compiledInTasks} makes
- * of each as it is written ({@link FirstUses}). Until then they linked inside
- * the warm-up draw, as they do after `compileAsync` on such a device. A
- * program whose GL object is gone
- * counts as linked: there is nothing left to wait for.
+ * **Where there is no `KHR_parallel_shader_compile` to poll, a fence is**
+ * ({@link gpuFinished}) — #4761. The links are commands like any other, and
+ * the graphics side does them in their turn; what blocks the page is asking
+ * about one before then. Once the fence after the last of them is passed,
+ * the first use of each ({@link FirstUses}) finds it linked. A driver that
+ * puts a link off until it is asked about loses nothing here: the page waits
+ * for it at the first use, one program at a time, as it did.
+ *
+ * A program whose GL object is gone counts as linked: there is nothing left
+ * to wait for.
  */
 export function programsLinked(
   gl: WebGLRenderingContext | WebGL2RenderingContext,
@@ -42585,7 +42611,7 @@ export function programsLinked(
 ): Promise<void> {
   const parallel = gl.getExtension('KHR_parallel_shader_compile');
   if (parallel === null) {
-    return Promise.resolve();
+    return gpuFinished(gl, stopped);
   }
   return settledWhen(
     () =>
@@ -42603,10 +42629,14 @@ export function programsLinked(
  * Settles once the GPU has finished every command issued so far — polled on a
  * fence, so the main thread is never blocked on it the way a `readPixels` or a
  * `finish` would block it. Settles at once where there is no fence to make
- * (a WebGL 1 context, a lost one), and after {@link PREPARE_FENCE_LIMIT_MS}
- * whatever the fence says.
+ * (a WebGL 1 context, a lost one), as soon as `stopped` answers true (the
+ * view is gone), and after {@link PREPARE_FENCE_LIMIT_MS} whatever the fence
+ * says.
  */
-export function gpuFinished(gl: WebGLRenderingContext | WebGL2RenderingContext): Promise<void> {
+export function gpuFinished(
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+  stopped: () => boolean = () => false,
+): Promise<void> {
   if (!('fenceSync' in gl) || gl.isContextLost()) {
     return Promise.resolve();
   }
@@ -42616,7 +42646,8 @@ export function gpuFinished(gl: WebGLRenderingContext | WebGL2RenderingContext):
   }
   gl.flush();
   return settledWhen(
-    () => gl.isContextLost() || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED,
+    () =>
+      stopped() || gl.isContextLost() || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED,
   ).then(() => {
     if (!gl.isContextLost()) {
       gl.deleteSync(fence);

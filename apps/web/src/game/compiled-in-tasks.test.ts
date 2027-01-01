@@ -7,7 +7,8 @@
  * screen.
  *
  * What is held here is what `compile` is handed: every drawn object of the
- * scene exactly once, in the scene's own order and hidden ones too, a few at
+ * scene exactly once, in the scene's own order (what reflects the sky's
+ * photograph before the rest, #4761) and hidden ones too, a few at
  * a time with the scene as their target, with a task between slices, read
  * from the scene as it stands, and nothing once the view has gone. The
  * renderer is a double that writes down each call; the scene is plain
@@ -17,9 +18,9 @@
  * And since #4761 **each program's first use, done ahead of the first draw**
  * (§`FirstUses`, §`usedInTasks`): the draw did it for every program in one
  * task, which on a driver that links on the main thread is where the links
- * were waited for. Held here: each program is finished once, as soon as it
- * is written and before the next object is, a slice a task. The programs are
- * doubles that write down when three would read them back.
+ * were waited for. Held here: each program is finished once, a slice a task.
+ * The programs are doubles that write down when three would read them back.
+ * And each slice of programs is sent to the graphics side as it is written.
  *
  * ⚠️ What this cannot say: that the programs are the ones one pass builds.
  * That needs a GPU: `game.browser.spec.ts` §"#2663" and §"#4709" count the
@@ -142,13 +143,36 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     }
   });
 
-  it('hands over eight at a time', async () => {
-    await compiledInTasks(compiler, sceneOf(row(20)), CAMERA, () => false);
-    expect(calls.map((call) => call.prepared.length)).toEqual([8, 8, 4]);
+  it('hands over what reflects the sky’s photograph first, and the rest in the scene’s order — #4761', async () => {
+    // three turns the photograph into a cube map there, and reads that
+    // program back at once: the page waits for every link sent before it.
+    const reflecting = (name: string, mapping: number): Node =>
+      Object.assign(mesh(name), { material: { envMap: { mapping } } });
+    const scene = node('scene', {}, [
+      mesh('ground'),
+      Object.assign(mesh('a wall'), { material: [{ envMap: null }, {}] }),
+      // three's `CubeReflectionMapping`, a cube already, and its `EquirectangularReflectionMapping`.
+      reflecting('a mirror', 301),
+      node('a group', {}, [reflecting('the sky', 303)]),
+      mesh('tree'),
+    ]);
+    await compiledInTasks(compiler, sceneOf(scene), CAMERA, () => false);
+    expect(calls.flatMap((call) => call.prepared)).toEqual([
+      'the sky',
+      'ground',
+      'a wall',
+      'a mirror',
+      'tree',
+    ]);
+  });
+
+  it('hands over two at a time', async () => {
+    await compiledInTasks(compiler, sceneOf(row(5)), CAMERA, () => false);
+    expect(calls.map((call) => call.prepared.length)).toEqual([2, 2, 1]);
   });
 
   it('prepares nothing in the task it is called in', async () => {
-    const done = compiledInTasks(compiler, sceneOf(row(3)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(2)), CAMERA, () => false);
     await microtasks();
     expect(calls).toEqual([]);
     await done;
@@ -158,7 +182,7 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
   it('puts the work down once a slice is spent, and takes it up a task later', async () => {
     // A batch takes a whole slice: one batch a task.
     compileMs = LOADING_SLICE_MS;
-    const done = compiledInTasks(compiler, sceneOf(row(40)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(10)), CAMERA, () => false);
     const seen: number[] = [];
     while (calls.length < 5) {
       await nextTask();
@@ -169,13 +193,13 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     // Never two batches with no task between them.
     const grown = seen.map((count, at) => count - (seen[at - 1] ?? 0));
     expect(Math.max(...grown)).toBe(1);
-    expect(calls.flatMap((call) => call.prepared)).toHaveLength(40);
+    expect(calls.flatMap((call) => call.prepared)).toHaveLength(10);
   });
 
   it('carries on in the same task while the slice has time left', async () => {
     // Three batches fill a slice.
     compileMs = LOADING_SLICE_MS / 3;
-    const done = compiledInTasks(compiler, sceneOf(row(48)), CAMERA, () => false);
+    const done = compiledInTasks(compiler, sceneOf(row(12)), CAMERA, () => false);
     await nextTask();
     await microtasks();
     expect(calls).toHaveLength(3);
@@ -215,6 +239,25 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
     expect(calls).toEqual([]);
   });
 
+  it('sends what each slice wrote before the next is written, and nothing where a slice wrote none — #4761', async () => {
+    compileMs = LOADING_SLICE_MS;
+    const order: string[] = [];
+    const writer = {
+      compile: ((...given: Parameters<Compiler['compile']>) => {
+        order.push('write');
+        return compiler.compile(...given);
+      }) as Compiler['compile'],
+    };
+    await compiledInTasks(
+      writer,
+      sceneOf(row(6)),
+      CAMERA,
+      () => false,
+      () => order.push('send'),
+    );
+    expect(order).toEqual(['write', 'send', 'write', 'send', 'write', 'send']);
+  });
+
   it('prepares nothing for a scene that draws nothing', async () => {
     await compiledInTasks(
       compiler,
@@ -233,7 +276,7 @@ interface Program {
   getUniforms(): unknown;
 }
 
-/** What happened, in order: an object handed to `compile`, or a program's first use. */
+/** The programs first used, in order. */
 let events: string[] = [];
 /** How much of the test's clock one first use takes. */
 let useMs = 0;
@@ -250,30 +293,6 @@ function program(name: string): Program {
     },
   };
   return made;
-}
-
-/**
- * A renderer whose `compile` writes the programs `written` names for each
- * object it is handed, as three does for a material it has no program for.
- */
-function writing(written: (object: string) => readonly string[]): {
-  readonly compiler: Compiler;
-  readonly programs: Program[];
-} {
-  const programs: Program[] = [];
-  return {
-    programs,
-    compiler: {
-      compile: ((slice: Scene) => {
-        slice.traverse((each) => {
-          events.push(`write ${each.name}`);
-          for (const name of written(each.name)) programs.push(program(name));
-        });
-        clock += compileMs;
-        return new Set();
-      }) as unknown as Compiler['compile'],
-    },
-  };
 }
 
 describe('each program’s first use, ahead of the first draw — #4761', () => {
@@ -309,73 +328,6 @@ describe('each program’s first use, ahead of the first draw — #4761', () => 
     expect(events).toEqual(['use a', 'use b', 'use c', 'use d']);
     expect(uses.finishedBy(clock - 1)).toBe(true);
     expect(events).toHaveLength(4);
-  });
-
-  it('finishes what each object wrote before the next object is written, one object at a time', async () => {
-    const { compiler: writer, programs } = writing((object) =>
-      object === 'mesh 1' ? [] : [`program of ${object}`],
-    );
-    const uses = new FirstUses(() => programs);
-    await compiledInTasks(writer, sceneOf(row(4)), CAMERA, () => false, uses);
-    expect(events).toEqual([
-      'write mesh 0',
-      'use program of mesh 0',
-      // An object drawn with a program that is already written adds none.
-      'write mesh 1',
-      'write mesh 2',
-      'use program of mesh 2',
-      'write mesh 3',
-      'use program of mesh 3',
-    ]);
-  });
-
-  it('puts the work down after a program that spent the slice, and finishes the rest before writing more', async () => {
-    // A first use takes a whole slice, and the first object writes three programs.
-    useMs = LOADING_SLICE_MS;
-    const { compiler: writer, programs } = writing((object) =>
-      object === 'mesh 0' ? ['a', 'b', 'c'] : [`program of ${object}`],
-    );
-    const uses = new FirstUses(() => programs);
-    const done = compiledInTasks(writer, sceneOf(row(3)), CAMERA, () => false, uses);
-    const tasks: string[][] = [];
-    let seen = 0;
-    let settled = false;
-    void done.then(() => {
-      settled = true;
-    });
-    while (!settled) {
-      await nextTask();
-      await microtasks();
-      if (events.length > seen) tasks.push(events.slice(seen));
-      seen = events.length;
-    }
-    expect(tasks).toEqual([
-      ['write mesh 0', 'use a'],
-      ['use b'],
-      ['use c'],
-      ['write mesh 1', 'use program of mesh 1'],
-      ['write mesh 2', 'use program of mesh 2'],
-    ]);
-  });
-
-  it('finishes nothing more once the view has gone', async () => {
-    useMs = LOADING_SLICE_MS;
-    let gone = false;
-    const { compiler: writer, programs } = writing((object) => [`program of ${object}`]);
-    const uses = new FirstUses(() => programs);
-    const done = compiledInTasks(writer, sceneOf(row(40)), CAMERA, () => gone, uses);
-    while (events.length < 4) await nextTask();
-    const before = events.length;
-    gone = true;
-    await done;
-    expect(events.length).toBe(before);
-  });
-
-  it('writes eight objects at a time and finishes none where it is handed no first uses', async () => {
-    const { compiler: writer, programs } = writing((object) => [`program of ${object}`]);
-    await compiledInTasks(writer, sceneOf(row(20)), CAMERA, () => false);
-    expect(events.filter((each) => each.startsWith('use'))).toEqual([]);
-    expect(programs).toHaveLength(20);
   });
 
   it('finishes what is left a slice a task, none in the task it is called in, and stops with the view', async () => {

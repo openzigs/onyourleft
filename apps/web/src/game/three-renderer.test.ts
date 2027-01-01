@@ -5067,18 +5067,12 @@ describe('waiting for the GPU after the warm-up draw — #547', () => {
    * than `linkAfterLooks` times, and `null` — what a LOST context answers —
    * once `lostAfterLooks` is passed. #606's review.
    */
-  function linking(opts: {
-    linkAfterLooks?: number;
-    lostAfterLooks?: number;
-    noParallel?: boolean;
-  }) {
+  function linking(opts: { linkAfterLooks?: number; lostAfterLooks?: number }) {
     let looks = 0;
     const COMPLETION_STATUS_KHR = 0x91b1;
     const gl = {
       getExtension: (name: string) =>
-        name === 'KHR_parallel_shader_compile' && opts.noParallel !== true
-          ? { COMPLETION_STATUS_KHR }
-          : null,
+        name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : null,
       isContextLost: () => opts.lostAfterLooks !== undefined && looks > opts.lostAfterLooks,
       getProgramParameter: (_program: unknown, name: number) => {
         expect(name).toBe(COMPLETION_STATUS_KHR);
@@ -5164,16 +5158,51 @@ describe('waiting for the GPU after the warm-up draw — #547', () => {
     expect(settled).toBe(true);
   });
 
-  it('settles at once with no parallel-compile extension, and counts a deleted program as linked', async () => {
-    const without = linking({ noParallel: true });
-    await expect(
-      programsLinked(
-        without.gl,
-        () => [{ program: {} }],
-        () => false,
-      ),
-    ).resolves.toBeUndefined();
-    expect(without.looks()).toBe(0);
+  it('waits on a fence with no parallel-compile extension, and asks about no program — #4761', async () => {
+    vi.useFakeTimers();
+    const { gl, calls, looks } = fencing({ signalAfterLooks: 3 });
+    const asked: unknown[] = [];
+    Object.assign(gl, {
+      getExtension: () => null,
+      getProgramParameter: (...args: unknown[]) => asked.push(args),
+    });
+    let settled = false;
+    void programsLinked(
+      gl,
+      () => [{ program: {} }],
+      () => false,
+    ).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    expect(calls).toEqual(['fenceSync', 'flush']);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(settled).toBe(true);
+    expect(looks()).toBe(4);
+    expect(asked).toEqual([]);
+  });
+
+  it('stops waiting on a fence when the view is destroyed — #4761', async () => {
+    vi.useFakeTimers();
+    const { gl, calls, looks } = fencing({});
+    let destroyed = false;
+    let settled = false;
+    void gpuFinished(gl, () => destroyed).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled).toBe(false);
+    destroyed = true;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(settled).toBe(true);
+    expect(calls).toContain('deleteSync');
+    const after = looks();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(looks()).toBe(after);
+  });
+
+  it('counts a deleted program as linked', async () => {
     const deleted = linking({});
     await expect(
       programsLinked(

@@ -25,7 +25,7 @@
  * long while the page's long tasks are short is time the page spent waiting
  * for the graphics side.
  *
- * ⚠️ **`prepare`'s six parts are written at every warm-up of every ride**
+ * ⚠️ **`prepare`'s seven parts are written at every warm-up of every ride**
  * (`staging` to `gpu`: `three-renderer.ts` §`ThreeGameView.prepare`), not only
  * behind a realistic ride's loading screen: a ride in the simple world warms
  * up too, and a ride whose realistic world arrives after it started warms up
@@ -50,15 +50,12 @@ export const LOAD_MARK_PREFIX = 'oyl-load:';
  * - `view`: the view built a part a task (`port.ts` §`createInParts`).
  * - `first-frame`: the ride's first frame built: its scene.
  * - `staging`: that frame staged in the view, with the shade's first window.
- * - `programs`: every program's source written, a few objects a task. Where
- *   the driver links on the main thread (no `KHR_parallel_shader_compile`),
- *   each program's first use is done here too, as it is written, so this
- *   part then holds the links (#4761).
- * - `links`: the wait for the programs to link, where the driver links them
- *   off the main thread.
- * - `first-use`: each program's first use, a few a task, where the driver
- *   links off the main thread; next to nothing elsewhere, where `programs`
- *   has done it (#4761).
+ * - `queued`: the wait for the graphics side to finish what the view's build
+ *   and the staging asked of it (#4761).
+ * - `programs`: every program's source written, a few objects a task.
+ * - `links`: the wait for the programs to link.
+ * - `first-use`: each program's first use, a few a task (#4761). Long only
+ *   where a driver puts a link off until it is asked about one.
  * - `first-draw`: the warm-up draw's own call. Until #4761 it held every
  *   program's first use, and so the links on a driver that links on the main
  *   thread.
@@ -71,6 +68,7 @@ export type LoadPart =
   | 'view'
   | 'first-frame'
   | 'staging'
+  | 'queued'
   | 'programs'
   | 'links'
   | 'first-use'
