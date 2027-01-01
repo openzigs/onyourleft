@@ -1,6 +1,5 @@
 # Consumer health data privacy policy — the project's hosted instance
 
-> **A draft for the owner's approval** ([#3515](https://github.com/openzigs/onyourleft/issues/3515)).
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 

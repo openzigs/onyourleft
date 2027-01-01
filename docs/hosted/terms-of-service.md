@@ -1,6 +1,6 @@
 # Terms of service for the project's hosted instance
 
-> **A draft, pending the owner's approval. It is not legal advice, and no lawyer has checked it**:
+> **It is not legal advice, and no lawyer has checked it**:
 > the owner ruled on 2026-12-04 that the hosted beta goes ahead without counsel (ADR 0105,
 > amendment of 2026-12-04, point 2).
 
