@@ -1038,7 +1038,16 @@ function laidPoints(
   // Not on the unsmoothed control, the one road drawn with no smoothing.
   const steadied =
     smoothing > 0
-      ? steadiedAtTurns(profile, origin, centre, turning, gridStep / pieces, smoothing)
+      ? steadiedAtTurns(
+          profile,
+          origin,
+          centre,
+          turning,
+          gridStep / pieces,
+          smoothing,
+          denseGridSteps * pieces + 1,
+          gridStep,
+        )
       : undefined;
   if (steadied !== undefined) {
     centre = steadied;
@@ -1645,6 +1654,10 @@ export function retracedRows(
   // face back, as the smoothed road rounds a turn made at one recorded
   // point (@see tipBetween), found as they are needed — #3061.
   const tips: number[] = [];
+  // And the turns found only from points further than `reach` from the other
+  // pass — #4605: a way back 9.5 m to 11.5 m over is moved towards the rider's
+  // pass near the turn, and is never near enough anywhere for a tip above.
+  const wideTips: number[] = [];
   // #4986: the points not drawn of a leg at another height than the one it
   // turned back from, each with which way along the road is away from the turn,
   // and where the turn is if the rider is on that leg still, or not a number.
@@ -1774,6 +1787,14 @@ export function retracedRows(
       partners.y[row] = nearestY;
       partners.z[row] = nearestZ;
     }
+    if (turning !== undefined && nearestOpposite && nearest >= reach && nearest < search) {
+      tipBetween(
+        centre,
+        wideTips,
+        Math.min(row, nearestSegment),
+        Math.max(row, nearestSegment + 1),
+      );
+    }
     // #4986: a leg that stands over or under the one it turned back from is not
     // drawn past a road's width either, until its verge is clear of it too.
     const apart = nearestOpposite && Math.abs(point.y - nearestY) > STANDS_OVER_METRES;
@@ -1855,7 +1876,8 @@ export function retracedRows(
       }
     }
   }
-  turning?.push(...turns, ...tips);
+  // #4605: a turn already found is not reported again a few metres off.
+  turning?.push(...turns, ...tips, ...(turns.length + tips.length === 0 ? wideTips : []));
   return retraced;
 }
 
@@ -1981,6 +2003,12 @@ const TURN_TIP_SEARCH_METRES = BEND_SMOOTHING_METRES + CORRIDOR_STEP_METRES;
  * frame of some routes. With a point on the tip every one of those suites'
  * frames is clear of the first two, and the fan holds still (#3254).
  *
+ * ⚠️ **The far points, a `gridStep` apart from row `denseRows` on, at whole
+ * grid steps from it** — #4594. Put at whole 2 m `step`s they still slid, 2 m
+ * at a time with the rider and back 10 m every five: the line between the far
+ * pass and the way out, which the ground is held level to, moved with them,
+ * and the hills beside a 172° turn went up and down 9 m from 140 m before it.
+ *
  * Every corridor point is the same distance from wherever the rider is, so
  * every one is moved by the same amount, half a step either way at most, and
  * the road keeps its order: the points either side of the stretch moved are a
@@ -1995,6 +2023,8 @@ function steadiedAtTurns(
   turning: readonly number[],
   step: number,
   smoothing: number,
+  denseRows: number,
+  gridStep: number,
 ): CorridorPoint[] | undefined {
   const tips: number[] = [];
   for (const row of turning) {
@@ -2011,7 +2041,8 @@ function steadiedAtTurns(
     for (const along of tips) {
       if (Math.abs(point.along - along) < Math.abs(point.along - tip)) tip = along;
     }
-    const at = tip + Math.round((point.along - tip) / step) * step;
+    const apart = row >= denseRows ? gridStep : step;
+    const at = tip + Math.round((point.along - tip) / apart) * apart;
     if (!(Math.abs(at - tip) <= TURN_STEADY_METRES) || at === point.along) continue;
     steadied ??= centre.slice();
     steadied[row] = pointAt(profile, origin, at, smoothing);

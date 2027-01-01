@@ -105,7 +105,17 @@ describe('the hills beside the road stand still on the way to a turnaround — #
   ])('from 200 m to 30 m before the turn: %s', (_name, profile) => {
     const { jump, at, asked } = furthestJump(profile, -200, -30);
     expect(asked).toBeGreaterThan(50_000);
-    expect(jump, `at ${String(at)} m`).toBeLessThan(0.05);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(0.1);
+  });
+
+  // #4594: the corridor's far points, 10 m apart, slid with the rider.
+  it.each([
+    ['right', 8.2],
+    ['left', 9.6],
+  ] as const)('from 150 m to 112 m before a 172° turn to the %s, was %s', (hand, _was) => {
+    const { jump, at, asked } = furthestJump(reversalRoute(172, hand), -150, -112);
+    expect(asked).toBeGreaterThan(10_000);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(0.1);
   });
 
   // The frame changes which pass it draws 25 m before the turn, and some

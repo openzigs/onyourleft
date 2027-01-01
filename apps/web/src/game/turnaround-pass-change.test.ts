@@ -24,11 +24,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { metres, type RouteProfile } from '@onyourleft/domain';
+import { elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
 
 import { expectSceneFrameAgrees, riddenFrame, type RiddenFrame } from './chase-camera-testing';
 import { TERRAIN_COLUMN_OFFSETS } from './landform';
-import { REVERSAL_AT_METRES, reversalRoute } from './route-fixtures-testing';
+import { REVERSAL_AT_METRES, outAndBackRoute, reversalRoute } from './route-fixtures-testing';
 import { sceneFrame, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
 import { ROAD_COLUMNS, ROAD_WIDTH_METRES, corridorOrigin, type CorridorPoint } from './terrain';
@@ -256,5 +256,93 @@ describe('the pass change before a one-point turnaround — #3061', () => {
       }
     }
     expect(moved).toBeGreaterThan(5);
+  });
+});
+
+/** How far ahead of the camera the drawn road is asked about, metres — #4605. */
+const LINE_AHEAD_METRES = 60;
+
+/**
+ * The furthest any drawn piece's end within {@link LINE_AHEAD_METRES} ahead
+ * lies from the road drawn half a metre of riding earlier, over a ride from
+ * `from` to `to` metres of the turn, and how many ends were asked about.
+ */
+function lineMoved(
+  profile: RouteProfile,
+  from: number,
+  to: number,
+): { readonly most: number; readonly asked: number } {
+  const origin = corridorOrigin(profile);
+  const start = atStartLine(profile);
+  const turn = profile.totalDistance / 2;
+  let last: readonly Piece[] | undefined;
+  let most = 0;
+  let asked = 0;
+  for (let along = from; along <= to; along += 0.5) {
+    const frame = riddenFrame({
+      profile,
+      origin,
+      state: { ...start, ride: { ...start.ride, distance: metres(turn + along) } },
+    });
+    const line = drawnCentreline(frame);
+    const rider = riderOf(frame);
+    const { headingX, headingZ } = frame.camera;
+    for (const piece of last === undefined ? [] : line) {
+      const ahead = (piece.ax - rider.x) * headingX + (piece.az - rider.z) * headingZ;
+      if (ahead < 0 || ahead > LINE_AHEAD_METRES) continue;
+      asked += 1;
+      most = Math.max(most, distanceTo(last as readonly Piece[], piece.ax, piece.az));
+    }
+    last = line;
+  }
+  return { most, asked };
+}
+
+describe('the far pass of a way back to one side stands still — #4605', () => {
+  // `main` moved them 1.6, 1.2, 1.8, 1.2 and 1.6 m. The frame changes which
+  // pass it draws 25 m before the turn, so that frame is between the two rides.
+  it.each([9.5, 10, 10.5, 11, 11.5])(
+    'moves no road within 60 m ahead by 0.6 m, the way back %s m over',
+    (offset) => {
+      const profile = outAndBackRoute({ offset });
+      const before = lineMoved(profile, -200, -27);
+      const after = lineMoved(profile, -23, 3);
+      expect(before.asked).toBeGreaterThan(5_000);
+      expect(after.asked).toBeGreaterThan(500);
+      expect(before.most).toBeLessThan(0.6);
+      expect(after.most).toBeLessThan(0.6);
+    },
+  );
+
+  it.each([
+    ['a way back 10 m over', outAndBackRoute({ offset: 10 })],
+    ['a 172° turn', reversalRoute(172, 'right')],
+  ])('moves no height the trainer rides: %s', (_name, profile) => {
+    // The trainer reads the route and not the corridor. Held here: the route
+    // is not written to, every drawn point has the route's own height where
+    // it says it is, and the points keep their order and their ends.
+    const untouched = structuredClone(profile);
+    const origin = corridorOrigin(profile);
+    const start = atStartLine(profile);
+    const turn = profile.totalDistance / 2;
+    for (let along = -200; along <= 40; along += 8) {
+      const odometer = turn + along;
+      const { centre } = riddenFrame({
+        profile,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(odometer) } },
+      }).corridor;
+      let last = Number.NEGATIVE_INFINITY;
+      for (const point of centre) {
+        const height: number = elevationAt(profile, point.distance);
+        expect(Math.abs(point.y - (height - origin.elevation))).toBeLessThan(0.005);
+        expect(point.along).toBeGreaterThan(last);
+        last = point.along;
+      }
+      expect(centre[0]?.along).toBeCloseTo(odometer - 60, 6);
+      // The far end, to the 10 m the points there are apart.
+      expect(Math.abs((centre.at(-1)?.along ?? 0) - odometer - 400)).toBeLessThan(10);
+    }
+    expect(profile).toEqual(untouched);
   });
 });

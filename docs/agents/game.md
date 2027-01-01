@@ -2555,6 +2555,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ground lies 3 cm under its own height, so two passes
                         level with each other do not depth-fight
                         (§`FAR_PASS_UNDER_METRES`). `turnaround-hills.test.ts`
+                        ⚠️ **The corridor's points near a turn are put at whole
+                        steps from its tip, and since #4594 the far ones at
+                        whole 10 m steps** (`terrain.ts` §`steadiedAtTurns`):
+                        at 2 m steps they slid with the rider, and the ground
+                        held between the two passes with them. A turn is found
+                        out to 10.5 m between the passes (#4605), which is as
+                        far as the far pass is moved
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band
