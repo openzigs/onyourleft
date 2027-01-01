@@ -63,6 +63,11 @@ export interface RoomPlan {
    */
   readonly lapRace?: LapRaceSettings;
   /**
+   * When an event's room starts, in Unix milliseconds (#5130, ADR 0128 D-1.5):
+   * a room worker's clock is the same machine's. Absent for every other room.
+   */
+  readonly startsAtMs?: number;
+  /**
    * The room's Discord voice link (#875), where the operator turned voice on
    * and this is a rider's private room: what the room says in a welcome. Not
    * from the store — `instance.ts` asks `voice/room-voice.ts` for it as it
@@ -81,6 +86,7 @@ export function planFor(
   room: Room,
   course: RoomCourse | undefined,
   startedBy: RaceStarter,
+  startsAtMs?: number,
 ): RoomPlan | undefined {
   if (course === undefined || room.physicsVersion !== PHYSICS_VERSION) return undefined;
   return {
@@ -98,6 +104,7 @@ export function planFor(
     startedBy,
     // #1910: a lap race's laps, items and seed, as the room was made with them.
     ...(course.lapRace === undefined ? {} : { lapRace: course.lapRace }),
+    ...(startsAtMs === undefined ? {} : { startsAtMs }),
   };
 }
 
@@ -145,5 +152,6 @@ export function settingsFromPlan(plan: RoomPlan): RoomSettings {
     drafting: plan.drafting,
     draftStrengthPercent: plan.draftStrengthPercent,
     ...(plan.lapRace === undefined ? {} : { lapRace: plan.lapRace }),
+    ...(plan.startsAtMs === undefined ? {} : { startsAtMs: plan.startsAtMs }),
   });
 }

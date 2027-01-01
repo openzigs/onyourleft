@@ -121,6 +121,7 @@ export const PHASE_TWO_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   // from the first, each a read that leaves no trace of who asked.
   only('GET', '/v1/events', EVENTS),
   only('GET', '/v1/events/{eventId}', EVENTS),
+  only('POST', '/v1/events/{eventId}/join', EVENTS),
   // #2602, ADR 0047's amendment of 2026-11-14: the owner's Operate area,
   // sealed from the first and never served where nothing is sealed.
   only('GET', '/v1/operate/log', OPERATE),

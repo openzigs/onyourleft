@@ -54,7 +54,7 @@ import { LINK_PURPOSE } from '@onyourleft/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { jobBody } from './analysis/jobs-testing.ts';
-import { eventFixture } from './events/events-testing.ts';
+import { eventFixture, WORLD_STARTS } from './events/events-testing.ts';
 import type { AnalysisEngine } from './analysis/jobs.ts';
 import { testDevice } from './auth/identity-testing.ts';
 import {
@@ -260,6 +260,12 @@ const SWEEP: Readonly<Record<string, Hidden | ByDesign>> = {
     kind: 'byDesign',
     reason:
       'a board ranks every rider’s shared efforts; each row is held to the choke point’s rule (segments/leaderboard.test.ts)',
+  },
+  joinEvent: {
+    kind: 'byDesign',
+    reason:
+      'an event is an operator’s, for every rider who says they are an adult; its room is nobody’s (events/join.test.ts)',
+    values: () => ({ eventId: 'e1'.repeat(16) }),
   },
   getEvent: {
     kind: 'byDesign',
@@ -495,7 +501,7 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       bodyLimitBytes: 256 * 1024,
       operateRooms: fakeRoomRouter(),
       ...PUBLIC_ROOMS_ON,
-      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true } },
+      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true }, eventJoins: true },
       analysis: {
         engine: INSTANT_ENGINE,
         available: () => true,
@@ -562,8 +568,10 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       visibility: 'public',
     });
 
-    // An operator's event (#5129): nobody's.
-    await world.freshRead((store) => store.putEvent(eventFixture()));
+    // An operator's event (#5129): nobody's. Soon enough to be joined (#5130).
+    await world.freshRead((store) =>
+      store.putEvent(eventFixture({ startsAt: WORLD_STARTS + 1_200 })),
+    );
 
     // A's sync item.
     const itemKey = 'note-of-rider-a';

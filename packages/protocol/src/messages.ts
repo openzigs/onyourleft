@@ -20,7 +20,7 @@
  * client → room   line-order { sequence, atMs, frontFirst: [riderId, …] }    a led group line only
  * client → room   draft-strength { sequence, atMs, percent }                  a group ride that drafts only
  * room → client   frame   { tick, ackSequence?, riders: [[id, dm, cm/s, draft %, flags, …lap]], itemEvents?, line? }   every 1 s
- * room → client   countdown { startsInMs }                                  a race only
+ * room → client   countdown { startsInMs }                                  a race, and an event's ride
  * room → client   name    { riderId, displayName }                           a race only
  * room → client   standings { tick, riders: [[id, gap ds, W/kg ×10, flags]] }  a race only, every 1 s
  * room → client   finish  { order: [riderId, …] }                            a race only
@@ -599,6 +599,12 @@ export interface Frame {
  * off still shows the right number, and it is the room's first frame — never
  * the client's countdown — that lets the ride go (ADR 0028 D-2: the room's
  * position is the one that counts).
+ *
+ * Since #5130 an event's room sends it too, **a group ride's as well as a
+ * race's** (ADR 0128 D-1.5): that room is made with its start and holds its
+ * riders until then. The message is what it was, every accepted version
+ * decodes it, and only a build that can join an event is ever in such a room,
+ * so {@link PROTOCOL_VERSION} is unchanged.
  *
  * Added while version 1 has no rider on it (#784 is the first way into a
  * room): a client of an earlier build drops a message whose type it does not

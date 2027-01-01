@@ -2577,6 +2577,13 @@ Running an instance for other people is a set of duties as well as a box:
   `--start` says its offset from UTC, and is at most 8 weeks ahead. `--laps <n>` takes the place of
   `--minutes`. `--seats` is 20 to 50, and 50 unless you say. `--drafting off` turns shelter off. Only
   group rides can be planned, not races. A cancelled ride tells riders so until its start has passed.
+  ⚠️ No instance lets riders join one yet, whatever this is set to: the limits that keep a ride's
+  seats for it are still to come (#5131). Once it does: riders can join from 30 minutes before the
+  start until the planned length has passed. The first one to join opens the ride's room, and it
+  starts by the instance's clock, whoever is in it. Only riders who have said they are 18 or over can
+  join. Cancelling a ride ends its room within 15 seconds; riders already on the road ride on alone.
+  Who joined is kept in memory and in no table: after a restart they join again, and the ride opens at
+  the start line.
   An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
   restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR

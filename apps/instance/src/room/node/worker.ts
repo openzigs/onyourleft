@@ -5,6 +5,7 @@ import type { Socket } from 'node:net';
 import { MAXIMUM_MESSAGE_BYTES } from '@onyourleft/protocol';
 import { WebSocketServer } from 'ws';
 
+import { errorName } from '../../log.ts';
 import { SERVER_STOPPING } from '../close-codes.ts';
 import type { Admission } from '../core/room.ts';
 import { settingsFromPlan } from '../room-plan.ts';
@@ -56,6 +57,7 @@ const host = new RoomHost({
   onSocketClosed: (socketId) => send({ type: 'socket-closed', socketId }),
   onProtocolClose: (roomId, reason, count) =>
     send({ type: 'protocol-close', roomId, reason, count }),
+  onFailure: (error) => send({ type: 'failed', error: errorName(error) }),
   onItemEvent: (roomId, event) =>
     send({
       type: 'item-event',

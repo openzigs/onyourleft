@@ -97,6 +97,8 @@ export interface RoomJoin {
    * Absent for a room this device did not fetch a route for.
    */
   readonly routeSha256?: string | undefined;
+  /** The room is an event's and starts by its own clock (#5130). @see RoomSessionOptions.startsByClock */
+  readonly startsByClock?: boolean | undefined;
   /**
    * The draft strength the rider set on the room panel before the ride, in
    * whole percent — #4602, the owner's ruling of 2026-12-20: a phone's
@@ -339,6 +341,7 @@ export function roomPortOver(
         physicsVersion: PHYSICS_VERSION,
         sample: request.sample,
         routeSha256: request.routeSha256,
+        startsByClock: request.startsByClock,
         draftStrengthPercent: request.draftStrengthPercent,
         acceptFrame: options.acceptFrame,
         visible: () => options.foreground?.isForeground() ?? true,

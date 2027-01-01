@@ -218,6 +218,12 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   putEvent: { notAScopedRead: 'a write of an operator’s event, which names no athlete (#5129)' },
   cancelEvent: { notAScopedRead: 'a write to an operator’s event, which names no athlete (#5129)' },
   getEvent: { notAScopedRead: 'an operator’s event, which names no athlete (#5129)' },
+  // #5130 (ADR 0128 D-3.6): an event's room says no athlete anywhere either.
+  openEventRoom: { notAScopedRead: 'a write of an event’s room, which names no athlete (#5130)' },
+  hasOpenEventRoom: { notAScopedRead: 'whether an event has a room, which is nobody’s (#5130)' },
+  listOpenRoomsOfCancelledEvents: {
+    notAScopedRead: 'ids of rooms of operators’ events, for the instance to end (#5130)',
+  },
   listEvents: { notAScopedRead: 'operators’ events, which name no athlete (#5129)' },
   findDeviceKey: {
     notAScopedRead: 'authentication: the public key is what names the athlete (#772)',

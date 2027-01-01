@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The upcoming group rides' routes (#5129, ADR 0128 D-2), as entries in the
+ * The upcoming group rides' routes (#5129, #5130, ADR 0128 D-2), as entries in the
  * one route table (`routes.ts`). The rules are `events.ts`'s.
  *
  * ⚠️ **Each is off until the operator turns events on** (`served`, D-2.4): an
@@ -13,7 +13,8 @@
  * confirmed. `events.test.ts` walks this table and holds every entry to all
  * five of its marks, so one added later cannot leave one out.
  *
- * ⚠️ **Each `leavesNoTrace`** (D-2.6): asked sealed, it writes no row at all.
+ * ⚠️ **Each read `leavesNoTrace`** (D-2.6): asked sealed, it writes no row at
+ * all. *Join* makes a room, which names nobody, and is not one.
  */
 
 import type { Outcome } from '../auth/identity.ts';
@@ -78,7 +79,6 @@ const EVENT = {
   events: true,
   sealed: 'only',
   whileUnconfirmed: 'held',
-  leavesNoTrace: true,
   reaches: {
     exempt:
       'an event is an operator’s, and its row names no athlete: neither who planned it nor who is coming (ADR 0128 D-1.1, D-3.1)',
@@ -100,6 +100,7 @@ const OFF =
 export const EVENT_ROUTES: readonly Route[] = [
   {
     ...EVENT,
+    leavesNoTrace: true,
     method: 'GET',
     path: '/v1/events',
     operationId: 'listEvents',
@@ -116,6 +117,7 @@ export const EVENT_ROUTES: readonly Route[] = [
   },
   {
     ...EVENT,
+    leavesNoTrace: true,
     method: 'GET',
     path: '/v1/events/{eventId}',
     answerBytes: EVENT_ANSWER_BYTES,
@@ -135,5 +137,36 @@ export const EVENT_ROUTES: readonly Route[] = [
     },
     handle: async (context) =>
       answer(await eventsOf(context).get(callerOf(context), context.params.eventId ?? '')),
+  },
+  {
+    ...EVENT,
+    // ⚠️ Not yet, switch or no switch: `config.ts` §`eventJoins`.
+    served: (config) => config.legal.events && config.eventJoins === true,
+    method: 'POST',
+    path: '/v1/events/{eventId}/join',
+    operationId: 'joinEvent',
+    summary: `Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. ⚠️ Served by no instance yet, whatever its settings: the limits of #5131 come first. Refused about the caller first: \`cannot_take_part\`, then \`adult_unconfirmed\`.${OFF}`,
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'cannot_take_part',
+      'adult_unconfirmed',
+      'not_found',
+      'event_not_open',
+      'instance_full',
+      'rate_limited',
+    ],
+    response: {
+      contentType: 'application/json',
+      schema: object({
+        ...answeredProperties,
+        roomId: string,
+        startsAt: integer,
+        ridingPosition: { type: 'string', enum: ['upright', 'hoods', 'drops'] },
+        drafting: boolean,
+      }),
+    },
+    handle: async (context) =>
+      answer(await eventsOf(context).join(callerOf(context), context.params.eventId ?? '')),
   },
 ];

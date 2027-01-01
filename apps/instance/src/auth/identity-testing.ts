@@ -58,6 +58,7 @@ import type { Resolver } from '../history/address.ts';
 import type { Embedder } from '../history/embedder.ts';
 import { createHistory, type History } from '../history/history.ts';
 import { scriptedEmbedder } from '../history/history-testing.ts';
+import { createEventAdmissions, type EventAdmissions } from '../events/admissions.ts';
 import { createEvents } from '../events/events.ts';
 import type { MayTakePart } from '../events/participation.ts';
 import { createSegments, type Segments } from '../segments/segments.ts';
@@ -165,6 +166,8 @@ export interface IdentityInstance {
   readonly url: string;
   readonly identity: Identity;
   readonly clock: TestClock;
+  /** Who a *Join* let in to an event's room (#5130): what `instance.ts` tells of each socket. */
+  readonly eventAdmissions: EventAdmissions;
   /** The database file. */
   readonly path: string;
   /**
@@ -443,6 +446,8 @@ export async function startIdentityInstance(
     eventReads?: RateLimit;
     /** Who may take part in an event (#5129): everybody, as `instance.ts` leaves it, unless a test's. */
     mayTakePart?: MayTakePart;
+    /** Whether the instance runs as many rooms as it may (#3749), for an event's *Join* (#5130). */
+    eventRoomsFull?: () => boolean;
     /** A handler handed no Operate area (#2602), for the `unavailable` it answers then. */
     withoutOperate?: boolean;
     /**
@@ -522,6 +527,7 @@ export async function startIdentityInstance(
     admin: adminOptions,
     eventReads,
     mayTakePart,
+    eventRoomsFull,
     ...rest
   } = options;
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
@@ -532,8 +538,11 @@ export async function startIdentityInstance(
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
+  // #5130: the one book the ticket route and *Join* share, as `instance.ts` has it.
+  const eventAdmissions = createEventAdmissions(() => clock.ms);
   const identityFor = (origin: string): Identity =>
     createIdentity({
+      eventAdmits: (athleteId, eventId) => eventAdmissions.holds(athleteId, eventId),
       // The identity tests predate registration modes (#775) and register
       // riders as they sign in; a test of a mode names it. The default an
       // instance really starts with is `approval`, asserted in registration.test.ts.
@@ -620,6 +629,7 @@ export async function startIdentityInstance(
         : roomRoutesSeenBy(createMemoryBlobStore(roomRoutes)),
     nameFor,
     now: () => clock.ms,
+    eventAdmits: (athleteId, eventId) => eventAdmissions.holds(athleteId, eventId),
     ...(roomLimits === undefined ? {} : { limits: roomLimits }),
     ...(roomCode === undefined ? {} : { code: roomCode }),
     // #788: as `instance.ts` wires them — the listener's setting, and the
@@ -682,6 +692,12 @@ export async function startIdentityInstance(
     store,
     now: () => clock.ms,
     limiters: riderLimiters,
+    admissions: eventAdmissions,
+    saidAdult: async (caller) => {
+      const held = await people.identity?.account(caller);
+      return held?.ok === true && held.value.adultConfirmedAt !== null;
+    },
+    full: () => eventRoomsFull?.() === true,
     ...(eventReads === undefined ? {} : { reads: eventReads }),
     ...(mayTakePart === undefined ? {} : { mayTakePart }),
   });
@@ -1022,6 +1038,7 @@ export async function startIdentityInstance(
     url: instance.url,
     identity,
     clock,
+    eventAdmissions,
     path,
     mail,
     blobs,

@@ -169,6 +169,7 @@ const HELD = [
   // Upcoming group rides: reads, held by ADR 0128 D-2.2 all the same (#5129).
   'listEvents',
   'getEvent',
+  'joinEvent',
   // Rooms: a GPX kept for the room's life, results kept, a seat on the box.
   'createRoom',
   'createRoomTicket',

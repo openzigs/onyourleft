@@ -113,6 +113,7 @@ import {
   type OperateRoomSources,
 } from './operate/operate.ts';
 import { statusSources, tunnelReadiness, type DiskProbe } from './operate/status.ts';
+import { createEventAdmissions } from './events/admissions.ts';
 import { createEvents, type Events } from './events/events.ts';
 import { createSegments, type Segments } from './segments/segments.ts';
 import { createSync, type Sync } from './sync/sync.ts';
@@ -184,6 +185,13 @@ const KEYS_BUSY_RETRY_MS = 5_000;
  */
 export const VOICE_INVITE_WAIT_MS = 2_000;
 
+/**
+ * How often the instance looks for a cancelled event with its room still open
+ * (#5130). *The author's choice*: a cancelled ride stops within a quarter of a
+ * minute, for one indexed read of the few rooms that are open.
+ */
+export const EVENT_CHECK_PERIOD_MS = 15_000;
+
 /** Node's own disk calls, for the owner's Status (#2604): `operate/status.ts` loads no builtin. */
 export const NODE_DISK_PROBE: DiskProbe = {
   statfs: (path) => statfs(path),
@@ -225,6 +233,8 @@ export interface InstanceOptions {
    * same code at either length.
    */
   readonly defaultCountdownMs?: number;
+  /** How often a cancelled event's room is looked for (#5130): {@link EVENT_CHECK_PERIOD_MS} unless a test's. */
+  readonly eventCheckPeriodMs?: number;
   /** How often a room connection's session is asked after: {@link ROOM_SESSIONS_PERIOD_MS} unless a test's. */
   readonly roomSessionsPeriodMs?: number;
   /** How long a stop waits for the mail queue (#3781): {@link MAIL_DRAIN_MS} unless a test's. */
@@ -475,6 +485,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   /** Stops the rate-limit sweeps, once an identity exists to sweep (#892). */
   let stopSweeping = (): void => undefined;
   let stopCheckingRoomSessions = (): void => undefined;
+  let stopCheckingEvents = (): void => undefined;
   // #2610: the owner's tool check, ended when the instance stops.
   const operateStopped = new AbortController();
   let stopRetrying = (): void => undefined;
@@ -516,6 +527,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let phoneAlertsReady: Promise<void> = Promise.resolve();
   let stopPhoneAlerts = (): void => undefined;
 
+  // #5130: who a *Join* let in to an event's room. In memory, and nowhere else.
+  const eventAdmissions = createEventAdmissions(now);
+
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
     const room = await store.getRoom(roomId);
@@ -533,6 +547,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       made === undefined
         ? 'any-seated-rider'
         : { creator: (await store.getRoomCreator(roomId)) ?? null },
+      // #5130: an event's room starts by its clock, whoever is in it.
+      made?.eventId == null || made.startsAt === null ? undefined : made.startsAt * 1000,
     );
     const started = course?.raceStartedAt !== null && course?.raceStartedAt !== undefined;
     if (plan === undefined) return started ? { kind: 'ended' } : { kind: 'unknown' };
@@ -545,7 +561,13 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     // 0018 Q1), and never a room an operator opened. It goes to the worker in
     // the plan and to a rider only in the welcome, after admission.
     let invite: string | undefined;
-    if (voice !== undefined && made !== undefined && room.visibility === 'private') {
+    // Nor is there one for an event (#5130): its riders do not know each other.
+    if (
+      voice !== undefined &&
+      made !== undefined &&
+      made.eventId === null &&
+      room.visibility === 'private'
+    ) {
       const roomVoice = voice;
       const stored = store;
       // A room can be over between the read above and its channel being made:
@@ -600,9 +622,23 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     // #3749: the operator's ceilings, each none unless set.
     ceilings: server.roomCeilings,
     lookup,
-    admit: (roomId, ticket, socketId) => identity?.roomSessions.admit(roomId, ticket, socketId),
+    admit: async (roomId, ticket, socketId) => {
+      // Before the wait, as `roomSessions.admit` does: a socket gone meanwhile
+      // is then not written down as one that is here.
+      eventAdmissions.arriving(socketId);
+      let admission;
+      try {
+        admission = await identity?.roomSessions.admit(roomId, ticket, socketId);
+        return admission;
+      } finally {
+        eventAdmissions.connected(socketId, admission?.athleteId, roomId);
+      }
+    },
     onSocketSeated: (socketId) => identity?.roomSessions.seated(socketId),
-    onSocketGone: (socketId) => identity?.roomSessions.left(socketId),
+    onSocketGone: (socketId) => {
+      identity?.roomSessions.left(socketId);
+      eventAdmissions.left(socketId);
+    },
     // #3793: whose ticket a socket's rejoin token stands for, before its hello.
     rejoiner: (roomId, rejoinToken) => identity?.rejoinerOf(roomId, rejoinToken),
     onResult: async (roomId, result) => {
@@ -914,6 +950,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       identity = createIdentity({
         store,
         origin: server.origin,
+        eventAdmits: (athleteId, eventId) => eventAdmissions.holds(athleteId, eventId),
         ...identitySettings(options.config),
         now,
         // #2784 (ADR 0080 D-3): no stranger's account before the owner claims it.
@@ -1019,6 +1056,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #788: public rooms only where the operator turned them on — off by
         // default — and only for an athlete #775's predicate accepts.
         publicRooms: options.config.legal.publicRooms,
+        eventAdmits: (athleteId, eventId) => eventAdmissions.holds(athleteId, eventId),
         eligible: async (caller) => {
           const held = await people.account(caller);
           return held.ok && held.value.publicRooms.eligible;
@@ -1201,7 +1239,17 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // the segments' reason, only where the instance holds keys.
       events =
         keys.configured && options.config.legal.events
-          ? createEvents({ store, now, limiters })
+          ? createEvents({
+              store,
+              now,
+              limiters,
+              admissions: eventAdmissions,
+              saidAdult: async (caller) => {
+                const held = await people.account(caller);
+                return held.ok && held.value.adultConfirmedAt !== null;
+              },
+              full: () => router.roomsFull(),
+            })
           : undefined;
       hostedSettings = createHostedSettings({
         limiters,
@@ -1432,6 +1480,36 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         options.sweepTimers,
       );
       const { roomSessions } = identity;
+      if (events !== undefined) {
+        // #5130: `event-cancel` runs in a process of its own, so this one looks.
+        const eventStore = store;
+        const eventRooms = rooms;
+        let ending = false;
+        const endCancelled = async (): Promise<void> => {
+          eventAdmissions.sweep();
+          if (ending) return;
+          ending = true;
+          try {
+            for (const roomId of await eventStore.listOpenRoomsOfCancelledEvents()) {
+              // One that cannot be ended is tried again next time, and keeps no other open.
+              await router
+                .endRoom(roomId, () => eventRooms.end(roomId, (close) => close(eventStore)))
+                .catch((error: unknown) => logUnhandled(log, null, error));
+            }
+          } catch (error) {
+            logUnhandled(log, null, error);
+          } finally {
+            ending = false;
+          }
+        };
+        stopCheckingEvents = sweepOnBoundaries(
+          {
+            periodMs: options.eventCheckPeriodMs ?? EVENT_CHECK_PERIOD_MS,
+            run: () => void endCancelled(),
+          },
+          options.sweepTimers,
+        );
+      }
       stopCheckingRoomSessions = sweepOnBoundaries(
         {
           periodMs: options.roomSessionsPeriodMs ?? ROOM_SESSIONS_PERIOD_MS,
@@ -1773,6 +1851,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       await router.stop();
       // Not before: riders are in their rooms until the router has stopped.
       stopCheckingRoomSessions();
+      stopCheckingEvents();
       await listening.close();
       await adminLoopback?.close();
       // #3781: a mail in hand gets a short, bounded time to go and its code

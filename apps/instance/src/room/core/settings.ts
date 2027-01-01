@@ -123,6 +123,15 @@ export interface RoomSettingsInput {
   readonly draftStrengthPercent?: number;
   /** Present for a lap race only, which is a `race` (#1909). */
   readonly lapRace?: LapRaceSettings;
+  /**
+   * When the room starts, on the room's own clock — an event's room (#5130,
+   * ADR 0128 D-1.5), a ride's as well as a race's. Its countdown runs from the
+   * moment the room is made, holds every rider on the line, and nothing a
+   * rider does starts, holds or delays it. A start already past starts it on
+   * its first tick. Absent for every other room, and `countdownMs` is then
+   * what it was.
+   */
+  readonly startsAtMs?: number;
 }
 
 /** A room's settings, every default filled and every value checked. */
@@ -144,6 +153,8 @@ export interface RoomSettings {
   readonly draftStrengthPercent: number;
   /** @see RoomSettingsInput.lapRace */
   readonly lapRace?: LapRaceSettings;
+  /** @see RoomSettingsInput.startsAtMs */
+  readonly startsAtMs?: number;
 }
 
 /** A setting a room cannot be built with. The message names the setting and the rule, never the value. */
@@ -223,6 +234,9 @@ export function roomSettings(input: RoomSettingsInput): RoomSettings {
     drafting: input.drafting ?? true,
     draftStrengthPercent,
     ...(lapRace === undefined ? {} : { lapRace }),
+    ...(input.startsAtMs === undefined
+      ? {}
+      : { startsAtMs: wholeAtLeast(input.startsAtMs, 0, 'a room’s start') }),
   };
 }
 

@@ -119,6 +119,7 @@ export const LOGGED_CLOSE_REASONS: ReadonlySet<string> = new Set([
   'room-lost',
   'too-slow',
   'try-again',
+  'failed',
 ]);
 
 /**
@@ -467,9 +468,12 @@ export function logRequest(
 
 /** An exception a route did not handle, logged by the error's name alone. */
 export function logUnhandled(sink: LogSink, route: string | null, error: unknown): void {
-  const name =
-    error instanceof Error && /^[A-Za-z]{1,64}$/.test(error.name) ? error.name : 'unknown';
-  writeRecord(sink, { event: 'unhandled', route, error: name });
+  writeRecord(sink, { event: 'unhandled', route, error: errorName(error) });
+}
+
+/** What may be logged of an error: its name, where that is a plain word, and never its message. */
+export function errorName(error: unknown): string {
+  return error instanceof Error && /^[A-Za-z]{1,64}$/.test(error.name) ? error.name : 'unknown';
 }
 
 /** Something the instance itself did — started, stopped — with no request in it. */

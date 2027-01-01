@@ -163,6 +163,8 @@ export type FromWorker =
       readonly reason: string;
       readonly count: number;
     }
+  /** Handling what one socket sent failed (#5130): the error's name alone (`log.ts` §`errorName`). */
+  | { readonly type: 'failed'; readonly error: string }
   /** A lap race's item event (#1909): a rider id, what happened, an item key. */
   | {
       readonly type: 'item-event';

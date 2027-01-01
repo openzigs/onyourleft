@@ -20,8 +20,8 @@
  * `down` drops the table. What is lost is what operators planned, and a
  * release before this one cannot show it.
  *
- * ⚠️ Nothing but this file, `index.ts` and `schema.ts` knows its number: to
- * renumber it, rename the file and change the two lines in `index.ts`.
+ * ⚠️ Nothing but this file and `index.ts` knows its number: to renumber it,
+ * rename the file, and change its first line and the two lines in `index.ts`.
  */
 
 import { sql, type Kysely } from 'kysely';

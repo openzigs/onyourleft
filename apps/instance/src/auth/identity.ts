@@ -505,6 +505,11 @@ export interface IdentityOptions {
   readonly store: SqlStore;
   /** This instance's origin, as a device signs it: `https://ride.example`. */
   readonly origin: string;
+  /**
+   * Whether an athlete's *Join* to an event still admits them (#5130,
+   * `events/admissions.ts`): an event's room has no members list. Absent is nobody.
+   */
+  readonly eventAdmits?: (athleteId: string, eventId: string) => boolean;
   /** Unix milliseconds. */
   readonly now?: () => number;
   /** How this instance takes new riders (#775). Unset is `approval` (`config.ts` §`DEFAULT_REGISTRATION`). */
@@ -2049,11 +2054,14 @@ export function createIdentity(options: IdentityOptions): Identity {
       // whoever joined by its code — and only while it is not over. Anybody
       // else is told what a room that does not exist tells them.
       const made = await store.getPrivateRoom(roomId);
-      if (
-        made !== undefined &&
-        (made.closedAt !== null || !(await store.isRoomMember(roomId, caller.athleteId)))
-      ) {
-        return refuse('not_found');
+      // #5130: an event's room keeps no members, so that no row says who was in
+      // it (ADR 0128 D-3.6): it is for whoever's *Join* still admits them.
+      if (made !== undefined) {
+        const admitted =
+          made.eventId === null
+            ? await store.isRoomMember(roomId, caller.athleteId)
+            : options.eventAdmits?.(caller.athleteId, made.eventId) === true;
+        if (made.closedAt !== null || !admitted) return refuse('not_found');
       }
       if (room.visibility === 'public') {
         const held = await account(caller.athleteId);

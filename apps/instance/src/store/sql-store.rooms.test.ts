@@ -82,6 +82,7 @@ describe('a rider’s room — #784', () => {
         createdAt: 1_790_001_000,
         closedAt: null,
         builtInCourse: null,
+        eventId: null,
       });
       expect((await store.findPrivateRoomByCode('a'.repeat(64)))?.roomId).toBe('mine');
       expect(await store.isRoomMember('mine', ATHLETE_B)).toBe(true);
@@ -202,14 +203,27 @@ describe('a rider’s room — #784', () => {
     });
     const rooms = await opened.read((store) => store.listOpenPrivateRooms());
     expect(rooms).toEqual([
-      { roomId: 'orphan', createdAt: 1_790_001_000, raceStarted: false, creatorPresent: false },
+      {
+        roomId: 'orphan',
+        createdAt: 1_790_001_000,
+        raceStarted: false,
+        creatorPresent: false,
+        eventId: null,
+      },
       {
         roomId: SHARED_PRIVATE_ROOM.id,
         createdAt: 1_790_000_600,
         raceStarted: false,
         creatorPresent: true,
+        eventId: null,
       },
-      { roomId: 'started', createdAt: 1_790_001_000, raceStarted: true, creatorPresent: true },
+      {
+        roomId: 'started',
+        createdAt: 1_790_001_000,
+        raceStarted: true,
+        creatorPresent: true,
+        eventId: null,
+      },
     ]);
   });
 

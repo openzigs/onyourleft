@@ -617,7 +617,8 @@ export function nextToFollow(
  * Whether a race's rider is held on the start line — #785: from joining until
  * the room's first frame, whatever they pedal. `GameView` holds the simulation
  * (`simulation.ts` §`holdAt`) for exactly as long as this says so. A group ride
- * is never held: it starts on its first rider (`apps/instance` §`room.ts`).
+ * is held only where it is an upcoming one, which starts by the room's clock
+ * (#5130); any other starts on its first rider (`apps/instance` §`room.ts`).
  */
 export function heldOnTheLine(race: RoomRace | undefined): boolean {
   return race?.kind === 'waiting' || race?.kind === 'counting';
@@ -625,6 +626,19 @@ export function heldOnTheLine(race: RoomRace | undefined): boolean {
 
 /** The label the HUD gives a race's notice. */
 export const RACE_NOTICE_LABEL = 'Race';
+
+/** And the label it gives an upcoming group ride's, on its line (#5130). ⚠️ Draft wording for the owner. */
+export const RIDE_NOTICE_LABEL = 'Group ride';
+
+/** Which of the two a notice carries. */
+export function raceNoticeLabel(race: RoomRace | undefined): string {
+  return heldRide(race) ? RIDE_NOTICE_LABEL : RACE_NOTICE_LABEL;
+}
+
+/** Whether `race` is an upcoming group ride held on its line (#5130), and no race. */
+function heldRide(race: RoomRace | undefined): boolean {
+  return (race?.kind === 'waiting' || race?.kind === 'counting') && race.ride === true;
+}
 
 /**
  * What the HUD says about a race while there is anything to say — ⚠️ draft
@@ -646,6 +660,13 @@ export const RACE_TEXT = {
     'You are on the start line. The race starts when the rider who made the room starts it.',
   counting: (seconds: number): string =>
     `The race starts in ${String(seconds)} second${seconds === 1 ? '' : 's'}.`,
+  /** An upcoming group ride (#5130), before the room has said how long is left. */
+  rideWaiting: 'You are on the start line.',
+  /** And once it has: in minutes while there are two or more. */
+  rideCounting: (seconds: number): string =>
+    seconds >= 120
+      ? `The ride starts in ${String(Math.ceil(seconds / 60))} minutes.`
+      : `The ride starts in ${String(seconds)} second${seconds === 1 ? '' : 's'}.`,
   finished: 'The race is over. End the ride to see its result.',
   go: 'Go.',
   /**
@@ -679,6 +700,12 @@ export function countdownSeconds(endsAtLocalMs: number, localMs: number): number
   return Math.max(0, Math.ceil((endsAtLocalMs - localMs) / 1000));
 }
 
+/** A countdown's words: a race's, or an upcoming group ride's (#5130). */
+function countingWords(race: Extract<RoomRace, { kind: 'counting' }>, localMs: number): string {
+  const left = countdownSeconds(race.endsAtLocalMs, localMs);
+  return race.ride === true ? RACE_TEXT.rideCounting(left) : RACE_TEXT.counting(left);
+}
+
 /**
  * The race's notice now, or nothing while it runs. `madeIt` is whether this
  * rider made the room, and so is the one who starts it. `wentAtLocalMs` is
@@ -693,9 +720,10 @@ export function raceNotice(
 ): string | undefined {
   switch (race?.kind) {
     case 'waiting':
+      if (race.ride === true) return RACE_TEXT.rideWaiting;
       return madeIt ? RACE_TEXT.waiting : RACE_TEXT.waitingForItsMaker;
     case 'counting':
-      return RACE_TEXT.counting(countdownSeconds(race.endsAtLocalMs, localMs));
+      return countingWords(race, localMs);
     case 'running':
       return wentAtLocalMs !== undefined && localMs - wentAtLocalMs < RACE_GO_SHOWN_MS
         ? RACE_TEXT.go
@@ -729,7 +757,7 @@ export function raceEvent(
         said: kind,
         event: {
           kind: 'race-start',
-          text: RACE_TEXT.counting(countdownSeconds(race.endsAtLocalMs, localMs)),
+          text: countingWords(race, localMs),
         },
       };
     case 'running':

@@ -1711,3 +1711,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   also made one size with spaces after its JSON, because D-9's padding alone would say which ride's
   page was opened. Every other route is unchanged. The body above is not
   edited. (#5129)
+- **2026-12-31** — **D-7's table gains *Join*** (#5130, ADR 0128 D-1.4). `POST
+  /v1/events/{eventId}/join` is marked `only` from the first and listed in
+  `apps/instance/src/sealed/phase-two.ts`. It makes a room, so it leaves the ordinary replay record of
+  D-9 and is not one of the routes the entry above speaks of. The body above is not edited. (#5130)
