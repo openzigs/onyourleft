@@ -460,6 +460,15 @@ const PROBES: readonly ScopingProbe[] = [
     },
   },
   {
+    member: 'listActivityEntries',
+    leaks: 'the id and the name of every ride on the device, readable or not',
+    async run(store, mine, theirs) {
+      const rows = await store.listActivityEntries(mine.owner);
+      expect(rows.map((row) => row.id)).toContain(mine.ride.id);
+      expect(rows.map((row) => row.id)).not.toContain(theirs.ride.id);
+    },
+  },
+  {
     member: 'findActivityByOriginalFileHash',
     leaks: "another athlete's ride, found by a hash an importer already has",
     async run(store, mine, theirs) {
