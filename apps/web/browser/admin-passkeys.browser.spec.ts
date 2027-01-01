@@ -637,15 +637,22 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
       window.scrollTo(0, document.documentElement.scrollHeight);
     });
     await expect(warning).not.toBeInViewport();
-    // On a somewhat larger one it is up to half of the screen: it stays in sight, and what is
-    // takes the focus from below stops under it.
+    // Up to half of the screen it stays in sight, and what takes the focus from below stops under
+    // it. The screen is made from the note's own height: how many lines it takes is the font's, and
+    // that is not one font on every system.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.clock.runFor(1_000);
-    expect(await heightOf()).toBeGreaterThan(844 / 3);
+    const tall = await warning.evaluate((node) => (node as HTMLElement).offsetHeight);
     await back.blur();
-    await page.evaluate(() => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
-    });
+    const atTheEnd = async (height: number): Promise<void> => {
+      await page.setViewportSize({ width: 390, height });
+      await page.clock.runFor(1_000);
+      await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      });
+    };
+    await atTheEnd(tall * 2 - 1);
+    await expect(warning).not.toBeInViewport();
+    await atTheEnd(tall * 2);
     await expect(stay).toBeInViewport({ ratio: 1 });
     await back.focus();
     expect(await clear()).toBe(true);
