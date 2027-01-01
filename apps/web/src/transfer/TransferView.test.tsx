@@ -2073,21 +2073,40 @@ describe('TransferView — did you mean a route?', () => {
     expect(rides).toHaveLength(1);
   });
 
+  /** Import one real file of the shared corpus, and press the button that it is offered. */
+  const pressRouteFrom = async (name: string): Promise<void> => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    const corpus = join(import.meta.dirname, '../../../../packages/fit/fixtures/corpus');
+    await choose([new File([readFileSync(join(corpus, name))], name)]);
+    await activateWithKeyboard(buttonNamed('Import 1 file'));
+    await runToCompletion(finished, 'the batch to finish');
+    // Both of this screen's sentences promise it only of a file with a track.
+    const said = document.body.textContent?.replace(/\s+/g, ' ');
+    expect(said).toContain(
+      'every GPX, TCX or FIT file you choose here that has a GPS track can be made into one below',
+    );
+    expect(said).toContain(
+      'Any GPX, TCX or FIT file you just chose that has a GPS track can be made into one here',
+    );
+    await activateWithKeyboard(buttonNamed(`Make a route from ${name}`));
+  };
+
   it.each(['nominal-ride.gpx', 'nominal-ride.tcx', 'nominal-outdoor-ride.fit'])(
     'makes a route from %s, one of the three types its words name — #5205',
     async (name) => {
-      const port = await openPort();
-      mounted = await mount(<TransferView selection="import" port={port} />);
-      const corpus = join(import.meta.dirname, '../../../../packages/fit/fixtures/corpus');
-      await choose([new File([readFileSync(join(corpus, name))], name)]);
-      await activateWithKeyboard(buttonNamed('Import 1 file'));
-      await runToCompletion(finished, 'the batch to finish');
-      expect(document.body.textContent?.replace(/\s+/g, ' ')).toContain(
-        'Any GPX, TCX or FIT file you just chose can be made into one here',
-      );
-      await activateWithKeyboard(buttonNamed(`Make a route from ${name}`));
+      await pressRouteFrom(name);
       await waitForBody('as a route');
       expect(await storedRoutes()).toHaveLength(1);
+    },
+  );
+
+  it.each(['indoor-no-position.tcx', 'indoor-trainer-no-position.fit'])(
+    'makes none from %s, a ride with no GPS track, as its words say — #5205',
+    async (name) => {
+      await pressRouteFrom(name);
+      await waitForBody(`${name} has no route in it that this app can follow.`);
+      expect(await storedRoutes()).toHaveLength(0);
     },
   );
 

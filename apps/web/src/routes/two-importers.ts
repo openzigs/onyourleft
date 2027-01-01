@@ -42,8 +42,8 @@
  */
 export const FILES_IMPORT_MEANS =
   'A file you import here becomes a ride you already did. A course you plan to ride is a ' +
-  'route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here can be ' +
-  'made into one below, without finding the file again.';
+  'route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here that ' +
+  'has a GPS track can be made into one below, without finding the file again.';
 
 /** Said on the **Routes** screen, beside its own file picker. */
 export const ROUTES_IMPORT_MEANS =

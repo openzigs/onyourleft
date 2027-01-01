@@ -862,7 +862,8 @@ function ImportHelp(): JSX.Element {
 /**
  * "Did you mean a route?" — #232's first criterion.
  *
- * ⚠️ **Every GPX that decoded is listed here, flagged or not.** The heuristic
+ * ⚠️ **Every GPX, TCX or FIT file that decoded is listed here, flagged or not**,
+ * and one with no positions too: pressing it says why not. The heuristic
  * in `course-shaped.ts` decides only whether a row carries a sentence; the
  * button is unconditional, which is what makes a wrong guess in either
  * direction cost one click. `route-from-import.ts` says the same thing from the
@@ -921,8 +922,8 @@ function CoursePanel({
       <p className="oyl-muted">
         A route is a course you plan to ride, and it is what the{' '}
         <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX, TCX or FIT file you
-        just chose can be made into one here — the file is read again from your device, so there is
-        nothing to find.
+        just chose that has a GPS track can be made into one here — the file is read again from your
+        device, so there is nothing to find.
       </p>
       <ul>
         {offers.map((offer) => (
