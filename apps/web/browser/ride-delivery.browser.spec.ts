@@ -204,6 +204,9 @@ function panelNamed(seen: StageMeasurement, className: string): StageItem {
   return found;
 }
 
+/** A panel's padding and border on one side (9 px), and a pixel of rounding. */
+const PANEL_INSET_PIXELS = 10;
+
 /** Put the page at `viewport`, laid out again before it is measured. */
 async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -264,6 +267,25 @@ async function holdTheStage(
     // #2514: the game strip draws power, speed and the round's own, and no more.
     if (!everything) {
       expect(seen.secondary, at).toEqual(['Speed', 'Houses', 'Next house', 'Score']);
+      // #5027: and on a phone its panels are the size of what they hold.
+      if (!tablet) {
+        const strip = panelNamed(seen, 'oyl-hud__fields--primary');
+        const secondary = panelNamed(seen, 'oyl-hud__fields--secondary');
+        const power = named(seen.items, 'reading: Power (3 s)');
+        expect(strip.box.width, `${at}: the power’s panel`).toBeLessThan(160);
+        expect(strip.box.bottom - power.box.bottom, `${at}: under the power`).toBeLessThanOrEqual(
+          PANEL_INSET_PIXELS,
+        );
+        const speed = named(seen.items, 'reading: Speed');
+        expect(speed.box.left - secondary.box.left, `${at}: before the speed`).toBeLessThanOrEqual(
+          PANEL_INSET_PIXELS,
+        );
+        // No cell of its last row is empty: the last reading ends the panel.
+        const score = named(seen.items, 'reading: Score');
+        expect(secondary.box.right - score.box.right, `${at}: after the score`).toBeLessThanOrEqual(
+          PANEL_INSET_PIXELS,
+        );
+      }
       continue;
     }
     // On a phone the pacer, the ghost and the wind give way, still in the list.

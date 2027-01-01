@@ -412,6 +412,13 @@ describe('the HUD shows the simulation’s numbers and not its own', () => {
   });
 });
 
+/** A chosen pacer's gap before the rider has a speed to measure it in: a dash. */
+const WAITING = pacerGap({
+  botDistance: metres(0),
+  riderDistance: metres(0),
+  referenceSpeed: metresPerSecond(0),
+});
+
 describe('the gap to whatever the rider is chasing', () => {
   it('names the ghost differently from the pacer', () => {
     const input = baseInput();
@@ -549,13 +556,21 @@ describe('the gap to whatever the rider is chasing', () => {
     expect(fieldNamed(both, 'gap-bot').value).not.toBe(fieldNamed(both, 'gap-ghost').value);
   });
 
-  it('shows one dashed field, under the pacer’s label, when nothing is chased', () => {
-    // The field is still there: #94's fixed order means an unavailable reading
-    // is dashed rather than removed, so nothing after it moves.
-    const field = fieldNamed(baseInput(), 'gap');
+  it('shows no gap field at all when nothing is chased, and moves no other reading — #5027', () => {
+    const chased: HudInput = { ...baseInput(), chases: [{ to: 'bot', gap: WAITING }] };
+    const alone = hudReadings(baseInput());
 
-    expect(field.label).toBe('Pacer');
-    expect(field.value).toBe(NO_READING);
+    expect(alone.filter((each) => each.label === 'Pacer')).toEqual([]);
+    expect(alone.map((each) => each.key)).toEqual(
+      hudReadings(chased)
+        .map((each) => each.key)
+        .filter((key) => key !== 'gap-bot'),
+    );
+  });
+
+  it('dashes the pacer’s field, and keeps it, before a chosen pacer has a gap to show', () => {
+    const waiting: HudInput = { ...baseInput(), chases: [{ to: 'bot', gap: WAITING }] };
+    expect(fieldNamed(waiting, 'gap-bot')).toMatchObject({ label: 'Pacer', value: NO_READING });
   });
 
   /**
@@ -1132,9 +1147,14 @@ describe('the room on the HUD — #783', () => {
   });
 
   it('shows a count near and the gap to ONE chosen rider, after the gaps and before the wind', () => {
-    const readings = hudReadings({ ...baseInput(), room: { nearby: 3, chosen: chosen(12) } });
+    const readings = hudReadings({
+      ...baseInput(),
+      chases: [{ to: 'bot', gap: WAITING }],
+      room: { nearby: 3, chosen: chosen(12) },
+    });
     const keys = readings.map((reading) => reading.key);
-    expect(keys.indexOf('room-rider')).toBe(keys.indexOf('gap') + 1);
+    expect(keys.indexOf('gap-bot')).toBeGreaterThan(-1);
+    expect(keys.indexOf('room-rider')).toBe(keys.indexOf('gap-bot') + 1);
     expect(readings.find((r) => r.key === 'room-nearby')).toMatchObject({
       label: 'Nearby',
       value: '3',
@@ -1243,14 +1263,16 @@ describe('the room on the HUD — #783', () => {
     expect(pacer(undefined)?.value).toBe(NO_READING);
     expect(pacer(Number.NaN)?.value).toBe(NO_READING);
     // Absent on every other ride, and every other field where it was; after the gaps.
-    const without = hudReadings(baseInput()).map((r) => r.key);
+    const chased: HudInput = { ...baseInput(), chases: [{ to: 'bot', gap: WAITING }] };
+    const without = hudReadings(chased).map((r) => r.key);
     const withIt = hudReadings({
-      ...baseInput(),
+      ...chased,
       aiPacer: { watts: 200, doing: 'with-you' },
     }).map((r) => r.key);
     expect(without).not.toContain(PACER_POWER_KEY);
     expect(withIt.filter((key) => key !== PACER_POWER_KEY)).toEqual(without);
-    expect(withIt.indexOf(PACER_POWER_KEY)).toBe(withIt.indexOf('gap') + 1);
+    expect(withIt.indexOf('gap-bot')).toBeGreaterThan(-1);
+    expect(withIt.indexOf(PACER_POWER_KEY)).toBe(withIt.indexOf('gap-bot') + 1);
   });
 
   it('gauges the draft toward the model’s most, and says that is the full scale — #327', () => {
@@ -1534,9 +1556,9 @@ describe('what gives way to a room’s readings on a phone — #1356', () => {
     expect(shown).toEqual(['speed', 'remaining', 'room-rider', 'room-nearby', 'room-draft']);
   });
 
-  it('gives way with the dashed field that stands in for a pacer, on a room ride with nobody chased', () => {
+  it('has nothing to give way on a room ride with nobody chased and no wind', () => {
     const readings = hudReadings({ ...base, room: { nearby: 0 } });
-    expect(readings.filter(givesWayToTheRoom).map((each) => each.key)).toEqual(['gap']);
+    expect(readings.filter(givesWayToTheRoom)).toEqual([]);
   });
 
   it('names nothing on a ride with no room as the room’s', () => {
@@ -1685,7 +1707,7 @@ describe('a Delivery round on the HUD — #1812', () => {
   });
 
   it('leaves a phone six secondary cells beside the moving time, the round’s readings among them', () => {
-    // `theme.css` §"A ROOM RIDE ON A PHONE": the pacer's dashed field gives way.
+    // `theme.css` §"A ROOM RIDE ON A PHONE": a chosen pacer's gap gives way.
     const shown = hudReadings({ ...base, delivery })
       .filter((each) => readingTier(each) === 'secondary')
       .filter((each) => !givesWayToTheRoom(each) && !LIFTED_ON_A_PHONE.has(each.key))
