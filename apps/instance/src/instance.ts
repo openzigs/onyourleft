@@ -1897,8 +1897,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       await analysisJobs?.stop();
       await router.stop();
       // Not before: riders are in their rooms until the router has stopped.
-      stopCheckingRoomSessions();
       stopCheckingEvents();
+      stopCheckingRoomSessions();
       await listening.close();
       await adminLoopback?.close();
       // #3781: a mail in hand gets a short, bounded time to go and its code
