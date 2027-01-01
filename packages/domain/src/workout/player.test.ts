@@ -788,6 +788,57 @@ describe('with no cadence heard, the spiral rule reads power — #3620', () => {
     }
   });
 
+  /** Each second at `low` W, and each ask withdrawn before the trainer had it. */
+  const waiting = (subject: ReturnType<typeof player>, until: number, low: number) => {
+    const readings: PowerReading[] = [];
+    const states = [];
+    for (let at = 0; at <= until; at += 1) {
+      readings.push({ at: seconds(T0 + at), power: watts(low) });
+      subject.notSent();
+      states.push(
+        subject.tick(seconds(T0 + at), { power: { readings, silentAfter: SILENT_AFTER } }),
+      );
+    }
+    return states;
+  };
+
+  it('goes on judging a target that waits to be sent and is asked for afresh each second', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const states = waiting(subject, 12, 30);
+    const first = states.findIndex(({ rescue }) => rescue !== undefined);
+    expect(first).toBe(LOW_POWER_SECONDS);
+    // Asked for every second, what it asks for now.
+    expect(states.every(({ intent }) => intent.kind === 'write-target')).toBe(true);
+    expect(states[first]?.intent).toMatchObject({ watts: Math.round(250 * RELIEF_SHARE) });
+    expect(states.at(-1)?.intent).toMatchObject({ watts: Math.round(250 * RELIEF_SHARE) });
+  });
+
+  it('counts on over a target never sent for the next ask alone', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const readings: PowerReading[] = [];
+    subject.notSent();
+    for (let at = 0; at <= 12; at += 1) {
+      readings.push({ at: seconds(T0 + at), power: watts(30) });
+      const state = subject.tick(seconds(T0 + at), {
+        power: { readings, silentAfter: SILENT_AFTER },
+      });
+      expect(state.rescue).toBeUndefined();
+      // Withdrawn once; from then on the trainer itself does not take it.
+      if (at === 0) subject.notSent();
+      else subject.writeFailed();
+    }
+  });
+
+  it('asks for the next block’s target where the one before it was never sent', () => {
+    const subject = player(expandWorkout(workout([steady(5, 1), steady(600, 0.4)])));
+    subject.start(seconds(T0));
+    const states = waiting(subject, 6, 200);
+    expect(states[4]?.intent).toMatchObject({ kind: 'write-target', watts: 250 });
+    expect(states[5]?.intent).toMatchObject({ kind: 'write-target', watts: 100 });
+  });
+
   it('eases to the floor when power falls to nothing', () => {
     const subject = oneBlock();
     subject.start(seconds(T0));

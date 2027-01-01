@@ -109,6 +109,8 @@ export interface ThresholdTestPlayer {
   suspended(from: Seconds, now: Seconds): ThresholdTestState;
   acknowledge(written: Watts): ThresholdTestState;
   writeFailed(): ThresholdTestState;
+  /** @see WorkoutPlayer.notSent */
+  notSent(): ThresholdTestState;
   linkLost(now: Seconds): ThresholdTestState;
   stop(): ThresholdTestState;
   /**
@@ -296,6 +298,11 @@ export function createThresholdTestPlayer(
 
     writeFailed(): ThresholdTestState {
       active().writeFailed();
+      return snapshot();
+    },
+
+    notSent(): ThresholdTestState {
+      active().notSent();
       return snapshot();
     },
 

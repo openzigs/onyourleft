@@ -112,7 +112,11 @@ after a gradient, the floor after an ERG target (never above it, never above
 `workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. ⚠️ **After a descent the flat road
 is the heavier of the two**, so the release first walks up to it on the controller's tick, 2 % a second
 by the domain's `limitGradeChange`, and the ride is saved without waiting for it; a gradient or a target
-asked for meanwhile goes out after the Stop. A walk that cannot go on (the page hidden, `dispose`, a step
+asked for meanwhile goes out once the Stop is answered (`unansweredRelease`), and a target not at all if
+the Stop never is: a workout then asks again. So it is behind every release's Stop, not only a walk's. A newer target replaces one that waits (`erg-writer.ts`
+§`ErgSink.turn`), and a workout's is dropped by its pause and asked for afresh each second, so a block
+that is over sends nothing; one set by hand is not withdrawn by pausing the ride. A walk that cannot go on (the page hidden,
+`dispose`, the ride's clock gone with a page that crashed, §`clockStarted`, a step
 refused or unanswered) sends the flat road and the Stop at once; one cut off by a lost link or lost
 control owes the trainer its Stop (`controller.ts` §`endTheWalkOnALoss`), and the next ride's first
 gradient is walked from the lowest grade the trainer may still hold, not from flat (§`heldSinceLoss`,
