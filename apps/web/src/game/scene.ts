@@ -4669,19 +4669,27 @@ const NONE_CROWDED: ReadonlySet<ScatterItem> = new Set();
  * every one of them crowded, and of those it leaves out one stays wherever
  * nothing that is drawn is in its place: the first by {@link inPlaceOrder},
  * which is theirs and not the rider's, so a frame and the next keep the same one.
+ *
+ * ⚠️ **But never one this frame draws no ground under**, which stands nowhere
+ * however little is asked of it: kept in the place of its neighbour, it left the
+ * neighbour out for a building the rider cannot see.
+ *
+ * Exported for `crowded-on-ways.test.ts`, which says with `isOnAWay` which
+ * buildings are along a way out.
  */
-function crowdedOnWays(
+export function crowdedOnWays(
   items: readonly ScatterItem[],
   stands: (
     asked: readonly ScatterItem[],
     crowded: ReadonlySet<ScatterItem>,
   ) => readonly ScatterItem[],
+  isOnAWay: (item: ScatterItem) => boolean = (item) => alongWays.has(item),
 ): ReadonlySet<ScatterItem> {
   const buildings = items.filter(({ kind }) => isBuiltKind(kind));
   /** Each crowded building, with every one that stands in its place. */
   const crowds = new Map<ScatterItem, readonly ScatterItem[]>();
   for (const item of buildings) {
-    if (item.house !== undefined || !alongWays.has(item)) continue;
+    if (item.house !== undefined || !isOnAWay(item)) continue;
     const own = STRUCTURE_FOOTPRINTS[item.kind as StructureKind];
     const inItsPlace = buildings.filter((other) => {
       if (other === item) return false;
@@ -4695,9 +4703,11 @@ function crowdedOnWays(
   const crowded = new Set(crowds.keys());
   const asked = [...new Set([...crowds].flatMap(([item, others]) => [item, ...others]))];
   const drawn = keptOf(asked, stands(asked, crowded));
-  // One past the ground drawn is among these too, and stands on no footing.
   const out = asked.filter((item) => crowded.has(item) && !drawn.has(item)).sort(inPlaceOrder);
+  // With nothing in its place, all but one past the ground drawn stand.
+  const onGround = out.length === 0 ? drawn : keptOf(out, stands(out, NONE_CROWDED));
   for (const item of out) {
+    if (!onGround.has(item)) continue;
     if (crowds.get(item)?.some((other) => drawn.has(other)) === true) continue;
     crowded.delete(item);
     drawn.add(item);
