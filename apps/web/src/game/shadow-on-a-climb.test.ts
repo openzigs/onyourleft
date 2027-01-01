@@ -7,7 +7,14 @@
  * from frames the game makes, against the road those frames draw.
  */
 
-import { metres } from '@onyourleft/domain';
+import {
+  altitudeMetres,
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  routeProfile,
+} from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
 import { CONTACT_SHADOW_LIFT_METRES } from './contact-shadow';
@@ -26,13 +33,14 @@ const STEEP = (along: number): number =>
   along < 500 ? along * 0.1 : 50 - Math.max(0, along - 500) * 0.08;
 
 /** A frame `along` a road that runs neither north nor east, with a pacer 30 m up it. */
-function frameAt(profile: RouteProfile, along: number): SceneFrame {
+function frameAt(profile: RouteProfile, along: number, centreline = false): SceneFrame {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
     botDistance: along + 30,
+    centreline,
   });
 }
 
@@ -123,6 +131,44 @@ describe('a rider’s shadow on a climb — #5026', () => {
       }
       for (const at of [1, 9, 17, 25]) expect(flat[at]).toBeCloseTo(0, 9);
       belt.dispose();
+    }
+  });
+
+  it('rises with the road for a rider with no drawn line too', () => {
+    const profile = headedRoute(1_000, STEEP, 40);
+    for (const [along, rise] of [
+      [200, 0.1],
+      [700, -0.08],
+    ] as const) {
+      for (const marker of frameAt(profile, along, true).markers) {
+        expect(marker.roadRise).toBeCloseTo(rise, 3);
+      }
+    }
+  });
+
+  it('is no steeper in the tightest bend: the rise is over the metres ridden', () => {
+    // Up 10 % for 300 m, half round at 2 m, and on up the other way.
+    const bend = Math.PI * 2;
+    const points = Array.from({ length: 600 }, (_, at) => {
+      const turn = Math.min(Math.PI, Math.max(0, (at - 300) / 2));
+      const north = Math.min(at, 300) + 2 * Math.sin(turn) - Math.max(0, at - 300 - bend);
+      return {
+        position: geographicPosition(
+          degreesLatitude(north / 111_320),
+          degreesLongitude((2 - 2 * Math.cos(turn)) / 111_320),
+        ),
+        elevation: altitudeMetres(at * 0.1),
+      };
+    });
+    const profile = routeProfile(points, { loop: false });
+    for (let along = 290; along < 316; along += 0.5) {
+      for (const centreline of [false, true]) {
+        const rider = frameAt(profile, along, centreline).markers.find(
+          ({ kind }) => kind === 'rider',
+        );
+        expect(rider?.roadRise, String(along)).toBeGreaterThan(0.05);
+        expect(rider?.roadRise, String(along)).toBeLessThan(0.15);
+      }
     }
   });
 
