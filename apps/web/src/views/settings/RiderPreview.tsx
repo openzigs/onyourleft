@@ -45,8 +45,9 @@ import { isNativeShell, platformCapacitor } from '../../support/capacitor';
 import { BICYCLE_WORDS } from './BicyclePanel';
 
 /**
- * Every word the picture says, as the maintainer approved it on 2026-12-31
- * (#5172), and all of it here so that it is one place to change.
+ * Every word the picture says, all of it here so that it is one place to
+ * change. The maintainer approved `riding` on 2027-01-01 (#5305) and every
+ * other on 2026-12-31 (#5172).
  */
 export const RIDER_PREVIEW_WORDS = {
   /** The picture's own description, and the line under it. */
@@ -258,14 +259,16 @@ export function RiderPreview({
   // may change under a rider because a picture has finished loading.
   function note(): string | undefined {
     if (none) return words.none;
-    if (asked === 'stylised') return situation.realisticChosen ? words.riding : words.standard;
-    return shown === 'stylised' ? words.notLoaded : undefined;
+    if (asked === 'realistic') return undefined;
+    return situation.realisticChosen ? words.riding : words.standard;
   }
   const said = note();
+  const failed = asked === 'realistic' && shown === 'stylised';
   return (
     <div
       className="oyl-rider-look"
       data-oyl-rider-look={shown}
+      data-oyl-rider-failed={failed}
       data-oyl-rider-stays={!none && held.stays}
       style={{ '--oyl-rider-look-covers': `${String(none ? 0 : held.covers)}px` } as CSSProperties}
     >
@@ -286,6 +289,16 @@ export function RiderPreview({
             />
             {shown === 'waiting' ? (
               <p className="oyl-rider-look__loading">{words.loading}</p>
+            ) : null}
+            {/* Laid out from the start, unseen and unread, and the picture has its room until
+                it is wanted: the choices under it may not move then either (#5305). */}
+            {asked === 'realistic' ? (
+              <div
+                className="oyl-rider-look__failed"
+                style={{ visibility: failed ? 'visible' : 'hidden' }}
+              >
+                <StatusMessage tone="info">{words.notLoaded}</StatusMessage>
+              </div>
             ) : null}
             <Button
               variant="secondary"

@@ -155,6 +155,19 @@ async function choose(value: string): Promise<void> {
   await settle();
 }
 
+/**
+ * Whether a rider is told that the realistic files could not be had. The words
+ * are laid out from the start, hidden, so that nothing moves when they show.
+ */
+function saysNotLoaded(): boolean {
+  const note = document.querySelector('.oyl-rider-look__failed');
+  return (
+    note !== null &&
+    note.textContent.includes(WORDS.notLoaded) &&
+    getComputedStyle(note).visibility === 'visible'
+  );
+}
+
 /** The picture's accessible description, by the id its canvas names. */
 function description(): string | null | undefined {
   const canvas = document.querySelector('canvas[role="img"]');
@@ -363,6 +376,7 @@ describe('the rider in Settings — #5170', () => {
     await comeIntoView();
     expect(renderer.made[0]?.world).toBe('realistic');
     expect(document.querySelector('.oyl-rider-look__note')).toBeNull();
+    expect(saysNotLoaded()).toBe(false);
     expectClean('Settings, in a browser');
   });
 
@@ -415,13 +429,13 @@ describe('the rider in Settings — #5170', () => {
     await choose('black-green');
     expect(renderer.made[0]?.shown).toHaveLength(2);
     expect(document.body.textContent).toContain(WORDS.loading);
-    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(false);
     await act(async () => {
       ready('realistic');
       await Promise.resolve();
     });
     expect(document.body.textContent).not.toContain(WORDS.loading);
-    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(false);
   });
 
   it('gives up a picture that is ready only after the screen is left', async () => {
@@ -446,7 +460,7 @@ describe('the rider in Settings — #5170', () => {
     await open();
     await comeIntoView();
     expect(renderer.made[0]?.world).toBe('realistic');
-    expect(document.body.textContent).toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(true);
   });
 
   it.each(['with no graphics context', 'when the system takes the context back'])(

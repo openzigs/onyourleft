@@ -7,10 +7,16 @@
  * the committed files in `realistic-textures.test.ts` §"the rider in Settings".
  */
 
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TRANSCODER_FILES, transcoderSource } from '../../tools/basis/transcoder-plugin';
 import { KIT_PALETTE, riderKitFor } from './bicycle';
 import { blindCanvas, blindWebGl2, losableCanvas } from './blind-webgl-testing';
+import { REALISTIC_RIDER_DOWNLOAD_SIZE_TEXT } from './realistic-assets';
 import {
   PREVIEW_FIRST_TURN,
   pictureStays,
@@ -213,6 +219,23 @@ describe('what a browser’s host is asked for — #5305, ADR 0123 D-8', () => {
     }
     expect(first[1]).toEqual(first[0]);
     expect(first[2]).toEqual(first[0]);
+  });
+
+  it('comes to the size Settings says', async () => {
+    const { loaders, asked } = partly([]);
+    const stage = new RiderPreviewScene(new RiderPreviewModels(loaders, true));
+    await stage.show(HOUSE);
+    stage.dispose();
+    // Two riders, the bicycle and nine maps, and what reads the maps.
+    expect(new Set(asked).size).toBe(12);
+    const web = fileURLToPath(new URL('../../', import.meta.url));
+    const bytes = [
+      ...[...new Set(asked)].map((url) => join(web, 'public/realistic', named(url))),
+      ...TRANSCODER_FILES.map((file) => transcoderSource(web, file)),
+    ].reduce((sum, path) => sum + statSync(path).size, 0);
+    expect(REALISTIC_RIDER_DOWNLOAD_SIZE_TEXT).toBe(
+      `About ${String(Math.round(bytes / 1_000_000))} MB`,
+    );
   });
 
   it('is both bodies in a browser, and in an installed app only what the rider chosen needs', async () => {

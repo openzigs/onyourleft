@@ -6,7 +6,8 @@
  *
  * - It stays in view while the kit and the bicycle are chosen, on a phone and a
  *   tablet each way up, and nothing scrolls sideways.
- * - When it has loaded, nothing on the page has moved and Tab stops where it did.
+ * - When it has loaded, or its realistic files were refused, nothing on the page
+ *   has moved and Tab stops where it did.
  * - At six sizes and three sizes of text, every choice can be brought wholly
  *   clear of it and none the keyboard is on is under any of it (WCAG 2.2 SC
  *   1.4.4, 2.4.11): where large text leaves too little room it scrolls away.
@@ -386,13 +387,15 @@ test.describe('while it loads', () => {
     );
 
   const LOADS = [
-    ...SIZES.map((size) => ({ ...size, percent: 100, app: true })),
+    ...SIZES.map((size) => ({ ...size, percent: 100, app: true, refused: false })),
     ...ROOMS.flatMap((size) =>
-      [100, 150, 200].map((percent) => ({ ...size, percent, app: false })),
+      [100, 150, 200].flatMap((percent) =>
+        [false, true].map((refused) => ({ ...size, percent, app: false, refused })),
+      ),
     ),
   ];
-  for (const { width, height, percent, app } of LOADS) {
-    test(`covers no button while it loads, and moves nothing when it has, at ${String(width)}×${String(height)} with text at ${String(percent)} %, in ${app ? 'an installed app' : 'a browser'}`, async ({
+  for (const { width, height, percent, app, refused } of LOADS) {
+    test(`covers no button while it loads, and moves nothing when it has${refused ? ' and its realistic files are refused' : ''}, at ${String(width)}×${String(height)} with text at ${String(percent)} %, in ${app ? 'an installed app' : 'a browser'}`, async ({
       page,
     }) => {
       let asked = false;
@@ -400,6 +403,7 @@ test.describe('while it loads', () => {
         asked ||= /\/three-renderer-[^/]*\.js$/.test(request.url());
       });
       const load = await held(page);
+      if (refused) await page.route('**/realistic/**', (route) => route.abort());
       await page.setViewportSize({ width, height });
       await open(page, { app });
       // The engine's own scroll anchoring hides a move, and not every engine has it.
@@ -421,11 +425,30 @@ test.describe('while it loads', () => {
       load();
       await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
         'data-oyl-rider-look',
-        'realistic',
+        refused ? 'stylised' : 'realistic',
       );
       await expect(page.getByText(WORDS.loading)).toHaveCount(0);
       await settled(page);
-      expect(await places(page)).toEqual(before);
+      // The picture itself gives the note its room, and is all that may change.
+      const still = (each: string): boolean => !refused || !each.startsWith('CANVAS');
+      expect((await places(page)).filter(still)).toEqual(before.filter(still));
+      const note = page.getByText(WORDS.notLoaded);
+      if (!refused) {
+        await expect(note).toBeHidden();
+        return;
+      }
+      await expect(note).toBeVisible();
+      // All of the note is inside the frame, under a picture that is still one.
+      const [stage, drawn, said] = await Promise.all(
+        ['.oyl-rider-look__stage', '.oyl-rider-look canvas', '.oyl-rider-look__failed'].map(
+          (each) => page.locator(each).boundingBox(),
+        ),
+      );
+      if (!stage || !drawn || !said) throw new Error('nothing is laid out');
+      expect(drawn.height).toBeGreaterThanOrEqual(80);
+      expect(said.y).toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
+      expect(said.y + said.height).toBeLessThanOrEqual(stage.y + stage.height + 1);
+      expect(await overButtons(page), 'the turn buttons, with the note').toEqual([each, each]);
     });
   }
 
@@ -580,6 +603,7 @@ test('is the realistic rider in a browser, and the standard one off line, and sa
   await picture(page);
   await expect(page.locator('[data-oyl-rider-look="realistic"]')).toBeVisible();
   await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
+  await expect(page.getByText(WORDS.notLoaded)).toBeHidden();
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state ?? 'none'))
     .toBe('activated');

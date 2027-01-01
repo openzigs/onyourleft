@@ -1279,6 +1279,13 @@ export function realisticWorldNotice(
 export const REALISTIC_DOWNLOAD_SIZE_TEXT = 'about 33 MB';
 
 /**
+ * How much of it a browser downloads for the picture of the rider in Settings
+ * (#5305), where a sentence starts with it. `rider-preview.test.ts` holds it to
+ * the files that picture asks for.
+ */
+export const REALISTIC_RIDER_DOWNLOAD_SIZE_TEXT = 'About 6 MB';
+
+/**
  * What a rider who chose the realistic world is told BEFORE a ride, on the
  * route picker — #475's *"the offline fallback stated in the ride UI"*.
  *

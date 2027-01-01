@@ -495,6 +495,7 @@ test.describe('the rider in Settings in the browser copy — #5305', () => {
     await page.goto(`${server.origin}/${YOU}`);
     await look(page, 'realistic');
     await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
+    await expect(page.getByText(RIDER_PREVIEW_WORDS.notLoaded)).toBeHidden();
     const asked = realistic();
     expect([...asked].sort()).toEqual(PICTURE);
     const bytes = server

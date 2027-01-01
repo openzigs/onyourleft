@@ -1545,7 +1545,11 @@ describe('the game world — #475', () => {
       /\s+/g,
       ' ',
     );
-    expect(copy).toContain('not kept on this device for use offline');
+    expect(copy).toContain(
+      'In a browser the realistic world is downloaded when a ride starts — about 33 MB. ' +
+        'About 6 MB of that is downloaded earlier if you look at your rider in Settings. ' +
+        'It is not kept on this device for use offline. With no network, or',
+    );
     expect(copy).toContain('the ride is in the standard world instead and the ride screen says so');
     mounted.unmount();
   });
