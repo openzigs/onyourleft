@@ -67,6 +67,7 @@ const reportSchema = object({
   /** The room it came from, and the room's tick then (#789); `null` from outside a room. */
   roomId: nullableString,
   roomTick: nullableInteger,
+  /** A room's flag (#789); `null` for a rider's report, and once the flagged rider erased their account (#5309). */
   flag: {
     type: ['object', 'null'],
     properties: {

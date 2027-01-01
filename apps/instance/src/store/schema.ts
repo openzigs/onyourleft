@@ -478,7 +478,7 @@ export interface ReportTable {
   /** The room it was made from, and the room's tick then (#789). */
   readonly room_id: string | null;
   readonly room_tick: number | null;
-  /** A plausibility flag's breached ceiling (#789): its duration and W/kg. */
+  /** A plausibility flag's breached ceiling (#789): its duration and W/kg. Emptied when its rider erases their account (#5309). */
   readonly flag_duration_seconds: number | null;
   readonly flag_ceiling_watts_per_kilogram: number | null;
 }

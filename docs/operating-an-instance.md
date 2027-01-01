@@ -1703,7 +1703,11 @@ If you change `OYL_BACKUP_KEEP` or `OYL_BACKUP_INTERVAL_SECONDS`, keep their pro
 yours to check. Count the other places a snapshot lands too: `OYL_OFFBOX_DIR` keeps the same number,
 the `pre-deploy` folder keeps the last three deploys' snapshots however old they are, and a copy you
 make by hand or with `rclone` is yours to delete. Restoring one needs no extra step for notifier
-details: the instance erases whatever is due again when it starts.
+details: the instance erases whatever is due again when it starts. ⚠️ **An account erased after the
+backup was taken is back in the restored instance, whole**, with the figures in a room's reports about
+it: erase it again ([below](#erasing-a-riders-account-when-they-email-to-ask)), which takes both. An
+account erased before the backup stays erased, and `migrate` empties the figures (#5309) in a backup
+from before migration 0078.
 
 ⚠️ **A backup kept only on the box it backs up is not a backup** of the box. `OYL_OFFBOX_DIR` is a
 drive or a share that survives the machine: a USB drive that is unplugged and kept elsewhere, or a
@@ -1819,7 +1823,8 @@ how many device keys, activities, open rooms it made and race results it holds, 
 coordinate. With `--confirm` it erases that account exactly as a rider's own erasure from the app does
 (`DELETE /v1/account`): every room it made is ended and its route deleted first, then every file no
 other rider also sent, then every row the account owns. The moderation log is kept, as it is for any
-erasure. It reads the account back as gone, and prints the same counts with `"erased": true`.
+erasure, and so is a room's own report about the rider, without its two power figures
+([moderation](moderation.md)). It reads the account back as gone, and prints the same counts with `"erased": true`.
 
 A code that is not the shape of one, matches no account on this instance, or was already used
 **erases nothing**, and the command says which. If you take codes by mail, ask the rider for a code

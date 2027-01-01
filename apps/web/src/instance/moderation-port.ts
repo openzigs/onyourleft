@@ -177,7 +177,7 @@ export interface OpenReport {
   readonly createdAt: number;
   /** The room it came from, and the room's tick then (#789); absent from outside a room. */
   readonly room?: { readonly roomId: string; readonly tick: number };
-  /** A flag's breached ceiling (#789). */
+  /** A flag's breached ceiling (#789); absent once the rider it is about erased their account (#5309). */
   readonly flag?: { readonly durationSeconds: number; readonly ceilingWattsPerKilogram: number };
 }
 
@@ -594,8 +594,9 @@ function reportFrom(value: unknown): OpenReport | undefined {
   const room = roomOf(row);
   const flag = flagOf(row.flag);
   if (room === undefined || flag === undefined) return undefined;
-  // Nobody files a report but a rider or a room's flag.
-  if (row.reporterAthleteId === null && (flag === null || room === null)) return undefined;
+  // Nobody files a report but a rider or a room, whose flag has no figures
+  // once the rider it is about erased their account (#5309).
+  if (row.reporterAthleteId === null && room === null) return undefined;
   return {
     reportId: row.reportId,
     reporterAthleteId: row.reporterAthleteId,

@@ -46,6 +46,7 @@ import {
   noticeDetailsErasedText,
   REPORT_CONFLICT_TEXT,
   REPORT_OWN_CONFLICT_TEXT,
+  ROOM_REPORT_ERASED_TEXT,
   roomReportText,
   APPEAL_CONFLICT_TEXT,
   NOTICE_STEP_TEXT,
@@ -316,6 +317,28 @@ describe('the report queue — #83, #905, #955', () => {
         moderatorConflict: false,
       },
     ]);
+  });
+
+  it('says a room’s own report has lost its figures with its rider’s account, and of a rider’s report nothing of the kind (#5309)', async () => {
+    const scripted = scriptedModeration();
+    const room = { roomId: 'room-1', tick: 12 };
+    const fromRoom = {
+      reportId: 9,
+      reporterAthleteId: null,
+      targetAthleteId: 'rider-dafydd',
+      reason: 'In a room: a plausibility flag',
+      createdAt: 1_790_003_000,
+      room,
+    };
+    scripted.held.reports.push(fromRoom);
+    await open(scripted);
+    const shown = text(item('Report 9'));
+    expect(shown).toContain('filed by a room');
+    expect(shown).toContain(`In room room-1, 12 seconds into the ride. ${ROOM_REPORT_ERASED_TEXT}`);
+    expect(shown).not.toMatch(/W\/kg|undefined|null|NaN/);
+    expect(roomReportText({ ...fromRoom, reporterAthleteId: 'rider-bea' })).toBe(
+      'In room room-1, 12 seconds into the ride.',
+    );
   });
 
   it('refuses, and says why, a removal from a room confirmed with no statement (#1384)', async () => {

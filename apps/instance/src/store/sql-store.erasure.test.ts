@@ -17,10 +17,18 @@
  * never point at another's.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
-import { athleteTablesInErasureOrder } from './sql-store.ts';
+import {
+  athleteTablesInErasureOrder,
+  FLAG_REASON_WITHOUT_FIGURES,
+  type Report,
+  type SqlStore,
+} from './sql-store.ts';
+import { flagReason } from '../moderation/moderation.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -85,6 +93,18 @@ function rowsOf(path: string, table: string, column: string, athleteId: string):
   }
 }
 
+/** How many reports match `condition`, read from the columns themselves. */
+function rowsWhere(path: string, condition: string): number {
+  const database = openDatabase(path);
+  try {
+    return (
+      database.prepare(`SELECT count(*) AS n FROM report WHERE ${condition}`).get() as { n: number }
+    ).n;
+  } finally {
+    database.close();
+  }
+}
+
 /**
  * Every column that names an athlete WITHOUT a foreign key to `athlete` (#83),
  * and what erasing that athlete does to the rows naming them. A reference with
@@ -107,7 +127,7 @@ const NAMED_WITHOUT_A_FOREIGN_KEY: Readonly<
     kept: 'the block is the BLOCKER’s row: deleting it would tell them the id was a real account (#899)',
   },
   'report.target_athlete_id': {
-    kept: 'the report is the REPORTER’s row, and a moderator still decides it',
+    kept: 'the report is the REPORTER’s row, or the room’s, and a moderator still decides it; a room’s loses its two figures (#5309)',
   },
   'report.closed_by_athlete_id': { kept: 'who decided a report is part of the audit trail' },
   'moderation_log.actor_athlete_id': {
@@ -432,5 +452,127 @@ describe('erasing an athlete (#769, #35)', () => {
     await harness.write(() => Promise.resolve());
     const scoped = athleteScopedTables(harness.path);
     for (const table of Object.keys(ONE_ROW_TABLES)) expect(scoped).toContain(table);
+  });
+});
+
+/** #5309: a room's own report stays when its rider erases their account, without the two figures. */
+describe('a report a room made about an erased athlete (#5309)', () => {
+  const SPRINT = { durationSeconds: 5, ceilingWattsPerKilogram: 18.25 };
+  const LONG = { durationSeconds: 1_200, ceilingWattsPerKilogram: 6.75 };
+  const AT = 1_790_000_500;
+
+  const flagged = (store: SqlStore, targetAthleteId: string, flag = SPRINT): Promise<number> =>
+    store.putReport({
+      athleteId: null,
+      targetAthleteId,
+      reason: flagReason(flag),
+      createdAt: AT,
+      roomId: 'room-1',
+      roomTick: 42,
+      flag,
+    });
+
+  /** What a fresh connection reads of each, through the store. */
+  const read = (ids: readonly number[]): Promise<(Report | undefined)[]> =>
+    harness!.read((store) => Promise.all(ids.map((id) => store.getReport(id))));
+
+  async function riders(): Promise<void> {
+    harness = await createStoreHarness();
+    await harness.write(async (store) => {
+      for (const each of [ATHLETE_A, ATHLETE_B, ATHLETE_C]) {
+        await store.registerAthlete(registrationFixture(each));
+      }
+    });
+  }
+
+  it('keeps the report, its room, its time and its decision, and empties the limit and the seconds wherever they stand', async () => {
+    await riders();
+    const [open, closed] = await harness!.write(async (store) => {
+      const ids = [await flagged(store, ATHLETE_B), await flagged(store, ATHLETE_B, LONG)] as const;
+      await store.moderate({
+        action: 'dismiss_report',
+        actorAthleteId: ATHLETE_A,
+        targetAthleteId: null,
+        reportId: ids[1],
+        reason: 'Seen',
+        at: AT + 60,
+      });
+      return ids;
+    });
+    const before = await read([open, closed]);
+    expect(before.map((report) => report?.flag)).toEqual([SPRINT, LONG]);
+    expect(before[1]?.closedAt).toBe(AT + 60);
+
+    await harness!.write((store) => store.eraseAthlete(ATHLETE_B));
+
+    const after = await read([open, closed]);
+    expect(after).toEqual(
+      before.map((report) => ({ ...report, flag: null, reason: FLAG_REASON_WITHOUT_FIGURES })),
+    );
+    expect(JSON.stringify(after)).not.toMatch(/18\.25|6\.75|1200/);
+    expect(await harness!.read((store) => store.listOpenReports())).toEqual([after[0]]);
+    // Each column by itself: the store reads both as `null` when either is.
+    expect(
+      rowsWhere(
+        harness!.path,
+        'flag_duration_seconds is not null or flag_ceiling_watts_per_kilogram is not null',
+      ),
+    ).toBe(0);
+  });
+
+  it('leaves a room’s report about another rider, and every report a person made, as they were', async () => {
+    await riders();
+    const ids = await harness!.write(async (store) => {
+      const person = {
+        reason: 'In a room: cheating, 18.25 W/kg for 5 s',
+        createdAt: AT,
+        roomId: 'room-1',
+        roomTick: 42,
+      };
+      return [
+        await flagged(store, ATHLETE_A),
+        await flagged(store, ATHLETE_C, LONG),
+        await store.putReport({ ...person, athleteId: ATHLETE_A, targetAthleteId: ATHLETE_B }),
+        await store.putReport({ ...person, athleteId: ATHLETE_C, targetAthleteId: ATHLETE_A }),
+      ];
+    });
+    const before = await read(ids);
+    expect(before.every((report) => report !== undefined)).toBe(true);
+    await harness!.write((store) => store.eraseAthlete(ATHLETE_B));
+    expect(await read(ids)).toEqual(before);
+  });
+
+  it('leaves the words in no free part of the file', async () => {
+    await riders();
+    // Four side by side: SQLite writes one shorter row over the end of the old
+    // one, words and all, and leaves the words of the last of several behind.
+    await harness!.write(async (store) => {
+      const four = [ATHLETE_B, ATHLETE_B, ATHLETE_B, ATHLETE_B];
+      for (const each of [ATHLETE_A, ...four, ATHLETE_C]) await flagged(store, each);
+    });
+    const held = () =>
+      readFileSync(harness!.path).toString('latin1').split('18.25 W/kg').length - 1;
+    expect(held(), 'the control: they were there').toBe(6);
+    await harness!.write((store) => store.eraseAthlete(ATHLETE_B));
+    expect(held()).toBe(2);
+  });
+
+  it('keeps no figures in a flag that arrives once its rider is gone', async () => {
+    await riders();
+    await harness!.write((store) => store.eraseAthlete(ATHLETE_B));
+    const ids = await harness!.write(async (store) => [
+      await flagged(store, ATHLETE_B),
+      await flagged(store, ATHLETE_A),
+    ]);
+    const [gone, here] = await read(ids);
+    expect(gone).toMatchObject({
+      athleteId: null,
+      targetAthleteId: ATHLETE_B,
+      roomId: 'room-1',
+      roomTick: 42,
+      flag: null,
+      reason: FLAG_REASON_WITHOUT_FIGURES,
+    });
+    expect(here).toMatchObject({ flag: SPRINT, reason: flagReason(SPRINT) });
   });
 });

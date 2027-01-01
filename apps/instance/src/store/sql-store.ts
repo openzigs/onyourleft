@@ -907,7 +907,12 @@ export interface Report {
   /** The room it came from, and the room's tick then (#789); `null` from outside a room. */
   readonly roomId: string | null;
   readonly roomTick: number | null;
-  /** A flag's breached ceiling (#789): never a power trace. `null` for a rider's report. */
+  /**
+   * A flag's breached ceiling (#789): never a power trace. `null` for a
+   * rider's report, and for a room's own once the rider it is about erased
+   * their account (#5309): a room's report is one with no reporter, never one
+   * with a flag.
+   */
   readonly flag: RoomFlag | null;
 }
 
@@ -916,6 +921,13 @@ export interface RoomFlag {
   readonly durationSeconds: number;
   readonly ceilingWattsPerKilogram: number;
 }
+
+/**
+ * The reason a room's own report keeps once its rider erased their account
+ * (#5309): what it is, without the two figures, which the reason says as well
+ * as the flag's columns (`moderation.ts` §`flagReason`).
+ */
+export const FLAG_REASON_WITHOUT_FIGURES = 'In a room: a plausibility flag';
 
 /**
  * A notice of illegal content (#907), as it was received. Its notifier may be
@@ -3103,7 +3115,9 @@ export interface SqlStore {
   /**
    * A report (#83). Answers its id. `closedAs` stores it already closed, with
    * that outcome and no moderator: a report about nobody, which must count
-   * toward the reporter's allowance and must never reach the queue.
+   * toward the reporter's allowance and must never reach the queue. A flag
+   * about a rider who erased their account while it was on its way from the
+   * room is kept without its figures, as the erasure left the others (#5309).
    */
   putReport(
     report: Pick<Report, 'athleteId' | 'targetAthleteId' | 'reason' | 'createdAt'> & {
@@ -8097,29 +8111,43 @@ function storeOver(
       }),
 
     putReport: (report) =>
-      exclusive(async () => {
-        const inserted = await db
-          .insertInto('report')
-          .values({
-            // Above every mark this store has given: SQLite would use the
-            // newest id again once an erasure took its row.
-            id: sql<number>`max(coalesce((select max(id) from report), 0), ${newestReport.id}) + 1`,
-            athlete_id: report.athleteId,
-            target_athlete_id: report.targetAthleteId,
-            reason: report.reason,
-            created_at: report.createdAt,
-            closed_at: report.closedAs === undefined ? null : report.createdAt,
-            closed_by_athlete_id: null,
-            outcome: report.closedAs ?? null,
-            room_id: report.roomId ?? null,
-            room_tick: report.roomTick ?? null,
-            flag_duration_seconds: report.flag?.durationSeconds ?? null,
-            flag_ceiling_watts_per_kilogram: report.flag?.ceilingWattsPerKilogram ?? null,
-          })
-          .returning('id')
-          .executeTakeFirstOrThrow();
-        return inserted.id;
-      }),
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const flag =
+            report.flag !== undefined &&
+            (await trx
+              .selectFrom('athlete')
+              .select('id')
+              .where('id', '=', report.targetAthleteId)
+              .executeTakeFirst()) !== undefined
+              ? report.flag
+              : undefined;
+          const inserted = await trx
+            .insertInto('report')
+            .values({
+              // Above every mark this store has given: SQLite would use the
+              // newest id again once an erasure took its row.
+              id: sql<number>`max(coalesce((select max(id) from report), 0), ${newestReport.id}) + 1`,
+              athlete_id: report.athleteId,
+              target_athlete_id: report.targetAthleteId,
+              reason:
+                report.flag !== undefined && flag === undefined
+                  ? FLAG_REASON_WITHOUT_FIGURES
+                  : report.reason,
+              created_at: report.createdAt,
+              closed_at: report.closedAs === undefined ? null : report.createdAt,
+              closed_by_athlete_id: null,
+              outcome: report.closedAs ?? null,
+              room_id: report.roomId ?? null,
+              room_tick: report.roomTick ?? null,
+              flag_duration_seconds: flag?.durationSeconds ?? null,
+              flag_ceiling_watts_per_kilogram: flag?.ceilingWattsPerKilogram ?? null,
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow();
+          return inserted.id;
+        }),
+      ),
 
     listReports: (athleteId) =>
       exclusive(async () =>
@@ -10223,6 +10251,20 @@ function storeOver(
               .updateTable('block')
               .set({ shown_name: null })
               .where('blocked_athlete_id', '=', athleteId)
+              .execute();
+            // #5309: a report a ROOM made about them stays, and the two
+            // figures it took from their riding go, from its columns and from
+            // its reason. Only a room's report has no reporter: one a person
+            // made is theirs, and is left as it is.
+            await trx
+              .updateTable('report')
+              .set({
+                flag_duration_seconds: null,
+                flag_ceiling_watts_per_kilogram: null,
+                reason: FLAG_REASON_WITHOUT_FIGURES,
+              })
+              .where('target_athlete_id', '=', athleteId)
+              .where('athlete_id', 'is', null)
               .execute();
             await trx.deleteFrom('athlete').where('id', '=', athleteId).execute();
             // An erased athlete is named nowhere in the integrity log (#69, the
