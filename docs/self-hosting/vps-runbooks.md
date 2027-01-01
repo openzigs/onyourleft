@@ -492,7 +492,7 @@ pull request or your private notes; never the raw output.
 - [ ] The alerting fire drill ([vps.md 7.3](vps.md#73-set-it-up)): the email, the ntfy push and the
       uptime monitor each fired, with their timings.
 - [ ] The restore drill ([vps.md 8.5](vps.md#85-the-restore-drill-monthly)): `PASS` this month.
-- [ ] The provider's daily disk backup keeps images by age, 7 days or fewer (not 7 images by count),
+- [ ] The provider's automatic disk backup keeps images by age, 7 days or fewer (not 7 images by count),
       read in its console. A pre-deploy snapshot lives 21 days (`restic.sh backup` removes it, every
       6 hours), and the privacy policy's 30 days count on both ([vps.md 8](vps.md#8-the-off-box-backup-and-the-restore-drill)).
 - [ ] [#3513](https://github.com/openzigs/onyourleft/issues/3513)'s ceiling proven: the per-rider quotas
@@ -566,7 +566,7 @@ the data was shared with is to be told of each deletion request, and the hosted 
 ([Consumer Health Data page](../hosted/consumer-health-data.md), **To have it deleted**).
 
 1. **On each deletion request, send each processor we shared the data with a notice that names no
-   rider**: for the project's hosted instance, OVHcloud (the server and its own daily backup),
+   rider**: for the project's hosted instance, OVHcloud (the server and its own automatic backup),
    Backblaze (the encrypted backup copy) and the AI model service
    ([the processing record](../hosted/processing-agreements.md)). Say that a deletion request was
    received on that date, and that the copies they hold for the instance, backups included, are to

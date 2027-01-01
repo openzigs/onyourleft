@@ -372,8 +372,11 @@ It also means **do not write a rider's personal details into a reason**. Write w
 
 Erasure deletes a rider's own reports and blocks. **Blocks other riders made of them are kept**
 (#899): a block is the blocker's row, and deleting it would shrink their list and tell them the id
-they blocked had been a real account. A block of an id nobody ever held is kept for the same reason.
-Reports other riders made **about** them stay in your queue, so you can still decide them.
+they blocked had been a real account. A block of an id nobody ever held is kept for the same
+reason. Reports other riders made **about** them stay in your queue, so you can still decide them,
+and so do the ones a room filed by itself. A report has no end date, decided or not: it goes only
+when the rider who made it erases their own account, and one a room filed never goes. The privacy
+policy tells riders all of this.
 
 **A report a room made itself about them stays too, without its two figures** (#5309): the power
 limit in W/kg they went past, and for how many seconds. Those are health data, so they go with the
