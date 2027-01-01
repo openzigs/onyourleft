@@ -613,8 +613,9 @@ describe('an instance’s ceilings, as one host applies them — #3749', () => {
     // #3793: and whose it is — the room and the athlete — so the router can
     // tell her socket from a stranger's when she comes back.
     expect(told).toEqual([
-      { seated: 1, held: 0, holders: [] },
-      { seated: 1, held: 1, holders: [['conformance', 'ann']] },
+      { seated: 1, held: 0, holders: [], rooms: [['conformance', 1]] },
+      // #5131: and how many each room has, for what is kept back for an event's.
+      { seated: 1, held: 1, holders: [['conformance', 'ann']], rooms: [['conformance', 1]] },
     ]);
   });
 });
@@ -659,6 +660,25 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
     ]);
   });
 
+  it('gives up the seat it is told of, and not a newer one of the same rider (#5131)', async () => {
+    const told: (readonly string[])[] = [];
+    const { host, url } = await hosted(ride(), { onSocketSeated: (...seat) => told.push(seat) });
+    for (const count of [1, 2]) {
+      const ann = client(url);
+      await ann.open;
+      ann.socket.send(helloText('ticket-ann'));
+      await until(() => told.length === count, 'her seat told', WAIT_MS);
+    }
+    const [[before, roomId, athleteId], [now]] = told as [[string, string, string], [string]];
+    expect(athleteId).toBe('ann');
+    const seats = () => host.summaries().flatMap((room) => room.athleteIds);
+    // Said of her first seat after she had taken the second: she has been back since.
+    host.giveUp(roomId, athleteId, before);
+    expect(seats()).toEqual(['ann']);
+    host.giveUp(roomId, athleteId, now);
+    expect(seats()).toEqual([]);
+  });
+
   it('gives a seat grant back when its socket went away while the ticket was being looked up', async () => {
     let released = 0;
     const { url } = await hosted(ride(), {
@@ -690,9 +710,14 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
     await ann.open;
     ann.socket.send(helloText('ticket-ann'));
     await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
-    expect(told.at(-1)).toEqual({ seated: 1, held: 0, holders: [] });
+    expect(told.at(-1)).toEqual({
+      seated: 1,
+      held: 0,
+      holders: [],
+      rooms: [['conformance', 1]],
+    });
     expect(host.end('conformance')).toBe(true);
-    expect(told.at(-1)).toEqual({ seated: 0, held: 0, holders: [] });
+    expect(told.at(-1)).toEqual({ seated: 0, held: 0, holders: [], rooms: [] });
   });
 
   it('cuts off a socket closed at its hello deadline whose peer never answers the close', async () => {

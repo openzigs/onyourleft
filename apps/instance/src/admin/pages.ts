@@ -702,6 +702,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   room_open: 'Room opened',
   event_added: 'Group ride planned on the host',
   event_cancelled: 'Group ride cancelled on the host',
+  event_removal_lifted: 'Rider let back into a group ride, on the host',
   model_key_set: 'Hosted model key set',
   model_key_clear: 'Hosted model key cleared',
   instance_key_init: 'Instance keys made',

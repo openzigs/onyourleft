@@ -1711,6 +1711,15 @@ place, and reads a known activity record back through the store — and does the
 `backup-loop` made to serve a "back up now" (#2606). Restoring **on a second machine**
 is an owner's step — see [issue #733](https://github.com/openzigs/onyourleft/issues/733).
 
+### After any restore: suspensions and removals made since the snapshot
+
+The restored instance is as it was when the snapshot was taken. **A rider who was suspended since then
+is not suspended, and one who was removed from a room or a group ride may come back.** Before riders
+reach it, suspend them again in Moderation ([`docs/moderation.md`](moderation.md)), and remove a rider
+again when they come back to the room. A suspension you had lifted since then is in force again, until
+you lift it. The moderation log in the restored data does not show what is missing, so go by your own
+notes, or by the database you replaced, if you kept it.
+
 ### After a restore from a compromise: end every rider session and invite
 
 ```bash
@@ -2557,7 +2566,7 @@ Running an instance for other people is a set of duties as well as a box:
   | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. It also answers `/` with a welcome page about that instance, draws these pages, `/legal` and `/terms` with that page's header and footer, and gives a browser a page rather than JSON at an address that is not there (#5114). And its main address then serves no admin pages, whatever `OYL_INSTANCE_ADMIN_PAGES` says: they open on the server machine's own listener alone (#5122). On your instance `/` has no route, as before. They are the project's documents, never yours |
   | `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE` | leave it empty (`off`). It stays off on the project's own hosted instance too until the page has had legal review (owner ruling of 2026-12-09, #3515); only then does that instance set `on`, and only with `OYL_INSTANCE_PROJECT_DOCUMENTS=on`: it then serves `/consumer-health-data` and lists it on `/legal`. Off, that path answers `not_found`, and the privacy policy at `/privacy` shows its links to the page as words, not links (#4052) |
   | `OYL_INSTANCE_PUBLIC_ROOMS` | `off` (the default) or `on`. **`on` refuses to start without the contact address and the accountable person.** On, an eligible adult can make a public room (at most 3 a day), and list and join them (#788); off, those routes answer as though they were not there |
-  | `OYL_INSTANCE_EVENTS` | `off` (the default) or `on`, apart from public rooms and with the same refusal to start. On, riders with an account can read the upcoming group rides you planned (#5129, below); off, those routes answer as though they were not there |
+  | `OYL_INSTANCE_EVENTS` | `off` (the default) or `on`, apart from public rooms and with the same refusal to start. On, riders with an account can read the upcoming group rides you planned, and join them (#5129, #5130, #5131, below); off, those routes answer as though they were not there |
 
   The app's *About* links to the page of the instance a rider connected to. The page says plainly
   what you have not set.
@@ -2572,20 +2581,42 @@ Running an instance for other people is a set of duties as well as a box:
     --course <id> --name "Tuesday steady" --start 2027-01-12T19:00:00+00:00 --minutes 60
   docker compose run --rm --no-deps --entrypoint node migrate src/operator/cli.ts event-list
   docker compose run --rm --no-deps --entrypoint node migrate src/operator/cli.ts event-cancel <id>
+  docker compose run --rm --no-deps --entrypoint node migrate src/operator/cli.ts event-let-back <event id> <athlete id>
   ```
 
   `--start` says its offset from UTC, and is at most 8 weeks ahead. `--laps <n>` takes the place of
   `--minutes`. `--seats` is 20 to 50, and 50 unless you say. `--drafting off` turns shelter off. Only
   group rides can be planned, not races. A cancelled ride tells riders so until its start has passed.
-  ⚠️ No instance lets riders join one yet, whatever this is set to: the limits that keep a ride's
-  seats for it are still to come (#5131). Once it does: riders can join from 30 minutes before the
-  start until the planned length has passed. The first one to join opens the ride's room, and it
-  starts by the instance's clock, whoever is in it. Only riders who have said they are 18 or over can
-  join. Cancelling a ride ends its room within 15 seconds; riders already on the road ride on alone.
-  Who joined is kept in memory and in no table: after a restart they join again, and the ride opens at
-  the start line.
+  Riders can join from 30 minutes before the start until the planned length has passed. The first one
+  to join opens the ride's room, and it starts by the instance's clock, whoever is in it. Only riders
+  who have said they are 18 or over can join. Cancelling a ride ends its room within 15 seconds;
+  riders already on the road ride on alone. Who joined is kept in memory and in no table: after a
+  restart they join again, and the ride opens at the start line.
+
+  With the switch on ([#5131](https://github.com/openzigs/onyourleft/issues/5131)):
+
+  - **A room and the ride's seats are kept back for it** from 30 minutes before the start until the
+    planned length has passed: other rooms are refused that much sooner. Nobody's seat is taken back
+    for it. What is kept back at any one moment is at most half of `OYL_INSTANCE_MAX_ROOMS_RUNNING`
+    and half of `OYL_INSTANCE_MAX_RIDERS_SEATED`, and `event-add` refuses a ride that would pass
+    that. A ride in laps counts for the time it takes at 10 km/h. `event-add` prints what it was held
+    to as `mayKeepBack`; `null` means that it was given no such setting. With a compose file of your
+    own, give the service you run it in the same two values as the instance.
+  - **A ride with no place for its room waits** until 15 minutes after its start, and riders are told
+    so. If there is no place then, it is over, and says that it could not start. If there is one, the
+    ride stays open to join until its planned length has passed.
+  - **One account has one seat on the instance**, in any room: taking a seat in another gives up the
+    first.
+  - **A rider a moderator removes from the ride's room is kept out of the ride** until its planned
+    length has passed, whatever room it has. An appeal that is upheld lets them back, and so does
+    `event-let-back <event id> <athlete id>`. A room they were removed from, while it runs, still
+    keeps them out until it ends.
+
   An instance holds at most 100 rides that riders are shown; `event-add` refuses one more. After a
-  restore, run `event-list` and cancel again any ride you cancelled since that backup was made.
+  restore, run `event-list` and cancel again any ride you cancelled since that backup was made, and
+  see [what else a restore undoes](#after-any-restore-suspensions-and-removals-made-since-the-snapshot).
+  Keep the clock of the machine right: a removal is deleted when its ride's end has passed by that
+  clock, and a clock put right again does not bring it back.
 - **The source offer**: `GET /source` names the exact source of the running build (AGPL-3.0 §13, ADR
   0036 D-6). An operator who modified the instance sets `OYL_INSTANCE_SOURCE_URL` to their own.
 - **Privacy**: Cloudflare terminates TLS on the tunnel's path and can see the instance's traffic in

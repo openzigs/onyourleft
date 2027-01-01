@@ -93,7 +93,7 @@ export const ERROR_STATUS = {
   not_suspended: 409,
   already_appealed: 409,
   race_without_result: 409,
-  // #5130: the ride is cancelled, or more than 30 minutes away.
+  // #5130: the ride is cancelled, could not start (#5131), or is more than 30 minutes away.
   event_not_open: 409,
   job_running: 409,
   picture_source_unavailable: 409,
@@ -206,7 +206,7 @@ const MESSAGES: Record<ErrorCode, string> = {
     'Group rides are for riders who are 18 or over. Say so on your account page first.',
   cannot_take_part: 'This account cannot take part in group rides on this server now.',
   event_not_open:
-    'That ride is not open to join: it is cancelled, or starts in more than 30 minutes.',
+    'That ride is not open to join: it is cancelled, could not start, or starts in more than 30 minutes.',
   race_without_result:
     'That race is over without a result: it was interrupted, or never ridden to the line.',
   key_in_use: 'That device key is already registered here.',

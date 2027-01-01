@@ -257,17 +257,268 @@ describe('when *Join* is open', () => {
   });
 });
 
-describe('who may join', () => {
-  it('is nobody yet on a running instance: the events’ own switch does not serve it', async () => {
-    const w = await start(20, { config: { legal: EVENTS_ON.config.legal } });
+describe('which events keep places back (#5131, D-1.8)', () => {
+  it('is those planned or moved, from the given time before their start until their planned end', async () => {
+    const w = await start();
+    const now = WORLD_STARTS + 100_000;
+    await w.freshRead(async (store) => {
+      for (const [id, startsAt, endsAt] of [
+        ['a', now + 29 * 60, now + 3_600],
+        ['b', now + 31 * 60, now + 3_600],
+        ['c', now - 3_600, now + 1],
+        ['d', now - 3_600, now],
+        ['f', now + 60, now + 3_600],
+      ] as const) {
+        await store.putEvent(eventFixture({ id: id.repeat(32), startsAt, endsAt }));
+      }
+      await store.cancelEvent('f'.repeat(32), now);
+      const kept = await store.listEventsKeptBack(now, now + 30 * 60);
+      expect(kept.map((each) => each.eventId)).toEqual(['c'.repeat(32), 'a'.repeat(32)]);
+    });
+  });
+});
+
+describe('an instance with no place for its room (#5131, D-1.8)', () => {
+  const pageOf = async (w: IdentityInstance, token: string, id = ID) => {
+    const page = (await w.call('GET', `/v1/events/${id}`, { token })).body as {
+      event: { opening: string; state: string };
+    };
+    const list = (await w.call('GET', '/v1/events', { token })).body as {
+      events: { eventId: string; opening: string }[];
+    };
+    const listed = list.events.find((each) => each.eventId === id);
+    expect(listed?.opening).toBe(page.event.opening);
+    return page.event;
+  };
+
+  it('says it waits, from when it can be joined, until it has a room', async () => {
+    let full = true;
+    const w = await start(45, { eventRoomsFull: () => full });
     const { token } = await riderIn(w);
-    expect((await w.call('GET', `/v1/events/${ID}`, { token })).status).toBe(200);
-    const nowhere = await w.call('POST', '/v1/no-such-route', { token });
-    expect(nowhere.status).toBe(404);
-    expect(await w.call('POST', JOIN, { token })).toEqual(nowhere);
-    expect(rooms(w)).toEqual([]);
+    // Not open yet, so it waits for nothing.
+    expect((await pageOf(w, token)).opening).toBe('as-planned');
+    w.clock.ms += 20 * MINUTE;
+    expect((await pageOf(w, token)).opening).toBe('waiting');
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('instance_full');
+    full = false;
+    expect((await pageOf(w, token)).opening).toBe('as-planned');
+    expect((await w.call('POST', JOIN, { token })).status).toBe(200);
+    // The instance is full again, and this ride has its room.
+    full = true;
+    expect((await pageOf(w, token)).opening).toBe('as-planned');
+    expect((await pageOf(w, token, OTHER)).opening).toBe('waiting');
+    await w.freshRead((store) => store.cancelEvent(OTHER, WORLD_STARTS));
+    expect((await pageOf(w, token, OTHER)).opening).toBe('as-planned');
   });
 
+  it('is over, and says it could not start until its length has passed', async () => {
+    let full = false;
+    const w = await start(20, { eventRoomsFull: () => full });
+    const { token } = await riderIn(w);
+    const startsAt = WORLD_STARTS + 1_200;
+    const never = async (at: number, startedBy: number) =>
+      (await w.freshRead((store) => store.listEventsNeverOpened(at, startedBy))).map(
+        ({ eventId, endsAt }) => {
+          expect(endsAt).toBe(startsAt + 3_600);
+          return eventId;
+        },
+      );
+    expect(await never(startsAt, startsAt - 1)).toEqual([]);
+    expect(await never(startsAt + 3_600, startsAt)).toEqual([]);
+    expect(await never(startsAt, startsAt)).toEqual([ID, OTHER]);
+    // One that has had a room is none of them, its room over or not.
+    await w.call('POST', `/v1/events/${OTHER}/join`, { token });
+    expect(await never(startsAt, startsAt)).toEqual([ID]);
+    expect(await w.freshRead((store) => store.endEventNeverOpened(OTHER))).toBe(false);
+    expect(await w.freshRead((store) => store.endEventNeverOpened(ID))).toBe(true);
+    expect(await w.freshRead((store) => store.endEventNeverOpened(ID))).toBe(false);
+    expect(await pageOf(w, token)).toMatchObject({ state: 'over', opening: 'could-not-start' });
+    // Not that the instance is full, and to try again.
+    full = true;
+    expect(codeOf(await w.call('POST', JOIN, { token }))).toBe('event_not_open');
+    w.clock.ms = (startsAt + 3_600) * 1000;
+    expect((await w.call('GET', `/v1/events/${ID}`, { token })).status).toBe(404);
+  });
+});
+
+describe('a rider a moderator removed (#5131, D-1.8)', () => {
+  /** Two riders in the event's first room, which then closes; the second opens its next. */
+  async function removed() {
+    const w = await start();
+    const ann = await riderIn(w);
+    const bob = await riderIn(w);
+    const first = roomOf(await w.call('POST', JOIN, { token: ann.token }));
+    await w.call('POST', JOIN, { token: bob.token });
+    const remove = (roomId: string, at: number, target = ann) =>
+      w.freshRead((store) =>
+        store.moderate({
+          action: 'remove_from_room',
+          actorAthleteId: bob.athleteId,
+          targetAthleteId: target.athleteId,
+          reportId: null,
+          reason: 'Abusive in the room',
+          at,
+          roomId,
+          statement: {
+            facts: 'Facts',
+            decidedOn: 'report',
+            legalGround: null,
+            termsGround: 'Terms 2',
+            notifierNamed: null,
+            moderatorConflict: false,
+            endsAt: null,
+          },
+        }),
+      );
+    const done = await remove(first, WORLD_STARTS + 5);
+    if (done.outcome !== 'applied') throw new Error('not removed');
+    /** An appeal of Ann's about one removal, upheld. */
+    const appeal = async (about: number, at: number) => {
+      const filed = await w.freshRead((store) =>
+        store.putAppeal({
+          statementLogId: about,
+          appellantAthleteId: ann.athleteId,
+          grounds: 'Another rider',
+          filedAt: at,
+        }),
+      );
+      if (filed.outcome !== 'filed') throw new Error('no appeal was filed');
+      await w.freshRead((store) =>
+        store.decideAppeal({
+          appealId: filed.appealId,
+          actorAthleteId: bob.athleteId,
+          outcome: 'reversed',
+          decision: 'It was another rider',
+          at,
+        }),
+      );
+    };
+    /** And from the event's next room, which Bob opens. */
+    const removedAgain = async (at: number, from = first) => {
+      await w.rooms.roomLetGo(from, 'closed');
+      const next = roomOf(await w.call('POST', JOIN, { token: bob.token }));
+      const again = await remove(next, at);
+      if (again.outcome !== 'applied') throw new Error('not removed again');
+      return { next, logId: again.logId };
+    };
+    return { w, ann, bob, first, remove, appeal, removedAgain, logId: done.logId };
+  }
+
+  it('does not come back through the event’s next room, by *Join* or on the way in they had', async () => {
+    const { w, ann, bob, first } = await removed();
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('not_found');
+    await w.rooms.roomLetGo(first, 'closed');
+    const next = roomOf(await w.call('POST', JOIN, { token: bob.token }));
+    expect(next).not.toBe(first);
+    expect(await w.call('POST', JOIN, { token: ann.token })).toEqual(
+      await w.call('POST', `/v1/events/${'0'.repeat(32)}/join`, { token: ann.token }),
+    );
+    // Her *Join* before the removal still stands for the event, and is not enough.
+    expect(w.eventAdmissions.holds(ann.athleteId, ID)).toBe(true);
+    expect(codeOf(await ticketFor(w, ann.token, next))).toBe('not_found');
+    expect((await ticketFor(w, bob.token, next)).status).toBe(200);
+    // Another event is another event.
+    const other = await w.call('POST', `/v1/events/${OTHER}/join`, { token: ann.token });
+    expect(other.status).toBe(200);
+  });
+
+  it('is told of it in their export, and nobody else is; it ends with the event, and goes with the account', async () => {
+    const { w, ann, bob } = await removed();
+    const startsAt = WORLD_STARTS + 1_200;
+    const removals = async (token: string) =>
+      ((await w.call('GET', '/v1/account/export', { token })).body as { eventRemovals: unknown })
+        .eventRemovals;
+    const hers = [{ eventId: ID, removedAt: WORLD_STARTS + 5, endsAt: startsAt + 3_600 }];
+    expect(await removals(ann.token)).toEqual(hers);
+    expect(await removals(bob.token)).toEqual([]);
+    const sweep = (at: number) => w.freshRead((store) => store.deleteEndedEventRemovals(at));
+    expect(await sweep(startsAt + 3_599)).toBe(0);
+    expect(await removals(ann.token)).toEqual(hers);
+    await w.freshRead((store) => store.eraseAthlete(ann.athleteId));
+    expect(await w.freshRead((store) => store.isRemovedFromEvent(ID, ann.athleteId))).toBe(false);
+    expect(await sweep(startsAt + 3_600)).toBe(0);
+  });
+
+  it('ends when the event has', async () => {
+    const { w, ann } = await removed();
+    const end = WORLD_STARTS + 1_200 + 3_600;
+    expect(await w.freshRead((store) => store.deleteEndedEventRemovals(end))).toBe(1);
+    expect(await w.freshRead((store) => store.isRemovedFromEvent(ID, ann.athleteId))).toBe(false);
+  });
+
+  it('comes back when the operator lets them, and when their appeal is upheld', async () => {
+    const byOperator = await removed();
+    const cat = await riderIn(byOperator.w);
+    await byOperator.remove(byOperator.first, WORLD_STARTS + 5, cat);
+    const back = (id: string) =>
+      byOperator.w.freshRead((store) => store.letBackIntoEvent(id, byOperator.ann.athleteId));
+    expect(await back(OTHER)).toBe(false);
+    expect(await back(ID)).toBe(true);
+    expect(await back(ID)).toBe(false);
+    const joined = await byOperator.w.call('POST', JOIN, { token: byOperator.ann.token });
+    expect(joined.status).toBe(200);
+    expect((await ticketFor(byOperator.w, byOperator.ann.token, roomOf(joined))).status).toBe(200);
+    // And nobody else: another rider's removals stand, the room's own as well.
+    expect(
+      await byOperator.w.freshRead((store) => store.isRemovedFromEvent(ID, cat.athleteId)),
+    ).toBe(true);
+    const database = openDatabase(byOperator.w.path);
+    expect(database.prepare('SELECT athlete_id FROM room_removal').all()).toEqual([
+      { athlete_id: cat.athleteId },
+    ]);
+    database.close();
+    await byOperator.w.close();
+
+    const { w, ann, remove, appeal, removedAgain, logId } = await removed();
+    // Removed again, from the next room: the first appeal lifts the first removal alone.
+    const again = await removedAgain(WORLD_STARTS + 9);
+    // Another rider, removed in the same second.
+    const dee = await riderIn(w);
+    await remove(again.next, WORLD_STARTS + 9, dee);
+    await appeal(logId, WORLD_STARTS + 10);
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('not_found');
+    await appeal(again.logId, WORLD_STARTS + 11);
+    expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+    expect(await w.freshRead((store) => store.isRemovedFromEvent(ID, dee.athleteId))).toBe(true);
+  });
+
+  it('is still kept out by an older removal when an appeal lifts the newest', async () => {
+    const { w, ann, remove, appeal, removedAgain, logId } = await removed();
+    const again = await removedAgain(WORLD_STARTS + 9);
+    // A newer one, which is another rider's.
+    const dee = await riderIn(w);
+    await remove(again.next, WORLD_STARTS + 10, dee);
+    const removals = () => w.freshRead((store) => store.listEventRemovals(ann.athleteId));
+    const endsAt = WORLD_STARTS + 1_200 + 3_600;
+    expect(await removals()).toEqual([{ eventId: ID, removedAt: WORLD_STARTS + 9, endsAt }]);
+    await appeal(again.logId, WORLD_STARTS + 10);
+    expect(await removals()).toEqual([{ eventId: ID, removedAt: WORLD_STARTS + 5, endsAt }]);
+    expect(codeOf(await w.call('POST', JOIN, { token: ann.token }))).toBe('not_found');
+    await appeal(logId, WORLD_STARTS + 11);
+    expect(await removals()).toEqual([]);
+    expect((await w.call('POST', JOIN, { token: ann.token })).status).toBe(200);
+  });
+
+  it('is kept out by the newest of several older removals', async () => {
+    const { w, ann, appeal, removedAgain } = await removed();
+    const second = await removedAgain(WORLD_STARTS + 7);
+    const third = await removedAgain(WORLD_STARTS + 9, second.next);
+    await appeal(third.logId, WORLD_STARTS + 10);
+    const [left] = await w.freshRead((store) => store.listEventRemovals(ann.athleteId));
+    expect(left?.removedAt).toBe(WORLD_STARTS + 7);
+  });
+
+  it('has nothing written again by an appeal decided once the event has ended', async () => {
+    const { w, ann, appeal, removedAgain } = await removed();
+    const again = await removedAgain(WORLD_STARTS + 9);
+    const end = WORLD_STARTS + 1_200 + 3_600;
+    await w.freshRead((store) => store.deleteEndedEventRemovals(end));
+    await appeal(again.logId, end);
+    expect(await w.freshRead((store) => store.listEventRemovals(ann.athleteId))).toEqual([]);
+  });
+});
+
+describe('who may join', () => {
   it('needs the rider to have said they are 18 or over', async () => {
     const w = await start();
     const { token } = await riderIn(w, false);

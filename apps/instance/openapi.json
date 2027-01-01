@@ -871,7 +871,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "`onyourleft.instance-account` version 1: `athlete`, `earlierHealthDataConsents` (each consent to health data a later wording superseded, with its version and when it was given and superseded, #3982), `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks` (each by its handle and the name shown; `blockedAthleteId` is `null` unless you gave that id), `reports` (`targetAthleteId` is `null` for one made from inside a room, which `roomId` names), `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `analysisSent` (what each write-up job the instance still keeps sent a hosted service, after masking, #1741), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`."
+                  "description": "`onyourleft.instance-account` version 1: `athlete`, `earlierHealthDataConsents` (each consent to health data a later wording superseded, with its version and when it was given and superseded, #3982), `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks` (each by its handle and the name shown; `blockedAthleteId` is `null` unless you gave that id), `reports` (`targetAthleteId` is `null` for one made from inside a room, which `roomId` names), `eventRemovals` (the upcoming group rides a moderator removed you from, until each ends), `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `analysisSent` (what each write-up job the instance still keeps sent a hosted service, after masking, #1741), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`."
                 }
               }
             }
@@ -6964,7 +6964,7 @@
     "/v1/events": {
       "get": {
         "operationId": "listEvents",
-        "summary": "The upcoming group rides, soonest first, at most 100 (ADR 0128). Each until its planned length has passed, and a cancelled one until its start has. Times are Unix seconds, and `now` is the instance’s own. Never who is coming, how many, or who planned it. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "summary": "The upcoming group rides, soonest first, at most 100 (ADR 0128). Each until its planned length has passed, and a cancelled one until its start has. `opening` is `waiting` while the instance has no place for its room, and `could-not-start` on one that is over because it never had. Times are Unix seconds, and `now` is the instance’s own. Never who is coming, how many, or who planned it. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
         "security": [
           {
             "session": []
@@ -7049,6 +7049,14 @@
                           },
                           "drafting": {
                             "type": "boolean"
+                          },
+                          "opening": {
+                            "type": "string",
+                            "enum": [
+                              "as-planned",
+                              "waiting",
+                              "could-not-start"
+                            ]
                           }
                         },
                         "required": [
@@ -7064,7 +7072,8 @@
                           "lengthMetres",
                           "climbMetres",
                           "seats",
-                          "drafting"
+                          "drafting",
+                          "opening"
                         ],
                         "additionalProperties": false
                       }
@@ -7212,6 +7221,14 @@
                         "drafting": {
                           "type": "boolean"
                         },
+                        "opening": {
+                          "type": "string",
+                          "enum": [
+                            "as-planned",
+                            "waiting",
+                            "could-not-start"
+                          ]
+                        },
                         "routeSha256": {
                           "type": "string"
                         },
@@ -7239,6 +7256,7 @@
                         "climbMetres",
                         "seats",
                         "drafting",
+                        "opening",
                         "routeSha256",
                         "grades"
                       ],
@@ -7292,7 +7310,7 @@
     "/v1/events/{eventId}/join": {
       "post": {
         "operationId": "joinEvent",
-        "summary": "Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. ⚠️ Served by no instance yet, whatever its settings: the limits of #5131 come first. Refused about the caller first: `cannot_take_part`, then `adult_unconfirmed`. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
+        "summary": "Join an upcoming group ride (#5130), from 30 minutes before its start until its planned length has passed. The first *Join* makes its one room, which holds every rider on the start line and starts by its own clock. Who joined is written nowhere. Taking a seat in its room gives up the seat the account has in any other room. Refused `instance_full` while the instance has no place for the room, which it waits for until 15 minutes after the start. Refused about the caller first: `cannot_take_part`, then `adult_unconfirmed`. Only on an instance whose operator set `OYL_INSTANCE_EVENTS` to `on`; elsewhere this address has no route.",
         "parameters": [
           {
             "name": "eventId",
@@ -11616,6 +11634,7 @@
                               "room_open",
                               "event_added",
                               "event_cancelled",
+                              "event_removal_lifted",
                               "model_key_set",
                               "model_key_clear",
                               "instance_key_init",

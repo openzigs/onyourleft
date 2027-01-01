@@ -61,6 +61,7 @@ import {
   plannedEnd,
   type Checked,
 } from '../events/plan.ts';
+import { halfOf, passesHalfOf, type ReserveCeilings } from '../events/reserve.ts';
 import { createRooms } from '../rooms/rooms.ts';
 import { readServerConfig } from '../server-config.ts';
 import { forgetRunState, integrityOk, rowCounts, vacuumInto } from '../store/backup.ts';
@@ -93,6 +94,7 @@ import { createSync } from '../sync/sync.ts';
  * | `event-add --courses <file> --course <id> --name <text> --start <instant> --laps <n>\|--minutes <n> …` | an upcoming group ride, its course's figures read from the release's `event-courses.json` (#5129, ADR 0128) |
  * | `event-cancel <id>` | one cancelled: riders are told until its start has passed |
  * | `event-list` | what riders are shown, with each id |
+ * | `event-let-back <event id> <athlete id>` | a rider a moderator removed from one may join it again (#5131) |
  * | `model-key set --url https://… --model <name>` | the instance's one hosted model key, read from standard input, sealed under `OYL_INSTANCE_SECRET_KEY`, held for the operator: the athlete whose device holds `OYL_INSTANCE_OWNER_KEY` (#1097, ADR 0046 Q9) |
  * | `model-key status` | the hosted key's URL and model, that a key is held, and whether this secret opens it — never the key |
  * | `model-key clear` | the hosted key gone, scrubbed from the database's free pages and its log |
@@ -127,7 +129,7 @@ import { createSync } from '../sync/sync.ts';
  * `instance-key show`, `phone-alerts test` and `account-erase` without `--confirm` change nothing
  * and log nothing.
  *
- * - **A change to rows** (`room-open`, `event-add`, `event-cancel`, `model-key set|clear`, the
+ * - **A change to rows** (`room-open`, `event-add`, `event-cancel`, `event-let-back`, `model-key set|clear`, the
  *   `instance-key` changes, `load-accounts`, `account-erase --confirm`) runs
  *   inside `SqlStore.recordOperatorAction`, so the change and its entry
  *   commit together or not at all; a refusal found there is logged
@@ -2059,8 +2061,12 @@ export interface EventAddOptions {
   readonly seats?: number;
   readonly drafting?: string;
   readonly kind?: string;
+  /** The instance's own ceilings, from its settings (#5131): none is no bound. */
+  readonly ceilings?: ReserveCeilings;
   readonly now?: () => Date;
 }
+
+const NO_EVENT_ID = 'An event’s id is 32 lower-case hex digits: event-list shows it.';
 
 /** What an event's command says of it: the operator's own words back, and its id, which `event-cancel` needs. */
 const eventReport = (event: ListedEvent) => ({
@@ -2098,6 +2104,7 @@ export async function eventAdd(paths: DataPaths, options: EventAddOptions) {
   if (!Number.isInteger(seats) || seats < EVENT_SEATS.minimum || seats > EVENT_SEATS.maximum) {
     throw new CommandError('--seats is a whole number from 20 to 50. Nothing was written.');
   }
+  const ceilings = options.ceilings ?? {};
   const now = secondsOf(options.now);
   const name = checked(eventName(options.name));
   const startsAt = checked(eventStart(options.start, now));
@@ -2149,6 +2156,16 @@ export async function eventAdd(paths: DataPaths, options: EventAddOptions) {
             `This instance has ${String(MAXIMUM_LISTED_EVENTS)} upcoming group rides, which is as many as it may. Nothing was written.`,
           );
         }
+        // #5131 (ADR 0128 D-1.8): at most half of either ceiling is kept back.
+        const planned = shown.filter((each) => each.state === 'planned' || each.state === 'moved');
+        const passed = passesHalfOf(event, planned, ceilings);
+        if (passed !== undefined) {
+          return new Refused(
+            passed === 'rooms'
+              ? 'With the other rides planned for that time, it would keep back more than half of OYL_INSTANCE_MAX_ROOMS_RUNNING. Nothing was written.'
+              : 'With the other rides planned for that time, it would keep back more than half of OYL_INSTANCE_MAX_RIDERS_SEATED: give it fewer --seats, or another time. Nothing was written.',
+          );
+        }
         await inside.putEvent(event);
         return undefined;
       },
@@ -2158,13 +2175,52 @@ export async function eventAdd(paths: DataPaths, options: EventAddOptions) {
   } finally {
     await store.close();
   }
-  return { command: 'event-add', event: eventReport(event) };
+  return {
+    command: 'event-add',
+    event: eventReport(event),
+    // What it was held to, so that a command run without the instance's
+    // settings shows that it was held to nothing.
+    mayKeepBack: {
+      rooms: ceilings.rooms === undefined ? null : halfOf(ceilings.rooms),
+      seats: ceilings.seated === undefined ? null : halfOf(ceilings.seated),
+    },
+  };
+}
+
+/**
+ * `event-let-back` (#5131, D-1.8): a rider a moderator removed may join the
+ * event again. ⚠️ A room they were removed from, while it runs, keeps them out
+ * until it is over (`room/core/room.ts` §`remove`).
+ */
+export async function eventLetBack(
+  paths: DataPaths,
+  eventId: string,
+  athleteId: string,
+  now?: () => Date,
+) {
+  if (!/^[0-9a-f]{32}$/.test(eventId)) throw new CommandError(NO_EVENT_ID);
+  const store = openServingStore(paths.database);
+  try {
+    await asOperatorAction(
+      store,
+      'event_removal_lifted',
+      async (inside) =>
+        (await inside.letBackIntoEvent(eventId, athleteId))
+          ? undefined
+          : new Refused('No rider with that id is kept out of an event with that id.'),
+      () => null,
+      now,
+    );
+  } finally {
+    await store.close();
+  }
+  return { command: 'event-let-back', id: eventId };
 }
 
 /** `event-cancel` (#5129, D-4.5): the event keeps its row, and says it is cancelled until its start. */
 export async function eventCancel(paths: DataPaths, eventId: string, now?: () => Date) {
   if (!/^[0-9a-f]{32}$/.test(eventId)) {
-    throw new CommandError('An event’s id is 32 lower-case hex digits: event-list shows it.');
+    throw new CommandError(NO_EVENT_ID);
   }
   const store = openServingStore(paths.database);
   try {

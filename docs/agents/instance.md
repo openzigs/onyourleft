@@ -546,7 +546,15 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         the sealed reads, which leave no row that says who
                         asked (`route-kit.ts` §`leavesNoTrace`) and answer
                         about one event in one size. The `event` row names no
-                        rider
+                        rider. Since #5130 the first *Join* makes the event's
+                        one room, started by its clock; who joined is in
+                        `admissions.ts`, in MEMORY only, and in no
+                        `room_member` row. Since #5131 `reserve.ts` says what
+                        is kept back for an event, at most half of a ceiling
+                        (the router holds it, and one seat for an account);
+                        `event_removal` keeps a moderator's removal until the
+                        event ends; `instance.ts` looks every 15 s for
+                        cancelled events and ones that could not start
     src/voice/          a Discord voice channel per private room (#874,
                         spike 0017 option A): `discord.ts` the ONE module
                         that talks to Discord — REST over the platform's

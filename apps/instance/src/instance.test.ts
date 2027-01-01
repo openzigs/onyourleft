@@ -28,7 +28,12 @@ import { readAnalysisModelSettings, readHistorySettings, type Config } from './c
 import { startFakeModelServer, type ScriptedReply } from './analysis/fake-model-server-testing.ts';
 import type { Resolver } from './history/address.ts';
 import { RETRY_PERIOD_MS } from './history/history.ts';
-import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
+import {
+  EVENT_CHECK_PERIOD_MS,
+  startInstance,
+  type InstanceOptions,
+  type StartedInstance,
+} from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
 import { testConfig } from './instance-testing.ts';
 import { NO_LEGAL_SETTINGS } from './legal.ts';
@@ -280,6 +285,12 @@ describe('the running instance forgets every rate-limited address when its windo
     // The room connections' sessions are asked after on the next even second.
     const sessionsAsked = pending.find((entry) => entry.at === clock.ms + ROOM_SESSIONS_PERIOD_MS);
     pending.splice(pending.indexOf(sessionsAsked!), 1);
+    // #5131: and the upcoming rides' round, with events off too, since it
+    // deletes the removals whose ride has ended.
+    const eventsRound = pending.find(
+      (entry) => entry.at === Math.ceil(clock.ms / EVENT_CHECK_PERIOD_MS) * EVENT_CHECK_PERIOD_MS,
+    );
+    pending.splice(pending.indexOf(eventsRound!), 1);
     expect(pending).toHaveLength(5);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
@@ -324,8 +335,9 @@ describe('the running instance forgets every rate-limited address when its windo
     await instance.stop();
     running = undefined;
     // Every sweep is stopped: the rate limits', the rooms', the jobs', the
-    // notices', the owed recovery notices' and the room connections'.
-    expect(cleared).toBe(6);
+    // notices', the owed recovery notices', the upcoming rides' and the room
+    // connections'.
+    expect(cleared).toBe(7);
     // The last is stopped once no rider is in a room.
     expect(lastCleared).toBe(sessionsAsked);
     expect(pending).toHaveLength(0);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { DEFAULT_BLOBS_PATH, DEFAULT_DATABASE_PATH } from '../server-config.ts';
+import { DEFAULT_BLOBS_PATH, DEFAULT_DATABASE_PATH, readEventCeilings } from '../server-config.ts';
 import {
   accountErase,
   adminAddressNew,
@@ -15,6 +15,7 @@ import {
   CommandError,
   eventAdd,
   eventCancel,
+  eventLetBack,
   eventList,
   OFF_BOX_FAILED,
   instanceKey,
@@ -45,6 +46,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   event-add --courses <event-courses.json> --course <id> --name <text> --start <date and time with offset> --laps <n>|--minutes <n> [--seats 20-50] [--drafting on|off]   (an upcoming group ride)
   event-cancel <id>
   event-list
+  event-let-back <event id> <athlete id>   (a rider a moderator removed from it may join it again)
   model-key set --url https://… --model <name>   (the key on standard input)
   model-key status
   model-key clear
@@ -98,6 +100,9 @@ export async function runCommand(
     readonly secretsDirectory?: string | undefined;
     /** `OYL_INSTANCE_ADMIN_LOOPBACK_PORT`: the port of the pages on this machine, for `setup-code` (#2784) and `admin-code` (#5122). */
     readonly loopbackPort?: string | undefined;
+    /** `OYL_INSTANCE_MAX_ROOMS_RUNNING` and `OYL_INSTANCE_MAX_RIDERS_SEATED`: what `event-add` may keep back half of (#5131). */
+    readonly maxRoomsRunning?: string | undefined;
+    readonly maxRidersSeated?: string | undefined;
   },
 ): Promise<number> {
   const paths: DataPaths = {
@@ -201,8 +206,13 @@ export async function runCommand(
           start: text('--start'),
         };
         if (args.length > 0) throw new CommandError(USAGE);
+        // The instance's own settings (#5131): this process is another, and reads them itself.
+        const ceilings = readEventCeilings(env);
+        const [wrong] = ceilings.problems;
+        if (wrong !== undefined) throw new CommandError(`${wrong} Nothing was written.`);
         report = await eventAdd(paths, {
           ...given,
+          ceilings,
           ...(laps === undefined ? {} : { laps }),
           ...(minutes === undefined ? {} : { minutes }),
           ...(seats === undefined ? {} : { seats }),
@@ -219,6 +229,11 @@ export async function runCommand(
       case 'event-list': {
         if (args.length > 0) throw new CommandError(USAGE);
         report = await eventList(paths);
+        break;
+      }
+      case 'event-let-back': {
+        if (args.length !== 2) throw new CommandError(USAGE);
+        report = await eventLetBack(paths, args[0] as string, args[1] as string);
         break;
       }
       case 'model-key': {

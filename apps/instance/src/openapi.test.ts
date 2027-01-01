@@ -1164,7 +1164,7 @@ describe('every route answers with the shape its entry declares', () => {
       // #788: public rooms on, so their routes answer their success.
       ...PUBLIC_ROOMS_ON,
       // #5129: and upcoming group rides.
-      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true }, eventJoins: true },
+      config: { legal: { ...PUBLIC_ROOMS_ON.config.legal, events: true } },
       analysis: {
         engine: INSTANT_ENGINE,
         // #1243: a re-plan that keeps the workout at once.

@@ -23,7 +23,7 @@
  * | 4003 | `ticket-refused` | the ticket is unknown, expired, for another room, **or already spent** |
  * | 4004 | `room-full` | the room holds its capacity |
  * | 4005 | `room-closed` | the room has finished or closed, or the race is running and this rider was not in it |
- * | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
+ * | 4006 | `replaced` | the same athlete connected again, here or in another room (#5131); the newer socket is the rider |
  * | 4007 | `instance-full` | the instance holds as many riders seated, rooms running or room sockets as its operator set (#3749); never a rider rejoining a seat they hold |
  * | 4008 | `too-slow` | the client stopped reading: its unsent bytes passed the limit (backpressure, #780) |
  *
@@ -78,6 +78,10 @@ export function closeFrames(out: readonly Outbound[]): Map<ConnectionId, CloseFr
   }
   for (const o of out) {
     if (o.kind !== 'close') continue;
+    if (o.replaced === true) {
+      frames.set(o.connection, REPLACED);
+      continue;
+    }
     const reason = o.refusal ?? refused.get(o.connection);
     if (reason !== undefined) frames.set(o.connection, REFUSAL_CLOSE[reason]);
     else if ([...welcomed].some((c) => c !== o.connection)) frames.set(o.connection, REPLACED);

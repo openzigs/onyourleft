@@ -42,7 +42,8 @@ export interface RoomConnections {
 export interface RoomSessions {
   /**
    * What `ticket` admits to `roomId`, spent; `undefined` when it does not, or
-   * its session has ended. Rejects when the store cannot be read.
+   * its session has ended, or its rider was removed from the room since it was
+   * minted (#5131). Rejects when the store cannot be read.
    */
   admit(roomId: string, ticket: string, socketId: string): Promise<Admission | undefined>;
   /** The room has seated `socketId`, by the ticket last admitted on it. */
@@ -55,7 +56,7 @@ export interface RoomSessions {
 
 export function createRoomSessions(options: {
   readonly tickets: Pick<TicketBook, 'spend'>;
-  readonly store: Pick<SqlStore, 'unrevokedSessions'>;
+  readonly store: Pick<SqlStore, 'unrevokedSessions' | 'isRemovedFromRoom'>;
   readonly log: LogSink | undefined;
 }): RoomSessions {
   const { tickets, store, log } = options;
@@ -99,7 +100,10 @@ export function createRoomSessions(options: {
       // Before the wait, so that a socket gone meanwhile is forgotten.
       admitted.set(socketId, spent.sessionSha256);
       try {
-        if ((await unrevoked([spent.sessionSha256])).has(spent.sessionSha256)) {
+        if (
+          (await unrevoked([spent.sessionSha256])).has(spent.sessionSha256) &&
+          !(await store.isRemovedFromRoom(roomId, spent.admission.athleteId))
+        ) {
           return spent.admission;
         }
       } catch (error) {

@@ -334,6 +334,20 @@ export interface PlannedEvent {
   readonly createdAt: number;
 }
 
+/** An event whose places are kept back (#5131), and its open room. */
+export interface EventKeptBack {
+  readonly eventId: string;
+  readonly roomId: string | null;
+  readonly seats: number;
+}
+
+/** An athlete's removal from an event (#5131). Unix seconds. */
+export interface EventRemoval {
+  readonly eventId: string;
+  readonly removedAt: number;
+  readonly endsAt: number;
+}
+
 /** An event as a list reads it: everything but its grade steps. */
 export type ListedEvent = Omit<PlannedEvent, 'grades'>;
 
@@ -1220,6 +1234,8 @@ export const OPERATOR_ACTIONS = [
   // #5129 (ADR 0128 D-1.9): an upcoming group ride planned, or cancelled, from the host.
   'event_added',
   'event_cancelled',
+  // #5131 (ADR 0128 D-1.8): a removed rider let back into one, from the host.
+  'event_removal_lifted',
   'model_key_set',
   'model_key_clear',
   'instance_key_init',
@@ -1369,6 +1385,8 @@ export const OPERATOR_DETAILS: {
   // #5129: never the event's name, course or time.
   event_added: { words: ['ride'], counts: [] },
   event_cancelled: { words: [], counts: [] },
+  // #5131: never who, nor which ride.
+  event_removal_lifted: { words: [], counts: [] },
   model_key_set: { words: [], counts: [] },
   model_key_clear: { words: ['cleared', 'none_held'], counts: [], oneWord: true },
   instance_key_init: { words: [], counts: [] },
@@ -2976,7 +2994,8 @@ export interface SqlStore {
   /**
    * #5129: the events riders may see at `now`, by their start: one planned
    * or moved until its length has passed, and one cancelled until its start
-   * has (ADR 0128 D-4.5). One that is over is in no answer.
+   * has (ADR 0128 D-4.5). One that is over is in no answer, except one that
+   * could not start (#5131), which says so until its length has passed.
    */
   listEvents(now: number, limit: number): Promise<readonly ListedEvent[]>;
   /**
@@ -2990,6 +3009,35 @@ export interface SqlStore {
   hasOpenEventRoom(eventId: string): Promise<boolean>;
   /** #5130: the open rooms of events an operator cancelled, for the instance to end. */
   listOpenRoomsOfCancelledEvents(): Promise<readonly string[]>;
+  /**
+   * #5131: the events whose places are kept back at `now` — planned, starting
+   * by `startsBy` and not yet ended — each with its open room, where it has one.
+   */
+  listEventsKeptBack(now: number, startsBy: number): Promise<readonly EventKeptBack[]>;
+  /** #5131: the events that began by `startedBy`, have not ended at `now`, and never had a room. */
+  listEventsNeverOpened(
+    now: number,
+    startedBy: number,
+  ): Promise<readonly { readonly eventId: string; readonly endsAt: number }[]>;
+  /**
+   * #5131: an event {@link listEventsNeverOpened} names is over, because there
+   * was no place for its room. `false`, changing nothing, for one that has had
+   * a room meanwhile or is not planned any more.
+   */
+  endEventNeverOpened(eventId: string): Promise<boolean>;
+  /** #5131: whether a moderator removed this athlete from this event, whichever of its rooms it was in. */
+  isRemovedFromEvent(eventId: string, athleteId: string): Promise<boolean>;
+  /** #5131: this athlete's own removals from events, for their export. */
+  listEventRemovals(athleteId: string): Promise<readonly EventRemoval[]>;
+  /**
+   * #5131: the operator lets this athlete back into this event: its removal
+   * and that of each of its rooms go. `false` when there was none.
+   */
+  letBackIntoEvent(eventId: string, athleteId: string): Promise<boolean>;
+  /** #5131: deletes every removal from an event that has ended by `now`. How many. */
+  deleteEndedEventRemovals(now: number): Promise<number>;
+  /** #5131: the open room of the event `roomId` was made from, where that is another room. */
+  getOpenRoomOfSameEvent(roomId: string): Promise<string | undefined>;
   putRoom(room: Room): Promise<void>;
   getRoom(roomId: string): Promise<Room | undefined>;
   /** A room's course. A room is nobody's, so this is not athlete-scoped. */
@@ -3118,7 +3166,7 @@ export interface SqlStore {
   listOpenReports(): Promise<readonly Report[]>;
   /** One report by id, open or closed (#899: a dismissal reads the one it decides). */
   getReport(reportId: number): Promise<Report | undefined>;
-  /** Whether this athlete was removed from this room (#789): their ticket for it is refused. */
+  /** Whether this athlete was removed from this room (#789), or from the event it is a room of (#5131): their ticket for it is refused. */
   isRemovedFromRoom(roomId: string, athleteId: string): Promise<boolean>;
   /**
    * The athletes who block this one (#789): with {@link listBlocks}, everybody
@@ -5254,9 +5302,14 @@ async function letGradesGo(db: Kysely<InstanceDatabase>, roomId: string): Promis
 
 /** The events riders may see at `now` (#5129): see {@link SqlStore.listEvents}. */
 const shownAt = (now: number) =>
-  sql<boolean>`((state in ('planned', 'moved') and ends_at > ${now}) or (state = 'cancelled' and starts_at > ${now}))`;
+  sql<boolean>`(((state in ('planned', 'moved') or could_not_start = 1) and ends_at > ${now}) or (state = 'cancelled' and starts_at > ${now}))`;
 
-const eventFrom = (row: Omit<Selectable<EventTable>, 'grades'>): ListedEvent => ({
+/** An event no room was ever made for (#5131). */
+const neverOpened = sql<boolean>`not exists (select 1 from private_room where private_room.event_id = event.id)`;
+
+const eventFrom = (
+  row: Omit<Selectable<EventTable>, 'grades' | 'could_not_start'>,
+): ListedEvent => ({
   id: row.id,
   name: row.name,
   kind: row.kind,
@@ -5385,7 +5438,29 @@ async function applyToAthlete(
         .values({ room_id: action.roomId, athlete_id: target.id, removed_at: at })
         .onConflict((conflict) => conflict.columns(['room_id', 'athlete_id']).doNothing())
         .executeTakeFirst();
-      return (removed.numInsertedOrUpdatedRows ?? 0n) > 0n;
+      if ((removed.numInsertedOrUpdatedRows ?? 0n) === 0n) return false;
+      // #5131 (ADR 0128 D-1.8): an event outlives its rooms, so a removal from
+      // one of them is kept against the event too. The newest one stands.
+      await trx
+        .insertInto('event_removal')
+        .columns(['athlete_id', 'event_id', 'removed_at', 'ends_at'])
+        .expression((eb) =>
+          eb
+            .selectFrom('private_room')
+            .innerJoin('event', 'event.id', 'private_room.event_id')
+            .select([
+              sql<string>`${target.id}`.as('athlete_id'),
+              'event.id as event_id',
+              sql<number>`${at}`.as('removed_at'),
+              'event.ends_at as ends_at',
+            ])
+            .where('private_room.room_id', '=', action.roomId as string),
+        )
+        .onConflict((conflict) =>
+          conflict.columns(['athlete_id', 'event_id']).doUpdateSet({ removed_at: at }),
+        )
+        .execute();
+      return true;
     }
     case 'dismiss_report':
     case 'dismiss_own_report':
@@ -7676,6 +7751,120 @@ function storeOver(
         return rows.map((row) => row.room_id);
       }),
 
+    listEventsKeptBack: (now, startsBy) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('event')
+          .leftJoin('private_room', (join) =>
+            join
+              .onRef('private_room.event_id', '=', 'event.id')
+              .on('private_room.closed_at', 'is', null),
+          )
+          .select(['event.id', 'event.seats', 'private_room.room_id'])
+          .where('event.state', 'in', ['planned', 'moved'])
+          .where('event.starts_at', '<=', startsBy)
+          .where('event.ends_at', '>', now)
+          .orderBy('event.starts_at')
+          .orderBy('event.id')
+          .execute();
+        return rows.map((row) => ({ eventId: row.id, roomId: row.room_id, seats: row.seats }));
+      }),
+
+    listEventsNeverOpened: (now, startedBy) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('event')
+          .select(['id', 'ends_at'])
+          .where('state', 'in', ['planned', 'moved'])
+          .where('starts_at', '<=', startedBy)
+          .where('ends_at', '>', now)
+          .where(neverOpened)
+          .orderBy('id')
+          .execute();
+        return rows.map((row) => ({ eventId: row.id, endsAt: row.ends_at }));
+      }),
+
+    endEventNeverOpened: (eventId) =>
+      exclusive(async () => {
+        const result = await db
+          .updateTable('event')
+          .set({ state: 'over', could_not_start: 1 })
+          .where('id', '=', eventId)
+          .where('state', 'in', ['planned', 'moved'])
+          .where(neverOpened)
+          .executeTakeFirst();
+        return result.numUpdatedRows > 0n;
+      }),
+
+    isRemovedFromEvent: (eventId, athleteId) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('event_removal')
+          .select('athlete_id')
+          .where('event_id', '=', eventId)
+          .where('athlete_id', '=', athleteId)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
+    listEventRemovals: (athleteId) =>
+      exclusive(async () => {
+        const rows = await db
+          .selectFrom('event_removal')
+          .select(['event_id', 'removed_at', 'ends_at'])
+          .where('athlete_id', '=', athleteId)
+          .orderBy('removed_at')
+          .orderBy('event_id')
+          .execute();
+        return rows.map((row) => ({
+          eventId: row.event_id,
+          removedAt: row.removed_at,
+          endsAt: row.ends_at,
+        }));
+      }),
+
+    letBackIntoEvent: (eventId, athleteId) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const gone = await trx
+            .deleteFrom('event_removal')
+            .where('event_id', '=', eventId)
+            .where('athlete_id', '=', athleteId)
+            .executeTakeFirst();
+          if (gone.numDeletedRows === 0n) return false;
+          await trx
+            .deleteFrom('room_removal')
+            .where('room_id', 'in', (eb) =>
+              eb.selectFrom('private_room').select('room_id').where('event_id', '=', eventId),
+            )
+            .where('athlete_id', '=', athleteId)
+            .execute();
+          return true;
+        }),
+      ),
+
+    deleteEndedEventRemovals: (now) =>
+      exclusive(async () => {
+        const result = await db
+          .deleteFrom('event_removal')
+          .where('ends_at', '<=', now)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
+      }),
+
+    getOpenRoomOfSameEvent: (roomId) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('private_room as asked')
+          .innerJoin('private_room as open', 'open.event_id', 'asked.event_id')
+          .select('open.room_id')
+          .where('asked.room_id', '=', roomId)
+          .where('open.room_id', '!=', roomId)
+          .where('open.closed_at', 'is', null)
+          .executeTakeFirst();
+        return row?.room_id;
+      }),
+
     putRoom: (room) =>
       exclusive(async () => {
         await db
@@ -8232,7 +8421,16 @@ function storeOver(
           .where('room_id', '=', roomId)
           .where('athlete_id', '=', athleteId)
           .executeTakeFirst();
-        return row !== undefined;
+        if (row !== undefined) return true;
+        // #5131: or from the event the room is one of.
+        const fromEvent = await db
+          .selectFrom('event_removal')
+          .innerJoin('private_room', 'private_room.event_id', 'event_removal.event_id')
+          .select('event_removal.athlete_id')
+          .where('private_room.room_id', '=', roomId)
+          .where('event_removal.athlete_id', '=', athleteId)
+          .executeTakeFirst();
+        return fromEvent !== undefined;
       }),
 
     listBlockedBy: (athleteId) =>
@@ -8415,6 +8613,45 @@ function storeOver(
                 .where('room_id', '=', appealed.room)
                 .where('athlete_id', '=', appealed.target)
                 .where('removed_at', '=', appealed.at)
+                .execute();
+              // #5131: and, where the room was an event's, into the event.
+              await trx
+                .deleteFrom('event_removal')
+                .where('event_id', 'in', (eb) =>
+                  eb
+                    .selectFrom('private_room')
+                    .select(sql<string>`event_id`.as('event_id'))
+                    .where('room_id', '=', appealed.room as string)
+                    .where('event_id', 'is not', null),
+                )
+                .where('athlete_id', '=', appealed.target)
+                .where('removed_at', '=', appealed.at)
+                .execute();
+              // The event has one row for a rider, the newest removal's. An
+              // older one from another of its rooms that still stands keeps
+              // them out again.
+              await trx
+                .insertInto('event_removal')
+                .columns(['athlete_id', 'event_id', 'removed_at', 'ends_at'])
+                .expression((eb) =>
+                  eb
+                    .selectFrom('private_room as appealed_room')
+                    .innerJoin('event', 'event.id', 'appealed_room.event_id')
+                    .innerJoin('private_room as other', 'other.event_id', 'event.id')
+                    .innerJoin('room_removal', 'room_removal.room_id', 'other.room_id')
+                    .select([
+                      'room_removal.athlete_id',
+                      'event.id as event_id',
+                      'room_removal.removed_at',
+                      'event.ends_at',
+                    ])
+                    .where('appealed_room.room_id', '=', appealed.room as string)
+                    .where('room_removal.athlete_id', '=', appealed.target)
+                    .where('event.ends_at', '>', decision.at)
+                    .orderBy('room_removal.removed_at', 'desc')
+                    .limit(1),
+                )
+                .onConflict((conflict) => conflict.columns(['athlete_id', 'event_id']).doNothing())
                 .execute();
             }
           }

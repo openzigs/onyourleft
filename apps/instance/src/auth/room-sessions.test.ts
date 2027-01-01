@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { riderIn } from '../rooms/rooms-testing.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import { startIdentityInstance, testDevice, type IdentityInstance } from './identity-testing.ts';
@@ -58,6 +59,7 @@ async function anna() {
         reads.count += 1;
         return reads.run(asked);
       },
+      isRemovedFromRoom: (roomId, athleteId) => opened.isRemovedFromRoom(roomId, athleteId),
     },
     log: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
   });
@@ -112,6 +114,17 @@ describe('a ticket', () => {
     expect(await rooms.admit(ROOM, ticket(tablet.session), 's2')).toBeDefined();
   });
 
+  it('admits nobody removed from the room since it was minted (#5131)', async () => {
+    const { w, rooms, ticket, tablet } = await anna();
+    const early = ticket(tablet.session);
+    const database = openDatabase(w.path);
+    database.exec(`INSERT INTO room_removal SELECT 'another-room', id, 1 FROM athlete`);
+    expect(await rooms.admit(ROOM, ticket(tablet.session), 's1')).toBeDefined();
+    database.exec(`INSERT INTO room_removal SELECT '${ROOM}', id, 1 FROM athlete`);
+    database.close();
+    expect(await rooms.admit(ROOM, early, 's2')).toBeUndefined();
+  });
+
   it('admits nobody when it was minted with no session', async () => {
     const book = createTicketBook(
       () => 0,
@@ -121,7 +134,10 @@ describe('a ticket', () => {
     const { ticket } = book.mint(ROOM, admission);
     const rooms = createRoomSessions({
       tickets: book,
-      store: { unrevokedSessions: (asked) => Promise.resolve(new Set(asked)) },
+      store: {
+        unrevokedSessions: (asked) => Promise.resolve(new Set(asked)),
+        isRemovedFromRoom: () => Promise.resolve(false),
+      },
       log: undefined,
     });
     expect(await rooms.admit(ROOM, ticket, 's1')).toBeUndefined();

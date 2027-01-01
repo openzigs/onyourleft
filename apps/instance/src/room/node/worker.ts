@@ -70,16 +70,17 @@ const host = new RoomHost({
   pingIntervalMs: settings.pingIntervalMs,
   ...(settings.helloDeadlineMs === undefined ? {} : { helloDeadlineMs: settings.helloDeadlineMs }),
   // #3749: the instance's seat ceiling is the router's, which sees every worker.
-  onSeats: ({ seated, held, holders }) => send({ type: 'seats', seated, held, holders }),
-  onSocketSeated: (socketId) => send({ type: 'socket-seated', socketId }),
+  onSeats: (seats) => send({ type: 'seats', ...seats }),
+  onSocketSeated: (socketId, roomId, athleteId) =>
+    send({ type: 'socket-seated', socketId, roomId, athleteId }),
   ...(settings.seatCeiling === true
     ? {
         seatCeiling: {
-          take: () =>
+          take: (roomId) =>
             new Promise<boolean>((resolve) => {
               nextRequest += 1;
               seatsPending.set(nextRequest, resolve);
-              send({ type: 'seat-take', id: nextRequest });
+              send({ type: 'seat-take', id: nextRequest, roomId });
             }),
           release: () => send({ type: 'seat-release' }),
         },
@@ -171,6 +172,9 @@ process.on('message', (message: ToWorker, handle?: Socket) => {
       return;
     case 'remove':
       send({ type: 'removed', id: message.id, ok: host.remove(message.roomId, message.athleteId) });
+      return;
+    case 'give-up':
+      host.giveUp(message.roomId, message.athleteId, message.socketId);
       return;
     case 'disconnect':
       host.disconnect(message.socketId);
