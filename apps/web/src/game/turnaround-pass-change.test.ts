@@ -43,6 +43,7 @@ import {
   REVERSAL_AT_METRES,
   outAndBackRoute,
   reversalRoute,
+  turnThenCornerRoute,
 } from './route-fixtures-testing';
 import { sceneFrame, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
@@ -375,6 +376,42 @@ describe('the far pass of a way back to one side stands still — #4605', () => 
       const off = Math.min(...centre.map(({ along }) => Math.abs(along - tip)));
       expect(off, `rider at ${String(rider)} m`).toBeLessThan(0.05);
     }
+  });
+
+  it('places its points at a turn of exactly 150° as at one a tenth of a degree under', () => {
+    // Two straight legs there are 30° apart, the limit within which the
+    // corridor looks for a wide turn, and rounding finds one in some frames and
+    // none in the next. Its legs do not run along each other, so it is left out
+    // of them all (`terrain.ts` §`steadiedAtTurns`).
+    const ride = (degrees: number, along: number): number[] => {
+      const profile = reversalRoute(degrees, 'right');
+      const turn = profile.totalDistance / 2;
+      const { centre } = roadCorridor(profile, corridorOrigin(profile), turn + along);
+      return centre.map((point) => point.along - turn);
+    };
+    for (let along = -160; along <= -30; along += 1.3) {
+      const under = ride(149.9, along);
+      const points = ride(150, along);
+      expect(points).toHaveLength(under.length);
+      const apart = Math.max(...points.map((at, row) => Math.abs(at - (under[row] as number))));
+      expect(apart, `rider at ${String(along)} m`).toBeLessThan(0.05);
+    }
+  });
+
+  it.each([
+    ['160°, and 60° back 35 m after it', turnThenCornerRoute(160, -60, 35), 0],
+    ['160°, and straight on after it', turnThenCornerRoute(160, 0, REVERSAL_AT_METRES), 100],
+  ])('says it is near a turn only where the legs run along: %s', (_name, profile, frames) => {
+    // The corridor's two passes meet at both turns, and both have their points
+    // placed from the tip. Past the second corner the first road does not run
+    // back beside the way out, and the ground is not to be told that it does.
+    const origin = corridorOrigin(profile);
+    let near = 0;
+    for (let along = -150; along < 50; along += 2) {
+      const { steadied } = roadCorridor(profile, origin, REVERSAL_AT_METRES + along);
+      if (steadied === true) near += 1;
+    }
+    expect(near).toBe(frames);
   });
 
   it.each([

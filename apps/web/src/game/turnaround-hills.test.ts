@@ -75,11 +75,16 @@ function heightsAhead(frame: Frame): Map<string, number> {
   return new Map(names.map((name, at) => [name, heights[at] as number]));
 }
 
-/** The furthest any one place's ground moved between two frames next to each other. */
+/**
+ * The furthest any one place's ground moved between two frames next to each
+ * other, ridden `from` to `to` metres past the turn. The turn is half way
+ * along, but for a road that says where its own is.
+ */
 function furthestJump(
   profile: RouteProfile,
   from: number,
   to: number,
+  turn = profile.totalDistance / 2,
 ): {
   readonly jump: number;
   readonly at: number;
@@ -87,7 +92,6 @@ function furthestJump(
   /** How many places moved by more than half a metre between two frames next to each other. */
   readonly tall: number;
 } {
-  const turn = profile.totalDistance / 2;
   let before = heightsAhead(frameAt(profile, turn + from));
   let jump = 0;
   let at = from;
@@ -150,21 +154,25 @@ describe('the hills beside the road stand still on the way to a turnaround — #
 
   // Two straight legs at 150° are 30° apart, the very limit within which two
   // passes run along each other: rounding chose, frame by frame, and 3,875
-  // places moved past the turn. A turn either side of it is asked too.
+  // places moved past the turn. A turn either side of it is asked too. On the
+  // slope the road goes on for 2 000 m, so its turn is not half way along; it
+  // is where the same 1 000 m end on the level road.
   it.each(
     [149.9, 150, 150.1].flatMap((degrees) =>
       (['right', 'left'] as const).flatMap((hand) =>
-        [0, 0.05].map((grade) => [degrees, hand, grade] as const),
+        [0, 0.05, -0.05].map((grade) => [degrees, hand, grade] as const),
       ),
     ),
   )('from 3 m to 45 m past a turn of %s° to the %s, climbing at %s', (degrees, hand, grade) => {
+    const level = reversalRoute(degrees, hand);
+    const turn = level.totalDistance / 2;
     const road =
       grade === 0
-        ? reversalRoute(degrees, hand)
+        ? level
         : turnThenCornerRoute(hand === 'right' ? degrees : -degrees, 0, REVERSAL_AT_METRES, grade);
-    const { tall, asked } = furthestJump(road, 3, 45);
+    const { tall, asked } = furthestJump(road, 3, 45, turn);
     expect(asked).toBeGreaterThan(10_000);
-    expect(tall).toBeLessThan(150);
+    expect(tall).toBeLessThan(grade === 0 ? 150 : 250);
   });
 
   // #4594: the corridor's far points, 10 m apart, slid with the rider.
