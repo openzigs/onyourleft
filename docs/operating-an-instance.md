@@ -2488,7 +2488,8 @@ first asks for your passkey, which needs the page's one script.
   nowhere else: with the same setting, on the server machine's own address, for the owner. Each entry says what was
   done, when (to the second, in UTC), which log it is in and its number there, who did it, what came of it, what it was
   about (an account, a report's number, a room, the passkey of a sign-in) and its details in words. A
-  moderation entry shows its reason and says whose words it is. It shows no report's own words and no appeal's. *No account* is the server
+  moderation entry shows its reason and says whose words it is. Here and on a rider's page, a reason, a report or an appeal longer
+  than 2,000 characters shows only its start, and says so; a search reads that start too. It shows no report's own words and no appeal's. *No account* is the server
   itself, a command run on it, or a count of refused sign-ins. An account that was erased is shown by its id alone.
   A report's number can be given to a new report after the account of an older one was erased and the server started again, so look at the dates too. You can show one span of days,
   one log, one action or one outcome, or what you, another account or no account did, and search for words of an action, a

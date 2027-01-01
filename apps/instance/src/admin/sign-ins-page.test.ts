@@ -8,7 +8,7 @@
  * `riders-page.test.ts`'s.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   startModerationWorld,
@@ -38,6 +38,7 @@ import {
   SIGN_INS_CLAIM_TEXT,
   SIGN_INS_NO_COUNTRIES_TEXT,
   SIGN_INS_NOT_KEPT_TEXT,
+  SIGN_INS_NOT_SHOWN_TEXT,
   SIGN_INS_UNREADABLE_TEXT,
 } from './sign-ins-page.ts';
 
@@ -357,6 +358,33 @@ describe('the Sign-ins page (#5122, ADR 0130 D-7)', () => {
     expect(body).not.toContain('Ada');
     expect(made.instance.lines.slice(before).join('\n')).toContain('"event":"unhandled"');
   });
+
+  it.each(['cannot be drawn', 'cannot be made an answer'])(
+    'does not say that nothing was changed once its entry is written, where it %s',
+    async (what) => {
+      const made = await world();
+      const session = await signedIn(made);
+      // No such moment can be drawn.
+      const at = what === 'cannot be drawn' ? 1e15 : nowOf(made) - 500;
+      seed(made, await made.rider('Ada'), { at });
+      const real = JSON.stringify;
+      const spy = vi.spyOn(JSON, 'stringify').mockImplementation((...given: unknown[]) => {
+        const [value] = given;
+        if (at !== 1e15 && typeof value === 'object' && value !== null && 'signIns' in value) {
+          throw new RangeError('Invalid string length');
+        }
+        return real(...(given as Parameters<typeof real>));
+      });
+      const { status, body } = await read(made, session, PAGE).finally(() => {
+        spy.mockRestore();
+      });
+      expect(status).toBe(503);
+      expect(listings(made)).toEqual(['shown=1']);
+      expect(body).toContain(`<p class="problem">${SIGN_INS_NOT_SHOWN_TEXT}</p>`);
+      expect(body).not.toContain('Nothing was changed');
+      expect(body).not.toContain('Ada');
+    },
+  );
 
   it('says a field’s hint at the field itself', async () => {
     const made = await world();

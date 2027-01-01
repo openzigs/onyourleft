@@ -43,6 +43,7 @@ import {
 import { DECISION_NOT_SHOWN_TEXT, TYPE_IT_AGAIN_TEXT, WAITING_SHOWN } from './pages.ts';
 import { riderText } from './rider-pages.ts';
 import { createRiderData } from './rider-routes.ts';
+import { SIGN_INS_UNREADABLE_TEXT } from './sign-ins-page.ts';
 
 const PORT = 8788;
 const MANY = { limit: 100_000, windowMs: 60_000 };
@@ -647,18 +648,18 @@ describe('the entry a look-up leaves (#5119, ADR 0130 D-6)', () => {
   };
 
   it.each([
-    ['/admin/riders', 'riders_listed'],
-    ['/admin/sign-ins', 'sign_ins_listed'],
-    ['/admin/accounts', 'accounts_listed'],
-    ['/admin/rooms', 'rooms_listed'],
-  ])('that cannot be written: %s shows nobody', async (path, action) => {
+    ['/admin/riders', 'riders_listed', 500, 'Something went wrong'],
+    ['/admin/sign-ins', 'sign_ins_listed', 503, SIGN_INS_UNREADABLE_TEXT],
+    ['/admin/accounts', 'accounts_listed', 500, 'Something went wrong'],
+    ['/admin/rooms', 'rooms_listed', 500, 'Something went wrong'],
+  ])('that cannot be written: %s shows nobody', async (path, action, answer, text) => {
     const made = await world({ registration: 'approval', config: { registration: 'approval' } });
     await made.rider('Marked Rider');
     const session = await signedIn(made);
     refuseEntry(made, action);
     const { status, body } = await read(local(made), session, path);
-    expect(status).toBe(500);
-    expect(body).toContain('Something went wrong');
+    expect(status).toBe(answer);
+    expect(body).toContain(text);
     expect(body).not.toContain('Marked Rider');
   });
 

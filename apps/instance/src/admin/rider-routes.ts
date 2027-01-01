@@ -70,6 +70,20 @@ export interface RiderCall {
   readonly body: Readonly<Record<string, unknown>>;
 }
 
+/** The store has read, and written its entry, and the answer could not be made. `cause` says why. */
+export class AfterEntryError extends Error {
+  override readonly name = 'AfterEntryError';
+}
+
+/** The answer of a look-up whose entry is written. */
+function afterEntry(answer: () => Response): Response {
+  try {
+    return answer();
+  } catch (error) {
+    throw new AfterEntryError(undefined, { cause: error });
+  }
+}
+
 export interface RiderData {
   answer(method: string, path: string, call: RiderCall): Promise<Response>;
 }
@@ -237,15 +251,15 @@ export function createRiderData(options: RiderDataOptions): RiderData {
           const query = signInsQueryOf(body);
           if (query === undefined) return errorResponse('validation_failed');
           const page = await store.listSignInsForOwner(lookUp, query);
-          return page === 'ask'
-            ? errorResponse('not_found')
-            : json({ readAt: at, ...options.signIns(), ...page });
+          if (page === 'ask') return errorResponse('not_found');
+          return afterEntry(() => json({ readAt: at, ...options.signIns(), ...page }));
         }
         if (path === AUDIT_DATA_ROUTE) {
           const query = auditQueryOf(body);
           if (query === undefined) return errorResponse('validation_failed');
           const page = await store.readAuditForOwner(lookUp, query);
-          return page === 'ask' ? errorResponse('not_found') : json({ readAt: at, ...page });
+          if (page === 'ask') return errorResponse('not_found');
+          return afterEntry(() => json({ readAt: at, ...page }));
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');

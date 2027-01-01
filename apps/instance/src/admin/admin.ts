@@ -250,6 +250,7 @@ import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
 import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
 import { signInsAsked, signInsBody, type SignInsShown, type SignInsView } from './sign-ins-page.ts';
 import {
+  AfterEntryError,
   AUDIT_DATA_ROUTE,
   createRiderData,
   SIGN_INS_DATA_ROUTE,
@@ -2241,26 +2242,12 @@ export function createAdmin(options: AdminOptions): Admin {
           400,
         );
       }
-      // As for the Audit log below: a read that throws changed nothing.
-      const answer = await view.seam
-        .riders('POST', SIGN_INS_DATA_ROUTE, view.client, {
-          caller: view.caller,
-          outside: view.outside === true,
-          body: { ...query },
-        })
-        .catch((error: unknown) => {
-          view.seam.failed(error);
-          return undefined;
-        });
-      if (answer?.status === 404) await askIfNeeded(session);
-      const shown: SignInsView['shown'] =
-        answer?.status === 200
-          ? { kind: 'page', ...((await answer.json()) as Omit<SignInsShown, 'kind'>) }
-          : { kind: 'unreadable' };
-      return adminResponse(
-        shellPage(shell, 'Sign-ins', signInsBody({ query, shown })),
-        shown.kind === 'page' ? 200 : 503,
-        HTML,
+      return readAndDrawn<Omit<SignInsShown, 'kind'>>(
+        view,
+        session,
+        SIGN_INS_DATA_ROUTE,
+        { ...query },
+        (shown) => shellPage(shell, 'Sign-ins', signInsBody({ query, shown })),
       );
     }
 
@@ -2287,33 +2274,55 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       }
       if (form && asked.words === null) return seeOther(auditPath(asked));
-      // A read that throws changed nothing, its own entry included: the page says so.
-      const answer = await view.seam
-        .riders('POST', AUDIT_DATA_ROUTE, view.client, {
+      const shell = await shellOf('/admin/audit', session);
+      const { csrf } = shell;
+      const owner = view.caller.athleteId;
+      return readAndDrawn<AuditPage & { readonly readAt: number }>(
+        view,
+        session,
+        AUDIT_DATA_ROUTE,
+        { ...asked },
+        (shown) => shellPage(shell, AUDIT_HEADING, auditBody({ csrf, owner, asked, shown })),
+      );
+    }
+
+    /**
+     * A page read through the riders' own seam, and drawn. A read that throws
+     * changed nothing, its own entry included, and the page says so. Once the
+     * entry is written it does not, whatever fails after it.
+     */
+    async function readAndDrawn<Page extends object>(
+      view: PageCall,
+      session: Session,
+      route: string,
+      body: RiderCall['body'],
+      draw: (
+        shown: ({ readonly kind: 'page' } & Page) | { readonly kind: 'unreadable' | 'not-shown' },
+      ) => string,
+    ): Promise<Response> {
+      const without = (kind: 'unreadable' | 'not-shown'): Response =>
+        adminResponse(draw({ kind }), 503, HTML);
+      let answer: Response;
+      try {
+        answer = await view.seam.riders('POST', route, view.client, {
           caller: view.caller,
           outside: view.outside === true,
-          body: { ...asked },
-        })
-        .catch((error: unknown) => {
-          view.seam.failed(error);
-          return undefined;
+          body,
         });
-      if (answer?.status === 404) await askIfNeeded(session);
-      const shell = await shellOf('/admin/audit', session);
-      const shown: AuditView['shown'] =
-        answer?.status === 200
-          ? { kind: 'page', ...((await answer.json()) as AuditPage & { readonly readAt: number }) }
-          : { kind: 'unreadable' };
-      const { csrf } = shell;
-      return adminResponse(
-        shellPage(
-          shell,
-          AUDIT_HEADING,
-          auditBody({ csrf, owner: view.caller.athleteId, asked, shown }),
-        ),
-        shown.kind === 'page' ? 200 : 503,
-        HTML,
-      );
+      } catch (error) {
+        const isAfter = error instanceof AfterEntryError;
+        view.seam.failed(isAfter ? error.cause : error);
+        return without(isAfter ? 'not-shown' : 'unreadable');
+      }
+      if (answer.status === 404) await askIfNeeded(session);
+      if (answer.status !== 200) return without('unreadable');
+      try {
+        const page = (await answer.json()) as Page;
+        return adminResponse(draw({ kind: 'page', ...page }), 200, HTML);
+      } catch (error) {
+        view.seam.failed(error);
+        return without('not-shown');
+      }
     }
 
     /** The shell's view of this session, for the page at `path`. */

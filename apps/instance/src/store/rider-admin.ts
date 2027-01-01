@@ -40,13 +40,54 @@
  * phone is told of. It stops nobody: the session's own number does.
  */
 
-import { sql, type Transaction } from 'kysely';
+import { sql, type RawBuilder, type Transaction } from 'kysely';
 
 import type { AdminSource, OperatorAction, OperatorEntry, OperatorOutcome } from './sql-store.ts';
 import type { InstanceDatabase } from './schema.ts';
 
 /** How many riders a page of the list shows. */
 export const RIDERS_SHOWN = 50;
+
+/**
+ * How much of a stored text an admin page reads, in characters: the longest
+ * any of them may be today is an appeal's grounds and its answer
+ * (`moderation/statements.ts` §`MAXIMUM_APPEAL_GROUNDS_LENGTH`). An entry of
+ * the moderation log cannot be changed, and an older one may be longer.
+ *
+ * ⚠️ It is bounded in the query, so that the rest is never held, and before it
+ * is drawn: one character is at most 21 bytes of a page, as `<code>U+10FFFD</code>`.
+ * The 50 texts of an Audit log page are therefore 2.1 MB at most, and the 200
+ * of a rider's own page (50 reports, 50 appeals with an answer each, 50
+ * decisions) 8.4 MB.
+ */
+export const TEXT_SHOWN = 2000;
+
+/** The start of a stored text, and whether there is more of it. */
+export interface Excerpt {
+  readonly text: string;
+  readonly cut: boolean;
+}
+
+/**
+ * As many of `column`'s bytes as {@link TEXT_SHOWN} characters can take. In
+ * bytes, because SQLite's own `substr` of a text ends at a NUL. The last
+ * character may be half there, and is then past the ones {@link excerpt} keeps.
+ */
+const BYTES_READ = TEXT_SHOWN * 4;
+export const startOf = (column: string): RawBuilder<string> =>
+  // `substr` of no bytes is NULL. An empty text stays one, and NULL stays NULL.
+  sql<string>`iif(${sql.ref(column)} = '', '', cast(substr(cast(${sql.ref(column)} as blob), 1, ${BYTES_READ}) as text))`;
+/** Whether {@link startOf} leaves any of `column` out. */
+export const cutOf = (column: string): RawBuilder<number> =>
+  sql<number>`octet_length(${sql.ref(column)}) > ${BYTES_READ}`;
+
+/** What is shown of what {@link startOf} and {@link cutOf} read. */
+export function excerpt(start: string, cut: number | null): Excerpt {
+  const characters = [...start];
+  return characters.length > TEXT_SHOWN
+    ? { text: characters.slice(0, TEXT_SHOWN).join(''), cut: true }
+    : { text: start, cut: cut === 1 };
+}
 
 /** The look-ups a day's count goes back over, in seconds. */
 export const LOOK_UP_WINDOW_SECONDS = 24 * 60 * 60;

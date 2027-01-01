@@ -39,7 +39,8 @@ export interface SignInsShown extends SignInsPage {
 
 export interface SignInsView {
   readonly query: SignInsQuery;
-  readonly shown: SignInsShown | { readonly kind: 'unreadable' };
+  /** `unreadable`: nothing was read or written. `not-shown`: read, with its entry written, and then not drawn. */
+  readonly shown: SignInsShown | { readonly kind: 'unreadable' | 'not-shown' };
 }
 
 export const SIGN_INS_INTRO_TEXT =
@@ -54,6 +55,7 @@ export const NO_SIGN_INS_TEXT = 'There is no sign-in to show yet.';
 export const NO_SIGN_IN_MATCHES_TEXT = 'No sign-in matches.';
 export const SIGN_INS_UNREADABLE_TEXT =
   'The sign-ins could not be read. Nothing was changed. Try again.';
+export const SIGN_INS_NOT_SHOWN_TEXT = 'The sign-ins could not be shown. Try again.';
 export const FAILURES_HEADING = 'Failed sign-ins';
 export const FAILURES_TEXT =
   'How many failed in each hour, and why. Nothing is kept of who tried. Only the dates above narrow these.';
@@ -242,6 +244,7 @@ const counted = (n: number, one: string, many: string): string =>
 function list(view: SignInsView): string {
   const { shown, query } = view;
   if (shown.kind === 'unreadable') return `<p class="problem">${SIGN_INS_UNREADABLE_TEXT}</p>`;
+  if (shown.kind === 'not-shown') return `<p class="problem">${SIGN_INS_NOT_SHOWN_TEXT}</p>`;
   const read = `<span class="hint">Read ${readableMoment(inSeconds(shown.readAt))}.</span>`;
   const narrowed = addressOf({ ...query, after: null }, null) !== '/admin/sign-ins';
   const first =
@@ -284,7 +287,7 @@ function list(view: SignInsView): string {
 
 function failures(view: SignInsView): string {
   const { shown, query } = view;
-  if (shown.kind === 'unreadable' || query.after !== null || query.who === 'admins') return '';
+  if (shown.kind !== 'page' || query.after !== null || query.who === 'admins') return '';
   const { failures: lines, failureLines } = shown;
   if (!shown.kept && failureLines === 0) return '';
   const heading = `<h2>${FAILURES_HEADING}</h2>\n<p>${FAILURES_TEXT}</p>\n`;
@@ -309,7 +312,7 @@ function failures(view: SignInsView): string {
 export function signInsBody(view: SignInsView): string {
   const { shown } = view;
   const notes =
-    shown.kind === 'unreadable'
+    shown.kind !== 'page'
       ? []
       : !shown.kept
         ? [SIGN_INS_NOT_KEPT_TEXT]
