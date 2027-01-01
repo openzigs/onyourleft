@@ -35,8 +35,8 @@
     for them. The numbers are the instance's defaults, which the home deployment does not change.
   - A new section 3, *Riding with others*: what other riders see in a race, that a private room's
     maker can remove a rider (no statement of reasons and no appeal, because it is not a moderator's
-    decision), and the race's check on power, which marks a rider beside their name for everybody in
-    the race and files a report (ADR 0028 D-2, #789).
+    decision), and the check on power, which files a report in a group ride and in a race, and in a
+    race also marks a rider beside their name for everybody in it (ADR 0028 D-2, #789, #5316).
   - Section 4 names cheating in a race, because a rider can report it (#789) and a moderator may
     remove a rider for it, and a removal on the terms needs a term to rely on.
   - Section 5 no longer says that no automated tool finds anything: the power check does. It now

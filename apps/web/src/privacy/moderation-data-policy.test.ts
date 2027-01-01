@@ -89,6 +89,15 @@ describe('what moderation keeps, in the table of data (#5174)', () => {
     }
   });
 
+  it('says in the policy that the other riders in a race see the mark too (#5315)', () => {
+    const [, what] = row(
+      'In a room: power, cadence, the weight you declare, and your display name',
+    );
+    expect(what).toContain(
+      "in a race, they also see your name and, every second while it runs, your power-to-weight (watts per kilogram, W/kg), how many seconds ahead of or behind each of them you are, and a mark if the room's check on power has marked you",
+    );
+  });
+
   it('does not say on the health data page that a figure of a room’s check stays', () => {
     expect(HEALTH_PAGE).toContain(
       'One of them can hold a health figure if somebody wrote it there. The only copies',
