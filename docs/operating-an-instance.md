@@ -698,27 +698,52 @@ the rider's quota: a new account's free write-ups (given once), a paying rider's
 or the month's re-plans. A job that would pass either is refused `hosted_quota_used` or
 `hosted_ceiling_reached` before it is queued and before any key is read. When the job ends, its
 reservation settles to the tokens it reported, and the rest is released; a job that sent nothing
-gives everything back, and one whose spend cannot be known (a re-plan, one a restart interrupted, or
-one the rider cancelled after it started) keeps its whole worst case. **With the ceiling set, an unset
-quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
-in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
-the operator's key is opened only for a job that holds a reservation on it. The reservations and
-counters are in the database (migration 0060), so a restart keeps them. A new account's free
-write-ups follow the rider's confirmed recovery addresses as well as the account
+gives everything back, and one whose spend cannot be known is settled at an estimate (below). **With
+the ceiling set, an unset quota is zero**, and a price of `0` stops the instance starting. Whose key
+a job runs on is decided in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the
+run alike, and at run time the operator's key is opened only for a job that holds a reservation on
+it. The reservations and counters are in the database (migration 0060), so a restart keeps them. A
+new account's free write-ups follow the rider's confirmed recovery addresses as well as the account
 ([#3987](https://github.com/openzigs/onyourleft/issues/3987), migration 0065): the instance keeps an
 HMAC of each address that used one, under a key it makes in the database the first time, with the
 count and nothing else, and erasing the account leaves that row, so registering again with the same
-address gives none back. An open reservation holds the fingerprint of an address cleared mid-job until
-the job settles.
-`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
-is the monthly minutes of the AI pacer and AI bots on the operator's key, read only with Share mode
-on (below): each of their calls is admitted on its own, reserving its worst case (a 32,888-token
-wall), counting the minute it falls in once (migration 0062), and settled as soon as it answers.
-Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
-instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
-tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
-anybody else), which the app shows in the Instance screen's hosted section
-([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+address gives none back. An open reservation holds the fingerprint of an address cleared mid-job
+until the job settles. `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH`
+([#4004](https://github.com/openzigs/onyourleft/issues/4004)) is the monthly minutes of the AI pacer
+and AI bots on the operator's key, read only with Share mode on (below): each of their calls is
+admitted on its own, reserving its worst case (a 32,888-token wall), counting the minute it falls in
+once (migration 0062), and settled as soon as it answers. Unset or `0`, neither runs on the
+operator's key. A call is never run on it unmetered: on an instance that meters nothing, it is
+refused. `GET /v1/analysis/hosted` tells each rider whose jobs run on the operator's key what they
+have left (`allowance`; `null` for anybody else), which the app shows in the Instance screen's
+hosted section ([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries
+the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+
+**What is estimated** ([#5167](https://github.com/openzigs/onyourleft/issues/5167)). The model service
+may bill a call it never answered. So a call that was sent and gave no figure for what it read and
+wrote (it timed out, the connection dropped, the service answered with an error not named below, or
+the answer left the figures out) is never settled at nothing. The job it belongs to, and every
+re-plan, every job a restart interrupted and every job the rider cancelled after it started, is
+settled at the whole worst case it reserved, or at the most its calls can have been billed where
+that is more: a token for every byte sent, and the whole of the answer's limit. Only a call the
+service did no work for is settled at zero: one that never left the instance, one whose connection
+was never made (refused, or a name that does not resolve), and one the service refused with `401`
+(the key), `402` (no credit), `403` (not allowed) or `429` (too many requests). So a wrong key does
+not use up the month. The rider's own count is kept for these, so a rider who has calls refused on
+purpose runs out of them; of the calls that were sent, only a first one refused for want of credit
+on the shared key gives its write-up back. `oyl_hosted_ai_estimated_dollars` on `/metrics` is how
+much of `oyl_hosted_ai_spent_dollars` is such an estimate (migration 0077); it counts from the day
+you update to this version. An estimate is high rather than low, so the month may read more than
+your bill, and hosted jobs may stop a little before the ceiling.
+
+**How far the ceiling can be passed.** A job whose calls all give their figures stays within what it
+reserved, or passes it by a little where its last call reads more tokens than expected. If your
+model service leaves the figures out, a job stops once what it may have cost reaches its
+reservation, so each job open when the month is nearly full can be recorded above its reservation by
+one call at most. On such a service a write-up that looks several things up may end with no text:
+choose one that reports what each call read and wrote. **Set a monthly spending limit at the model
+service as well**: this instance counts what it was told and what it estimates, and only the service
+knows what it billed.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
@@ -762,9 +787,9 @@ spend all of that and answer nothing: the call is billed and settled to what it 
 their own tactics and the pacer says nothing, and the device asks again. If your log shows
 `tactics-call` lines with `state` `invalid` and `tokensOut` near 48, turn reasoning off in the setting
 above, or use a model that does not reason first. The operator's key has no reasoning allowance to
-raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is one value for every
-call on the shared key, so turning reasoning off turns it off for write-ups too: ask for a few and
-read them before you open the instance to riders.
+raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is
+one value for every call on the shared key, so turning reasoning off turns it off for write-ups too:
+ask for a few and read them before you open the instance to riders.
 
 **When the shared key has no credit left** (#4002). A model service answers `402`. The request was
 sent, so a write-up or re-plan ends as refused by the model server, and a pacer or bot call as one
@@ -777,12 +802,12 @@ paused on its own, because a service may refuse a large request and still run a 
 pause nothing of that kind is sent: a new one is not admitted, and a job already queued is checked
 again before the key is opened and ends there. Those are told that the service is not available to
 them now, and on that the device stops asking for the pacer, the bots and re-plans for the rest of
-the ride. After it, one call goes through as a trial while the others are still refused: if it is
-answered the kind is open again, if it is refused `402` the pause starts over, and if it ends any
-other way the next one asked is the trial. So with the balance still empty each kind has at most one
-`402` every 5 minutes, and at most one write-up that was sent gives its count back in that time,
-whoever asks. After you add credit it starts again by itself. Any other failed pacer or bot call
-keeps its worst case, because it may have been billed.
+the ride. After it, one call goes through as a trial, the first one that is admitted within its
+rider's own allowance, while the others are still refused: if it is answered the kind is open again,
+if it is refused `402` the pause starts over, and if it ends any other way the next one asked is the
+trial. So with the balance still empty each kind has at most one `402` every 5 minutes, and at most
+one write-up that was sent gives its count back in that time, whoever asks. After you add credit it
+starts again by itself.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted
@@ -1678,7 +1703,11 @@ If you change `OYL_BACKUP_KEEP` or `OYL_BACKUP_INTERVAL_SECONDS`, keep their pro
 yours to check. Count the other places a snapshot lands too: `OYL_OFFBOX_DIR` keeps the same number,
 the `pre-deploy` folder keeps the last three deploys' snapshots however old they are, and a copy you
 make by hand or with `rclone` is yours to delete. Restoring one needs no extra step for notifier
-details: the instance erases whatever is due again when it starts.
+details: the instance erases whatever is due again when it starts. ⚠️ **An account erased after the
+backup was taken is back in the restored instance, whole**, with the figures in a room's reports about
+it: erase it again ([below](#erasing-a-riders-account-when-they-email-to-ask)), which takes both. An
+account erased before the backup stays erased, and `migrate` empties the figures (#5309) in a backup
+from before migration 0078.
 
 ⚠️ **A backup kept only on the box it backs up is not a backup** of the box. `OYL_OFFBOX_DIR` is a
 drive or a share that survives the machine: a USB drive that is unplugged and kept elsewhere, or a
@@ -1736,9 +1765,50 @@ A rollback by `deploy.sh` runs the restore of the image it goes back to. So the 
 the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
 restores the way the image before it did.
 
-It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
-`OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the
-`backup` service, which holds no secret, and so rotates afterwards in the `instance` service.
+**If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in
+place is the new build's data, or the snapshot's without all its files. Put right what the line
+names.
+
+- **After `deploy.sh --rollback`**, run that again: it does the same restore first, and everything
+  after it. When the line gives no reason, run only the first of the two commands below, to see the
+  restore's whole output, and then `deploy.sh --rollback` again.
+- **After a deploy that went back by itself**, `.deployed` does not name that snapshot, and
+  `--rollback` would go back to an older one. Restore the one the line names by hand, in the folder
+  of `compose.yaml` (on a VPS, with `sudo` before each `docker`), and do the steps after it:
+
+```bash
+docker compose run --rm --no-deps --entrypoint node backup \
+  src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force &&
+  docker compose run --rm --no-deps -T instance node \
+    src/operator/cli.ts instance-key rotate
+```
+
+The second command rotates the instance's key, as `deploy.sh` does after its own restore, and runs
+only when the restore succeeded. That the restore itself reports `"rotated":false` is expected: the
+`backup` service holds no secret. If the second command fails, go by what it says:
+
+- **"This instance has made no keys yet"**: there is nothing to rotate, and you can go on.
+- **"`OYL_INSTANCE_SECRET_KEY` is not set"**: you can go on only if this instance has never had that
+  secret. On a VPS, and at home unless you set it yourself, the instance makes the secret on its
+  first start and keeps it in its secrets folder, so there this answer means that the secret was not
+  found. Put the folder right (the emergency kit holds the secret) and run the second command again,
+  alone, **before you start the instance**: a start without the file makes a new secret, which does
+  not open the keys.
+- **Anything else**: put right what it names and run it again, alone, before you start the instance.
+
+Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again.
+When that file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in
+`.env` names the image from before. At home, run `bash deploy.sh --image <image>` with the image
+that the line "rolling back to" named.
+
+When the reason says that nothing in place was changed, or that the database is still there with
+everything it held, the data from after the snapshot is still whole, and restoring gives it up. That
+is not so when it also says that an earlier restore stopped part way.
+
+Once its files are in place, a restore **rotates the instance's encryption key** ("The instance's
+keys", above), which needs `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s
+rollback restores in the `backup` service, which holds no secret, and so rotates afterwards in the
+`instance` service.
 
 A restore has been **performed** in a test, not only written: `apps/instance/src/operator/commands.test.ts`
 backs up a populated instance while it is open and writing, restores the snapshot into an empty
@@ -1829,7 +1899,8 @@ how many device keys, activities, open rooms it made and race results it holds, 
 coordinate. With `--confirm` it erases that account exactly as a rider's own erasure from the app does
 (`DELETE /v1/account`): every room it made is ended and its route deleted first, then every file no
 other rider also sent, then every row the account owns. The moderation log is kept, as it is for any
-erasure. It reads the account back as gone, and prints the same counts with `"erased": true`.
+erasure, and so is a room's own report about the rider, without its two power figures
+([moderation](moderation.md)). It reads the account back as gone, and prints the same counts with `"erased": true`.
 
 A code that is not the shape of one, matches no account on this instance, or was already used
 **erases nothing**, and the command says which. If you take codes by mail, ask the rider for a code
@@ -2414,7 +2485,8 @@ first asks for your passkey, which needs the page's one script.
   refused, what you typed is not kept, and the page says so.
 - **Riders** ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0130 D-7) lists everybody
   with an account, 50 to a page, and is off unless you turn it on. Set `OYL_INSTANCE_ADMIN_RIDER_PAGES=on` beside
-  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. It opens only on the
+  `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env`, and run `docker compose up -d instance`. The VPS compose file
+  fixes this setting at `off`, so the line in the `.env` does nothing there. It opens only on the
   server machine's own address (*Admin pages on the server machine*, below), never through a tunnel, and only
   for the owner. Each line says the name and account id, whether the account is active, waiting for
   approval, suspended or refused, when it was made and how it joined, how many of its devices work, how many

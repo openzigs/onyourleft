@@ -1094,7 +1094,7 @@ done
 deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
 # shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
 for line in 'send each processor we shared the data with a notice that names no rider' \
-  'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
+  'OVHcloud (the server and its own automatic backup), Backblaze (the encrypted backup copy) and the AI model service' \
   'Never put a name, an email address, an account id or a recovery code in it.' \
   "A rider's own deletion in the app tells you neither who nor, reliably, whether" \
   'record it only as `POST /v1/sealed`, the same as every other sealed request.' \

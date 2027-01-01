@@ -35,7 +35,11 @@ export type Schema =
     }
   | { readonly type: 'object'; readonly description: string }
   | { readonly type: 'array'; readonly items: Schema }
-  | { readonly type: 'string' | ['string', 'null']; readonly format?: 'uri' }
+  | {
+      readonly type: 'string' | ['string', 'null'];
+      readonly format?: 'uri';
+      readonly description?: string;
+    }
   | {
       readonly type:
         | 'integer'
