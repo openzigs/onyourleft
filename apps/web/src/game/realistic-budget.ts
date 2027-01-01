@@ -963,7 +963,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * same frame with no race. The eight it adds are the belt's three instanced
  * calls (#1902); one realistic body, because the ordinary frame's pacer
  * gives way to the two bots nearest the rider, which wear the realistic body
- * as a room's two nearest riders do (`three-renderer.ts`
+ * as a room's two nearest riders do (`rider-detail.ts`
  * §`RiderDetail`, #783); and the stylised riders' four instanced
  * meshes, which draw the other five bots. ⚠️ **The pacer gives way in the
  * product too**: a race starts without the pacer a rider chose

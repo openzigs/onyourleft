@@ -241,6 +241,15 @@ export interface RiderMarker {
   readonly headingX: number;
   readonly headingZ: number;
   /**
+   * How much the drawn road rises under the bicycle for each metre along its
+   * heading — #5026: from its rear end to its front, off the corridor the
+   * frame draws. Its shadow is laid by it (`contact-shadow.ts` §`onTheSlope`).
+   * ⚠️ **The bicycle is not**: it is drawn level. Absent is a level road: a
+   * harness frame, a test's literal marker. ⚠️ Never the grade a trainer is
+   * told, which is the route's own.
+   */
+  readonly roadRise?: number | undefined;
+  /**
    * How far the BICYCLE leans, in radians from upright — #499. Positive leans
    * its top toward the road's own normal, `(−headingZ, headingX)` — the
    * rider's RIGHT, on the screen and, since #583, on the map (it was called
@@ -1059,11 +1068,12 @@ export interface GameView {
   /**
    * Which world the view draws now — #3175: `three-renderer.ts`
    * §`drawnWorld`, read by a capture ride, which tells the capture tool so it
-   * shoots no frame drawn in the stylised world.
+   * shoots no frame drawn in the stylised world, and by every ride with a
+   * rider's name to hang over their head (#5018, `name-tags.ts`).
    *
-   * Optional, unlike its neighbours, because only a capture reads it, and a
-   * view without it is read as `'stylised'`: a capture refuses every frame of
-   * such a view, so the member nobody supplies fails rather than passes.
+   * Optional, unlike its neighbours, and a view without it is read as
+   * `'stylised'`: a capture refuses every frame of such a view, so the member
+   * nobody supplies fails rather than passes.
    */
   readonly drawnWorld?: QualitySettings['world'] | undefined;
   /**

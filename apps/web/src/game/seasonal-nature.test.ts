@@ -190,7 +190,12 @@ const GREEN_WORLD: WorldStyle = {
   horizonColour: 0xc9dbe8,
   fogDensity: 0.002,
   sun: { x: -0.5, y: 0.64, z: 0.58, ambient: 0.55, direct: 1.1 },
-  snow: { bareColour: 0x6a8f4a, aboveSnowMetres: -2000, winterLoweringMetres: 0 },
+  snow: {
+    bareColour: 0x6a8f4a,
+    aboveSnowMetres: -2000,
+    winterLoweringMetres: 0,
+    summerRaisingMetres: 0,
+  },
 };
 
 /** One of three's own lit program stages, includes unresolved, read as text (the seam admits one importer of three). */

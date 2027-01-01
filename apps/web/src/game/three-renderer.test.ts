@@ -1751,7 +1751,12 @@ function frameWithScatter(): SceneFrame {
       // intensities are *solved* and a made-up pair would be a world this
       // program cannot produce. @see world.ts §`sunFor`
       sun: worldStyle(routeProfile(flatRouteAt(120))).sun,
-      snow: { bareColour: 0x557744, aboveSnowMetres: -500, winterLoweringMetres: 0 },
+      snow: {
+        bareColour: 0x557744,
+        aboveSnowMetres: -500,
+        winterLoweringMetres: 0,
+        summerRaisingMetres: 0,
+      },
     },
     scatter: [item({ kind: 'tree-conifer', z: 30 }), item({ kind: 'rock', z: 60 })],
     // #458. A real landform, from a real corridor, so this frame is one the

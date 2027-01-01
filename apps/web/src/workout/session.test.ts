@@ -2041,6 +2041,35 @@ describe('with no cadence heard, power guards the spiral against a real control 
     await flush();
   }
 
+  it('a rider found stalled while the target waits for its turn gets the ease, and never the target', async () => {
+    const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER() });
+    await trainer.control.requestControl();
+    const turns: Array<() => void> = [];
+    let held = true;
+    const session = createWorkoutSession({
+      timeline: ONE_BLOCK(),
+      thresholdPower: THRESHOLD,
+      control: {
+        ...workoutTrainerOver(trainer.control),
+        turn: () => (held ? new Promise<void>((come) => void turns.push(come)) : undefined),
+      },
+      powerFloor: trainer.powerRange.minimum,
+      powerIncrement: trainer.powerRange.increment,
+    });
+    session.start(seconds(0));
+    for (let second = 0; second <= 12; second += 1) {
+      session.observePower({ at: seconds(second), power: watts(30) });
+      session.tick(seconds(second));
+      await flush();
+    }
+    expect(session.state().rescue?.reason).toBe(LOW_POWER_REASON);
+    held = false;
+    for (const come of turns.splice(0)) come();
+    await flush();
+
+    expect(targetsWritten(trainer)).toStrictEqual([Math.round(250 * RELIEF_SHARE)]);
+  });
+
   it('eases the target on the machine when power falls away under it', async () => {
     const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
     session.start(seconds(0));

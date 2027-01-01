@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
 
-import { RIDER_HEIGHT_METRES } from './bicycle';
+import { RIDER_HEIGHT_METRES, RIDER_STAND_IN_PARTS_BY_BODY } from './bicycle';
 import { PACK_ABREAST_METRES } from './lap-race/pack-layout';
 import { REFERENCE_ASPECT, cameraRig, projectToFrame } from './camera';
 import {
@@ -97,6 +97,38 @@ describe('other riders’ names on the road — #783', () => {
     );
     // Over them across the frame too: on their own side of the middle.
     expect(Math.abs((tag?.left ?? 0) - (helmet?.left ?? 0))).toBeLessThan(0.02);
+  });
+
+  it('hangs it clear of the taller head the realistic world draws, and leaves the stylised world’s — #5018', () => {
+    // The top of each stand-in's helmet, from the part that is drawn: an
+    // ellipsoid, pitched.
+    const tops = Object.values(RIDER_STAND_IN_PARTS_BY_BODY).map((parts) => {
+      const helmet = parts.find((part) => part.name === 'helmet');
+      if (helmet?.solid.shape !== 'ellipsoid') throw new Error('no helmet');
+      const { height, depth } = helmet.solid;
+      const pitch = helmet.pitch;
+      return helmet.y + Math.hypot((height / 2) * Math.cos(pitch), (depth / 2) * Math.sin(pitch));
+    });
+    expect(tops.length).toBeGreaterThan(1);
+    for (const ahead of [3, 15]) {
+      const frame = frameWith([rider(1, ahead, 'Bea Ng')]);
+      const marker = frame.markers.find((each) => each.kind === 'remote') as RiderMarker;
+      const rig = cameraRig(frame.camera);
+      const seenAt = (up: number): number =>
+        projectToFrame(rig, REFERENCE_ASPECT, { x: marker.x, y: marker.y + up, z: marker.z })
+          ?.top ?? 0;
+      const [stylised] = nameTags(frame, FRAME, 'stylised');
+      const [realistic] = nameTags(frame, FRAME, 'realistic');
+      for (const top of tops) {
+        expect(realistic?.top).toBeLessThan(seenAt(top + NAME_TAG_ABOVE_METRES / 2));
+        expect(realistic?.top).toBeGreaterThan(seenAt(top + NAME_TAG_ABOVE_METRES * 2));
+        // THE CONTROL: where the name hung before is inside that helmet.
+        expect(stylised?.top).toBeGreaterThan(seenAt(top));
+      }
+      // Across the frame it is where it was, and nothing said is the stylised world.
+      expect(realistic?.left).toBeCloseTo(stylised?.left ?? 0, 2);
+      expect(nameTags(frame, FRAME)).toEqual([stylised]);
+    }
   });
 
   it('moves the name with a leaning rider, toward the side they lean to', () => {

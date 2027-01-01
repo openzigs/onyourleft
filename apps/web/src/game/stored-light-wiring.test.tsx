@@ -183,7 +183,7 @@ describe('a ride on a built-in route draws with its stored light — #4641', () 
     let come: (index: StoredIndex) => void = () => undefined;
     const asks = vi.fn<Asks>(() => new Promise((resolve) => (come = resolve)));
     await ride(BUILT_IN.route, asks);
-    expect(asks.mock.calls).toEqual([[BUILT_IN.route.id, { autumn: 0, winter: 0 }]]);
+    expect(asks.mock.calls).toEqual([[BUILT_IN.route.id, { autumn: 0, winter: 0, snowMelted: 1 }]]);
     // The ride did not wait for it.
     expect(frames.length).toBeGreaterThan(0);
     expect(frames.every((frame) => frame.storedShade === undefined)).toBe(true);

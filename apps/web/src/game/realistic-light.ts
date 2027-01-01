@@ -505,7 +505,7 @@ export const REALISTIC_HORIZON_HAZE_SHARE = 0.8;
  * own crests stand 30 to 150 m above the middle of its elevation
  * (`landform.ts` §`HORIZON_RISE_METRES`), and on a level route the eye is
  * about 2 m above that middle, so the lowest of the 48 crests is almost
- * always under the floor. The whole ridge is then lifted by
+ * always under the floor. The whole ridge is moved to it by
  * {@link ridgeLift} and, from there on, rises and falls with the rider's eye
  * one for one: in the realistic world the distant hills behave like a
  * backdrop at infinity, and a rider who climbs does NOT rise past them. That
@@ -522,8 +522,15 @@ export function skylineCrestFloor(
 }
 
 /**
- * How far the whole horizon ring is lifted so that its lowest crest stands at
- * `floor`: `max(0, floor − min(tops))`, in metres — #544.
+ * How far the whole horizon ring is moved so that its lowest crest stands at
+ * `floor`: `floor − min(tops)`, in metres — #544, and since #5026 down as well
+ * as up.
+ *
+ * ⚠️ **Until #5026 it only ever lifted.** The ring's own heights stand on the
+ * middle of the route's elevation, so at the foot of a climb of 1 700 m its
+ * lowest crest was over 800 m above the eye, 1 100 m away: a grey wall 40°
+ * high all round that hid the whole sky, its picture drawn out into vertical
+ * streaks. Past the middle of the climb the same ring was a backdrop at 5°.
  *
  * The WHOLE ridge moves by this one amount, keeping its shape; clamping each
  * crest to the floor instead laid every low crest on one level line, which is
@@ -537,8 +544,7 @@ export function ridgeLift(tops: ArrayLike<number>, floor: number): number {
   for (let index = 0; index < tops.length; index += 1) {
     lowest = Math.min(lowest, tops[index] as number);
   }
-  const lift = floor - lowest;
-  return lift > 0 ? lift : 0;
+  return Number.isFinite(floor) && Number.isFinite(lowest) ? floor - lowest : 0;
 }
 
 /* ============================================================================

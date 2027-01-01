@@ -19,7 +19,7 @@
 
 import { MAXIMUM_FIT_FILE_BYTES, MAXIMUM_XML_DOCUMENT_BYTES } from '@onyourleft/fit';
 
-/** The formats this client can read. `.fit.gz` is not one of them — see below. */
+/** The formats this client can read. One in a `.gz` is opened first: `compressed-file.ts`. */
 export type ActivityFileFormat = 'fit' | 'gpx' | 'tcx';
 
 /**
@@ -70,10 +70,10 @@ function sniffText(bytes: Uint8Array): string {
  * The format of a file, or `undefined` for one this client cannot read.
  *
  * `undefined` is an ordinary outcome, not a failure of this function: a real
- * bulk export contains `activities.csv`, `media/`, a `.fit.gz` per ride and
- * whatever else the exporting platform felt like including, and the batch
- * importer's contract is that each of those is reported by name and the rest of
- * the archive still imports.
+ * bulk export contains `activities.csv`, `media/` and whatever else the
+ * exporting platform felt like including, and the batch importer's contract is
+ * that each of those is reported by name and the rest of the archive still
+ * imports.
  */
 export function detectActivityFileFormat(
   fileName: string,

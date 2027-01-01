@@ -154,6 +154,139 @@ describe('the queue is bounded at two, however fast the caller offers', () => {
   });
 });
 
+describe('a sink that cannot take a target yet', () => {
+  /** A sink whose turn comes when the test says, and what it was asked to hold. */
+  const heldSink = () => {
+    const machine = scriptedSink();
+    let held = true;
+    const turns: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+    const sink: ErgSink = {
+      ...machine.sink,
+      turn: () =>
+        held
+          ? new Promise<void>((resolve, reject) => {
+              turns.push({ resolve, reject });
+            })
+          : undefined,
+    };
+    return {
+      ...machine,
+      sink,
+      turns,
+      comes: async (): Promise<void> => {
+        held = false;
+        for (const turn of turns.splice(0)) turn.resolve();
+        await settle();
+      },
+    };
+  };
+
+  it('is handed the newest offer when its turn comes, and never the ones before', async () => {
+    const machine = heldSink();
+    const writer = createErgWriter(machine.sink);
+    const first = writer.offer(watts(300));
+    const second = writer.offer(watts(100));
+
+    await expect(first).resolves.toEqual({ kind: 'superseded', target: 300 });
+    expect(machine.asked).toEqual([]);
+    expect(writer.attempted()).toBe(0);
+    expect(writer.busy()).toBe(true);
+    await machine.comes();
+    machine.answer();
+
+    await expect(second).resolves.toEqual({ kind: 'written', target: 100, quantised: 100 });
+    expect(machine.asked).toEqual([100]);
+    await settle();
+    expect(writer.busy()).toBe(false);
+  });
+
+  it('withdraws a waiting offer, is idle then, and takes the next', async () => {
+    const machine = heldSink();
+    const writer = createErgWriter(machine.sink);
+    const dropped = writer.offer(watts(300));
+    const idle = writer.idle();
+    writer.withdraw();
+    await expect(dropped).resolves.toEqual({ kind: 'superseded', target: 300 });
+    await idle;
+    const next = writer.offer(watts(150));
+    await machine.comes();
+    machine.answer();
+    await expect(next).resolves.toMatchObject({ kind: 'written', target: 150 });
+    expect(machine.asked).toEqual([150]);
+  });
+
+  it('withdraws nothing already handed over, nor what waits behind it', async () => {
+    const machine = scriptedSink();
+    const writer = createErgWriter(machine.sink);
+    void writer.offer(watts(200));
+    void writer.offer(watts(210));
+    writer.withdraw();
+    machine.answer();
+    await settle();
+    expect(machine.asked).toEqual([200, 210]);
+  });
+
+  it('reports a turn that never comes for the offer that waits, and no older one’s', async () => {
+    const machine = heldSink();
+    const writer = createErgWriter(machine.sink);
+    void writer.offer(watts(300));
+    const kept = writer.offer(watts(100));
+    let settled = false;
+    void kept.then(() => {
+      settled = true;
+    });
+    machine.turns[0]?.reject(new Error('an older turn'));
+    await settle();
+    expect(settled).toBe(false);
+
+    const error = new Error('let go');
+    let idle = false;
+    void writer.idle().then(() => {
+      idle = true;
+    });
+    machine.turns[1]?.reject(error);
+    await expect(kept).resolves.toEqual({ kind: 'failed', target: 100, error });
+    await settle();
+    expect(idle).toBe(true);
+    expect(machine.asked).toEqual([]);
+    expect(writer.busy()).toBe(false);
+  });
+
+  it('an older turn that comes late hands nothing over beside a write on the wire', async () => {
+    const machine = scriptedSink();
+    const turns: Array<Promise<void> | undefined> = [];
+    let late: () => void = () => undefined;
+    turns.push(
+      new Promise<void>((resolve) => {
+        late = resolve;
+      }),
+    );
+    const writer = createErgWriter({ ...machine.sink, turn: () => turns.shift() });
+    void writer.offer(watts(300));
+    writer.withdraw();
+    void writer.offer(watts(100));
+    void writer.offer(watts(120));
+    expect(machine.asked).toEqual([100]);
+
+    late();
+    await settle();
+    expect(machine.asked).toEqual([100]);
+    machine.answer();
+    await settle();
+    expect(machine.asked).toEqual([100, 120]);
+  });
+
+  it('closed while one waits: nothing is written when the turn comes', async () => {
+    const machine = heldSink();
+    const writer = createErgWriter(machine.sink);
+    const waiting = writer.offer(watts(250));
+    writer.close();
+    await expect(waiting).resolves.toEqual({ kind: 'closed', target: 250 });
+    await machine.comes();
+    expect(machine.asked).toEqual([]);
+  });
+});
+
 describe('closing', () => {
   it('refuses later offers and settles them', async () => {
     const machine = scriptedSink();

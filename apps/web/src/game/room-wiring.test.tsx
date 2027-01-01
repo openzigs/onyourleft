@@ -34,6 +34,8 @@ import { REJOIN_GIVE_UP_MS } from '../net/room-session';
 import { endRideAnswer } from './end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, SceneFrame } from './port';
+import { nameTags } from './name-tags';
+import type { QualitySettings } from './quality';
 import { DRAFT_READING_STORAGE_KEY } from './draft-preference';
 import { ANNOUNCEMENTS_STORAGE_KEY } from './hud/announce-preference';
 import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
@@ -66,11 +68,12 @@ function pedallingPort(route: RidableRoute, power: () => number = () => 250): Ga
   };
 }
 
-function capturingRenderer(frames: SceneFrame[]): GameRenderer {
+function capturingRenderer(frames: SceneFrame[], world?: QualitySettings['world']): GameRenderer {
   return {
     loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
     create: () => ({
       hasContext: true,
+      drawnWorld: world,
       prepare: () => Promise.resolve(),
       render: (frame: SceneFrame) => {
         frames.push(frame);
@@ -132,6 +135,7 @@ async function rideInRoom(
   inRoom = true,
   declared = true,
   under?: { readonly trainer: GameTrainerPort; readonly power: () => number },
+  world?: QualitySettings['world'],
 ): Promise<{ readonly drawn: SceneFrame[] }> {
   const roomId = inRoom ? 'room-1' : undefined;
   const drawn: SceneFrame[] = [];
@@ -139,7 +143,7 @@ async function rideInRoom(
     <GameView
       port={pedallingPort(levelRoute(), under?.power)}
       {...(under === undefined ? {} : { trainer: under.trainer })}
-      renderer={() => Promise.resolve(capturingRenderer(drawn))}
+      renderer={() => Promise.resolve(capturingRenderer(drawn, world))}
       now={() => nowMs}
       {...(declared ? { riderMass: kilograms(DECLARED_MASS) } : {})}
       room={portFor(room)}
@@ -330,10 +334,13 @@ describe('a ride in a room — #782, #783', () => {
 
     let lastRoom: ScriptedRoom | undefined;
 
-    async function ride(race: boolean): Promise<readonly SceneFrame[]> {
+    async function ride(
+      race: boolean,
+      world?: QualitySettings['world'],
+    ): Promise<readonly SceneFrame[]> {
       const room = new ScriptedRoom();
       lastRoom = room;
-      const { drawn } = await rideInRoom(room);
+      const { drawn } = await rideInRoom(room, true, true, undefined, world);
       room.accept();
       room.welcome(0, race ? 'race' : 'ride');
       if (race) {
@@ -372,6 +379,25 @@ describe('a ride in a room — #782, #783', () => {
       // Nothing but the name: no figure beside it on the road (ruling Q17).
       for (const name of namesOnTheRoad()) expect(name).not.toMatch(/\d/);
     });
+
+    it.each(['stylised', 'realistic'] as const)(
+      'hangs them from the height of the riders of the world the view draws: %s — #5018',
+      async (world) => {
+        const drawn = await ride(true, world);
+        const size = { width: 1280, height: 720 };
+        const at = (from: QualitySettings['world']): readonly string[] =>
+          nameTags(drawn.at(-1) as SceneFrame, size, from).map(
+            (tag) =>
+              `${String(Math.round(tag.left * 1280))}px, ${String(Math.round(tag.top * 720))}px`,
+          );
+        const placed = queryAll<HTMLElement>(mounted?.container ?? document, '.oyl-game__name').map(
+          (name) => /^translate\((.*?)\)/.exec(name.style.transform)?.[1],
+        );
+        expect(placed).toHaveLength(2);
+        expect(placed).toEqual(at(world));
+        expect(at('realistic')).not.toEqual(at('stylised'));
+      },
+    );
 
     it('writes no name in a group ride, whose room names nobody — until the rider follows one, by seat', async () => {
       await ride(false);

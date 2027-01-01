@@ -1084,6 +1084,8 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
     ['a 151° turn to the left', () => reversalRoute(151, 'left')],
     ['a 168° turn to the right', () => reversalRoute(168, 'right')],
     ['a 168° turn to the left', () => reversalRoute(168, 'left')],
+    // #4594: the one of these with a first row before its anchor.
+    ['a 172° turn to the right', () => reversalRoute(172, 'right')],
     ['a road that turns back twice, 40 m apart', () => twiceBackRoute(40).profile],
   ] as const;
 
@@ -1203,6 +1205,36 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
   });
 });
 
+describe('the far pass’s ground lies under the rider’s own — #4703', () => {
+  // Both passes drawn whole: what is counted is every two sheets in view too
+  // near each other for the depth buffer to tell which is in front, over the
+  // 73 frames. `main` read 110, 95 and 68.
+  describe.each([
+    ['156° to the left', { profile: reversalRoute(156, 'left') }, 40],
+    ['160° to the left', { profile: reversalRoute(160, 'left') }, 45],
+    ['163° to the right', { profile: reversalRoute(163, 'right') }, 27],
+  ] as const)('a turn of %s', (_name, fixture, bound) => {
+    let points = 0;
+    let fought = 0;
+    const ride = upToTheTurn(fixture, (frame) => {
+      const seen = depthFights(frame, () => true);
+      points += seen.points;
+      fought += seen.any;
+    });
+
+    it('over the first half of the frames', () => {
+      ride.to(1);
+      expect(fought).toBeLessThan(bound);
+    });
+
+    it('over all of them', () => {
+      ride.end();
+      expect(points).toBeGreaterThan(100_000);
+      expect(fought).toBeLessThan(bound);
+    });
+  });
+});
+
 describe('the ground beside the far pass’s road, from the chase camera — #4703', () => {
   // Two openings that a sunk row's skirt stood behind until #4599 stopped
   // drawing those, both read with `throughTheGround`'s rays as the cases
@@ -1229,6 +1261,30 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
         if (frame.through > 0) through.push(`${String(from)} m: ${String(frame.through)}`);
       }
       expect(through).toEqual([]);
+    },
+  );
+
+  // Every 2 m from 6 m to 40 m past the turn: rays in all, on `main` and the
+  // most there may be now. The corridor starts on the pass just ridden, beside
+  // the rider, and its ground ended there on an edge with nothing behind it
+  // (`landform.ts` §`runOnBehind`, #4594).
+  it.each([
+    ['165° to the right', { profile: reversalRoute(165, 'right') }, 515, 300],
+    ['167° to the right', { profile: reversalRoute(167, 'right') }, 667, 253],
+    ['168° to the right', { profile: reversalRoute(168, 'right') }, 567, 117],
+    ['170° to the right', { profile: reversalRoute(170, 'right') }, 96, 39],
+  ] as const)(
+    'closes the ground beside a rider past a turn of %s',
+    (_name, fixture, onMain, most) => {
+      const turn = turnOf(fixture);
+      let through = 0;
+      for (let from = 6; from <= 40; from += 2) {
+        const frame = throughTheGround(frameAt(fixture, turn + from));
+        expect(frame.met).toBeGreaterThan((CELLS_ACROSS * CELLS_DOWN) / 3);
+        through += frame.through;
+      }
+      expect(through).toBeLessThanOrEqual(most);
+      expect(most).toBeLessThan(onMain);
     },
   );
 

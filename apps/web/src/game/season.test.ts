@@ -208,10 +208,39 @@ describe('natureOn — the route’s season, mirrored across the equator', () =>
           expect(nature.winter).toBeGreaterThanOrEqual(0);
           expect(nature.winter).toBeLessThanOrEqual(1);
         }
-        expect(natureOn(on(month, day), 'north', 10)).toEqual({ autumn: 0, winter: 0 });
+        // And no snow but what lies all year, on every day of it (#5026).
+        expect(natureOn(on(month, day), 'north', 10)).toEqual({
+          autumn: 0,
+          winter: 0,
+          snowMelted: 1,
+        });
       }
     }
-    expect(natureOn(on(1, 15), 'north', Number.NaN)).toEqual({ autumn: 0, winter: 0 });
+    expect(natureOn(on(1, 15), 'north', Number.NaN)).toMatchObject({ autumn: 0, winter: 0 });
+  });
+
+  it('melts the snow above the tree line from 16 April to 26 June, and has it back by winter — #5026', () => {
+    const melted = (day: CalendarDay, half: 'north' | 'south' = 'north'): number =>
+      natureOn(day, half, 45).snowMelted ?? 0;
+    for (const day of [on(11, 11), on(1, 20), on(3, 31), on(4, 16)]) expect(melted(day)).toBe(0);
+    for (const day of [on(6, 26), on(7, 15), on(9, 1), on(10, 1)]) expect(melted(day)).toBe(1);
+    expect(melted(on(5, 1))).toBeCloseTo(15 / 71, 6);
+    expect(melted(on(6, 1))).toBeCloseTo(46 / 71, 6);
+    expect(melted(on(10, 21))).toBeCloseTo(21 / 41, 6);
+    // Every day of it, by no more than one day's share at a time, and the
+    // southern half a year on.
+    let last = melted(on(1, 1));
+    for (let month = 1; month <= 12; month += 1) {
+      for (let day = 1; day <= 28; day += 1) {
+        const now = melted(on(month, day));
+        expect(Math.abs(now - last)).toBeLessThan(0.1);
+        // No winter lies on ground a summer is still clearing, nor the other way about.
+        if (now > 0) expect(natureOn(on(month, day), 'north', 45).winter).toBe(0);
+        last = now;
+      }
+    }
+    expect(melted(on(1, 15), 'south')).toBe(1);
+    expect(melted(on(7, 20), 'south')).toBe(0);
   });
 });
 

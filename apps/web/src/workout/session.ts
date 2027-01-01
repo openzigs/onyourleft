@@ -165,6 +165,7 @@ import {
 } from '@onyourleft/domain';
 import {
   createErgWriter,
+  type ErgSink,
   type ErgWriter,
   type SimulationParameters,
   type TrainerControl,
@@ -298,6 +299,8 @@ export const FLOOR_EASE_CEILING: Watts = watts(100);
  * trainer held nothing.
  */
 export type WorkoutTrainer = Pick<TrainerControl, 'setTargetPower' | 'stop' | 'targetPower'> & {
+  /** When a target may be written, for the writer: @see ErgSink. */
+  readonly turn?: ErgSink['turn'];
   /**
    * Let the trainer go at the end of the workout (#372), stepping it down to
    * `stepDownTo` first when that is given (#2348).
@@ -591,6 +594,13 @@ export interface WorkoutSession {
    * on is never refused.
    */
   setErg(on: boolean): boolean;
+  /**
+   * The rider has just paused: a target that still waits for its turn
+   * ({@link ErgSink}) is not written meanwhile, before the tick that pauses
+   * the workout. Writes nothing; one already on the wire is left to the pause's
+   * own ease, and a workout that rides on asks for its target again.
+   */
+  dropWaitingTarget(): void;
   /** End the workout and release the trainer — see the module note. */
   stop(): void;
   /**
@@ -968,6 +978,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       return;
     }
     leaveFlat();
+    // A block's target that still waits for its turn is not written first.
+    writer.withdraw();
     flat = 'asked';
     const ask = flatAsks;
     // The floor guard is about the floor: from here the machine is not on it.
@@ -1358,6 +1370,15 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     power = power.filter((reading) => reading.at >= floor);
     heartRate = heartRate.filter((reading) => reading.at >= now - HEART_RATE_HISTORY_SECONDS);
 
+    // A target still waiting for its turn (a release walking up from a descent)
+    // is asked for afresh each second: its block may be over by then, or the
+    // rider stalled, and a player with an ask out asks for nothing else. Only
+    // the player's own asks; a waiting ease (`lastOffered` unset) stays.
+    if (lastOffered !== undefined && writer.withdraw()) {
+      lastOffered = undefined;
+      player.notSent();
+    }
+
     // #3677: an effort the rider's press just ended is acted on as it
     // stands — its release — without asking the player to move on first.
     const state =
@@ -1581,9 +1602,13 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         return false;
       }
       ergOff = true;
+      writer.withdraw();
       changed();
       return true;
     },
+
+    // Its `superseded` outcome is what tells the player to ask again (`offer`).
+    dropWaitingTarget: () => void writer.withdraw(),
 
     stop(): void {
       player.stop();
@@ -1811,6 +1836,7 @@ function asWorkoutPlayer(test: ThresholdTestPlayer): WorkoutPlayer {
     suspended: (from, now) => test.suspended(from, now),
     acknowledge: (written) => test.acknowledge(written),
     writeFailed: () => test.writeFailed(),
+    notSent: () => test.notSent(),
     linkLost: (now) => test.linkLost(now),
     stop: () => test.stop(),
     revise: () => false,
