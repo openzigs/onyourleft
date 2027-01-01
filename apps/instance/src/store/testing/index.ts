@@ -436,7 +436,13 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       deviceKeyFixture(athlete).publicKey,
       2,
     );
-    await store.putSession(sessionFixture(athlete));
+    await store.putSession(sessionFixture(athlete), {
+      // Migration 0079's (#5122): the record of this sign-in, kept with its session.
+      kind: 'new_account',
+      at: 1_790_000_052,
+      device: 'android_app',
+      country: 'GB',
+    });
     // Migration 0066's (#3982): the unversioned sign-up consent, superseded by
     // agreeing to the first wording, as the identity's own rule decides.
     await store.agreeToHealthData(athlete, '2026-12-08', 1_790_000_055, (stored) =>

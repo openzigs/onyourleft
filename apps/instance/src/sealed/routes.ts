@@ -511,7 +511,10 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     headers,
     ...(body.length > 0 && header.method !== 'GET' ? { body } : {}),
   });
-  const answered = await context.dispatch(inner, body.length > 0 ? body : null, client);
+  const answered = await context.dispatch(inner, body.length > 0 ? body : null, {
+    ...client,
+    sealedOrigin: request.headers.get('origin'),
+  });
   return sealInner(writer, answered, header.lastEventId);
 }
 

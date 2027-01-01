@@ -67,6 +67,22 @@ describe('readServerConfig (#780, #791)', () => {
     }
   });
 
+  it('keeps no record of a sign-in unless OYL_INSTANCE_SIGN_IN_RECORDS is the word on, and turns no other setting on with it (#5122, ADR 0130 D-9)', () => {
+    for (const signInRecords of [undefined, '', '  ', 'off', ' OFF ']) {
+      const read = readServerConfig({ adminPages: 'on', adminRiderPages: 'on', signInRecords }, 1);
+      expect(read.ok && read.config.signInRecords, String(signInRecords)).toBe(false);
+    }
+    const on = readServerConfig({ signInRecords: ' On ' }, 1);
+    expect(on.ok && on.config.signInRecords).toBe(true);
+    expect(on.ok && [on.config.adminPages, on.config.adminRiderPages]).toEqual([false, false]);
+    for (const signInRecords of ['yes', 'true', '1', 'on off']) {
+      expect(readServerConfig({ signInRecords }, 1), signInRecords).toEqual({
+        ok: false,
+        problems: ['OYL_INSTANCE_SIGN_IN_RECORDS must be on or off.'],
+      });
+    }
+  });
+
   it('refuses hosted re-plans only when OYL_INSTANCE_REFUSE_HOSTED_REPLANS is the word on (#3992)', () => {
     const unset = readServerConfig({}, 1);
     expect(unset.ok && unset.config.refuseHostedReplans).toBe(false);

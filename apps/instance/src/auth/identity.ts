@@ -133,6 +133,13 @@ import {
   type Take,
   UsernameTakenError,
 } from '../store/sql-store.ts';
+import type {
+  OpenedSignIn,
+  SignInCount,
+  SignInDevice,
+  SignInOrigin,
+  SignInRefusal,
+} from '../store/sign-ins.ts';
 import { checkUsername, USERNAME_PROBLEMS } from './username.ts';
 import type { LogSink } from '../log.ts';
 import { createMailQueue } from './mail-queue.ts';
@@ -162,6 +169,7 @@ import {
 } from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
 import { clientKey, createRateLimiters, type RateLimit } from './rate-limit.ts';
+import { signInOrigin, type CountryOf } from './sign-in-origin.ts';
 import { createRoomSessions, type RoomSessions } from './room-sessions.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
 
@@ -546,6 +554,12 @@ export interface IdentityOptions {
    * with the admin pages about riders switched on.
    */
   readonly keepsHowJoined?: boolean;
+  /**
+   * Whether a record of each sign-in is kept (#5122, ADR 0130 D-3, D-9), and
+   * what answers the country of an address. Absent, nothing is kept, counted
+   * or looked up.
+   */
+  readonly signInRecords?: { readonly countryOf?: CountryOf };
 }
 
 export type Outcome<T> =
@@ -805,6 +819,8 @@ export interface Identity {
     statement: unknown,
     registration: RegistrationFields,
     address?: string | null,
+    /** What the request's `Origin` says it is (#5122), for the sign-in's record alone. */
+    device?: SignInDevice,
   ): Promise<Outcome<SessionGranted>>;
   /** The caller behind an `Authorization` header, or `undefined`. */
   authenticate(authorization: string | null): Promise<Caller | undefined>;
@@ -817,6 +833,8 @@ export interface Identity {
    */
   openLeaveSession(
     statement: unknown,
+    address?: string | null,
+    device?: SignInDevice,
   ): Promise<Outcome<{ sessionToken: string; expiresAt: number; athleteId: string }>>;
   /**
    * Whether the caller proved, just now, more than holding a session token
@@ -969,6 +987,13 @@ export interface Identity {
   sweepRateLimits(): void;
   /** The period {@link sweepRateLimits} must run on: every window ends on one of its boundaries. */
   readonly rateLimitSweepPeriodMs: number;
+  /**
+   * Clear what ADR 0130 D-5 says is over (#5122): sign-in records and their
+   * hourly counts past 90 days, and every session that is over but one a room
+   * connection here was let in with. Run hourly and once at start, whether or
+   * not the instance keeps records now.
+   */
+  sweepSignIns(adminIdleSeconds: number): Promise<void>;
   /** How many rate-limit keys are held now, across every limit. */
   heldRateLimitKeys(): number;
   /**
@@ -1038,6 +1063,14 @@ const OWED_NOTICES_PER_TRY = 100;
  * no longer warns of anything the rider could still stop.
  */
 export const OWED_NOTICE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+/** The failures of a statement that are counted by the hour (#5122): what somebody trying keys meets. */
+const COUNTED_FAILURES: { readonly [code in ErrorCode]?: SignInCount } = {
+  bad_signature: 'bad_signature',
+  challenge_unknown: 'challenge',
+  challenge_used: 'challenge',
+  challenge_expired: 'challenge',
+};
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
@@ -1339,6 +1372,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   const linkTo = (path: string, token: string): string | undefined =>
     linkBase === undefined ? undefined : mailLink(linkBase, path, token);
   const tickets = createTicketBook(now, () => randomToken(32));
+  const roomSessions = createRoomSessions({ tickets, store, log: options.log });
   const moderation = createModeration({
     store,
     now,
@@ -1433,22 +1467,72 @@ export function createIdentity(options: IdentityOptions): Identity {
     return { ok: true, value: { athleteId } };
   }
 
+  /** Where a sign-in came from, as the adapter and the `Origin` header say: only ever read by {@link originOf}. */
+  interface SignInFrom {
+    readonly address: string | null;
+    readonly device: SignInDevice;
+  }
+
+  const records = options.signInRecords;
+
+  const originOf = ({ address, device }: SignInFrom): SignInOrigin =>
+    signInOrigin(device, address, records?.countryOf);
+
+  /** {@link proven}, for a sign-in: one that fails proves no key, and is only counted (ADR 0130 D-3). */
+  async function provenSignIn(statement: unknown): Promise<Outcome<string>> {
+    const proof = await proven(statement, AUTH_PURPOSE);
+    if (!proof.ok) {
+      const reason = COUNTED_FAILURES[proof.code];
+      if (reason !== undefined) await countFailure(reason);
+    }
+    return proof;
+  }
+
+  async function countFailure(reason: SignInCount): Promise<void> {
+    if (records !== undefined) await store.countFailedSignIn(reason, seconds());
+  }
+
+  /** Refuse a device that proved `key`, which an account holds, and keep the record of it. */
+  async function refuseKey(
+    key: Pick<DeviceKey, 'athleteId' | 'publicKey'>,
+    why: SignInRefusal,
+    from: SignInFrom,
+  ): Promise<Outcome<never>> {
+    if (records !== undefined) {
+      await store.recordRefusedSignIn({
+        athleteId: key.athleteId,
+        deviceKey: key.publicKey,
+        why,
+        at: seconds(),
+        ...originOf(from),
+      });
+    }
+    return refuse(why === 'suspended' ? 'account_suspended' : why);
+  }
+
   async function openSession(
     key: Pick<DeviceKey, 'athleteId' | 'publicKey'>,
-    scope: SessionScope = 'full',
+    scope: SessionScope,
+    kind: OpenedSignIn['kind'],
+    from: SignInFrom,
   ): Promise<{ sessionToken: string; expiresAt: number }> {
     const sessionToken = randomToken(32);
     const at = seconds();
     const expiresAt =
       at + (scope === 'leave' ? LEAVE_SESSION_LIFETIME_SECONDS : SESSION_LIFETIME_SECONDS);
-    await store.putSession({
-      tokenSha256: await sha256Hex(sessionToken),
-      athleteId: key.athleteId,
-      deviceKey: key.publicKey,
-      expiresAt,
-      revokedAt: null,
-      scope,
-    });
+    await store.putSession(
+      {
+        tokenSha256: await sha256Hex(sessionToken),
+        athleteId: key.athleteId,
+        deviceKey: key.publicKey,
+        expiresAt,
+        revokedAt: null,
+        scope,
+      },
+      // The record's own transaction is the session's: neither is kept without the other.
+      records === undefined ? undefined : { kind, at, ...originOf(from) },
+    );
+    // After it: a key never used is how the record knows a new device.
     await store.touchDeviceKey(key.athleteId, key.publicKey, at);
     return { sessionToken, expiresAt };
   }
@@ -1587,8 +1671,9 @@ export function createIdentity(options: IdentityOptions): Identity {
   async function register(
     publicKey: string,
     fields: RegistrationFields,
-    address: string | null,
+    from: SignInFrom,
   ): Promise<Outcome<SessionGranted>> {
+    const { address } = from;
     // ADR 0080 D-3: a stranger who finds the instance before its owner has
     // claimed it gets no account. Unclaimed, there is no owner's key to admit.
     if (
@@ -1744,7 +1829,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (error instanceof UsernameTakenError) return refuse('username_taken');
       throw error;
     }
-    const session = await openSession({ athleteId, publicKey });
+    const session = await openSession({ athleteId, publicKey }, 'full', 'new_account', from);
     if (confirmation !== undefined && mailer !== undefined) {
       // The athlete exists and their recovery codes are about to be shown for
       // the only time: a mail transport that fails must not turn that into an
@@ -1791,6 +1876,12 @@ export function createIdentity(options: IdentityOptions): Identity {
       rateLimiters.sweep();
     },
 
+    sweepSignIns: (adminIdleSeconds) =>
+      store.sweepSignIns(Math.floor(now() / 1000), {
+        inUse: roomSessions.held(),
+        adminIdleSeconds,
+      }),
+
     heldRateLimitKeys() {
       return rateLimiters.size;
     },
@@ -1827,24 +1918,33 @@ export function createIdentity(options: IdentityOptions): Identity {
       return { ok: true, value: { nonce, expiresAt } };
     },
 
-    async signIn(statement, fields, address = null) {
-      const proof = await proven(statement, AUTH_PURPOSE);
+    async signIn(statement, fields, address = null, device = 'unknown') {
+      const from = { address, device };
+      const proof = await provenSignIn(statement);
       if (!proof.ok) return proof;
       const key = await store.findDeviceKey(proof.value);
       if (key === undefined) {
         // #4514: a renewal signs in a key that was held, and registers nobody.
-        return fields.renew === true
-          ? refuse('unauthenticated')
-          : register(proof.value, fields, address);
+        if (fields.renew === true) {
+          await countFailure('unknown_key');
+          return refuse('unauthenticated');
+        }
+        const registered = await register(proof.value, fields, from);
+        if (!registered.ok && registered.code === 'registration_closed') {
+          await countFailure('registration_closed');
+        }
+        return registered;
       }
-      if (key.revokedAt !== null) return refuse('key_revoked');
+      if (key.revokedAt !== null) return refuseKey(key, 'key_revoked', from);
       const athlete = await store.getAthlete(key.athleteId);
       if (athlete === undefined) return refuse('unauthenticated');
       // Every key the athlete holds is refused, not only the one that was
       // named in a report: a ban that binds one key is worthless (ADR 0028
       // D-6.2, #775). Told to the athlete themselves, and to nobody else.
-      if (athlete.suspendedAt !== null) return refuse('account_suspended');
-      if (athlete.registrationState === 'refused') return refuse('registration_refused');
+      if (athlete.suspendedAt !== null) return refuseKey(key, 'suspended', from);
+      if (athlete.registrationState === 'refused') {
+        return refuseKey(key, 'registration_refused', from);
+      }
       let registrationState = athlete.registrationState;
       // The owner signed in before the operator set their key, so registered
       // pending — and nobody may approve a moderator, so nothing could ever
@@ -1861,7 +1961,12 @@ export function createIdentity(options: IdentityOptions): Identity {
         });
         if (activated.outcome === 'applied') registrationState = 'active';
       }
-      const session = await openSession(key);
+      const session = await openSession(
+        key,
+        'full',
+        fields.renew === true ? 'renewed' : 'known_device',
+        from,
+      );
       return {
         ok: true,
         value: {
@@ -1918,17 +2023,21 @@ export function createIdentity(options: IdentityOptions): Identity {
       await store.revokeSession(caller.athleteId, caller.tokenSha256, seconds());
     },
 
-    async openLeaveSession(statement) {
-      const proof = await proven(statement, AUTH_PURPOSE);
+    async openLeaveSession(statement, address = null, device = 'unknown') {
+      const from = { address, device };
+      const proof = await provenSignIn(statement);
       if (!proof.ok) return proof;
       const key = await store.findDeviceKey(proof.value);
       // A key nobody holds registers nobody here: this is a way out, not in.
-      if (key === undefined) return refuse('unauthenticated');
-      if (key.revokedAt !== null) return refuse('key_revoked');
+      if (key === undefined) {
+        await countFailure('unknown_key');
+        return refuse('unauthenticated');
+      }
+      if (key.revokedAt !== null) return refuseKey(key, 'key_revoked', from);
       const athlete = await store.getAthlete(key.athleteId);
       if (athlete === undefined) return refuse('unauthenticated');
       if (athlete.suspendedAt === null) return refuse('not_suspended');
-      const session = await openSession(key, 'leave');
+      const session = await openSession(key, 'leave', 'way_out', from);
       return { ok: true, value: { ...session, athleteId: athlete.id } };
     },
 
@@ -2110,7 +2219,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       };
     },
 
-    roomSessions: createRoomSessions({ tickets, store, log: options.log }),
+    roomSessions,
 
     rejoinerOf: (roomId, rejoinToken) => tickets.holderOf(roomId, rejoinToken),
 

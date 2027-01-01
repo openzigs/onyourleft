@@ -307,6 +307,15 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         change of that name ends its passkeys. ⚠️
                         `operator_log.passkey_id` is in no route's answer:
                         a read of the log names its columns.
+                        With `OYL_INSTANCE_SIGN_IN_RECORDS` on, each sign-in
+                        leaves a record (migration 0079,
+                        `store/sign-ins.ts`), in its session's own
+                        transaction. ⚠️ The address ends in
+                        `auth/sign-in-origin.ts`: nothing past it takes one,
+                        and `auth/sign-in-records-instance.test.ts` reads
+                        back everything the instance leaves. The hourly
+                        sweep clears records at 90 days, and sessions that
+                        are over but one a room connection holds.
                         Since #2645 the pages: the shell (`admin/pages.ts`),
                         Status and the operator log, each the route's answer
                         through that seam and never a store read, answered

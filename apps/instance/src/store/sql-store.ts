@@ -102,6 +102,19 @@ import {
   type RiderRecord,
   type ShownAddress,
 } from './one-rider.ts';
+import {
+  clearEndedSessions,
+  clearSignIns,
+  countSignIn,
+  recordRefusal,
+  recordSignIn,
+  signInsAreDue,
+  signInsOf,
+  type OpenedSignIn,
+  type RefusedSignIn,
+  type SignInCount,
+  type SignInRecord,
+} from './sign-ins.ts';
 
 export type { HostedAiCounter, SessionScope, SyncKind } from './schema.ts';
 
@@ -2846,7 +2859,26 @@ export interface SqlStore {
     Take<{ readonly athleteId: string; readonly address: string }> | { readonly outcome: 'unbound' }
   >;
 
-  putSession(session: Session): Promise<void>;
+  /**
+   * Open a session, and with `signIn` keep the record of it (#5122): both or
+   * neither, in one transaction (`sign-ins.ts` §`recordSignIn`).
+   */
+  putSession(session: Session, signIn?: OpenedSignIn): Promise<void>;
+  /** Keep the record of a sign-in refused to a key an account holds, or count it (#5122). */
+  recordRefusedSignIn(refused: RefusedSignIn): Promise<void>;
+  /** One more sign-in that failed for `reason` and belongs to no account, in its hour (#5122). */
+  countFailedSignIn(reason: SignInCount, at: number): Promise<void>;
+  /** The athlete's own sign-in records, oldest first (#5122), for their export. */
+  listSignIns(athleteId: string): Promise<readonly SignInRecord[]>;
+  /**
+   * Clear the sign-in records and counts that are 90 days old at `at`, and
+   * every session that is over but `inUse` (#5122, ADR 0130 D-5). The records
+   * are scrubbed, as {@link SqlStore.eraseAthlete} is.
+   */
+  sweepSignIns(
+    at: number,
+    sessions: { readonly inUse: readonly string[]; readonly adminIdleSeconds: number },
+  ): Promise<void>;
   /** Authentication: the token names the athlete, so this is not athlete-scoped. */
   findSession(tokenSha256: string): Promise<Session | undefined>;
   /** Which of these sessions are held and not revoked, expired ones among them. Authentication, as {@link findSession}. */
@@ -6720,7 +6752,7 @@ function storeOver(
         db.transaction().execute((trx) => takeTokenIn(trx, tokenSha256, null, now, heldSince)),
       ),
 
-    putSession: (session) =>
+    putSession: (session, signIn) =>
       exclusive(async () => {
         await db.transaction().execute(async (trx) => {
           const held = await trx
@@ -6756,7 +6788,28 @@ function storeOver(
               }),
             )
             .execute();
+          if (signIn !== undefined) await recordSignIn(trx, session, signIn);
         });
+      }),
+
+    recordRefusedSignIn: (refused) =>
+      exclusive(() => db.transaction().execute((trx) => recordRefusal(trx, refused))),
+
+    countFailedSignIn: (reason, at) =>
+      exclusive(() => db.transaction().execute((trx) => countSignIn(trx, reason, at))),
+
+    listSignIns: (athleteId) =>
+      exclusive(() => db.transaction().execute((trx) => signInsOf(trx, athleteId))),
+
+    sweepSignIns: (at, { inUse, adminIdleSeconds }) =>
+      exclusive(async () => {
+        await db
+          .transaction()
+          .execute((trx) => clearEndedSessions(trx, at, inUse, adminIdleSeconds));
+        // Asked first: a scrub holds the store while it waits for a reader, so an hour
+        // with nothing due makes none.
+        if (!(await db.transaction().execute((trx) => signInsAreDue(trx, at)))) return;
+        await scrubbing(() => db.transaction().execute((trx) => clearSignIns(trx, at)));
       }),
 
     findSession: (tokenSha256) =>

@@ -2388,6 +2388,16 @@ first asks for your passkey, which needs the page's one script.
   in* always says *Not kept here*. You can show one state, order by name, and search for a part of a name or a
   whole account id. What you search for is in no address and no log. The page changes nothing and there is
   no file of it to download.
+- **Records of sign-ins** ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-3) are off
+  unless you turn them on, with `OYL_INSTANCE_SIGN_IN_RECORDS=on` in the `.env`. Tell your riders first. Each
+  record says when a device signed in, how (a new account, a new device and which kind of code let it in, a known
+  device, the app renewing by itself, a suspended account signing in to export or delete, or refused and why), which of
+  the rider's devices it was, and whether that was the Android app, the iOS app or a browser. It never holds an
+  internet address. A record goes after 90 days, or with the account. An account gets at most 50 records a day of a
+  known device, a renewal and a refusal together, and one an hour of each kind of refusal; a new device is
+  always recorded. A sign-in that failed and belongs to no account is one number for the hour and the reason. A
+  rider's own records are in the export of their account. Turning the setting off stops new ones, and
+  what is kept still goes after its 90 days.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
   key, when it was added, and whether it was revoked; the form that revokes a device holds its whole public key, unseen), the consents, how much the account stores, the reports about the rider, their appeals, what moderators

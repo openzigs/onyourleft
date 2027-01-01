@@ -28,6 +28,8 @@
 
 import type { Generated } from 'kysely';
 
+import type { SignInCount, SignInDevice, SignInKind, SignInRefusal } from './sign-ins.ts';
+
 /** An account on this instance. */
 export interface AthleteTable {
   readonly id: string;
@@ -149,6 +151,32 @@ export interface SessionTable {
   readonly revoked_at: number | null;
   /** What the session reaches (#898): `leave` only a suspended athlete's way out. Added by migration 0012. */
   readonly scope: SessionScope;
+}
+
+/**
+ * One sign-in, or one refused (#5122, migration 0079, ADR 0130 D-4). ⚠️ It has
+ * no column an internet address could go in, and may never get one.
+ */
+export interface SignInTable {
+  readonly id: Generated<number>;
+  readonly athlete_id: string;
+  /** Unix seconds. */
+  readonly at: number;
+  readonly kind: SignInKind;
+  /** For `refused`, and for nothing else. */
+  readonly why: SignInRefusal | null;
+  readonly device_key: string;
+  readonly device_kind: SignInDevice;
+  /** Two capital letters, or `unknown`. */
+  readonly country: string;
+}
+
+/** How many sign-ins got no row in an hour, for a fixed reason (migration 0079). */
+export interface SignInCountTable {
+  /** The hour's first second, in Unix seconds. */
+  readonly hour: number;
+  readonly reason: SignInCount;
+  readonly count: number;
 }
 
 /** What a session reaches (#898, migration 0012). */
@@ -1267,6 +1295,8 @@ export interface InstanceDatabase {
   readonly athlete: AthleteTable;
   readonly device_key: DeviceKeyTable;
   readonly session: SessionTable;
+  readonly sign_in: SignInTable;
+  readonly sign_in_count: SignInCountTable;
   readonly activity_record: ActivityRecordTable;
   readonly room: RoomTable;
   readonly room_course: RoomCourseTable;

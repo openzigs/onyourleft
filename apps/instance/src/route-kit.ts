@@ -87,6 +87,12 @@ export interface ClientInfo {
    * Absent: the main listener.
    */
   readonly listener?: 'loopback';
+  /**
+   * The `Origin` header a sealed request's envelope came with (#5122): set by
+   * `sealed/routes.ts` for the inner request, which carries no such header.
+   * Absent for a request that was not sealed.
+   */
+  readonly sealedOrigin?: string | null;
 }
 
 /**

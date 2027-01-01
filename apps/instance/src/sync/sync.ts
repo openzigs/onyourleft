@@ -297,6 +297,23 @@ export interface AccountExport {
     readonly via: string | null;
     readonly address: string | null;
   }[];
+  /**
+   * The record of each sign-in of the last 90 days (#5122, ADR 0130 D-4),
+   * oldest first, and empty on an instance that keeps none. ⚠️ `country` is
+   * `null` for every device but the one that makes the export: whoever holds
+   * one of a rider's devices can make one, and would read where the others
+   * have been. {@link OTHER_COUNTRIES_LEFT_OUT} says so in the file.
+   */
+  readonly signIns: readonly {
+    readonly at: number;
+    readonly kind: string;
+    /** Why it was refused, or `null`. */
+    readonly why: string | null;
+    readonly deviceKind: string;
+    /** The PUBLIC key that signed in. */
+    readonly deviceKey: string;
+    readonly country: string | null;
+  }[];
   /** How far each of the athlete's devices has acknowledged that log (#1193). */
   readonly accountChangeMarks: readonly {
     readonly deviceKey: string;
@@ -431,6 +448,10 @@ export interface AccountExport {
 
 /** What the export says of a hosted model key the instance holds for the athlete (#1097). */
 export const HOSTED_KEY_HELD = 'a hosted model key is held';
+
+/** What an export with another device's sign-in in it says beside {@link EXPORT_LEAVES_OUT} (#5122). */
+export const OTHER_COUNTRIES_LEFT_OUT =
+  'The country your other devices signed in from: the instance keeps it with each sign-in for 90 days. It is not in this file, because whoever holds one of your devices can make one. An export made on a device has the country of that device’s own sign-ins. Ask the instance’s operator for the others.';
 
 /** What the export says it leaves out. Fixed sentences; nothing from the account. */
 export const EXPORT_LEAVES_OUT: readonly string[] = [
@@ -662,6 +683,7 @@ export function createSync(options: SyncOptions): Sync {
         after = { receivedAt: last.receivedAt, seq: last.seq };
       }
       const recoveryEmails = await store.listRecoveryEmails(caller.athleteId);
+      const signIns = await store.listSignIns(caller.athleteId);
       const records = await store.listActivityRecords(caller.athleteId);
       const activities = [];
       for (const record of records) {
@@ -716,6 +738,14 @@ export function createSync(options: SyncOptions): Sync {
             boundByKey: row.boundByKey,
           })),
           accountChanges: (await store.listAccountChanges(caller.athleteId)).map(accountChangeView),
+          signIns: signIns.map((signIn) => ({
+            at: signIn.at,
+            kind: signIn.kind,
+            why: signIn.why,
+            deviceKind: signIn.device,
+            deviceKey: signIn.deviceKey,
+            country: signIn.deviceKey === caller.deviceKey ? signIn.country : null,
+          })),
           accountChangeMarks: (await store.listAccountChangeMarks(caller.athleteId)).map(
             (mark) => ({
               deviceKey: mark.deviceKey,
@@ -790,7 +820,9 @@ export function createSync(options: SyncOptions): Sync {
               ? null
               : { modelAddress: consent.modelAddress, recordedAt: consent.recordedAt };
           })(),
-          notIncluded: EXPORT_LEAVES_OUT,
+          notIncluded: signIns.some(({ deviceKey }) => deviceKey !== caller.deviceKey)
+            ? [...EXPORT_LEAVES_OUT, OTHER_COUNTRIES_LEFT_OUT]
+            : EXPORT_LEAVES_OUT,
         },
       };
     },
