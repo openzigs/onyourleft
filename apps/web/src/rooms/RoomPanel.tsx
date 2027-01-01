@@ -369,10 +369,10 @@ export const ROOMS_WHAT_IS_SENT =
   'room, your power and cadence go to the instance twice a second while you ride, and your ' +
   'weight once as you join; the other riders see where you are on the road; in a race they ' +
   'also see your name and, every second, your watts per kilogram — which, with your speed, ' +
-  'lets them work out roughly what you weigh — and how many seconds ahead ' +
-  'or behind them you are, and after it its result: your name, place, time, watts per ' +
-  'kilogram and any flag the room raised for a figure past its limit. The route is deleted ' +
-  'from the instance when the ' +
+  'lets them work out roughly what you weigh — how many seconds ahead ' +
+  'or behind them you are, and any flag the room raised for a figure past its limit, and ' +
+  'after it its result: your name, place, time, watts per kilogram and any such flag. The ' +
+  'route is deleted from the instance when the ' +
   'room is over — within about a day of being made, unless somebody is riding in it then.';
 
 export interface RoomPanelProps {
