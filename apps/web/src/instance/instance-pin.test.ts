@@ -187,6 +187,10 @@ function deviceStorage(): InstanceStorage & { readonly map: Map<string, string> 
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => void map.set(key, value),
     removeItem: (key) => void map.delete(key),
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
   };
 }
 
@@ -563,6 +567,8 @@ describe('disconnecting and erasing forget the pin (#1190)', () => {
     );
     expect(keptPin(storage)).toBeUndefined();
     expect(readInstanceAccount(storage)).toBeUndefined();
+    // Nothing a real connect wrote is left, the instance's address least of all (#5097).
+    expect([...storage.map.entries()]).toEqual([]);
   });
 });
 

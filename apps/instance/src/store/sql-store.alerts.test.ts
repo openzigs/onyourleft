@@ -35,6 +35,9 @@ const NOTHING: Omit<AlertActivity, 'marks'> = {
   refusedAddresses: 0,
   refusedChanges: 0,
   copiedPasskeys: 0,
+  ridersShown200: 0,
+  ridersShown1000: 0,
+  ridersShown5000: 0,
   reports: 0,
   notices: 0,
 };
@@ -146,6 +149,24 @@ describe('alertActivity (#5124)', () => {
       refusedAddresses: 10,
       refusedChanges: 4321,
       copiedPasskeys: 5,
+    });
+  });
+
+  it('counts each number of riders a day’s look-ups reached, apart, and no look-up itself (#5119)', async () => {
+    const h = await withAthletes();
+    const start = await now(h);
+    await logged(h, 'riders_listed', 'shown=50,searched');
+    await logged(h, 'accounts_listed', 'shown=1');
+    expect(await since(h, start)).toEqual(NOTHING);
+    await logged(h, 'riders_shown', 'reached_200');
+    await logged(h, 'riders_shown', 'reached_1000');
+    await logged(h, 'riders_shown', 'reached_1000');
+    await logged(h, 'riders_shown', 'reached_5000');
+    expect(await since(h, start)).toEqual({
+      ...NOTHING,
+      ridersShown200: 1,
+      ridersShown1000: 2,
+      ridersShown5000: 1,
     });
   });
 

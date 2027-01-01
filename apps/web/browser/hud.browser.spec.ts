@@ -902,7 +902,7 @@ for (const viewport of VIEWPORTS) {
  *
  * Each field is inside the secondary panel and on the screen, its value fits
  * its box, and it is over no other reading a rider can see. On a phone the
- * secondary panel **gains no row with the round**: the pacer's dashed field
+ * secondary panel **gains no row with the round**: the pacer's gap
  * gives way, laid out at no size and still in the list (`theme.css` §"A ROOM
  * RIDE ON A PHONE", the trade #419 asks to have recorded). On the tablet
  * nothing gives way.

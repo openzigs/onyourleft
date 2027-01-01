@@ -73,7 +73,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { heldInCopy, stillHolds } from './held';
+import { heldInCopy, holdsAnything, isInCopy, recordingsToSave, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -132,6 +132,7 @@ import {
   eraseDecision,
   eraseDevice,
   eraseSentence,
+  recordingsNotInCopyText,
   type CopyState,
   type EraseRefusal,
 } from './erase-device';
@@ -558,7 +559,6 @@ function FileJobBody({
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
           {...(onBicyclePaintReset === undefined ? {} : { onBicyclePaintReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
-          storeRevision={storeRevision}
           onStoreChanged={onStoreChanged}
         />
       );
@@ -862,7 +862,8 @@ function ImportHelp(): JSX.Element {
 /**
  * "Did you mean a route?" — #232's first criterion.
  *
- * ⚠️ **Every GPX that decoded is listed here, flagged or not.** The heuristic
+ * ⚠️ **Every GPX, TCX or FIT file that decoded is listed here, flagged or not**,
+ * and one with no positions too: pressing it says why not. The heuristic
  * in `course-shaped.ts` decides only whether a row carries a sentence; the
  * button is unconditional, which is what makes a wrong guess in either
  * direction cost one click. `route-from-import.ts` says the same thing from the
@@ -920,8 +921,9 @@ function CoursePanel({
       <h3 id="oyl-transfer-courses-heading">Did you mean a route?</h3>
       <p className="oyl-muted">
         A route is a course you plan to ride, and it is what the{' '}
-        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX you just chose can be
-        made into one here — the file is read again from your device, so there is nothing to find.
+        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX, TCX or FIT file you
+        just chose that has a GPS track can be made into one here — the file is read again from your
+        device, so there is nothing to find.
       </p>
       <ul>
         {offers.map((offer) => (
@@ -1329,14 +1331,15 @@ function TakeEverythingPanel({
       // One that nobody saw where it went is nothing for an erase to rest on.
       const unchecked = ended.kind === 'unchecked';
       if (!unchecked) for (const mark of report.carried) carried.current.add(mark);
-      const current = !stale && (await holdsEverything(carried.current, port));
+      const { whole, recordings } = await comparedWith(carried.current, port);
+      const current = !stale && whole;
       if (current) saved = { at: new Date(), carried: carried.current };
       setArchived({
         tone:
           !unchecked && isWhole(report, format) && (current || report.continueAfter !== undefined)
             ? 'success'
             : 'warning',
-        text: archiveSentence(report, { format, resumed, current, stale, unchecked }),
+        text: archiveSentence(report, { format, resumed, current, stale, unchecked, recordings }),
       });
     } catch (error) {
       setArchived(ARCHIVE_NOT_SAVED[failureOf(error)]);
@@ -1501,7 +1504,10 @@ function TakeEverythingPanel({
         </StatusMessage>
       ) : null}
       {report === undefined ? null : (
-        <StatusMessage tone={report.failed === 0 ? 'success' : 'warning'} live>
+        <StatusMessage
+          tone={report.failed === 0 && report.unreadable === 0 ? 'success' : 'warning'}
+          live
+        >
           {everythingSentence(report, resumedRun)}
         </StatusMessage>
       )}
@@ -1555,12 +1561,23 @@ export const ARCHIVE_NOT_SAVED: Readonly<
   },
 };
 
-/** Whether `carried` is all that this device holds now. One that cannot be asked is a no. */
-async function holdsEverything(carried: ReadonlySet<string>, port: TransferPort): Promise<boolean> {
+/**
+ * Whether `carried` is all that this device holds now, and how many recordings
+ * here could still be saved as rides. A device that cannot be asked is a no, and
+ * none.
+ */
+async function comparedWith(
+  carried: ReadonlySet<string>,
+  port: TransferPort,
+): Promise<{ readonly whole: boolean; readonly recordings: number }> {
   try {
-    return (await heldInCopy(port, carried)) !== undefined;
+    const held = await port.store.readHoldings(port.athleteId);
+    return {
+      whole: await isInCopy(held, port, carried),
+      recordings: recordingsToSave(held.recordings).length,
+    };
   } catch {
-    return false;
+    return { whole: false, recordings: 0 };
   }
 }
 
@@ -1577,6 +1594,7 @@ function isWhole(report: AccountExportReport, format: ActivityFileFormat): boole
   return (
     format === 'fit' &&
     report.failed === 0 &&
+    report.unreadable === 0 &&
     lostIn(report).length === 0 &&
     (report.continueAfter !== undefined || report.pictures.written === report.pictures.kept)
   );
@@ -1591,6 +1609,7 @@ export function archiveSentence(
     current = true,
     stale = false,
     unchecked = false,
+    recordings = 0,
   }: {
     readonly format?: ActivityFileFormat;
     /** An earlier file holds the rides before these. */
@@ -1601,6 +1620,8 @@ export function archiveSentence(
     readonly stale?: boolean;
     /** Whether the system took it and the app could not see all of it there. */
     readonly unchecked?: boolean;
+    /** How many recordings that no export carries could be saved as rides (#5189). */
+    readonly recordings?: number;
   } = {},
 ): string {
   const count = (many: number, one: string): string =>
@@ -1629,8 +1650,15 @@ export function archiveSentence(
       : [
           ...(missing === 0 ? [] : [`${count(missing, 'picture')} you kept did not fit in it.`]),
           ...(resumed && !stale ? ['That is the end of your library.'] : []),
-          ...(current || unchecked || !isWhole(report, format) ? [] : [COPY_NOT_CONFIRMED_TEXT]),
+          ...(current || unchecked || !isWhole(report, format)
+            ? []
+            : [
+                COPY_NOT_CONFIRMED_TEXT,
+                ...(recordings === 0 ? [] : [recordingsNotInCopyText(recordings)]),
+              ]),
         ]),
+    // #5208: a zone or a route that could not be read, whatever the format.
+    ...(report.unreadable === 0 ? [] : [COPY_NOT_CONFIRMED_TEXT]),
   ].join(' ');
 }
 
@@ -1677,7 +1705,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
     // the library is now behind you.
     parts.push('that is the end of your library');
   }
-  return `${parts.join('; ')}.`;
+  return `${parts.join('; ')}.${report.unreadable === 0 ? '' : ` ${COPY_NOT_CONFIRMED_TEXT}`}`;
 }
 
 /**
@@ -1697,7 +1725,6 @@ function ErasePanel({
   onArchive,
   importing,
   focusable,
-  storeRevision,
   onStoreChanged,
   onUnitsReset,
   onMassReset,
@@ -1713,7 +1740,6 @@ function ErasePanel({
   readonly importing: boolean;
   /** The job's heading's focus target while the job is chosen. @see FileJobBody */
   readonly focusable: HeadingFocus;
-  readonly storeRevision: number;
   readonly onStoreChanged: () => void;
   readonly onUnitsReset?: ((units: UnitSystem | undefined) => void) | undefined;
   readonly onMassReset?: ((mass: Kilograms | undefined) => void) | undefined;
@@ -1724,7 +1750,6 @@ function ErasePanel({
   readonly onRiderBodyReset?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }): JSX.Element {
   const [typed, setTyped] = useState('');
-  const [holds, setHolds] = useState(false);
   const [done, setDone] = useState<string | undefined>(undefined);
   const [refused, setRefused] = useState<EraseRefusal | undefined>(undefined);
   /** The rider says that they have a copy, or want none. */
@@ -1740,36 +1765,15 @@ function ErasePanel({
           ? 'settled'
           : 'unknown';
 
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      // ⚠️ Not rides alone. A device with routes, workouts, privacy zones and
-      // a signing key but no rides yet would otherwise be refused with "there
-      // is nothing on this device to erase" — which is false, and false in the
-      // direction that leaves a home address on the disk.
-      const [rides, routes, workouts, zones, key] = await Promise.all([
-        port.store.listActivitySummaries(port.athleteId, { limit: 1 }),
-        port.store.listRoutes(port.athleteId, 1),
-        port.store.listWorkouts(port.athleteId, 1),
-        port.store.listPrivacyZones(port.athleteId),
-        port.store.getDeviceKey(port.athleteId),
-      ]);
-      if (live) {
-        setHolds(
-          rides.length > 0 ||
-            routes.length > 0 ||
-            workouts.length > 0 ||
-            zones.length > 0 ||
-            key !== undefined,
-        );
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [port, storeRevision]);
-
   async function run(): Promise<void> {
+    let holds: boolean;
+    try {
+      // Asked at the press, so what another tab wrote since is found too (#5097).
+      holds = await holdsAnything(port);
+    } catch {
+      setRefused('failed');
+      return;
+    }
     const decision = eraseDecision(typed, holds, copy);
     if (!decision.ready) {
       setRefused(decision.refusal);
@@ -1810,7 +1814,6 @@ function ErasePanel({
       setDone(eraseSentence(outcome));
       setTyped('');
       setSettled(false);
-      setHolds(false);
       // ⚠️ After the erase succeeded, never before, and never on the failure
       // path below: the units on screen must follow the row that is actually
       // on disk. `port.athleteRow` is the row `eraseDevice` just put back, so

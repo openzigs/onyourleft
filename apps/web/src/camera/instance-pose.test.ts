@@ -263,7 +263,11 @@ describe('the two switches are off by default, and the second sits under the fir
     writeSideInstanceSwitch(INSTANCE_AT, storage);
     writeSideInstanceHostedConsent(ORIGIN, storage);
     storage.rows.set(SIDE_ANALYSER_STORAGE_KEY, 'on');
-    instanceEraser(storage).forget();
+    instanceEraser({
+      ...storage,
+      length: storage.rows.size,
+      key: (index) => [...storage.rows.keys()][index] ?? null,
+    }).forget();
     expect(storage.rows.has(SIDE_INSTANCE_STORAGE_KEY)).toBe(false);
     expect(storage.rows.has(SIDE_INSTANCE_HOSTED_STORAGE_KEY)).toBe(false);
     expect(readSideInstanceChoice(INSTANCE_AT, storage)).toBeUndefined();

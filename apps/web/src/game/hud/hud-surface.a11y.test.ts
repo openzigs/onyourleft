@@ -175,11 +175,23 @@ describe('the HUD panel a rider reads is opaque', () => {
     // or a media-query variant that set its own `background` — `transparent`
     // included — would be a see-through piece of a HUD whose panel rule still
     // reads perfectly.
+    //
+    // ⚠️ One exception, by its own selector and its own token: #5027's ground
+    // under the street map, the land's colour where no map data is loaded. It
+    // is a token too (opaque, as every one is), no text stands on it, and the
+    // streets' and the route's contrast is held against it
+    // (`StreetMap.a11y.test.tsx`).
+    const ground: string[] = [];
     for (const { selector, block } of hudRules()) {
       for (const [background] of block.matchAll(/background(?:-color)?:[^;]*/g)) {
+        if (selector === '.oyl-hud__street-map') {
+          ground.push(background);
+          continue;
+        }
         expect(background, selector).toMatch(/var\(--oyl-color-hud-surface\)/);
       }
     }
+    expect(ground).toEqual(['background: var(--oyl-color-hud-map-land)']);
   });
 
   it('paints nothing on the container, which spans the whole world', () => {

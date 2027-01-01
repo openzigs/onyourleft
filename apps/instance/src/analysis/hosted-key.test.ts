@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  hostedConsentInForce,
   hostedKeyFrom,
   hostedKeyState,
   hostedModelFrom,
@@ -746,5 +747,71 @@ describe('a job admitted on the project’s key that runs on the rider’s own (
     } finally {
       decrypt.mockRestore();
     }
+  });
+});
+
+describe('hostedConsentInForce (#5119)', () => {
+  const AT = 'https://service.example/v1';
+  const OTHER = 'https://other.example/v1';
+  const asked = (
+    consent: { origin: string; shared?: true } | undefined,
+    own: string | undefined,
+    operators: { athleteId: string; url: string } | undefined,
+    shared: boolean,
+  ): Promise<boolean> =>
+    hostedConsentInForce(
+      {
+        getHostedConsent: () =>
+          Promise.resolve(
+            consent === undefined ? undefined : { athleteId: 'a', recordedAt: 1, ...consent },
+          ),
+        getAthleteHostedKey: () => Promise.resolve(own === undefined ? undefined : { url: own }),
+        getHostedModelKey: () => Promise.resolve(operators),
+      } as unknown as SqlStore,
+      'a',
+      shared,
+    );
+  const GIVEN = { origin: 'https://service.example' };
+  const TO_SHARED = { ...GIVEN, shared: true } as const;
+  it.each([
+    ['the rider’s own key, at its service', GIVEN, AT, undefined, false, true],
+    ['their own key, at another service', GIVEN, OTHER, undefined, false, false],
+    ['their own key, with none given', undefined, AT, undefined, false, false],
+    ['no key at all', GIVEN, undefined, undefined, true, false],
+    [
+      'the operator’s key, held for them',
+      GIVEN,
+      undefined,
+      { athleteId: 'a', url: AT },
+      false,
+      true,
+    ],
+    [
+      'the operator’s key, not shared',
+      TO_SHARED,
+      undefined,
+      { athleteId: 'b', url: AT },
+      false,
+      false,
+    ],
+    ['the shared key, given to it', TO_SHARED, undefined, { athleteId: 'b', url: AT }, true, true],
+    [
+      'the shared key, given to a key of their own',
+      GIVEN,
+      undefined,
+      { athleteId: 'b', url: AT },
+      true,
+      false,
+    ],
+    [
+      'the shared key, moved since',
+      TO_SHARED,
+      undefined,
+      { athleteId: 'b', url: OTHER },
+      true,
+      false,
+    ],
+  ] as const)('%s', async (_what, consent, own, operators, shared, expected) => {
+    expect(await asked(consent, own, operators, shared)).toBe(expected);
   });
 });

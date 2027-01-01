@@ -72,7 +72,7 @@ import type {
   WorkoutBlock,
 } from '@onyourleft/domain';
 
-import { StoreDecodeError } from './errors';
+import { StoreDecodeError, StoreValidationError } from './errors';
 import {
   activityId,
   athleteId,
@@ -510,6 +510,27 @@ export function decoded<T>(field: string, value: number, construct: (value: numb
   }
 }
 
+/**
+ * A value that one of this package's own constructors reads — a visibility, an
+ * id. What it refuses in a row is a bad row, and not a bad argument.
+ * ⚠️ Only that: anything else it throws is a fault, and is thrown on (#5208).
+ */
+function decodedBy<V, T>(field: string, value: V, construct: (value: V) => T): T {
+  try {
+    return construct(value);
+  } catch (cause) {
+    if (cause instanceof StoreValidationError) {
+      throw new StoreDecodeError(`${field}: ${cause.message}`);
+    }
+    throw cause;
+  }
+}
+
+/** An id, which is never empty. @see decodedBy */
+export function decodedId<T>(field: string, value: unknown, construct: (id: string) => T): T {
+  return decodedBy(field, decodedString(field, value), construct);
+}
+
 export function decodedNumber(field: string, value: unknown): number {
   if (typeof value !== 'number') {
     throw new StoreDecodeError(`${field}: expected a number, found ${typeof value}`);
@@ -609,7 +630,7 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
   const record: {
     -readonly [K in keyof AthleteRecord]: AthleteRecord[K];
   } = {
-    id: athleteId(decodedString('athlete.id', row.id)),
+    id: decodedId('athlete.id', row.id, athleteId),
     displayName: decodedString('athlete.displayName', row.displayName),
     createdAt: decoded(
       'athlete.createdAt',
@@ -1537,10 +1558,10 @@ export function fromPersistedActivity(row: PersistedActivity): ActivityRecord {
   const linkedRoute =
     row.routeId === undefined
       ? undefined
-      : ridableRouteId(decodedString('activity.routeId', row.routeId));
+      : decodedId('activity.routeId', row.routeId, ridableRouteId);
   const record: ActivityRecord = {
-    id: activityId(decodedString('activity.id', row.id)),
-    athleteId: athleteId(decodedString('activity.athleteId', row.athleteId)),
+    id: decodedId('activity.id', row.id, activityId),
+    athleteId: decodedId('activity.athleteId', row.athleteId, athleteId),
     name: decodedString('activity.name', row.name),
     startedAt: decoded(
       'activity.startedAt',
@@ -1566,7 +1587,7 @@ export function fromPersistedActivity(row: PersistedActivity): ActivityRecord {
     // Not defaulted on read. The default belongs at creation (ADR 0004
     // decision A); coercing an unrecognised stored value to `private` here
     // would hide corruption in the one field whose corruption matters most.
-    visibility: parseVisibility(row.visibility),
+    visibility: decodedBy('activity.visibility', row.visibility, parseVisibility),
     hasPosition: decodedBoolean('activity.hasPosition', row.hasPosition),
     // Not defaulted on read either, for `visibility`'s reason one field up:
     // version 15's migration wrote `false` onto every row, so a row without a
@@ -1684,9 +1705,9 @@ function optionalLapFigure<Key extends string, Value>(
 export function fromPersistedLap(row: PersistedLap): LapRecord {
   const averagePower = decodedOptionalPower('lap.averagePower', row.averagePower);
   return {
-    id: lapId(decodedString('lap.id', row.id)),
-    activityId: activityId(decodedString('lap.activityId', row.activityId)),
-    athleteId: athleteId(decodedString('lap.athleteId', row.athleteId)),
+    id: decodedId('lap.id', row.id, lapId),
+    activityId: decodedId('lap.activityId', row.activityId, activityId),
+    athleteId: decodedId('lap.athleteId', row.athleteId, athleteId),
     ordinal: decodedNumber('lap.ordinal', row.ordinal),
     startedAt: decoded('lap.startedAt', decodedNumber('lap.startedAt', row.startedAt), unixSeconds),
     elapsedTime: decoded(
@@ -1756,8 +1777,8 @@ export function fromPersistedPrivacyZone(row: PersistedPrivacyZone): PrivacyZone
     degreesLongitude,
   );
   return {
-    id: privacyZoneId(decodedString('privacyZone.id', row.id)),
-    athleteId: athleteId(decodedString('privacyZone.athleteId', row.athleteId)),
+    id: decodedId('privacyZone.id', row.id, privacyZoneId),
+    athleteId: decodedId('privacyZone.athleteId', row.athleteId, athleteId),
     centre: geographicPosition(latitude, longitude),
     radius: decoded('privacyZone.radius', decodedNumber('privacyZone.radius', row.radius), metres),
     label: decodedString('privacyZone.label', row.label),
@@ -1844,8 +1865,8 @@ export function fromPersistedSegment(row: PersistedSegment): SegmentRecord {
   );
 
   return {
-    id: segmentId(decodedString('segment.id', row.id)),
-    createdBy: athleteId(decodedString('segment.createdBy', row.createdBy)),
+    id: decodedId('segment.id', row.id, segmentId),
+    createdBy: decodedId('segment.createdBy', row.createdBy, athleteId),
     name: decodedString('segment.name', row.name),
     sport: decodedMember('segment.sport', row.sport, SEGMENT_SPORTS),
     geometry,
@@ -1908,7 +1929,7 @@ export function fromPersistedSegment(row: PersistedSegment): SegmentRecord {
             row.elevationResolutionMetres,
           ),
         }),
-    visibility: parseVisibility(row.visibility),
+    visibility: decodedBy('segment.visibility', row.visibility, parseVisibility),
     createdAt: decoded(
       'segment.createdAt',
       decodedNumber('segment.createdAt', row.createdAt),
@@ -2005,6 +2026,10 @@ export function fromPersistedWorkout(row: PersistedWorkout): WorkoutRecord {
   if (!Array.isArray(blocks)) {
     throw new StoreDecodeError('workout.blocks: expected an array');
   }
+  // `validateWorkout` reads each block's kind, so it is given no `null`.
+  if (blocks.some((block: unknown) => typeof block !== 'object' || block === null)) {
+    throw new StoreDecodeError('workout.blocks: expected a block in every place');
+  }
   const name = decodedString('workout.name', row.name);
   // Faithful: absent stays absent. A decoder that substituted an empty string
   // would be lying about what is on disk, which is the rule
@@ -2025,8 +2050,8 @@ export function fromPersistedWorkout(row: PersistedWorkout): WorkoutRecord {
   }
 
   return {
-    id: workoutId(decodedString('workout.id', row.id)),
-    createdBy: athleteId(decodedString('workout.createdBy', row.createdBy)),
+    id: decodedId('workout.id', row.id, workoutId),
+    createdBy: decodedId('workout.createdBy', row.createdBy, athleteId),
     name,
     workout,
     createdAt: decoded(
@@ -2168,8 +2193,8 @@ export function fromPersistedRoute(row: PersistedRoute): RouteRecord {
   };
 
   return {
-    id: routeId(decodedString('route.id', row.id)),
-    createdBy: athleteId(decodedString('route.createdBy', row.createdBy)),
+    id: decodedId('route.id', row.id, routeId),
+    createdBy: decodedId('route.createdBy', row.createdBy, athleteId),
     name: decodedString('route.name', row.name),
     profile,
     elevation: elevationRecordFrom(row),
@@ -2189,7 +2214,10 @@ export function fromPersistedRoute(row: PersistedRoute): RouteRecord {
     // Absence only. A value that is PRESENT and unrecognised is corruption and
     // still throws, because `parseVisibility` refuses to coerce — which is the
     // half that would hide a bad write.
-    visibility: row.visibility === undefined ? DEFAULT_VISIBILITY : parseVisibility(row.visibility),
+    visibility:
+      row.visibility === undefined
+        ? DEFAULT_VISIBILITY
+        : decodedBy('route.visibility', row.visibility, parseVisibility),
     createdAt: decoded(
       'route.createdAt',
       decodedNumber('route.createdAt', row.createdAt),
@@ -2327,8 +2355,8 @@ export function fromPersistedCameraFrame(row: PersistedCameraFrame): CameraFrame
     throw new StoreDecodeError('cameraFrame.bytes: is empty, so it is not a picture');
   }
   return {
-    id: cameraFrameId(decodedString('cameraFrame.id', row.id)),
-    athleteId: athleteId(decodedString('cameraFrame.athleteId', row.athleteId)),
+    id: decodedId('cameraFrame.id', row.id, cameraFrameId),
+    athleteId: decodedId('cameraFrame.athleteId', row.athleteId, athleteId),
     capturedAt: decoded(
       'cameraFrame.capturedAt',
       decodedNumber('cameraFrame.capturedAt', row.capturedAt),
@@ -2499,7 +2527,7 @@ export function fromPersistedFramingReference(
     throw new StoreDecodeError(problem);
   }
   return {
-    athleteId: athleteId(decodedString('framingReference.athleteId', row.athleteId)),
+    athleteId: decodedId('framingReference.athleteId', row.athleteId, athleteId),
     aspect: row.aspect,
     landmarks: row.landmarks.map((landmark) => ({
       name: landmark.name,
@@ -2693,8 +2721,8 @@ export function fromPersistedSideCameraReport(
     throw new StoreDecodeError(problem);
   }
   return {
-    activityId: activityId(decodedString('sideCameraReport.activityId', row.activityId)),
-    athleteId: athleteId(decodedString('sideCameraReport.athleteId', row.athleteId)),
+    activityId: decodedId('sideCameraReport.activityId', row.activityId, activityId),
+    athleteId: decodedId('sideCameraReport.athleteId', row.athleteId, athleteId),
     summary: row.summary,
     observations: [...row.observations],
     pose:
@@ -2862,8 +2890,8 @@ export function fromPersistedRideWriteUp(row: PersistedRideWriteUp): RideWriteUp
     throw new StoreDecodeError(problem);
   }
   return {
-    activityId: activityId(decodedString('rideWriteUp.activityId', row.activityId)),
-    athleteId: athleteId(decodedString('rideWriteUp.athleteId', row.athleteId)),
+    activityId: decodedId('rideWriteUp.activityId', row.activityId, activityId),
+    athleteId: decodedId('rideWriteUp.athleteId', row.athleteId, athleteId),
     text: row.text,
     templateId: row.templateId,
     templateVersion: row.templateVersion,

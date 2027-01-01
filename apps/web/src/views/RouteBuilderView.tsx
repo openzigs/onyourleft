@@ -117,9 +117,8 @@ import {
   type SaveRefusal,
 } from '../routes/save';
 import type { RoutePort } from '../routes/store-port';
-import { useOffered } from '../shell/offered';
+import { useOffered, type Offered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
-import { inBrowserCopy } from '../support/release-channel';
 
 /**
  * The route drawing canvas — [#71](https://github.com/openzigs/onyourleft/issues/71)
@@ -336,6 +335,14 @@ export const GO_WHERE_YOU_RIDE_LABEL = 'Go to where you ride';
 export const NO_PLACES_FOUND_TEXT =
   'No place by that name is on the map yet. The search reads the places the map has drawn, so move the map nearer to it and search again.';
 
+/**
+ * What it says instead when the map could not be loaded (#5079): moving the
+ * map finds nothing then, and what the map says of itself is on the page
+ * already (`MapPanel.tsx`, `MapHostNotice.tsx`). ⚠️ Draft wording for the owner.
+ */
+export const NO_PLACES_WITHOUT_MAP_TEXT =
+  'No place by that name was found. The map could not be loaded, so some or all of its places are missing.';
+
 /** What *Go to where you ride* says with no saved route or ride with a place on this device (#4014). */
 export const NO_RIDING_PLACE_TEXT =
   'No saved route or ride on this device has a place on the map yet, so there is nowhere to go to.';
@@ -360,9 +367,12 @@ export const PLANNER_MAP_TEXT =
 export const SAVED_LOOP_TEXT =
   'It is a loop: choose it on the game’s route picker to race laps on it, or make a room on it.';
 
-/** {@link SAVED_LOOP_TEXT}, without the room in the copy that opens in a browser (#5059). */
-export function savedLoopText(): string {
-  return inBrowserCopy() ? SAVED_LOOP_TEXT.replace(', or make a room on it', '') : SAVED_LOOP_TEXT;
+/**
+ * {@link SAVED_LOOP_TEXT}, without the room where no instance is offered: the
+ * copy that opens in a browser (#5059) and the iOS app (#5096).
+ */
+export function savedLoopText(offered: Offered): string {
+  return offered.instance ? SAVED_LOOP_TEXT : SAVED_LOOP_TEXT.replace(', or make a room on it', '');
 }
 
 /** The gradient table's disclosure under the profile chart (#3185). */
@@ -675,6 +685,10 @@ export function RouteBuilderView({
   const onView = useCallback((view: MapView | undefined) => {
     mapView.current = view;
   }, []);
+  const mapNotLoaded = useRef(false);
+  const onBasemapFailed = useCallback((failed: boolean) => {
+    mapNotLoaded.current = failed;
+  }, []);
 
   /** The place search (#4014): the typed name against the places the map has loaded. */
   const onFind = (event: FormEvent<HTMLFormElement>): void => {
@@ -688,7 +702,8 @@ export function RouteBuilderView({
       shown.centre(),
     );
     setFound(answers);
-    setFindStatus(answers.length === 0 ? NO_PLACES_FOUND_TEXT : placesFoundText(answers.length));
+    const none = mapNotLoaded.current ? NO_PLACES_WITHOUT_MAP_TEXT : NO_PLACES_FOUND_TEXT;
+    setFindStatus(answers.length === 0 ? none : placesFoundText(answers.length));
   };
 
   /** One of the search's answers, chosen (#4014): the map flies there and the list goes. */
@@ -977,6 +992,7 @@ export function RouteBuilderView({
                   pointer,
                   emptyView: startView,
                   onView,
+                  onBasemapFailed,
                 }}
                 coverage={coverage === 'unknown' ? undefined : coverage}
               />
@@ -1399,7 +1415,7 @@ export function RouteBuilderView({
                   {saved.flat
                     ? ` ${heightSource === undefined ? FLAT_DRAWN_ROUTE_TEXT : FLAT_WITHOUT_ELEVATION_TEXT}`
                     : ''}
-                  {saved.loop ? ` ${savedLoopText()}` : ''}{' '}
+                  {saved.loop ? ` ${savedLoopText(offered)}` : ''}{' '}
                   <a href={hrefForSelection(routeById('routes'), saved.id)}>Open it in Routes</a>
                 </StatusMessage>
               ) : null}

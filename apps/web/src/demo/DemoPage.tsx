@@ -474,8 +474,6 @@ export function DemoPage(props: DemoPageProps) {
                   units={query.units ?? 'metric'}
                   labels={DEMO_LABELS}
                   touchLock={false}
-                  // The demo has no pacer: no *Pacer —* (owner, 2026-10-25).
-                  withoutPacer
                   // Nor an elapsed time apart from that clock (#2072).
                   withoutElapsed
                   // Nor the ride so far (#2076): it records nothing.

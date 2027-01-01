@@ -743,7 +743,12 @@ describe('riding without one', () => {
     expect(frames.every((frame) => frame.markers.every((marker) => marker.kind !== 'bot'))).toBe(
       true,
     );
-    expect(hudField('Pacer')).toContain(NO_READING);
+    // #5027: no dashed *Pacer* either. Nobody chose one.
+    expect(
+      queryAll(mounted?.container ?? document, '.oyl-hud__field dt').map(
+        (each) => each.textContent,
+      ),
+    ).not.toContain('Pacer');
   });
 });
 

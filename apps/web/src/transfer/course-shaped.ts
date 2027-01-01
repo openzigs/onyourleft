@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Does this GPX look like a **course to ride** rather than a **ride somebody
+ * Does this file look like a **course to ride** rather than a **ride somebody
  * did**? — #232's fourth criterion.
  *
  * ## The problem, in one sentence
@@ -29,7 +29,7 @@
  * allowed to act. #232 requires that a wrong guess in either direction be
  * recoverable in one action, and the cheapest way to guarantee that is to make
  * the action unconditional: `TransferView` offers *"make a route from this
- * file"* on **every** GPX it read, and this verdict only decides whether a
+ * file"* on **every** file it read, and this verdict only decides whether a
  * sentence appears beside it. A false negative therefore costs a rider one
  * click they were going to make anyway, and a false positive costs a sentence
  * they can ignore — the activity is imported either way and nothing is undone.
@@ -132,7 +132,7 @@ export const COURSE_SIGNAL_TEXT: Readonly<Record<CourseSignal, string>> = {
 };
 
 /**
- * Judge a decoded GPX track.
+ * Judge a decoded GPX, TCX or FIT file.
  *
  * @param points every point of the document, in file order, across its laps.
  * Nothing is sorted: a file whose clock is broken is a broken file, and

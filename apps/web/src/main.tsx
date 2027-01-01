@@ -165,13 +165,13 @@ import type { CalorieInputsPort } from './athlete/calorie-inputs-port';
 import { calorieRiderFor } from './athlete/calorie-inputs';
 import type { WorkoutGoalsPort } from './workout-goals/workout-goals-port';
 import type { RiderTextPort } from './rider-text/rider-text-port';
-import { instanceEraser } from './instance/instance-port';
 import { loadedFromShell, type LoadedFrom } from './instance/instance-pin';
 import type { GhostPort } from './instance/ghost-port';
 import type { PacerPort } from './instance/pacer-port';
 import {
   deviceReplanPort,
   deviceRoutingPort,
+  signInEraser,
   signInStorage,
   type SignInParts,
 } from './sign-in-ports';
@@ -558,7 +558,12 @@ async function buildPlatform(
       // #1755: Android's alone; the iOS app keeps the first-press rule.
       menuMusicAutoplay: shellMenuMusicAutoplay(capacitor, mobile),
       // #1763: a no-op unless this is the iOS app holding sensors.
-      restorationHold: { forget: () => rideController.forgetHold() },
+      restorationHold: {
+        // #5194: iOS keeps the hold and cannot be asked at once. What it names is:
+        // the recording is in the store, and the sensors are remembered.
+        held: () => false,
+        forget: () => rideController.forgetHold(),
+      },
       // #2047: the plugin reads no Battery Service, so the shell shows no level.
       battery: undefined,
     };
@@ -1179,7 +1184,7 @@ function buildTransferPort(
     drafts: browserDraftStorage(typeof localStorage === 'undefined' ? undefined : localStorage),
     theme: themeEraser(window),
     retiredHostedKey: retiredHostedKeyEraser(deviceRetiredKeyStorage()),
-    instance: instanceEraser(typeof localStorage === 'undefined' ? undefined : localStorage),
+    instance: signInEraser(),
     instanceAnalysis: instanceAnalysisEraser(
       typeof localStorage === 'undefined' ? undefined : localStorage,
     ),

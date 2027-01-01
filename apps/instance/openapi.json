@@ -11109,7 +11109,7 @@
     "/v1/operate/log": {
       "get": {
         "operationId": "getOperatorLog",
-        "summary": "The operator log (#2602): every action taken as the instance’s operator, from the app or the CLI on the host, NEWEST first, a page at a time — `?limit=` (1–200, default 50) and `?cursor=` from the page before. Append-only. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "summary": "The operator log (#2602): every action taken as the instance’s operator, from the app, the admin pages or the CLI on the host, and each time an admin page showed riders, NEWEST first, a page at a time — `?limit=` (1–200, default 50) and `?cursor=` from the page before. Append-only. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
         "parameters": [
           {
             "name": "limit",
@@ -11206,7 +11206,13 @@
                               "invite_minted",
                               "setup_done",
                               "analysis_model_pull",
-                              "rider_tokens_revoked"
+                              "rider_tokens_revoked",
+                              "accounts_listed",
+                              "rooms_listed",
+                              "riders_listed",
+                              "riders_shown",
+                              "rider_opened",
+                              "rider_email_shown"
                             ]
                           },
                           "detail": {
