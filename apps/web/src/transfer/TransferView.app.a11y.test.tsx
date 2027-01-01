@@ -13,6 +13,8 @@ import { seconds, unixSeconds } from '@onyourleft/domain';
 import { activityId, recordingSessionId, routeId } from '@onyourleft/store';
 import {
   ATHLETE_A,
+  ATHLETE_B,
+  ATHLETE_C,
   createStoreHarness,
   lapFor,
   riderTextFor,
@@ -702,6 +704,30 @@ describe('erase, in an app — #5068', () => {
     });
     database.close();
   }
+
+  it('asks for the box when a route names nobody, and takes it with the rest — #5209', async () => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    const route = routeFor(ATHLETE_A);
+    await harness?.write(async (store) => {
+      // A device of the app's, which has one athlete.
+      await store.deleteAthlete(ATHLETE_B);
+      await store.deleteAthlete(ATHLETE_C);
+      await store.putRoute(route);
+    });
+    await spoil('routes', route.id, { createdBy: null });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
+    await go('erase');
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect((await port.store.readHoldings(ATHLETE_A)).unlisted).toHaveLength(1);
+    box()?.click();
+    await settle();
+    await erase();
+    await until(() => screen().includes('holds nothing about you'), 'the erase');
+    expect((await port.store.readHoldings(ATHLETE_A)).unlisted).toStrictEqual([]);
+  });
 
   it('never erases a note that it cannot read unless the box is ticked', async () => {
     const { port, go } = await open(scriptedAppFiles(), 'everything');
