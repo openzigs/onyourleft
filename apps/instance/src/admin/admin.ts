@@ -713,7 +713,7 @@ function labelFrom(form: URLSearchParams): string | undefined {
 const PASSKEY_ID = /^[0-9a-f]{16}$/;
 const REVOKE_PATH = /^\/admin\/passkeys\/([^/]+)\/revoke$/;
 /** One rider's page, its forms, and the page it closes to (#5119). The id is used as it stands in the address, never decoded. */
-const RIDER_PATH =
+const RIDER_ADDRESS =
   /^\/admin\/riders\/([^/]+)(?:\/(email|suspend|unsuspend|end-sessions|revoke-device|closed))?$/;
 
 /** The forms of the page to suspend an account, whose typed text is lost where one is refused. */
@@ -3472,7 +3472,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const path = url.pathname;
       const revokeId = REVOKE_PATH.exec(path)?.[1];
       // A path the table has as it is, such as the search, is never an id.
-      const rider = ROWS.has(path) ? null : RIDER_PATH.exec(path);
+      const rider = ROWS.has(path) ? null : RIDER_ADDRESS.exec(path);
       const riderId = rider?.[1];
       const route =
         revokeId !== undefined
