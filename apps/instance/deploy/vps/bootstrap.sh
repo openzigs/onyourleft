@@ -732,10 +732,15 @@ sshd_addresses() {
 # drops it (#5069) gives none. A line that starts with # is no key: a newer
 # ssh-keyscan prints sshd's greeting that way, on stdout. Each is asked ten
 # times, because sshd turns some connections away while scanners hold many open.
+# An sshd that accepts and then says nothing takes ssh-keyscan's 5 seconds a
+# try, so no address is asked again once 30 seconds are over: nobody can log in
+# meanwhile, and the run ignores Ctrl-C.
 sshd_answers() {
-  local at silent left
+  local at silent left began
   silent="$(sshd_addresses)"
+  began="$(date +%s)"
   for _ in $(seq 10); do
+    [ "$(($(date +%s) - began))" -lt 30 ] || return 1
     left=''
     for at in ${silent}; do
       grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at}" 2> /dev/null)" || left="${left} ${at}"

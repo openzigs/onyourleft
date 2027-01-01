@@ -269,6 +269,7 @@ case "${0##*/}" in
   sshd)
     [ ! -e "${S}/sshd-invalid" ] && [ -d "${R}/run/sshd" ] || exit 255
     [ "$1" = -T ] || exit 0
+    [ ! -e "${S}/sshd-says-nothing" ] || exit 0
     printf 'port 22\n'
     {
       cat "${S}/sshd-listen"
@@ -277,6 +278,9 @@ case "${0##*/}" in
       { print "listenaddress " (/:.*:/ && !/^\[/ ? "[" $0 "]:22" : (/:[0-9]+$/ ? $0 : $0 ":22")) }
       END { if (!NR) print "listenaddress 0.0.0.0:22\nlistenaddress [::]:22" }'
     ;;
+  # ${S}/clock, when a case makes it: the seconds, which each ssh-keyscan of a
+  # silent sshd (${S}/keyscan-silent) moves on by its -T.
+  date) if [ -e "${S}/clock" ] && [ "$*" = +%s ]; then cat "${S}/clock"; else exec /bin/date "$@"; fi ;;
   # A host key from whatever unit runs, unless the old sshd holds the port.
   # ${S}/no-key-from: a unit or an address that never gives one.
   # ${S}/banner-only-from: a unit whose sshd greets, then hangs up. As a newer
@@ -286,6 +290,10 @@ case "${0##*/}" in
   ssh-keyscan)
     [ -e "${S}/keyscan-asked" ] && printf '%s\n' "$(last "$@")" >> "${S}/keyscan-asked"
     old_sshd && exit 1
+    if [ -e "${S}/keyscan-silent" ]; then
+      printf '%s\n' "$(($(cat "${S}/clock") + $2))" > "${S}/clock"
+      exit 1
+    fi
     drops="$(cat "${S}/keyscan-drops" 2> /dev/null || printf 0)"
     if [ "${drops}" -gt 0 ]; then
       printf '%s\n' "$((drops - 1))" > "${S}/keyscan-drops"
@@ -429,7 +437,7 @@ FAKE
   chmod +x "${tmp}/bin/fake"
   local name
   for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd ssh tailscale loginctl passwd \
-    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables ssh-keyscan sleep; do
+    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables ssh-keyscan sleep date; do
     ln -s fake "${tmp}/bin/${name}"
   done
   ln -s fake "${tmp}/bin/sudo"
@@ -1280,7 +1288,7 @@ printf '0.0.0.0\n' > "${S}/sshd-listen"
 printf '0.0.0.0\n' > "${S}/no-key-from"
 run_bootstrap
 check "sshd listens on every IPv4 address: loopback is asked" \
-  'grep -qx "PASS sshd hardened (changed)" <<< "${out}" && [ "$(sort -u "${S}/keyscan-asked")" = 127.0.0.1 ]'
+  'grep -qx "PASS sshd hardened (changed)" <<< "${out}" && [ "$(head -n 1 "${S}/keyscan-asked")" = 127.0.0.1 ]'
 
 new_box
 rm "${S}/sessions/3"
@@ -1307,6 +1315,23 @@ new_box
 printf '::1\n' > "${S}/no-key-from"
 run_bootstrap
 check "a box with IPv6 off: IPv4 loopback alone is asked, and the run passes" '[ "${code}" -eq 0 ]'
+
+# sshd -T prints nothing: loopback is asked, until the drop-in names the tailnet.
+new_box
+: > "${S}/sshd-says-nothing"
+: > "${S}/keyscan-asked"
+run_bootstrap
+check "sshd -T prints nothing: loopback is asked, and the step passes" \
+  '[ "${code}" -eq 0 ] && [ "$(head -n 1 "${S}/keyscan-asked")" = 127.0.0.1 ]'
+
+# sshd accepts and says nothing: 5 seconds a try, at two addresses, for the new
+# arrangement and then the old one. Ten tries each would take 200 seconds.
+new_box
+: > "${S}/keyscan-silent"
+printf '1000\n' > "${S}/clock"
+run_bootstrap
+check "sshd accepts and says nothing: each of the two waits ends after 30 seconds of it" \
+  '[ "${code}" -ne 0 ] && [ "$(cat "${S}/clock")" = 1060 ] && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}"'
 
 # A port other than 22 is no way in: the firewall allows 22 alone.
 new_box

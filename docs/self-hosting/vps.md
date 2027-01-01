@@ -323,7 +323,7 @@ When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of 
   terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
   again. On a first run it also prints `SSH is not hardened`, because there is no earlier run's setting
   to keep: password login and the old key exchanges are as the image left them until a run passes this
-  step. The run stops there, so it has not set up the firewall either. Scanners that keep public port 22 busy can be the whole reason, and then the next run passes.
+  step. The run stops there, so it has not set up the firewall either. Scanners that keep public port 22 busy can be the whole reason, and then a later run can pass.
 - **`the previous arrangement does not answer either`.** sshd is silent at one or more of the addresses it
   is set to listen on, so a new login may not work: a connection opens and is dropped at once, or is
   refused. **Keep your open session.** An old `ListenAddress` for an address the box no longer has gives
