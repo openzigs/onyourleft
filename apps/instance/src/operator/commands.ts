@@ -1404,7 +1404,7 @@ async function placeChecked(
     const copies =
       left.length === 0
         ? ''
-        : ` The copy of the snapshot, which holds riders’ data, could not all be removed: ${left.join(', ')}. The next restore clears it first; if you do none, remove it by hand.`;
+        : ` The copy of the snapshot, which holds riders’ data, could not all be removed: ${left.join(', ')}. The next restore tries that first, and stops if it cannot: then remove it by hand.`;
     return unfinished
       ? `${copies} An earlier restore stopped part way, and the files of the database in place are missing: do not start the instance before a restore has finished.`
       : copies;

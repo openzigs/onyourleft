@@ -879,7 +879,7 @@ describe('a restore that is cut short (#5164)', () => {
       const left = (await copiesLeft(data)).sort().reverse();
       expect(left).toEqual(['instance.sqlite.restoring', 'blobs.restoring']);
       expect(cut.stderr).toContain(
-        `could not all be removed: ${left.join(', ')}. The next restore`,
+        `could not all be removed: ${left.join(', ')}. The next restore tries that first, and stops if it cannot: then remove it by hand.`,
       );
       await doneAgain(data, snapshot);
     },
@@ -902,6 +902,26 @@ describe('a restore that is cut short (#5164)', () => {
       await doneAgain(data, snapshot);
     },
   );
+
+  it('warns of the files that are missing for a snapshot that does not match too, and only while a database is in place', async () => {
+    const { root, data, snapshot } = await killedInstance();
+    const first = STEPS.indexOf('rename blobs.restoring to blobs') + 1;
+    expect(cutRestore(data, snapshot, { kill: String(first) }).signal).toBe('SIGKILL');
+    const short = await withoutOneBlob(snapshot, join(root, 'short'));
+    const refused = await inProcess(data, 'restore', short, '--force');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('does not match its snapshot');
+    expect(refused.stderr).toContain('do not start the instance before a restore has finished');
+    // With no database either, there is none whose files could be missing.
+    for (const suffix of ['', '-wal', '-shm']) {
+      await rm(`${data.database}${suffix}`, { force: true });
+    }
+    const none = await inProcess(data, 'restore', short);
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain('does not match its snapshot');
+    expect(none.stderr).not.toContain('files of the database in place');
+    await doneAgain(data, snapshot);
+  });
 
   it('does not follow a link at its lock', async () => {
     const { root, data, snapshot } = await killedInstance();

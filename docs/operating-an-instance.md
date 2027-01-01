@@ -1727,9 +1727,10 @@ old files at the top of the volume by hand: they are riders' files from before.
 end. If they cannot all be removed, the restore is complete all the same, says so, and has
 `"oldFilesLeft":true` in its report. Remove that folder by hand: it holds riders' files from before.
 The next restore tries that first, and stops if it cannot. A copy of the snapshot that a stopped
-restore could not remove (`instance.sqlite.restoring`, `blobs.restoring`) holds riders' data too:
-the next restore clears it first, and its message names it. A restore needs room for a second copy
-of the data, and for a third while `blobs.replaced` is still there.
+restore could not remove (`instance.sqlite.restoring`, `blobs.restoring`) holds riders' data too: a
+stopped restore's message names it, and the next restore tries to remove it first and stops if it
+cannot. Then remove it by hand. A restore needs room for a second copy of the data, and for a third
+while `blobs.replaced` is still there.
 
 A rollback by `deploy.sh` runs the restore of the image it goes back to. So the first rollback after
 the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
