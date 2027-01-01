@@ -58,9 +58,9 @@ export const RIDER_PREVIEW_WORDS = {
   turnRight: 'Turn right',
   /** In the standard world, where the bicycle has one paint. */
   standard: 'This is your rider in the standard world, where your bicycle’s paint does not show.',
-  /** In a browser that rides in the realistic world. */
-  inBrowser:
-    'This is your rider in the standard world, without your bicycle’s paint. A browser downloads the realistic one when a ride starts in the trainer game.',
+  /** In a browser that rides in the realistic world, while a ride is on. */
+  riding:
+    'This is your rider in the standard world, without your bicycle’s paint. The realistic one is not downloaded during a ride.',
   /** The realistic rider's files could not be read. */
   notLoaded:
     'This is your rider in the standard world, without your bicycle’s paint. The realistic one could not be loaded.',
@@ -113,13 +113,21 @@ function heldNow(picture: HTMLElement, choices: HTMLElement): Held {
   return { stays: true, covers: beside ? 0 : Math.ceil(top + box.height) };
 }
 
+export interface RiderPreviewProps extends RiderPreviewChoice {
+  /** Whether a ride is being recorded or is paused, now. Absent where none can be. */
+  readonly rideInProgress?: (() => boolean) | undefined;
+  /** The choices the picture is kept in view of. */
+  readonly children: ReactNode;
+}
+
 /** The picture, and `children`: the choices it is kept in view of. */
 export function RiderPreview({
   body,
   kit,
   paint,
+  rideInProgress,
   children,
-}: RiderPreviewChoice & { readonly children: ReactNode }): JSX.Element {
+}: RiderPreviewProps): JSX.Element {
   const described = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
   const figure = useRef<HTMLElement>(null);
@@ -131,10 +139,14 @@ export function RiderPreview({
   const turn = useRef(PREVIEW_FIRST_TURN);
   const drag = useRef<{ readonly pointer: number; x: number } | undefined>(undefined);
   const choice = useRef<RiderPreviewChoice>({ body, kit, paint });
-  // Read once: neither can change while this screen is open.
-  const [chosenRealistic] = useState(() => readRealisticWorldChoice(deviceStorage()));
-  const [inShell] = useState(() => isNativeShell(platformCapacitor()));
-  const asked = previewWorld(inShell, chosenRealistic);
+  // Read once: none of them changes on this screen but a ride that ends, and
+  // the picture is then the realistic one the next time it is opened.
+  const [situation] = useState(() => ({
+    inShell: isNativeShell(platformCapacitor()),
+    realisticChosen: readRealisticWorldChoice(deviceStorage()),
+    riding: rideInProgress?.() ?? false,
+  }));
+  const asked = previewWorld(situation);
   const [shown, setShown] = useState<Shown>(() =>
     typeof IntersectionObserver === 'function' ? 'waiting' : 'none',
   );
@@ -246,7 +258,7 @@ export function RiderPreview({
   // may change under a rider because a picture has finished loading.
   function note(): string | undefined {
     if (none) return words.none;
-    if (asked === 'stylised') return chosenRealistic ? words.inBrowser : words.standard;
+    if (asked === 'stylised') return situation.realisticChosen ? words.riding : words.standard;
     return shown === 'stylised' ? words.notLoaded : undefined;
   }
   const said = note();

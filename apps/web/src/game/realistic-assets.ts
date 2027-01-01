@@ -676,7 +676,8 @@ export const REALISTIC_RIDER = 'rider.glb';
  * §`loadRealisticWorld`), so a ride with none downloads and holds what it did.
  * ⚠️ Except in the copy that opens in a browser (#5059), where every realistic
  * ride downloads it, so that its host cannot tell which rider was chosen
- * (`three-renderer.ts` §`holdEveryOtherBody`).
+ * (`three-renderer.ts` §`holdEveryOtherBody`); and in any browser the picture
+ * of the rider in Settings does too (#5305, §`RiderPreviewModels`).
  */
 export const REALISTIC_RIDER_FEMALE = 'rider_female.glb';
 

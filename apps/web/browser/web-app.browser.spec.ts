@@ -12,18 +12,28 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Download, type Page } from '@playwright/test';
+import { chromium, expect, test, type Download, type Page } from '@playwright/test';
 
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
 import { MAP_NOTICE_LABEL, MAP_NOTICE_TEXT } from '../src/map/MapHostNotice';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
 import { SEND_RIDE_LABEL, UPLOAD_PAGE_URL, WHOLE_RIDE_TEXT } from '../src/send-ride/send-ride';
 import { hrefFor, routeById } from '../src/shell/routes';
+import { REALISTIC_WORLD_STORAGE_KEY } from '../src/game/world-preference';
+import { RIDER_PREVIEW_WORDS } from '../src/views/settings/RiderPreview';
 import { carryOver } from '../tools/web-app/carry-over';
 import { filesUnder, namedByContents } from '../tools/web-app/web-app-build';
 
@@ -416,6 +426,148 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     expect(reloaded?.fromServiceWorker()).toBe(true);
     expect(reloaded?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'");
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+});
+
+test.describe('the rider in Settings in the browser copy — #5305', () => {
+  const YOU = '#/settings/selected/you';
+  /** Everything the picture is made of, on the first paint: both riders, and none of the world round them. */
+  const PICTURE = [
+    'aero_bike.glb',
+    'aero_bike_paint_a_color_1024.ktx2',
+    'aero_bike_paint_a_orm_1024.ktx2',
+    'aero_bike_paint_normal_1024.ktx2',
+    'aero_bike_parts_color_1024.ktx2',
+    'aero_bike_parts_normal_1024.ktx2',
+    'aero_bike_parts_orm_1024.ktx2',
+    'basis_transcoder.js',
+    'basis_transcoder.wasm',
+    'rider.glb',
+    'rider_female.glb',
+    'rider_kit_1024.ktx2',
+    'rider_nor_gl_1024.ktx2',
+    'rider_orm_1024.ktx2',
+  ];
+  /** The most one visitor downloads for it, where a ride's world is about 33 MB. */
+  const MOST_BYTES = 6_500_000;
+
+  /**
+   * A visitor with a browser of their own, whose HTTP cache is on the disk: the
+   * one in memory of Playwright's contexts is too small for a ride's world and
+   * lets go of what came before it. No route handler, which would turn the
+   * cache off; a proxy that is not there stands in front of every other host.
+   */
+  async function visitor(): Promise<Page> {
+    const context = await chromium.launchPersistentContext(mkdtempSync(join(scratch, 'visitor-')), {
+      proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' },
+    });
+    return context.newPage();
+  }
+
+  const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+  /** What this host was asked for of the realistic set, by name, and in order. */
+  const realistic = (): string[] =>
+    server
+      .asked()
+      .filter((path) => path.startsWith('/realistic/'))
+      .map(nameOf);
+  const bodies = (files: readonly string[]): string[] =>
+    files.filter((each) => /^rider[^/]*\.glb$/.test(each));
+
+  async function look(page: Page, world: 'realistic' | 'stylised'): Promise<void> {
+    await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+    await expect(page.locator('.oyl-rider-look')).toHaveAttribute('data-oyl-rider-look', world);
+  }
+  async function choose(page: Page, value: string): Promise<void> {
+    await page.locator(`label:has(input[value="${value}"])`).click();
+    await expect(page.locator(`input[value="${value}"]`)).toBeChecked();
+  }
+
+  test('is the realistic one, from a few files that do not say who was chosen, and a ride fetches none of them again', async () => {
+    const page = await visitor();
+    const violations = await watchPolicy(page);
+    await page.goto(`${server.origin}/#/settings/selected/maps`);
+    await expect(page.locator('h1')).toBeVisible();
+    await page.goto(`${server.origin}/`);
+    await expect(page.locator('h1')).toBeVisible();
+    expect(realistic(), 'on another screen').toEqual([]);
+
+    await page.goto(`${server.origin}/${YOU}`);
+    await look(page, 'realistic');
+    await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
+    const asked = realistic();
+    expect([...asked].sort()).toEqual(PICTURE);
+    const bytes = server
+      .asked()
+      .filter((path) => path.startsWith('/realistic/'))
+      .reduce((sum, path) => sum + statSync(join(first, path)).size, 0);
+    expect(bytes).toBeLessThan(MOST_BYTES);
+
+    await choose(page, 'female');
+    await choose(page, 'purple');
+    await expect(page.getByText('Female rider. Kit: Purple.')).toBeVisible();
+    await look(page, 'realistic');
+    expect(realistic(), 'another rider, and another kit').toEqual(asked);
+
+    // She was chosen before this visit began, and nothing is kept from the last one.
+    const cache = await page.context().newCDPSession(page);
+    await cache.send('Network.clearBrowserCache');
+    server.serve(first);
+    await page.reload();
+    await look(page, 'realistic');
+    await expect(page.getByText('Female rider.')).toBeVisible();
+    expect([...realistic()].sort()).toEqual(PICTURE);
+    expect(bodies(realistic())).toEqual(bodies(asked));
+
+    // A ride takes up what the picture brought, and fetches the world round it.
+    const wanted: string[] = [];
+    page.on('request', (request) => wanted.push(request.url()));
+    await page.setViewportSize({ width: 640, height: 400 });
+    await page.goto(`${server.origin}/${MORNING_ROUND}`);
+    await previewMorningRound(page);
+    // The last of a ride's own: asked for once its world is there, and answered by the browser.
+    await expect.poll(() => bodies(wanted.map(nameOf))).toHaveLength(2);
+    expect(realistic().length).toBeGreaterThan(PICTURE.length);
+    for (const file of PICTURE) {
+      expect(
+        realistic().filter((each) => each === file),
+        file,
+      ).toHaveLength(1);
+    }
+    expect(await violations()).toEqual([]);
+    await page.context().close();
+  });
+
+  test('is the standard one where a file is refused, with the words for it, and asks no more', async ({
+    page,
+  }) => {
+    const asked: string[] = [];
+    await page.route('**/realistic/**', (route) => {
+      const file = nameOf(route.request().url());
+      asked.push(file);
+      return file === 'rider.glb' ? route.abort() : route.continue();
+    });
+    await page.goto(`${server.origin}/${YOU}`);
+    await look(page, 'stylised');
+    await expect(page.getByText(RIDER_PREVIEW_WORDS.notLoaded)).toBeVisible();
+    await expect.poll(() => [...asked].sort()).toEqual(PICTURE);
+    // Her file came. His is not asked for again on the way to her and back.
+    for (const value of ['purple', 'female', 'male']) await choose(page, value);
+    await page.waitForTimeout(1_000);
+    expect([...asked].sort()).toEqual(PICTURE);
+  });
+
+  test('is the standard one with the realistic world off, and asks for nothing of it', async ({
+    page,
+  }) => {
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, 'off');
+    }, REALISTIC_WORLD_STORAGE_KEY);
+    await page.goto(`${server.origin}/${YOU}`);
+    await look(page, 'stylised');
+    await expect(page.getByText(RIDER_PREVIEW_WORDS.standard)).toBeVisible();
+    for (const value of ['female', 'black-green']) await choose(page, value);
+    expect(realistic()).toEqual([]);
   });
 });
 

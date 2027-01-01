@@ -75,12 +75,17 @@ function drawnOf(belt: RiderBelt): string {
   return JSON.stringify(said);
 }
 
-describe('which world the picture is in — #5170', () => {
-  it('is the realistic one only in an installed app that rides in it', () => {
-    expect(previewWorld(true, true)).toBe('realistic');
-    expect(previewWorld(true, false)).toBe('stylised');
-    expect(previewWorld(false, true)).toBe('stylised');
-    expect(previewWorld(false, false)).toBe('stylised');
+describe('which world the picture is in — #5170, #5305', () => {
+  it.each([
+    { inShell: true, realisticChosen: true, riding: false, world: 'realistic' },
+    // Its files are inside it, so a ride is no reason to wait.
+    { inShell: true, realisticChosen: true, riding: true, world: 'realistic' },
+    { inShell: false, realisticChosen: true, riding: false, world: 'realistic' },
+    { inShell: false, realisticChosen: true, riding: true, world: 'stylised' },
+    { inShell: true, realisticChosen: false, riding: false, world: 'stylised' },
+    { inShell: false, realisticChosen: false, riding: false, world: 'stylised' },
+  ] as const)('is $world: app $inShell, chosen $realisticChosen, riding $riding', (each) => {
+    expect(previewWorld(each)).toBe(each.world);
   });
 
   it('stands the rider on the ground, upright and still, turned as asked', () => {
@@ -140,7 +145,7 @@ describe('the standard world’s rider in the picture — #5170', () => {
 
   it('is what is drawn, and shown, where the realistic rider’s files are missing', async () => {
     const { loaders, asked } = missing();
-    const stage = new RiderPreviewScene(new RiderPreviewModels(loaders));
+    const stage = new RiderPreviewScene(new RiderPreviewModels(loaders, false));
     await expect(stage.show(PURPLE)).resolves.toBe('stylised');
     expect(asked.length).toBeGreaterThan(0);
     expect(stage.belt).toBeInstanceOf(RiderBelt);
@@ -151,11 +156,78 @@ describe('the standard world’s rider in the picture — #5170', () => {
   });
 
   it('draws the last of two choices made at once', async () => {
-    const stage = new RiderPreviewScene(new RiderPreviewModels(missing().loaders));
+    const stage = new RiderPreviewScene(new RiderPreviewModels(missing().loaders, false));
     const [first, second] = await Promise.all([stage.show(PURPLE), stage.show(HOUSE)]);
     expect([first, second]).toEqual([undefined, 'stylised']);
     expect((stage.belt as RiderBelt).riderKit).toEqual(KIT_PALETTE.house.kit);
     stage.dispose();
+  });
+});
+
+describe('what a browser’s host is asked for — #5305, ADR 0123 D-8', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const named = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
+  const isBody = (file: string): boolean => /^rider[^/]*\.glb$/.test(file);
+  const BOTH = ['rider.glb', 'rider_female.glb'];
+  const RIDERS = ['male', 'female', undefined] as const;
+
+  /** Loaders that give every model but those `refused`, and no map. */
+  function partly(refused: readonly string[]): ReturnType<typeof missing> {
+    const without = missing();
+    return {
+      asked: without.asked,
+      loaders: {
+        ...without.loaders,
+        model: (url) => {
+          if (refused.includes(named(url))) return without.loaders.model(url);
+          without.asked.push(url);
+          return Promise.resolve({ traverse: () => undefined } as never);
+        },
+      },
+    };
+  }
+
+  it.each([
+    { refused: [] },
+    { refused: ['rider.glb'] },
+    { refused: ['rider_female.glb'] },
+    { refused: BOTH },
+  ])('is the same whoever is chosen, with $refused refused', async ({ refused }) => {
+    const first: string[][] = [];
+    for (const body of RIDERS) {
+      const { loaders, asked } = partly(refused);
+      const stage = new RiderPreviewScene(new RiderPreviewModels(loaders, true));
+      await stage.show({ ...HOUSE, body });
+      first.push(asked.map(named));
+      expect(first.at(-1)?.filter(isBody), 'both, together and in one order').toEqual(BOTH);
+      // Whoever is chosen next, held or refused, nobody is asked for again.
+      asked.length = 0;
+      for (const next of [...RIDERS, ...RIDERS]) await stage.show({ ...HOUSE, body: next });
+      expect(asked, String(body)).toEqual([]);
+      // And another paint is that paint's maps, and no body.
+      await stage.show({ ...HOUSE, body, paint: 'black-green' });
+      expect(asked.length).toBeGreaterThan(0);
+      expect(asked.map(named).every((file) => file.startsWith('aero_bike_paint'))).toBe(true);
+      stage.dispose();
+    }
+    expect(first[1]).toEqual(first[0]);
+    expect(first[2]).toEqual(first[0]);
+  });
+
+  it('is both bodies in a browser, and in an installed app only what the rider chosen needs', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const bodiesOf = async (): Promise<string[]> => {
+      const { loaders, asked } = missing();
+      const picture = createRiderPreview(blindCanvas(), 'realistic', loaders);
+      await picture?.show({ ...HOUSE, body: 'male' });
+      picture?.destroy();
+      return asked.map(named).filter(isBody);
+    };
+    expect(await bodiesOf()).toEqual(BOTH);
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+    expect(await bodiesOf()).toEqual(['rider.glb']);
   });
 });
 

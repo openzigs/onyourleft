@@ -14,7 +14,10 @@
  *   nothing is drawn while nothing changes, reduced motion or not.
  * - The renderer's chunk is asked for when it comes into view and not before,
  *   and leaving gives the one graphics context back.
- * - In a browser it asks for no file of the realistic world, on line or off.
+ * - In a browser too it is the realistic rider (#5305), whose files are asked
+ *   for the same whoever is chosen; and the standard one off line, or with the
+ *   realistic world off, where nothing of that world is asked for.
+ *   `web-app.browser.spec.ts` has the same on the copy a host serves.
  * - In an installed app, stood in for by the one global `support/capacitor.ts`
  *   reads, the realistic rider is drawn from the build's own files, and the
  *   standard one where those cannot be had. A page with no WebGL says so.
@@ -26,6 +29,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { PRODUCT_ORIGIN } from '../playwright.config';
+import { REALISTIC_WORLD_STORAGE_KEY } from '../src/game/world-preference';
 import { RIDER_PREVIEW_WORDS as WORDS } from '../src/views/settings/RiderPreview';
 import { riderPictureSettled } from './rider-picture';
 
@@ -45,11 +49,17 @@ interface Device {
   readonly app?: boolean;
   /** No WebGL at all. */
   readonly blind?: boolean;
+  /** The realistic world turned off in Settings. */
+  readonly plain?: boolean;
 }
 
-async function open(page: Page, { app = false, blind = false }: Device = {}): Promise<void> {
+async function open(
+  page: Page,
+  { app = false, blind = false, plain = false }: Device = {},
+): Promise<void> {
   await page.addInitScript(
-    ({ inApp, noGraphics }) => {
+    ({ inApp, noGraphics, off }) => {
+      if (off !== undefined) localStorage.setItem(off, 'off');
       if (inApp) {
         Object.assign(window, {
           Capacitor: { isNativePlatform: () => true },
@@ -89,7 +99,11 @@ async function open(page: Page, { app = false, blind = false }: Device = {}): Pr
         };
       }
     },
-    { inApp: app, noGraphics: blind },
+    {
+      inApp: app,
+      noGraphics: blind,
+      off: plain ? REALISTIC_WORLD_STORAGE_KEY : undefined,
+    },
   );
   await page.goto(`${PRODUCT_ORIGIN}/#/settings/selected/you`);
 }
@@ -407,13 +421,36 @@ test.describe('while it loads', () => {
       load();
       await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
         'data-oyl-rider-look',
-        app ? 'realistic' : 'stylised',
+        'realistic',
       );
       await expect(page.getByText(WORDS.loading)).toHaveCount(0);
       await settled(page);
       expect(await places(page)).toEqual(before);
     });
   }
+
+  test('leaves every choice to be made while the realistic rider is on its way, and draws the last', async ({
+    page,
+  }) => {
+    let load: () => void = () => undefined;
+    const asked = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    await page.route('**/realistic/**', async (route) => {
+      await asked;
+      await route.continue();
+    });
+    await open(page);
+    await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
+    await expect(page.getByText(WORDS.loading)).toBeVisible();
+    for (const value of ['female', 'purple', 'black-green']) await choose(page, value);
+    await expect(page.getByText(WORDS.loading)).toBeVisible();
+    load();
+    await expect(page.locator('[data-oyl-rider-look="realistic"]')).toBeVisible();
+    await expect(
+      page.getByText('Female rider. Kit: Purple. Road bike: Carbon black.'),
+    ).toBeVisible();
+  });
 
   for (const { why, blind } of [
     { why: 'the device cannot draw it', blind: true },
@@ -535,26 +572,35 @@ test('asks for the renderer once it is in view, and gives its one context back o
   await expect.poll(async () => (await lost()).filter((each) => !each)).toEqual([]);
 });
 
-test('is the standard rider in a browser, asks for no file of the realistic one, and works off line', async ({
+test('is the realistic rider in a browser, and the standard one off line, and says so', async ({
   page,
   context,
 }) => {
-  const asked: string[] = [];
-  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
   await open(page);
   await picture(page);
-  await expect(page.getByText(WORDS.inBrowser)).toBeVisible();
-  await choose(page, 'black-green');
-  await settled(page);
-  expect(asked.filter((path) => path.startsWith('/realistic/'))).toEqual([]);
-
+  await expect(page.locator('[data-oyl-rider-look="realistic"]')).toBeVisible();
+  await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state ?? 'none'))
     .toBe('activated');
   await context.setOffline(true);
   await page.reload();
   await picture(page);
+  await expect(page.getByText(WORDS.notLoaded)).toBeVisible();
   expect(await calls(page)).toBeGreaterThan(0);
+});
+
+test('is the standard rider where the realistic world is off, and asks for no file of it', async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  await open(page, { plain: true });
+  await picture(page);
+  await expect(page.getByText(WORDS.standard)).toBeVisible();
+  for (const value of ['black-green', 'female']) await choose(page, value);
+  await settled(page);
+  expect(asked.filter((path) => path.startsWith('/realistic/'))).toEqual([]);
 });
 
 test.describe('in an installed app', () => {

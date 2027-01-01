@@ -241,6 +241,11 @@ export interface SettingsViewProps {
    */
   readonly calorieInputs?: CalorieInputsPort | undefined;
   /**
+   * Whether a ride is being recorded or is paused, asked when Settings → You
+   * opens: a browser downloads no picture of the rider during one (#5305).
+   */
+  readonly rideInProgress?: (() => boolean) | undefined;
+  /**
    * The rider's goals and documents for the ride analysis (#836).
    * `undefined` where this browser has no local store — each panel then says
    * so and offers no control.

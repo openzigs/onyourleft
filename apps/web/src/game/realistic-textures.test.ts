@@ -6617,7 +6617,7 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
     undo.push(() => vi.unstubAllGlobals());
     const top = REALISTIC_LADDER[0];
     if (top === undefined) throw new Error('no realistic rung');
-    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(over()));
+    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(over(), false));
     const seen = new Set<string>();
     for (const choice of [
       { body: undefined, kit: undefined, paint: undefined },
@@ -6675,6 +6675,31 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
     stage.dispose();
   });
 
+  it('is drawn without the other rider’s file, and is the standard one where its own is refused — #5305', async () => {
+    vi.resetModules();
+    const renderer = await import('./three-renderer');
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    undo.push(() => vi.unstubAllEnvs());
+    const inner = renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    let asked = 0;
+    const model = (url: string): ReturnType<typeof inner.model> => {
+      asked += 1;
+      return url.endsWith(`/${REALISTIC_RIDER_FEMALE}`)
+        ? Promise.reject(new Error('refused'))
+        : inner.model(url);
+    };
+    const stage = new renderer.RiderPreviewScene(
+      new renderer.RiderPreviewModels({ ...inner, model }, true),
+    );
+    const choice = { body: 'male', kit: undefined, paint: undefined } as const;
+    await expect(stage.show(choice)).resolves.toBe('realistic');
+    await expect(stage.show({ ...choice, body: 'female' })).resolves.toBe('stylised');
+    await expect(stage.show(choice)).resolves.toBe('realistic');
+    // The two riders and the bicycle, once each: a refusal is not asked about again.
+    expect(asked).toBe(3);
+    stage.dispose();
+  });
+
   it('frees its own copies on leaving, and never a texture a ride’s load has joined it in', async () => {
     vi.resetModules();
     const renderer = await import('./three-renderer');
@@ -6687,14 +6712,17 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
     const handed: { dispose(): void; addEventListener(type: 'dispose', on: () => void): void }[] =
       [];
     const stage = new renderer.RiderPreviewScene(
-      new renderer.RiderPreviewModels({
-        ...mine,
-        texture: async (url) => {
-          const texture = await mine.texture(url);
-          handed.push(texture);
-          return texture;
+      new renderer.RiderPreviewModels(
+        {
+          ...mine,
+          texture: async (url) => {
+            const texture = await mine.texture(url);
+            handed.push(texture);
+            return texture;
+          },
         },
-      }),
+        false,
+      ),
     );
     // Both ask at once, as a ride started while the picture still loads would.
     const showing = stage.show({ body: undefined, kit: undefined, paint: undefined });
@@ -6747,7 +6775,7 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
     const choice = { body: undefined, kit: undefined, paint: undefined };
 
     // What a ride writes is module state: found through a rider's own material, as three hands it on.
-    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(loaders()));
+    const stage = new renderer.RiderPreviewScene(new renderer.RiderPreviewModels(loaders(), false));
     await stage.show(choice);
     const include = (names: readonly string[]): string =>
       names.map((name) => `#include <${name}>`).join('\n');
