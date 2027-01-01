@@ -81,9 +81,8 @@ describe('trackGeometry — the shape a map is handed', () => {
   });
 
   it('keeps an isolated fix as a two-position line rather than dropping it', () => {
-    // A LineString needs two positions, and a round cap draws this as a dot —
-    // the same choice `detail/TraceChart.tsx` makes for an isolated reading.
-    // Dropping it would be this function deciding a real fix is noise.
+    // A LineString needs two positions. The map draws nothing for it, and is
+    // still fitted to it: see `trackGeometry`.
     const geometry = trackGeometry([segment([51.5, -0.1])]);
     expect(geometry?.coordinates[0]).toEqual([
       [-0.1, 51.5],
