@@ -1738,23 +1738,33 @@ restores the way the image before it did.
 
 **If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in
 place is the new build's data, or the snapshot's without all its files. Put right what the line
-names. When it gives no reason, the first command below shows the restore's whole output. After
-`deploy.sh --rollback`, run that again: it does the same restore first. After a deploy that went
-back by itself, `.deployed` does not name that snapshot, and `--rollback` would go back to an older
-one. Restore the one the line names by hand, in the folder of `compose.yaml` (with `sudo` on a VPS):
+names.
+
+- **After `deploy.sh --rollback`**, run that again: it does the same restore first, and everything
+  after it. When the line gives no reason, run only the first of the two commands below, to see the
+  restore's whole output, and then `deploy.sh --rollback` again.
+- **After a deploy that went back by itself**, `.deployed` does not name that snapshot, and
+  `--rollback` would go back to an older one. Restore the one the line names by hand, in the folder
+  of `compose.yaml` (on a VPS, with `sudo` before each `docker`), and do the steps after it:
 
 ```bash
 docker compose run --rm --no-deps --entrypoint node backup \
-  src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force
-docker compose run --rm --no-deps -T instance node \
-  src/operator/cli.ts instance-key rotate
+  src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force &&
+  docker compose run --rm --no-deps -T instance node \
+    src/operator/cli.ts instance-key rotate
 ```
 
-The second command rotates the instance's key, as `deploy.sh` does after its own restore. Then start
-the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again. When that
-file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in `.env` names
-the image from before. At home, run `bash deploy.sh --image <image>` with the image that the line
-"rolling back to" named.
+The second command rotates the instance's key, as `deploy.sh` does after its own restore, and runs
+only when the restore succeeded. That the restore itself reports `"rotated":false` is expected: the
+`backup` service holds no secret. An instance that was never given `OYL_INSTANCE_SECRET_KEY`, or has
+made no keys yet, has nothing to rotate: the second command then fails and says so, and you can go
+on. If it fails on an instance that has keys, put right what it names and run it again, alone,
+before you start the instance.
+
+Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again.
+When that file is not there, or names no tag, run `docker compose up -d`: `OYL_INSTANCE_IMAGE` in
+`.env` names the image from before. At home, run `bash deploy.sh --image <image>` with the image
+that the line "rolling back to" named.
 
 When the reason says that nothing in place was changed, or that the database is still there with
 everything it held, the data from after the snapshot is still whole, and restoring gives it up. That
