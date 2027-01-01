@@ -1139,15 +1139,15 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // whatever Settings chose; and the rider's own routes, without it.
   const levelId = props.level?.routeId;
   const onLevel = levelId !== undefined && chosen.id === levelId;
+  // #2362: a press on a built-in level is always a Delivery round, so no race is offered on one.
+  const raceOffered = props.lapRace !== undefined && !onLevel && !onOpenWorld;
+  /** Whether *Ride* rides a lap race: every circuit, and a loop with the race's switch on. */
+  const racing = raceOffered && chosen.profile.loop && (onCircuit || props.lapRace.chosen);
   // #3303, ADR 0101 D-1: a group ride is offered on a route whose road is
   // fixed for the group's plan: the rider's own, and since #5057 a preset. A
   // group the setup cannot make blocks the ride as a pacer's does: a ride that
   // quietly had no group in it would be #237's defect again.
   // #5057: where it is not offered, the chooser says so and why.
-  // #2362: a press on a built-in level is always a Delivery round, so no race is offered on one.
-  const raceOffered = props.lapRace !== undefined && !onLevel && !onOpenWorld;
-  /** Whether *Ride* rides a lap race: every circuit, and a loop with the race's switch on. */
-  const racing = raceOffered && chosen.profile.loop && (onCircuit || props.lapRace.chosen);
   const companyMissing = onCircuit
     ? 'circuit'
     : onOpenWorld
