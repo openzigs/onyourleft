@@ -354,6 +354,15 @@ export interface WorkoutPlayer {
   acknowledge(written: Watts): PlayerState;
   /** The write failed. The player will ask again on the next tick. */
   writeFailed(): PlayerState;
+  /**
+   * The target last asked for was never handed to the trainer — it waited, and
+   * was withdrawn. As {@link writeFailed}, so the next tick asks for whatever
+   * the workout wants then; but a target that is asked for again is not a new
+   * one, and the power fallback goes on counting from where it was
+   * (`powerFrom`). A caller that withdraws every second would otherwise keep a
+   * rider with no cadence sensor from ever being found stalled.
+   */
+  notSent(): PlayerState;
   /** The link dropped: pause, and keep everything. */
   linkLost(now: Seconds): PlayerState;
   /** End the workout deliberately. */
@@ -461,6 +470,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
    * See the module note on why an unchanged one is not written again.
    */
   let lastAsked: Watts | undefined;
+  /** What was asked for before {@link WorkoutPlayer.notSent}, for the next tick alone. */
+  let unsentAsk: Watts | undefined;
   let intent: PlayerIntent = { kind: 'hold' };
   /**
    * The earliest power reading the spiral rule's power fallback may judge
@@ -578,6 +589,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
         return snapshot();
       }
       advance(now);
+      const unsent = unsentAsk;
+      unsentAsk = undefined;
 
       // #1244: the boundary a revision was waiting for. Before anything reads
       // the timeline, so the first target of the next block is the revised one.
@@ -745,7 +758,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // #3620: a target the trainer may take a moment to reach. A rise to
       // under twice the last ask is not one: readings at the last ask are
       // not under half of this one.
-      if (lastAsked === undefined || target * LOW_POWER_SHARE > lastAsked) {
+      const before = lastAsked ?? unsent;
+      if (before === undefined || target * LOW_POWER_SHARE > before) {
         powerFrom = now;
       }
       pending = target;
@@ -842,6 +856,13 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // tries again rather than deciding nothing has moved. This — a refused,
       // timed-out or superseded write — is the one way an unchanged target is
       // written twice (#542).
+      lastAsked = undefined;
+      return snapshot();
+    },
+
+    notSent(): PlayerState {
+      unsentAsk = lastAsked;
+      abandonWrite();
       lastAsked = undefined;
       return snapshot();
     },

@@ -64,6 +64,14 @@ export interface Nature {
    * and one of February. Absent while all are out. @see ground-cover.ts flowerShare
    */
   readonly flowersOver?: number;
+  /**
+   * How much of the snow that lies above the tree line from autumn to spring
+   * has melted, 0 with all of it down to 1 with only what lies all year
+   * (#5026). By the date alone where there are seasons, and always 1 where
+   * there are none. Absent while none has melted: all through
+   * {@link winter}. @see world.ts snowCoverIn
+   */
+  readonly snowMelted?: number;
 }
 
 /** What a view is told when a ride starts. @see GameView.setSeason */
@@ -175,6 +183,25 @@ const FLOWERS_BACK_BY_DAY = WINTER_CENTRE_DAY + WINTER_HALF_WIDTH_DAYS;
 const FLOWERS_BACK_DAYS = 24;
 
 /**
+ * The days the snow above the tree line comes and goes between — #5026:
+ * none before **1 October** and all of it down by 11 November, the day winter
+ * begins; whole until **16 April** and gone by **26 June**.
+ *
+ * ⚠️ **Until #5026 it never went**, so a route on a high mountain was white in
+ * July. Set from the median snow on the ground of 1991 to 2020 at two stations
+ * of the US Natural Resources Conservation Service's SNOTEL network in the
+ * Colorado Front Range, whose daily medians anybody can read
+ * (wcc.sc.egov.usda.gov/reportGenerator): at Echo Lake (936), 3 249 m and
+ * 39.66° N, the median is above nothing from early October, at its most on
+ * 1 May and nothing from 1 June; at Loveland Basin (602), 3 478 m, it goes by
+ * the middle of June. With `world.ts`'s two lines those days leave Echo Lake
+ * whole on 1 May and bare on 1 June, and Loveland Basin bare by 9 June.
+ */
+const SNOW_COMES_FROM_DAY = 274;
+const SNOW_GOES_FROM_DAY = 106;
+const SNOW_GONE_BY_DAY = 177;
+
+/**
  * Between these magnitudes of latitude the seasons go from none to full. The
  * tropics have no autumn colour or bare winter worth drawing; past 40° the
  * seasons are as strong as the game draws them.
@@ -186,16 +213,19 @@ const SEASONS_FULL_DEGREES = 40;
 export function natureOn(day: CalendarDay, hemisphere: Hemisphere, absLatitude: number): Nature {
   if (hemisphere === 'unknown') return NO_SEASON.nature;
   const strength = latitudeStrength(absLatitude);
-  if (strength === 0) return NO_SEASON.nature;
+  // No winter there ever lays snow that a summer takes away.
+  if (strength === 0) return { ...NO_SEASON.nature, snowMelted: 1 };
   const northern = dayOfYear(day) + (hemisphere === 'south' ? HALF_YEAR_DAYS : 0);
   const winter = peak(northern, WINTER_CENTRE_DAY, WINTER_HALF_WIDTH_DAYS);
   const held = strength * HELD_AUTUMN * greenAgain(northern);
   const over = flowersOver(northern, strength);
+  const melted = snowMelted(northern);
   return {
     autumn: strength * peak(northern, AUTUMN_CENTRE_DAY, AUTUMN_HALF_WIDTH_DAYS),
     winter: strength * winter,
     ...(winter > 0 && held > 0 ? { held } : {}),
     ...(over > 0 ? { flowersOver: over } : {}),
+    ...(melted > 0 ? { snowMelted: melted } : {}),
   };
 }
 
@@ -240,6 +270,15 @@ function flowersOver(dayNumber: number, strength: number): number {
   const since = daysAfter(dayNumber, FLOWERS_GO_FROM_DAY);
   const left = daysAfter(FLOWERS_BACK_BY_DAY, FLOWERS_GO_FROM_DAY) - since;
   return Math.min(1, (strength * since) / FLOWERS_GO_DAYS, Math.max(0, left / FLOWERS_BACK_DAYS));
+}
+
+/** {@link Nature.snowMelted}: how far it has gone since spring, or how much has yet to come down, whichever is less. */
+function snowMelted(dayNumber: number): number {
+  const going = daysAfter(dayNumber, SNOW_GOES_FROM_DAY);
+  const whole = daysAfter(WINTER_CENTRE_DAY - WINTER_HALF_WIDTH_DAYS, SNOW_GOES_FROM_DAY);
+  const comes = daysAfter(SNOW_COMES_FROM_DAY, SNOW_GOES_FROM_DAY);
+  const gone = daysAfter(SNOW_GONE_BY_DAY, SNOW_GOES_FROM_DAY);
+  return Math.min(1, going / gone, Math.max(0, (whole - going) / (whole - comes)));
 }
 
 /** How many days `dayNumber` is after `centre`, round the year: 0 to 365. */

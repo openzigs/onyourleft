@@ -52,11 +52,12 @@
  * sending targets will be silently ignored"* — and `fitness-machine-control.ts`
  * carries the same warning on `reset()`.
  *
- * ⚠️ **{@link ErgSink} is `Pick<TrainerControl, 'setTargetPower'>`.** Not a
- * narrowing for tidiness: it means this module *cannot* call `reset`, because
- * the method is not on the type it holds. A future edit that reaches for one
- * does not compile. That is the difference between a documented trap and a
- * closed one, and `erg-writer.test.ts` pins it with a `@ts-expect-error`.
+ * ⚠️ **{@link ErgSink} has one method of `TrainerControl`, `setTargetPower`**,
+ * and a `turn` that writes nothing. Not a narrowing for tidiness: it means this
+ * module *cannot* call `reset`, because the method is not on the type it holds.
+ * A future edit that reaches for one does not compile. That is the difference
+ * between a documented trap and a closed one, and `erg-writer.test.ts` pins it
+ * with a `@ts-expect-error`.
  *
  * ## A per-ride ceiling, below the device cap
  *
@@ -84,10 +85,19 @@ import type { Watts } from '@onyourleft/domain';
 import type { TrainerControl } from './fitness-machine-control';
 
 /**
- * The one method this writer needs — and, by omission, every method it cannot
- * reach. See the Reset note in this module's header.
+ * The one trainer command this writer needs — and, by omission, every one it
+ * cannot reach. See the Reset note in this module's header.
  */
-export type ErgSink = Pick<TrainerControl, 'setTargetPower'>;
+export type ErgSink = Pick<TrainerControl, 'setTargetPower'> & {
+  /**
+   * A sink that cannot take a target yet says when it can: `undefined` for
+   * now, or a promise that rejects when the target is not to be written at
+   * all. Asked for each offer that is next. A target that waits for it has NOT
+   * been handed over: a newer offer replaces it and
+   * {@link ErgWriter.withdraw} drops it.
+   */
+  turn?(): Promise<void> | undefined;
+};
 
 /** What became of one offered target. */
 export type ErgWriteOutcome =
@@ -145,6 +155,13 @@ export interface ErgWriter {
    */
   idle(): Promise<void>;
   /**
+   * Drop a target that still waits for the sink's {@link ErgSink.turn}, as if a
+   * newer one had replaced it — for a caller about to write something this
+   * writer does not, or who no longer wants it. One already handed over, or
+   * behind one that is, stays. `true` when one was dropped.
+   */
+  withdraw(): boolean;
+  /**
    * Refuse everything after this, and empty the waiting slot.
    *
    * ⚠️ **Does not stop the trainer.** Closing a writer ends this client's
@@ -184,6 +201,8 @@ export function createErgWriter(
   let attempted = 0;
   let lastWritten: Watts | undefined;
   let closed = false;
+  /** Counts turns asked of the sink; only the newest one's answer counts. */
+  let turns = 0;
   let idleWaiters: Array<() => void> = [];
 
   const releaseIdle = (): void => {
@@ -216,14 +235,40 @@ export function createErgWriter(
       )
       .then(() => {
         inFlight = false;
-        const next = waiting;
-        waiting = undefined;
-        if (next !== undefined) {
-          start(next);
-          return;
-        }
-        releaseIdle();
+        startWaiting();
       });
+  };
+
+  /** Hand over what is waiting, if anything is: now, or when the sink says. */
+  const startWaiting = (): void => {
+    if (waiting === undefined) {
+      releaseIdle();
+      return;
+    }
+    turns += 1;
+    const mine = turns;
+    const turn = sink.turn?.();
+    if (turn === undefined) {
+      const next = waiting;
+      waiting = undefined;
+      start(next);
+      return;
+    }
+    turn.then(
+      () => {
+        if (mine === turns) {
+          startWaiting();
+        }
+      },
+      (error: unknown) => {
+        if (mine === turns && waiting !== undefined) {
+          const { target, settle } = waiting;
+          waiting = undefined;
+          settle({ kind: 'failed', target, error });
+          releaseIdle();
+        }
+      },
+    );
   };
 
   return {
@@ -232,11 +277,6 @@ export function createErgWriter(
         return Promise.resolve({ kind: 'closed', target });
       }
       return new Promise<ErgWriteOutcome>((resolve) => {
-        const pending: Pending = { target, settle: resolve };
-        if (!inFlight) {
-          start(pending);
-          return;
-        }
         if (waiting !== undefined) {
           coalesced += 1;
           // Settled before it is replaced, so a caller awaiting it is not left
@@ -244,7 +284,10 @@ export function createErgWriter(
           // fire-and-forget writer does not have to think about.
           waiting.settle({ kind: 'superseded', target: waiting.target });
         }
-        waiting = pending;
+        waiting = { target, settle: resolve };
+        if (!inFlight) {
+          startWaiting();
+        }
       });
     },
 
@@ -260,6 +303,17 @@ export function createErgWriter(
       return new Promise<void>((resolve) => {
         idleWaiters.push(resolve);
       });
+    },
+
+    withdraw(): boolean {
+      if (inFlight || waiting === undefined) {
+        return false;
+      }
+      const dropped = waiting;
+      waiting = undefined;
+      dropped.settle({ kind: 'superseded', target: dropped.target });
+      releaseIdle();
+      return true;
     },
 
     close(): void {

@@ -20,6 +20,7 @@ import {
   type BikePoint,
   type BikeTriangle,
 } from './aero-bike-testing';
+import { REALISTIC_RIDER_HEIGHT_METRES } from './bicycle';
 import { REALISTIC_RIDER_BODIES, REALISTIC_RIDER_MAP_NAMES } from './realistic-assets';
 import * as renderer from './three-renderer';
 
@@ -308,6 +309,25 @@ describe('what the belt tells each bicycle it draws — #5037', () => {
   it('turns each bicycle’s cranks to its own rider’s angle, however many turns into the ride', () => {
     for (const crank of [0, 1.1, 4, 1000 * TURN + 2]) {
       for (const each of frame(0, crank)) expect(each.crank).toBeCloseTo(crank % TURN, 5);
+    }
+  });
+});
+
+describe('the realistic riders’ helmets are as high as their names are hung from — #5018', () => {
+  it.each(BODIES)('tops the %s body’s helmet at the height said, all round a stroke', (body) => {
+    for (const step of [0, 3, 6, 9]) {
+      posed(body, step);
+      let top = -Infinity;
+      for (const skinned of riders.bodiesOf(body)) {
+        const vertex = skinned.position.clone();
+        for (let each = 0; each < skinned.geometry.getAttribute('position').count; each += 1) {
+          skinned.getVertexPosition(each, vertex).applyMatrix4(skinned.matrixWorld);
+          top = Math.max(top, vertex.y);
+        }
+      }
+      // At most a centimetre over it, of the 15 a name is hung above it, and not far under.
+      expect(top).toBeLessThan(REALISTIC_RIDER_HEIGHT_METRES + 0.01);
+      expect(top).toBeGreaterThan(REALISTIC_RIDER_HEIGHT_METRES - 0.05);
     }
   });
 });

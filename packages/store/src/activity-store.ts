@@ -54,7 +54,7 @@
  * same reason.
  */
 
-import Dexie, { type Table } from 'dexie';
+import Dexie, { type IndexableType, type Table } from 'dexie';
 import {
   THRESHOLD_POWER_MAXIMUM,
   unixSeconds,
@@ -317,6 +317,39 @@ export interface WriteCondition<T> {
 }
 
 /**
+ * Every table that holds an athlete's rows, with the index that says whose each
+ * one is. `activity-store.erasure.test.ts` asks the schema for the same tables.
+ */
+const OWNED_BY: readonly (readonly [string, string])[] = [
+  [TABLE.activities, INDEX.activityByAthlete],
+  [TABLE.laps, INDEX.lapByAthlete],
+  [TABLE.privacyZones, INDEX.privacyZoneByAthlete],
+  [TABLE.streamSets, INDEX.streamSetByAthlete],
+  [TABLE.streamBlobs, INDEX.streamBlobByAthlete],
+  [TABLE.recordingSessions, INDEX.recordingSessionByAthlete],
+  [TABLE.recordingChunks, INDEX.recordingChunkByAthlete],
+  [TABLE.deviceKeys, ':id'],
+  [TABLE.activityRecords, INDEX.activityRecordByAthlete],
+  [TABLE.segments, INDEX.segmentByCreator],
+  [TABLE.segmentEfforts, INDEX.effortByAthlete],
+  [TABLE.matchCheckpoints, ':id'],
+  [TABLE.routes, INDEX.routeByOwner],
+  [TABLE.workouts, INDEX.workoutByOwner],
+  [TABLE.cameraFrames, INDEX.cameraFrameByAthlete],
+  [TABLE.framingReferences, ':id'],
+  [TABLE.sideCameraReports, INDEX.sideCameraReportByAthlete],
+  [TABLE.rideWriteUps, INDEX.rideWriteUpByAthlete],
+  [TABLE.syncBases, INDEX.syncBaseByAthlete],
+  [TABLE.riderTexts, INDEX.riderTextByAthlete],
+  [TABLE.trustedDeviceKeys, INDEX.trustedDeviceKeyByAthlete],
+  [TABLE.workoutGoals, ':id'],
+  [TABLE.recentlyDeleted, INDEX.recentlyDeletedByAthlete],
+  [TABLE.worldCorridors, INDEX.worldCorridorByOwner],
+  [TABLE.riddenBlocks, INDEX.riddenBlockByOwner],
+  [TABLE.trimKeys, ':id'],
+];
+
+/**
  * Told the key of each row that this build cannot read, by a list that then
  * goes on with the rest (#5208). Without it such a row makes the list throw a
  * {@link StoreDecodeError}. ⚠️ The key only: what is wrong with the row may be
@@ -349,8 +382,9 @@ export interface AthleteHoldings {
   /**
    * The keys of rows that an erase would take and no list or export can hold:
    * one whose date is damaged, so that it is in no index a list reads, a lap
-   * whose number or ride is, and one that does not decode. ⚠️ Keys only, and
-   * never shown.
+   * whose number or ride is, and one that does not decode. And one that names no
+   * athlete (#5209), which an erase takes only where there is no other athlete.
+   * ⚠️ Keys only, and never shown.
    */
   readonly unlisted: readonly string[];
 }
@@ -1228,25 +1262,8 @@ export class ActivityStore {
   async readHoldings(owner: AthleteId): Promise<AthleteHoldings> {
     return this.#db.transaction(
       'r',
-      [
-        this.#activities,
-        this.#laps,
-        this.#routes,
-        this.#workouts,
-        this.#cameraFrames,
-        this.#recentlyDeleted,
-        this.#recordingSessions,
-        this.#segments,
-        this.#riderTexts,
-        this.#rideWriteUps,
-        this.#sideCameraReports,
-        this.#workoutGoals,
-        this.#athletes,
-        this.#activityRecords,
-        this.#deviceKeys,
-        this.#framingReferences,
-        this.#privacyZones,
-      ],
+      // Every table with an athlete's rows, for the ones that name nobody (#5209).
+      [this.#athletes, ...OWNED_BY.map(([table]) => this.#db.table(table))],
       async () => {
         const unlisted = new Set<string>();
         const pictures = new Set(
@@ -1286,59 +1303,86 @@ export class ActivityStore {
     const bare = ['id', 'displayName', 'createdAt'];
     for (const [field, value] of Object.entries((await this.#athletes.get(owner)) ?? {}))
       if (!bare.includes(field) && value !== undefined) return true;
-    const owned: readonly (readonly [string, string])[] = [
-      [TABLE.activities, INDEX.activityByAthlete],
-      [TABLE.laps, INDEX.lapByAthlete],
-      [TABLE.privacyZones, INDEX.privacyZoneByAthlete],
-      [TABLE.streamSets, INDEX.streamSetByAthlete],
-      [TABLE.streamBlobs, INDEX.streamBlobByAthlete],
-      [TABLE.recordingSessions, INDEX.recordingSessionByAthlete],
-      [TABLE.recordingChunks, INDEX.recordingChunkByAthlete],
-      [TABLE.deviceKeys, ':id'],
-      [TABLE.activityRecords, INDEX.activityRecordByAthlete],
-      [TABLE.segments, INDEX.segmentByCreator],
-      [TABLE.segmentEfforts, INDEX.effortByAthlete],
-      [TABLE.matchCheckpoints, ':id'],
-      [TABLE.routes, INDEX.routeByOwner],
-      [TABLE.workouts, INDEX.workoutByOwner],
-      [TABLE.cameraFrames, INDEX.cameraFrameByAthlete],
-      [TABLE.framingReferences, ':id'],
-      [TABLE.sideCameraReports, INDEX.sideCameraReportByAthlete],
-      [TABLE.rideWriteUps, INDEX.rideWriteUpByAthlete],
-      [TABLE.syncBases, INDEX.syncBaseByAthlete],
-      [TABLE.riderTexts, INDEX.riderTextByAthlete],
-      [TABLE.trustedDeviceKeys, INDEX.trustedDeviceKeyByAthlete],
-      [TABLE.workoutGoals, ':id'],
-      [TABLE.recentlyDeleted, INDEX.recentlyDeletedByAthlete],
-      [TABLE.worldCorridors, INDEX.worldCorridorByOwner],
-      [TABLE.riddenBlocks, INDEX.riddenBlockByOwner],
-      [TABLE.trimKeys, ':id'],
-    ];
-    for (const [table, index] of owned)
+    for (const [table, index] of OWNED_BY)
       if ((await this.#db.table(table).where(index).equals(owner).count()) > 0) return true;
-    return false;
+    const { rows, others } = await this.#ownerless(owner);
+    return rows.length > 0 && !others;
   }
 
-  /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
-  async #unlistedRows(owner: AthleteId): Promise<string[]> {
-    const unlisted: string[] = [];
-    // IndexedDB leaves a row out of an index whose key it cannot make, and each
-    // of these is listed by its date.
-    for (const [table, all, dated] of [
-      [this.#activities, INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt],
-      [this.#routes, INDEX.routeByOwner, INDEX.routeByOwnerAndCreatedAt],
-      [this.#workouts, INDEX.workoutByOwner, INDEX.workoutByOwnerAndCreatedAt],
-      [this.#segments, INDEX.segmentByCreator, INDEX.segmentByCreatorAndCreatedAt],
-    ] as const) {
-      const listed = new Set<unknown>(
+  /**
+   * The rows whose owner cannot be read, and whether any row on the device names
+   * an athlete other than this one — #5209. IndexedDB leaves a row out of an
+   * index whose key it cannot make, so no scoped read, count or delete sees one.
+   *
+   * ⚠️ Such a row says of nobody that it is theirs. With no other athlete here it
+   * can only be this one's, and an erase removes it. With another it may be a
+   * place of theirs, so it stays, and is counted as in no copy.
+   *
+   * Keys and counts only: a ride's samples are never read for this.
+   */
+  async #ownerless(owner: AthleteId): Promise<{
+    readonly rows: readonly { readonly table: Table; readonly keys: readonly IndexableType[] }[];
+    readonly others: boolean;
+  }> {
+    const named = new Set<unknown>(await this.#athletes.toCollection().primaryKeys());
+    const rows: { table: Table; keys: IndexableType[] }[] = [];
+    for (const [name, index] of OWNED_BY) {
+      const table = this.#db.table(name);
+      const owners = (await table.orderBy(index).uniqueKeys()).filter(
+        (key) => typeof key === 'string' && key !== '',
+      );
+      for (const each of owners) named.add(each);
+      // ⚠️ Made anew for each question: one of Dexie's for several keys keeps its
+      // place from the last answer, and would leave rows out of the next.
+      const owned = () => table.where(index).anyOf(owners);
+      if ((await owned().count()) === (await table.count())) continue;
+      // As text, because some of these tables have a key of two parts.
+      const whose = new Set((await owned().primaryKeys()).map((key) => JSON.stringify(key)));
+      rows.push({
+        table,
+        keys: (await table.toCollection().primaryKeys()).filter(
+          (key) => !whose.has(JSON.stringify(key)),
+        ),
+      });
+    }
+    return { rows, others: [...named].some((each) => each !== owner) };
+  }
+
+  /**
+   * The rows of this athlete's that no list by date has: IndexedDB leaves a row
+   * out of an index whose key it cannot make, as with a damaged date.
+   */
+  async #undated<Row>(
+    table: Table<Row, string>,
+    all: string,
+    dated: string,
+    owner: AthleteId,
+  ): Promise<string[]> {
+    return this.#db.transaction('r', table, async () => {
+      const listed = new Set(
         await table
           .where(dated)
           .between([owner, Dexie.minKey], [owner, Dexie.maxKey], true, true)
           .primaryKeys(),
       );
-      for (const key of await table.where(all).equals(owner).primaryKeys())
-        if (!listed.has(key)) unlisted.push(`${table.name} ${key}`);
-    }
+      const keys = await table.where(all).equals(owner).primaryKeys();
+      return keys.filter((key) => !listed.has(key));
+    });
+  }
+
+  /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
+  async #unlistedRows(owner: AthleteId): Promise<string[]> {
+    const unlisted = (await this.#ownerless(owner)).rows.flatMap(({ table, keys }) =>
+      keys.map((key) => `${table.name} ${JSON.stringify(key)}`),
+    );
+    for (const [table, all, dated] of [
+      [this.#activities, INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt],
+      [this.#routes, INDEX.routeByOwner, INDEX.routeByOwnerAndCreatedAt],
+      [this.#workouts, INDEX.workoutByOwner, INDEX.workoutByOwnerAndCreatedAt],
+      [this.#segments, INDEX.segmentByCreator, INDEX.segmentByCreatorAndCreatedAt],
+    ] as const)
+      for (const key of await this.#undated<unknown>(table, all, dated, owner))
+        unlisted.push(`${table.name} ${key}`);
     // A lap is listed by its ride and its number, so one with either damaged is
     // in no ride's file, and nothing says so (#5098). One with a ride in
     // Recently deleted is where it should be, whatever its number.
@@ -1467,6 +1511,9 @@ export class ActivityStore {
         if (condition !== undefined && !condition.onlyIf(await this.readHoldings(id))) {
           throw new StoreConflictError('what this athlete holds changed since it was read');
         }
+        // #5209. Before the rest goes, and on a device that is this athlete's alone.
+        const { rows, others } = await this.#ownerless(id);
+        if (!others) for (const { table, keys } of rows) await table.bulkDelete([...keys]);
         // The signed records and the device key go with the athlete. The key is
         // the point: erasure that left it behind would leave the private half
         // of the athlete's identity on the device after they asked for
@@ -1783,6 +1830,23 @@ export class ActivityStore {
         name: typeof name === 'string' ? name : '',
         summary,
       };
+    });
+  }
+
+  /**
+   * The rides of this athlete's that {@link ActivityStore.listActivityEntries}
+   * cannot list, because their date is damaged (#5257). None can be read.
+   */
+  async listUndatedActivities(
+    owner: AthleteId,
+  ): Promise<readonly Pick<ActivityListEntry, 'id' | 'name'>[]> {
+    const [all, dated] = [INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt];
+    const ids = await this.#undated(this.#activities, all, dated, owner);
+    return (await this.#activities.bulkGet(ids)).flatMap((row) => {
+      const name: unknown = row?.name;
+      return row === undefined
+        ? []
+        : [{ id: row.id as ActivityId, name: typeof name === 'string' ? name : '' }];
     });
   }
 
@@ -2480,6 +2544,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.segmentByCreatorAndCreatedAt;
+      for (const id of await this.#undated(this.#segments, INDEX.segmentByCreator, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedSegment, onUnreadable);
   }
 
@@ -2568,6 +2637,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.routeByOwnerAndCreatedAt;
+      for (const id of await this.#undated(this.#routes, INDEX.routeByOwner, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedRoute, onUnreadable);
   }
 
@@ -2709,6 +2783,11 @@ export class ActivityStore {
       query = query.limit(limit);
     }
     const rows = await query.toArray();
+    if (onUnreadable !== undefined) {
+      const dated = INDEX.workoutByOwnerAndCreatedAt;
+      for (const id of await this.#undated(this.#workouts, INDEX.workoutByOwner, dated, owner))
+        onUnreadable(id);
+    }
     return decodeEach(rows, fromPersistedWorkout, onUnreadable);
   }
 
@@ -2921,6 +3000,12 @@ export class ActivityStore {
         query = query.limit(limit);
       }
       const rows = await query.toArray();
+      if (onUnreadable !== undefined) {
+        const [all, dated] = [INDEX.cameraFrameByAthlete, INDEX.cameraFrameByAthleteAndCapturedAt];
+        const undated = await this.#undated(this.#cameraFrames, all, dated, owner);
+        for (const row of await this.#cameraFrames.bulkGet(undated))
+          if (row !== undefined && !away.has(row.activityId ?? '')) onUnreadable(row.id);
+      }
       return decodeEach(rows, fromPersistedCameraFrame, onUnreadable);
     });
   }

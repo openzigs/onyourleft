@@ -94,6 +94,7 @@ import {
 
 import { stubAnalysis } from '../src/analysis/testing';
 import { scriptedSidePairing } from '../src/camera/testing';
+import { stubActivity } from '../src/detail/testing';
 import { RIDE_NOTIFICATION_REFUSED, type RideSnapshot } from '../src/ride/controller';
 import { idleSnapshot, ridingSnapshot, stubRideController } from '../src/ride/testing';
 import { RIDE_READINGS_STORAGE_KEY } from '../src/ride/reading-choice';
@@ -817,6 +818,13 @@ const ZOOMED = QUERY.get('zoom') === 'on';
 const VENDOR_ALSO = QUERY.get('vendor') === 'also';
 
 /**
+ * `&track=open-world` — #5287: that ride was an open-world one, the one kind this
+ * app records with positions. Its rider has no privacy zone, so the card has the
+ * line that says the whole ride goes into the file.
+ */
+const OPEN_WORLD_TRACK = QUERY.get('track') === 'open-world';
+
+/**
  * `rideview.html?ride=saved` — #1042: a ride stopped and SAVED, with its
  * result card at its fullest — a heart rate as well as power, hours of
  * elapsed time, and the longest of the game's outcome sentences — so "the
@@ -837,7 +845,8 @@ const SAVED_RIDE = {
   // #2433: a five-digit estimate, at its fullest. A ten-hour ride at 1234 W
   // is about 46 MJ of work, which at the assumed efficiency is 55 000 kcal.
   calories: { energy: kilocalories(55_123), basis: 'power' as const },
-  gameOutcome: 'not-beaten' as const,
+  // #5287: an open-world ride is ridden against no ghost, so it has no outcome.
+  gameOutcome: OPEN_WORLD_TRACK ? undefined : ('not-beaten' as const),
 };
 
 /**
@@ -847,7 +856,8 @@ const SAVED_RIDE = {
 const SEND_RIDE: SendRidePort = {
   athleteId: ATHLETE,
   store: {
-    getActivity: () => Promise.resolve(undefined),
+    getActivity: () =>
+      Promise.resolve(stubActivity({ athleteId: ATHLETE, hasPosition: OPEN_WORLD_TRACK })),
     getStreamSet: () => Promise.resolve(undefined),
     listLaps: () => Promise.resolve([]),
     listPrivacyZones: () => Promise.resolve([]),

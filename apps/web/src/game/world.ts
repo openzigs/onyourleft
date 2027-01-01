@@ -50,6 +50,7 @@
  * | Air density | ISO 2533:1975, through `@onyourleft/physics`. Every constant in it is cited in `packages/physics/README.md` §2 |
  * | {@link TREE_LINE_AT_EQUATOR_METRES}, {@link TREE_LINE_SEA_LEVEL_LATITUDE_DEGREES} | Two published anchors — equatorial tree lines in the Andes and on Kilimanjaro sit near 3 900–4 000 m, and the northern tree line reaches the coast near 70° N. **The straight line between them is this repository's own approximation**, not anybody's table |
  * | {@link SNOW_BAND_METRES} | **This repository's own.** Tree line and snow line are separated by a few hundred metres to a kilometre and no single published figure applies everywhere |
+ * | {@link SNOW_ALL_YEAR} | The climatic snow line at four latitudes, as general references give it (*Encyclopedia of Snow, Ice and Glaciers*, Springer 2011, and Wikipedia, "Snow line"): about 4 500 m at the equator, 5 700 m in the Himalaya, 3 000 m in the Alps and the sea near the poles. **The straight lines between them are this repository's own** |
  * | {@link WINTER_SNOW_SEA_LEVEL_LATITUDE_DEGREES}, {@link WINTER_SNOW_LINE_METRES_PER_DEGREE} | **This repository's own** — #1623, a judgement stated as one: deep in a winter, snow lies to sea level around the Baltic and southern Scandinavia and not on the coasts of the North Sea's south or the Channel, and it lies from the middle hundreds of metres in the Alps. The straight line between those is this repository's approximation, not anybody's table. §"How far a winter brings the snow down" below has its figures |
  * | {@link FOG_OCCLUSION_AT_VIEW_END} | **This repository's own**, and it is a requirement rather than a taste: #241 keeps `VIEW_AHEAD_METRES` at 400 and hides the corridor's cut end with depth instead of extending it. The density follows from this number and from `terrain.ts`'s own view distance, so the two cannot drift |
  * | The eight sRGB endpoints | **This repository's own**, chosen to satisfy the properties `world.test.ts` asserts — the sky's blue channel is always its largest, the ground brightens monotonically from vegetation through rock to snow — rather than to match any image |
@@ -82,6 +83,20 @@
  * tropics. Only the realistic world draws it (`three-renderer.ts`
  * §`groundColourIn`'s caller); {@link worldStyle}'s `groundColour` is the
  * ground with no winter, exactly as before #1623.
+ *
+ * ## And how far up a summer drives it — #5026
+ *
+ * The snow above the tree line comes and goes with the year as well
+ * (`season.ts` §`Nature.snowMelted`). With none of it melted it starts at the
+ * tree line, as it always has here. With all of it melted it starts where snow
+ * lies all year, {@link SNOW_ALL_YEAR}, and a part of it melted raises that
+ * start the same share of the way. So only what is above the tree line, and
+ * only from April to November, is drawn otherwise than before #5026: until
+ * then it lay there in July, and a route up a mountain of 4 300 m at 40°,
+ * which a summer clears to the top, was white from its first metre.
+ *
+ * ⚠️ **{@link worldStyle}'s `groundColour` is still the whole of it**, the
+ * season-free ground the stylised world draws, which has no seasons.
  *
  * ## What it deliberately does not model
  *
@@ -136,6 +151,8 @@ export interface SnowCover {
   readonly aboveSnowMetres: number;
   /** How far a full winter brings that start down, metres; 0 where it brings it no lower. */
   readonly winterLoweringMetres: number;
+  /** How far a whole summer drives that start up, metres: to where snow lies all year — #5026. */
+  readonly summerRaisingMetres: number;
 }
 
 /**
@@ -228,6 +245,17 @@ export const WINTER_SNOW_SEA_LEVEL_LATITUDE_DEGREES = 58;
  * metres: **150** — #1623. This repository's own. @see the provenance table above
  */
 export const WINTER_SNOW_LINE_METRES_PER_DEGREE = 150;
+
+/**
+ * Where snow lies all year, as [degrees from the equator, metres], a straight
+ * line between each two — #5026. @see the provenance table above
+ */
+const SNOW_ALL_YEAR: readonly (readonly [number, number])[] = [
+  [0, 4500],
+  [30, 5700],
+  [46.5, 3000],
+  [90, 0],
+];
 
 /**
  * How much of the horizon's colour the corridor's cut end has taken on: 0.95.
@@ -608,12 +636,16 @@ export function worldStyle(profile: RouteProfile): WorldStyle {
 /**
  * How much of the ground snow covers, 0 to 1, in a winter 0 to 1 deep (`season.ts`
  * §`Nature.winter`) — #1623. At no winter it is the snow above the tree line
- * that {@link worldStyle}'s `groundColour` has always drawn.
- * @see the header's §"How far a winter brings the snow down"
+ * that {@link worldStyle}'s `groundColour` has always drawn, less what has
+ * `melted` of it (`season.ts` §`Nature.snowMelted`, #5026).
+ * @see the header's §"How far a winter brings the snow down" and the next
  */
-export function snowCoverIn(world: Pick<WorldStyle, 'snow'>, winter: number): number {
-  const { aboveSnowMetres, winterLoweringMetres } = world.snow;
-  return clamp01((aboveSnowMetres + clamp01(winter) * winterLoweringMetres) / SNOW_BAND_METRES);
+export function snowCoverIn(world: Pick<WorldStyle, 'snow'>, winter: number, melted = 0): number {
+  const { aboveSnowMetres, winterLoweringMetres, summerRaisingMetres } = world.snow;
+  const raised = clamp01(melted) * summerRaisingMetres;
+  return clamp01(
+    (aboveSnowMetres + clamp01(winter) * winterLoweringMetres - raised) / SNOW_BAND_METRES,
+  );
 }
 
 /**
@@ -649,21 +681,41 @@ function inShares(colour: number, shares: readonly [number, number, number]): nu
  * leaves come down and turns green as they come back. Both are shares of what
  * the ground is, so it turns alike at noon and at dusk. With neither it is
  * `bare`, exactly.
+ *
+ * ⚠️ **And only as much as `bare` is grass** (#5026): stone has no season.
+ * Turned with it, the grey ground of a high route and the hills behind it
+ * were pink from autumn to spring.
  */
 export function grassInSeason(bare: number, autumn: number, winter: number): number {
+  const green = grassShare(bare);
   let grass = bare;
-  if (autumn > 0) grass = mix(grass, inShares(bare, AUTUMN_GRASS), clamp01(autumn));
-  if (winter > 0) grass = mix(grass, inShares(bare, WINTER_GRASS), clamp01(winter));
+  if (autumn > 0) grass = mix(grass, inShares(bare, AUTUMN_GRASS), clamp01(autumn) * green);
+  if (winter > 0) grass = mix(grass, inShares(bare, WINTER_GRASS), clamp01(winter) * green);
   return grass;
+}
+
+/** How far green leads in {@link VEGETATION_POLAR}, the least green of the grasses, over its green. */
+const LEAST_GREEN_LEAD = (0x63 - 0x5a) / 0x63;
+
+/** How much of a ground's `colour` is grass, 0 to 1: all of it at any grass's own colour, none where green does not lead. */
+export function grassShare(colour: number): number {
+  const green = (colour >> 8) & 0xff;
+  const lead = green - Math.max((colour >> 16) & 0xff, colour & 0xff);
+  return green > 0 ? clamp01(lead / green / LEAST_GREEN_LEAD) : 0;
 }
 
 /**
  * The ground's colour in a winter 0 to 1 deep — #1623: the colour the realistic
  * world's ground mesh is drawn in (`three-renderer.ts` §`#stage`), and at no
- * winter exactly {@link worldStyle}'s `groundColour`, which is this at 0.
+ * winter exactly {@link worldStyle}'s `groundColour`, which is this at 0 with
+ * nothing `melted`.
  */
-export function groundColourIn(world: Pick<WorldStyle, 'snow'>, winter: number): number {
-  return mix(world.snow.bareColour, SNOW, snowCoverIn(world, winter));
+export function groundColourIn(
+  world: Pick<WorldStyle, 'snow'>,
+  winter: number,
+  melted = 0,
+): number {
+  return mix(world.snow.bareColour, SNOW, snowCoverIn(world, winter, melted));
 }
 
 /** The ground's colours on a frame. @see groundNowIn */
@@ -672,7 +724,7 @@ export interface GroundNow {
   readonly snowCover: number;
   /** What it is drawn in, its snow mixed in evenly: also the light it gives back. */
   readonly drawn: number;
-  /** {@link WorldStyle.groundColour} in its season's grass, with none of the winter's snow. */
+  /** The ground in its season's grass, with what snow lies above the tree line and none of the winter's. */
   readonly grass: number;
   /** And with no snow of any kind on it: what shows between the patches of part snow. */
   readonly bare: number;
@@ -690,17 +742,20 @@ export function groundNowIn(
   autumn: number,
   winter: number,
   bareTrees: number,
+  melted = 0,
 ): GroundNow {
-  const snowCover = snowCoverIn(world, winter);
+  const snowCover = snowCoverIn(world, winter, melted);
+  // A world handed over whole may carry a colour of its own, which is what it is in no season.
+  const unwintered = melted === 0 ? world.groundColour : groundColourIn(world, 0, melted);
   return {
     snowCover,
     // Its autumn and its bare trees, so much as shows out of the snow.
     drawn: grassInSeason(
-      winter === 0 ? world.groundColour : groundColourIn(world, winter),
+      winter === 0 ? unwintered : groundColourIn(world, winter, melted),
       autumn * (1 - snowCover),
       bareTrees * (1 - snowCover),
     ),
-    grass: grassInSeason(world.groundColour, autumn, bareTrees),
+    grass: grassInSeason(unwintered, autumn, bareTrees),
     bare: grassInSeason(world.snow.bareColour, autumn, bareTrees),
   };
 }
@@ -807,7 +862,8 @@ export function treeLineMetres(latitudeDegrees: number): number {
  *
  * Vegetation, then rock, then snow, as before #1623: snow starts at the tree
  * line, so `aboveSnowMetres` is the altitude above it, and a winter brings
- * that start down by `winterLoweringMetres`. The two stages of the bare ground
+ * that start down by `winterLoweringMetres` and a summer drives it up by
+ * `summerRaisingMetres` (#5026). The two stages of the bare ground
  * are separate rather than one blend because they answer different questions:
  * below the tree line the ground is *what grows there*, which depends on
  * latitude; above it the ground is *what is left*, which does not.
@@ -839,7 +895,16 @@ function snowCover(warmth: number, altitudeMetresValue: number, latitude: number
     bareColour,
     aboveSnowMetres: altitudeMetresValue - treeLine,
     winterLoweringMetres: Math.max(0, treeLine - (winterSnowLine - SNOW_BAND_METRES)),
+    summerRaisingMetres: snowAllYearMetres(latitude) - treeLine,
   };
+}
+
+/** The altitude snow lies all year from, for a latitude. @see SNOW_ALL_YEAR */
+function snowAllYearMetres(latitude: number): number {
+  const above = SNOW_ALL_YEAR.findIndex(([degrees]) => degrees >= latitude);
+  const [to, high] = SNOW_ALL_YEAR[Math.max(1, above)] as readonly [number, number];
+  const [from, low] = SNOW_ALL_YEAR[Math.max(1, above) - 1] as readonly [number, number];
+  return low + ((high - low) * (latitude - from)) / (to - from);
 }
 
 /**

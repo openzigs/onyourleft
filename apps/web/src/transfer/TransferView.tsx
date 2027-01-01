@@ -82,6 +82,7 @@ import {
   type ImportProgress,
   type ImportSource,
 } from './import-batch';
+import { openingCompressed } from './compressed-file';
 import { exportArchive } from './export-archive';
 import {
   failureOf,
@@ -843,6 +844,11 @@ function ImportHelp(): JSX.Element {
         Choose as many as you like; each one is reported on its own, and one file that cannot be
         read does not stop the rest.
       </p>
+      {/* #5284. Here and not under the heading, which keeps one short line (#1013). */}
+      <p className="oyl-muted">
+        Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the
+        files or the folder from it.
+      </p>
       {/*
         #232's third criterion: the two importers' distinct purposes are
         stated where a rider chooses, not only in the code. The wording is a
@@ -862,7 +868,8 @@ function ImportHelp(): JSX.Element {
 /**
  * "Did you mean a route?" — #232's first criterion.
  *
- * ⚠️ **Every GPX that decoded is listed here, flagged or not.** The heuristic
+ * ⚠️ **Every GPX, TCX or FIT file that decoded is listed here, flagged or not**,
+ * and one with no positions too: pressing it says why not. The heuristic
  * in `course-shaped.ts` decides only whether a row carries a sentence; the
  * button is unconditional, which is what makes a wrong guess in either
  * direction cost one click. `route-from-import.ts` says the same thing from the
@@ -920,8 +927,9 @@ function CoursePanel({
       <h3 id="oyl-transfer-courses-heading">Did you mean a route?</h3>
       <p className="oyl-muted">
         A route is a course you plan to ride, and it is what the{' '}
-        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX you just chose can be
-        made into one here — the file is read again from your device, so there is nothing to find.
+        <a href={hrefFor(routeById('game'))}>Trainer game</a> rides. Any GPX, TCX or FIT file you
+        just chose that has a GPS track can be made into one here — the file is read again from your
+        device, so there is nothing to find.
       </p>
       <ul>
         {offers.map((offer) => (
@@ -2003,21 +2011,23 @@ function sourcesOf(files: FileList | null): readonly ImportSource[] {
   if (files === null) {
     return [];
   }
-  return [...files].map((file) => ({
-    // `webkitRelativePath` is what the folder input above fills in, and it is
-    // the name the rider recognises from their archive —
-    // `activities/2019-01-10_1234567.gpx` rather than a bare filename that a
-    // deep archive repeats. Empty for the plain file picker beside it, in which
-    // case the bare name is the whole of it.
-    //
-    // ⚠️ **Tested for truthiness, not against `''`.** `lib.dom.d.ts` types
-    // `webkitRelativePath` as a `string`, but it is a non-standard attribute
-    // and jsdom does not implement it at all — so `=== ''` is `false` for
-    // `undefined`, and every `File` a test constructs would be imported under
-    // the filename `undefined`, typed as a `string` the whole way down into
-    // `originalFile.key`. The store's own validation is what caught it.
-    fileName: file.webkitRelativePath || file.name,
-    byteLength: file.size,
-    bytes: async () => new Uint8Array(await file.arrayBuffer()),
-  }));
+  return [...files].map((file) =>
+    openingCompressed({
+      // `webkitRelativePath` is what the folder input above fills in, and it is
+      // the name the rider recognises from their archive —
+      // `activities/2019-01-10_1234567.gpx` rather than a bare filename that a
+      // deep archive repeats. Empty for the plain file picker beside it, in which
+      // case the bare name is the whole of it.
+      //
+      // ⚠️ **Tested for truthiness, not against `''`.** `lib.dom.d.ts` types
+      // `webkitRelativePath` as a `string`, but it is a non-standard attribute
+      // and jsdom does not implement it at all — so `=== ''` is `false` for
+      // `undefined`, and every `File` a test constructs would be imported under
+      // the filename `undefined`, typed as a `string` the whole way down into
+      // `originalFile.key`. The store's own validation is what caught it.
+      fileName: file.webkitRelativePath || file.name,
+      byteLength: file.size,
+      bytes: async () => new Uint8Array(await file.arrayBuffer()),
+    }),
+  );
 }

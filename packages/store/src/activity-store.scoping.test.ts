@@ -226,6 +226,31 @@ interface World {
   readonly binned: ReturnType<typeof rideFor>;
 }
 
+/** The database that the probes read, for the one that damages a row in it. */
+let databaseName = '';
+
+/** Take the date from a ride, behind the store's back: no list by date has it then. */
+async function undate(ride: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const opening = indexedDB.open(databaseName);
+    opening.onerror = () => {
+      reject(new Error('the database refused'));
+    };
+    opening.onsuccess = () => {
+      const change = opening.result.transaction('activities', 'readwrite');
+      const rides = change.objectStore('activities');
+      const reading = rides.get(ride);
+      reading.onsuccess = () => {
+        rides.put({ ...(reading.result as object), startedAt: null });
+      };
+      change.oncomplete = () => {
+        opening.result.close();
+        resolve();
+      };
+    };
+  });
+}
+
 /** When each world's {@link World.binned} ride was deleted — #1431. */
 const BINNED_AT = unixSeconds(FIXTURE_EPOCH + 1_000_000);
 
@@ -466,6 +491,17 @@ const PROBES: readonly ScopingProbe[] = [
       const rows = await store.listActivityEntries(mine.owner);
       expect(rows.map((row) => row.id)).toContain(mine.ride.id);
       expect(rows.map((row) => row.id)).not.toContain(theirs.ride.id);
+    },
+  },
+  {
+    member: 'listUndatedActivities',
+    leaks: 'the id and the name of a ride whose date is damaged',
+    async run(store, mine, theirs) {
+      await undate(theirs.ride.id);
+      await undate(mine.ride.id);
+      expect(await store.listUndatedActivities(mine.owner)).toStrictEqual([
+        { id: mine.ride.id, name: mine.ride.name },
+      ]);
     },
   },
   {
@@ -1443,6 +1479,7 @@ describe('no athlete-scoped call crosses athletes', () => {
   beforeEach(async () => {
     resetFixtureIds();
     harness = createStoreHarness();
+    databaseName = harness.databaseName;
     await seedAthletes(harness);
     worlds = new Map();
     for (const athlete of ATHLETES) {

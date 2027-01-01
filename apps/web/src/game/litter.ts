@@ -105,7 +105,9 @@ const LITTER_KEY = 0x1274_0000;
 const known = new WeakMap<VillageStreet, readonly LitterItem[]>();
 
 /** The litter on `street`'s pavements — none on a city centre's. @see the header */
-export function litterOf(street: VillageStreet): readonly LitterItem[] {
+export function litterOf(laid: VillageStreet): readonly LitterItem[] {
+  // #4560: the whole street's, so that none moves as its tail is cut off it.
+  const street = laid.whole ?? laid;
   const found = known.get(street);
   if (found !== undefined) return found;
   const made = street.wrappedSite < 0 ? [] : litterOfVillage(street);

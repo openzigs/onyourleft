@@ -28,7 +28,8 @@
 # above. `sleep` is faked too, so a wait is a line in the calls and no time.
 # A case that writes two digests' hex to ${tmp}/fake/meet has the calls for them
 # overlap: each has its answer ready before either gives it, and has given it
-# before either ends (#5279).
+# before either ends (#5279). they_met then says whether they did, and the
+# first call that waits 10 s in vain ends the waiting for the whole case.
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -106,14 +107,22 @@ printf 'cosign %s\n' "$*" >> "${fake}/calls"
 [ "$1" = verify ] || { printf 'fake cosign: unexpected %s\n' "$*" >&2; exit 99; }
 hex="${*: -1}"
 hex="${hex##*@sha256:}"
-# meet <what>: says that this call is so far, and waits for the others to be.
+# meet <what>: says that this call is so far, waits for the others to be, and
+# writes that they were; or that one never came, and then no call waits again.
 meet() {
   local other i
   grep -qxF -- "${hex}" "${fake}/meet" 2>/dev/null || return 0
   : > "${fake}/$1-${hex}"
   while read -r other; do
-    for ((i = 0; i < 100; i++)); do [ -e "${fake}/$1-${other}" ] && break; /bin/sleep 0.1; done
+    for ((i = 0; i < 100; i++)); do
+      [ ! -e "${fake}/$1-${other}" ] || continue 2
+      [ ! -e "${fake}/alone" ] || return 0
+      /bin/sleep 0.1
+    done
+    : > "${fake}/alone"
+    return 0
   done < "${fake}/meet"
+  printf '%s %s\n' "$1" "${hex}" >> "${fake}/met"
 }
 if [ -s "${fake}/says-${hex}" ]; then
   kind="$(head -n 1 "${fake}/says-${hex}")"
@@ -229,6 +238,17 @@ asked_times() {
   local n
   n="$(grep -c -- "^cosign verify .*@$2\$" "${tmp}/fake/calls")"
   if [ "${n}" -eq "$1" ]; then ok "$3"; else bad "$3 (asked ${n} times, wanted $1)"; fi
+}
+# they_met <description>: every call named in ${tmp}/fake/meet found the others
+# at both places, before its answer and after it (#5279).
+they_met() {
+  local hex what missing=''
+  while read -r hex; do
+    for what in ready gave; do
+      grep -qxF -- "${what} ${hex}" "${tmp}/fake/met" 2> /dev/null || missing="${missing} ${what} ${hex:0:8}"
+    done
+  done < "${tmp}/fake/meet"
+  if [ -z "${missing}" ]; then ok "$1"; else bad "$1 (not met:${missing})"; fi
 }
 assert_silent() {
   if grep -qF -- "$2" <<< "${out}"; then bad "$1 (says '$2')"; else ok "$1"; fi
@@ -741,6 +761,7 @@ says "${VEX#sha256:}" another-key
 printf '%s\n' "${PROV#sha256:}" "${VEX#sha256:}" > "${tmp}/fake/meet"
 run_verify "${IMAGE}"
 assert_exit 'one attestation not fetched and one by another key fail' 1
+they_met 'and the two calls overlapped'
 assert_says 'naming the one by another key' "FAIL ${IMAGE}: DHI003 the VEX attestation ${VEX} is not signed"
 asked_times 3 "${PROV}" 'though both are answered at once: the one not fetched is tried again'
 asked_times 1 "${VEX}" 'and the one by another key is not'

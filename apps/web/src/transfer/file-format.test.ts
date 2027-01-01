@@ -64,8 +64,8 @@ describe('detectActivityFileFormat', () => {
 
   it('refuses the rest of what a bulk export archive contains', () => {
     expect(detectActivityFileFormat('activities.csv', utf8('name,date\n'))).toBeUndefined();
-    // A gzip magic number: `.fit.gz` is what a real platform export ships, and
-    // this client reads the three formats uncompressed.
+    // A gzip magic number: a file still compressed is none of the three, and
+    // is opened before this is asked (`compressed-file.ts`).
     expect(
       detectActivityFileFormat('ride.fit.gz', new Uint8Array([0x1f, 0x8b, 0x08, 0x00])),
     ).toBeUndefined();

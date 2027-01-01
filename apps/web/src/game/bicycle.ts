@@ -1381,6 +1381,15 @@ const STAND_IN_UPPER_ARM_RADIUS = 0.045;
 const STAND_IN_SHOULDERS = { y: 1.395, z: 0.025 } as const;
 const STAND_IN_ELBOW = { y: 1.152, z: 0.135 } as const;
 const STAND_IN_HELMET = { y: 1.62, z: 0.175 } as const;
+
+/**
+ * How tall another rider is drawn in the REALISTIC world, in either body there,
+ * metres — #5018: the top of a stand-in's helmet, which is where the realistic
+ * body's is. Taller than {@link RIDER_HEIGHT_METRES}, the stylised rider's.
+ * `name-tags.ts` hangs their name from it.
+ */
+export const REALISTIC_RIDER_HEIGHT_METRES = STAND_IN_HELMET.y + HELMET_RADIUS;
+
 /** How much farther out than its shoulder a stand-in's elbow is, and its hand. */
 const STAND_IN_ELBOW_OUT = 0.055;
 const STAND_IN_HAND_OUT = 0.01;

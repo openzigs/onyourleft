@@ -7,6 +7,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { metres } from '@onyourleft/domain';
+
 import {
   LITTER_BAG_BESIDE_METRES,
   LITTER_CAPACITY,
@@ -16,6 +18,8 @@ import {
 } from './litter';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
+import { sceneFrame } from './scene';
+import { atStartLine } from './simulation';
 import {
   KERB_LATERAL_METRES,
   PAVEMENT_WIDTH_METRES,
@@ -23,6 +27,7 @@ import {
   WALK_FROM_KERB_METRES,
   type VillageStreet,
   withoutEmptyPlots,
+  withoutTails,
 } from './streets';
 import { distanceToDrawnRoad } from './road-grid';
 import { corridorOrigin } from './terrain';
@@ -61,6 +66,32 @@ describe('a village’s litter — #1274', () => {
       villages.flatMap((street) => litterOf(street).map((piece) => piece.kind)),
     );
     expect([...kinds].sort()).toEqual(['bag', 'tyre']);
+  });
+
+  it('lies where it lay when the tail of its village’s pavement is cut off — #4560', () => {
+    // The rider at the village's start, and the ground there 5 m lower, so
+    // that its pavement up to the middle is in the air and is cut.
+    const start = atStartLine(route);
+    let moved = 0;
+    for (const street of villages) {
+      const { mesh } = sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(street.from + 50) } },
+        scatterItems: 0,
+      }).terrain;
+      const lowered = {
+        ...mesh,
+        vertices: mesh.vertices.map((value, at) => (at % 3 === 1 ? value - 5 : value)),
+      };
+      const middle = (street.from + street.to) / 2;
+      const [cut] = withoutTails([street], route, origin, middle, lowered);
+      expect(cut?.cutAt).toBeGreaterThan(street.from);
+      expect(cut?.furniture.length).toBeLessThan(street.furniture.length);
+      expect(litterOf(cut as VillageStreet)).toEqual(litterOf(street));
+      moved += litterOf(street).length;
+    }
+    expect(moved).toBeGreaterThan(3);
   });
 
   it('lays a bag beside its bin, on the side away from the bench', () => {

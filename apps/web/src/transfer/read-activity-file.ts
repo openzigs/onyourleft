@@ -108,7 +108,7 @@ export const MAXIMUM_IMPORTED_LAPS = 10_000;
 
 /** Why one file could not become a ride. */
 export type ImportFaultCode =
-  /** Not FIT, GPX or TCX — a `.csv`, a `.gz`, an image, a readme. */
+  /** Not FIT, GPX or TCX — a `.csv`, an image, a readme. */
   | 'unsupported-format'
   /** The right format, and the decoder refused it. `cause` carries the codec's error. */
   | 'undecodable'
@@ -283,8 +283,8 @@ export function readActivityFile(fileName: string, bytes: Uint8Array): ImportedR
     throw new ActivityImportError(
       'unsupported-format',
       'not a FIT, GPX or TCX activity file. A bulk export from another platform contains ' +
-        'other things too — a summary spreadsheet, media, and compressed copies of the rides ' +
-        'themselves — and this client reads the three activity formats uncompressed.',
+        'other things too — a summary spreadsheet, media — and this client reads the three ' +
+        'activity formats.',
     );
   }
   // Before any decoding: the size is a fact about the file, not about what a

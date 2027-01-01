@@ -94,7 +94,7 @@ const HUD_CLIMB_CALLOUT_LABEL = 'A climb callout: how far to the next climb, the
  */
 const HUD_ROUTE_VIEW_LABELS: Readonly<Record<HudRouteView, string>> = {
   full: 'Height profile and map',
-  compact: 'Compact: a small map with the gradient on it',
+  compact: 'Compact: a small map and the gradient',
 };
 
 /** #2420: what each way of showing power is called here. */
@@ -180,13 +180,12 @@ function HudLayoutPanel({
               ride and comes back when you tap its tab, and the game remembers which panels you
               tucked. Focus shows one compact readout at the top in place of every reading; a ride
               in a room, a Delivery round or a lap race keeps the full layout and draws no totals
-              strip. The compact route panel is a small map with the gradient on it, in place of the
-              height profile and the map. The text size applies on tablets held either way, and the
-              totals strip on a tablet on its side and on one held upright that is at least 960
-              pixels wide, like 1024 by 1366, or 736 to 815 pixels wide and at least 1088 tall, like
-              800 by 1280, but not between those widths, like 834 by 1194: a phone or a short window
-              keeps the normal size, and has no strip, because it has no room for them beside the
-              road.
+              strip. The compact route panel is a small map and the gradient, in place of the height
+              profile and the map. The text size applies on tablets held either way, and the totals
+              strip on a tablet on its side and on one held upright that is at least 960 pixels
+              wide, like 1024 by 1366, or 736 to 815 pixels wide and at least 1088 tall, like 800 by
+              1280, but not between those widths, like 834 by 1194: a phone or a short window keeps
+              the normal size, and has no strip, because it has no room for them beside the road.
             </p>
             <p className="oyl-muted">
               Power changes with every pedal stroke, so by default the game shows the average of the

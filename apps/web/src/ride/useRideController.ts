@@ -56,6 +56,7 @@ export function useRideInProgress(controller: RideController): boolean {
 /** Drive the controller's clock while the component is mounted. */
 export function useRideClock(controller: RideController): void {
   useEffect(() => {
+    const clockGone = controller.clockStarted();
     const handle = globalThis.setInterval(() => {
       // A rejection here would be an unhandled rejection in a timer callback,
       // where nothing can catch it. `tick` is documented not to throw for a
@@ -66,6 +67,7 @@ export function useRideClock(controller: RideController): void {
     }, TICK_INTERVAL_MILLISECONDS);
     return () => {
       globalThis.clearInterval(handle);
+      clockGone();
     };
   }, [controller]);
 }

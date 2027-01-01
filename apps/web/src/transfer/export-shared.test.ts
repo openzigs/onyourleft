@@ -330,7 +330,7 @@ describe('a ride whose receiver had no position at home', () => {
     const { ride, streams } = seedOf({ gaps: unplaced(0, 60) });
     await seed(ride, streams, []);
     const shared = await share(ride);
-    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false });
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false, wholeTrack: true });
     expect(shared.file.bytes).toStrictEqual(await ownExport(ride));
   });
 
@@ -339,7 +339,7 @@ describe('a ride whose receiver had no position at home', () => {
     const indoors = streamSetFor(ride, { sampleCount: SAMPLES, channels: ['power'] });
     await seed(ride, indoors, [zoneAt(streams, 0)]);
     const shared = await share(ride);
-    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false });
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false, wholeTrack: false });
     expect(shared.file.bytes).toStrictEqual(await ownExport(ride));
   });
 });

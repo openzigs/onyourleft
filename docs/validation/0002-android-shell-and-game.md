@@ -1121,7 +1121,9 @@ on 2026-12-31 and reported that everything looked good. That report was general:
 and the cases below were not reported on one by one:
 
 - A trainer that takes **longer than one second to answer a step** still gets the single step to flat
-  that every descent ended in before. So does one whose app goes to the background part-way.
+  that every descent ended in before. So does one whose app goes to the background part-way, or whose
+  whole page crashes while its script still runs: that ends the walk, and the Stop is still sent. If the
+  system ends the page's process, nothing more is sent.
 - When control or the link is lost part-way, the trainer is sent its Stop and **may keep the part-walked
   descent**. With a ride still recording, that Stop waits for the end of that ride if the link was lost,
   or if the app has already asked for control by itself as often as it may in one ride. The next game
@@ -1141,6 +1143,10 @@ and the cases below were not reported on one by one:
   sent when control was lost is counted as one the trainer may hold. It was judged the lesser harm: sent nothing, a trainer that did take the
   target would hold it, however high, through a stretch the rider was told is free. The lowest target
   is at or below the one it relieves.
+- **_Switch ERG off_ is not offered in a workout while a flat road could be a step up from a descent** the
+  trainer may still hold. It comes back once the trainer confirms a target above its lowest (any target,
+  on one whose lowest is over 100 W). If that never happens, the
+  switch stays away for that workout, and the ways out are _Pause_ and _End workout_.
 - A trainer that was in fact reset, or driven by another app in between, is walked from a lower grade
   than it holds, so the first seconds should be easier than the road, not harder.
 
@@ -3240,7 +3246,8 @@ ridge is then lifted, and from there it rises and falls with the rider one for o
 a backdrop at infinity. So in the realistic world a rider who climbs does **not** rise past the
 hills, and a rider who descends does not drop below them. (The stylised world keeps the route's
 own heights, and there the rider does rise past the hills.) AG3 and AG5 ask whether that reads as
-wrong.
+wrong. Since #5026 the ridge is brought down to the same 5° at the foot of a long climb, where the
+route's own heights had stood it 26 to 44° high, over the whole sky.
 
 Same tablet, same debug-APK route as Part Z (§"Build and install"), from a `main` that has #544 in
 it. Choose the realistic world in Settings.
