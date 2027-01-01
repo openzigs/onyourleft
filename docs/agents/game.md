@@ -2509,9 +2509,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         that is `terrain.ts`'s to draw clear (#4986), and
                         §`bedEdge` closes the bed of a leg it does not draw,
                         which was a hole in the ground beside the road. ⚠️ A
-                        turn back of about 168° or more at 10 % still has its
-                        later leg over the ridden road on some frames, as
-                        before.
+                        turn back of 174° or more on a climb still has up to
+                        0.6 m of its later leg over the ridden road, within a
+                        few metres of its tip (#4997: 14 m to 21 m before).
                         `TerrainMesh.sunken` says a frame did, and there a wall
                         or fence takes a sheet as its own only within 0.5 m of
                         its planned height. `road-uncovered.test.ts`.
