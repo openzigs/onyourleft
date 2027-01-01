@@ -14,8 +14,9 @@
  *
  * 1. **By latitude**, the mean of many places (C. Körner, *A re-assessment of
  *    high elevation treeline positions and their explanation*, Oecologia 115,
- *    1998; Wikipedia, "Tree line"): 75 m higher for each degree from 70° to
- *    50°, 130 m from 50° to 30°, and 3 500 to 4 000 m nearer the equator.
+ *    1998; Wikipedia, "Tree line"): 75 m higher for each degree from 70° N to
+ *    50° N, 130 m from 50° N to 30° N, and 3 500 to 4 000 m from there to
+ *    20° S.
  * 2. **By the distance to the nearest coast**: 554 m higher for each ten times
  *    as far (Kienle et al., *Mass elevation effect and continentality have a
  *    stronger impact on global treelines than spatial isolation*, Global
@@ -27,7 +28,15 @@
  *    550 m at 55° (C. V. Cogbill and P. S. White, *The latitude-elevation
  *    relationship for spruce-fir forest and treeline along the Appalachian
  *    mountain chain*, Vegetatio 94, 1991). Small mountains beside a cold
- *    current: the first two put it 600 m too high there.
+ *    current: the first two put it 600 m too high there. It gives way to them
+ *    over a few degrees at its edges, which are on the Plains, the Gulf coast
+ *    and the tundra, where no mountain stands.
+ * 4. **South of 20° S, and on an island far out at sea, the old line**
+ *    (`world.ts` §`treeLineMetres`), eased into over {@link SOUTHERN_EASE}. The
+ *    sources above are the north's: in the south the sea is near everywhere
+ *    and trees stop far lower, and no continent's height warms an island. On
+ *    the ten places south of 20° S in Wikipedia's table the old line is 267 m
+ *    out on average and the northern one 1 157.
  *
  * ## ⚠️ What still goes by the other line
  *
@@ -36,9 +45,11 @@
  * each was set by eye against the old number, and #5026's snow is right by it:
  * snow begins far under the trees' own line for most of a winter.
  *
- * Pure: no `three`, no clock, no network. The coast is a few hundred rounded
+ * Pure: no clock and no network. The coast is a few hundred rounded
  * points in this file.
  */
+
+import { treeLineMetres } from './world';
 
 /** A place on the ground, in degrees. */
 export interface TreeLinePlace {
@@ -62,7 +73,13 @@ const LEAST_COAST_KILOMETRES = 50;
 const POLAR_FADE_DEGREES = 10;
 
 /** Rule 3's country: from the Gulf coast north, and from the Plains, which reach no tree line, east. */
-const EASTERN_AMERICA = { south: 30, north: 65, west: -95, east: -50 } as const;
+const EASTERN_AMERICA = { south: 30, north: 62, west: -95, east: -50 } as const;
+
+/** Over how many degrees beyond its south, north and west edges rule 3 gives way to the first two. */
+const EASTERN_EASE_DEGREES = 6;
+
+/** The degrees south over which rule 4 takes over: the published line is level to the first. */
+const SOUTHERN_EASE = [20, 25] as const;
 
 /**
  * The height trees stop at, in metres above the sea, at `latitude` degrees
@@ -73,38 +90,63 @@ const EASTERN_AMERICA = { south: 30, north: 65, west: -95, east: -50 } as const;
  * asks, and a ride asks for it once.
  */
 export function treesStopMetres(latitude: number, place: TreeLinePlace): number {
-  const { south, north, west, east } = EASTERN_AMERICA;
-  if (
-    place.latitude > south &&
-    place.latitude < north &&
-    place.longitude > west &&
-    place.longitude < east
-  ) {
-    return Math.max(0, 1480 - ((1480 - 550) / (55 - 44)) * (latitude - 44));
-  }
+  const old = treeLineMetres(latitude);
+  const away = coastKilometres(place);
+  if (asked.island) return old;
   const mean = Math.min(70 - latitude, 20) * 75 + Math.max(0, Math.min(50 - latitude, 20)) * 130;
   const inland =
-    METRES_A_TENFOLD *
-    Math.log10(Math.max(LEAST_COAST_KILOMETRES, coastKilometres(place)) / MEAN_COAST_KILOMETRES);
-  const fade = Math.min(1, Math.max(0, (70 - latitude) / POLAR_FADE_DEGREES));
-  return Math.min(TREE_LINE_MOST_METRES, Math.max(0, mean + inland * fade));
+    METRES_A_TENFOLD * Math.log10(Math.max(LEAST_COAST_KILOMETRES, away) / MEAN_COAST_KILOMETRES);
+  const fade = eased((70 - latitude) / POLAR_FADE_DEGREES);
+  const world = Math.min(TREE_LINE_MOST_METRES, Math.max(0, mean + inland * fade));
+  const southern = eased(
+    (-place.latitude - SOUTHERN_EASE[0]) / (SOUTHERN_EASE[1] - SOUTHERN_EASE[0]),
+  );
+  const line = world + (old - world) * southern;
+  const eastern = Math.max(0, 1480 - ((1480 - 550) / (55 - 44)) * (latitude - 44));
+  return line + (eastern - line) * inEasternAmerica(place);
+}
+
+/** How far into rule 3's country a place is: 1 in it, 0 out of it, and between the two at its edges. */
+function inEasternAmerica({ latitude, longitude }: TreeLinePlace): number {
+  const { south, north, west, east } = EASTERN_AMERICA;
+  if (longitude > east) return 0;
+  const over = Math.max(0, south - latitude, latitude - north, west - longitude);
+  return eased(1 - over / EASTERN_EASE_DEGREES);
+}
+
+/** `share`, no less than 0 and no more than 1. */
+function eased(share: number): number {
+  return Math.min(1, Math.max(0, share));
 }
 
 const KILOMETRES_A_DEGREE = 111.2;
 
 /** The last place asked for, and its answer: a ride asks for one. */
-let asked: { readonly latitude: number; readonly longitude: number; readonly away: number } = {
+let asked: TreeLinePlace & { readonly away: number; readonly island: boolean } = {
   latitude: Number.NaN,
   longitude: Number.NaN,
   away: 0,
+  island: false,
 };
 
-/** How far the nearest of {@link COASTS} is, in kilometres. */
+/** How far the nearest coast is, of {@link COASTS} and {@link ISLANDS}, in kilometres. */
 export function coastKilometres({ latitude, longitude }: TreeLinePlace): number {
   if (asked.latitude === latitude && asked.longitude === longitude) return asked.away;
+  const shore = nearestOf(COASTS, { latitude, longitude });
+  const island = nearestOf(ISLANDS, { latitude, longitude });
+  const away = Math.min(shore, island) * KILOMETRES_A_DEGREE;
+  asked = { latitude, longitude, away, island: island < shore };
+  return away;
+}
+
+/** How far the nearest of `coasts` is, in degrees of latitude. */
+function nearestOf(
+  coasts: readonly (readonly number[])[],
+  { latitude, longitude }: TreeLinePlace,
+): number {
   const narrow = Math.cos((latitude * Math.PI) / 180);
   let least = Infinity;
-  for (const coast of COASTS) {
+  for (const coast of coasts) {
     for (let at = 0; at < coast.length; at += 2) {
       // Each leg of the line on a flat map about the place; a point alone is a leg to itself.
       const next = at + 2 < coast.length ? at + 2 : at;
@@ -117,8 +159,7 @@ export function coastKilometres({ latitude, longitude }: TreeLinePlace): number 
       least = Math.min(least, Math.hypot(ax + dx * share, ay + dy * share));
     }
   }
-  asked = { latitude, longitude, away: least * KILOMETRES_A_DEGREE };
-  return asked.away;
+  return least;
 }
 
 /** How many degrees `to` is east of `from`, the short way round. */
@@ -151,13 +192,12 @@ const COASTS: readonly (readonly number[])[] = [
   [29,41.2, 26.5,39.5, 27.5,37, 30.7,36.7, 36,36.6, 35,33, 34.2,31.3, 31,31.5, 25,31.7, 20,31, 15,32.3, 11,34, 10.5,37, 5,36.8, -2,35.2, -5.8,35.8, -9.8,31, -13,27.7, -17,21, -17.3,14.7, -13.3,8.7, -7.5,4.5, 2,6.2, 6,4.3, 9.5,4, 9.3,-1, 13,-7, 12,-17, 15,-27, 18.4,-34, 20,-34.8, 26,-34, 31,-29.8, 35,-24, 35.5,-21, 40.5,-15, 39.5,-7, 42,-1.5, 48,4.5, 51.2,11.8, 43.3,11.6, 39.5,15.5, 37,21, 32.8,29],
   // Arabia, and Asia round to the Arctic and back to the North Cape.
   [32.8,29, 35,29, 39,21.5, 43,13, 52,16, 58.5,20.5, 59.5,22.5, 56.3,26, 51.5,25.5, 48,30, 51,28, 57,27, 66.5,25, 70,21, 72.8,19, 76.3,9.8, 77.5,8, 80,13, 82.5,16.7, 87,21.3, 91.5,22.5, 94.3,16, 98,14, 98.5,8, 103.5,1.3, 103.5,5, 100.5,13.3, 105,8.7, 109.3,12.5, 106,19, 110,21, 114,22.3, 119,25.5, 122,30, 119.5,35, 122,37.3, 118,39, 121.5,40.7, 125,39.5, 126.5,34.5, 129.3,35.5, 128,39.5, 131,42.6, 140,50, 141,53, 137,54, 143,59.3, 155,59.3, 162,61, 157,57, 156.7,51, 162,56, 163.5,59.8, 170,60, 179,62.5, 185,64.5, 190,66, 180,69, 160,70, 140,72.5, 113,74, 80,73, 68,68.5, 54,68.5, 44,66.5, 40,64.7, 41,67, 31,70.3],
-  // Great Britain, Ireland, Iceland, and the Mediterranean's islands.
+  // Great Britain, Ireland, Iceland, and the Mediterranean's large islands.
   [-5.5,50, 1.3,51.2, 1.7,52.6, -0.2,54, -2,56, -2,57.6, -3,58.6, -5.5,58, -6,56.5, -5,55, -3,54, -4.5,53, -5,51.8, -3,51.3, -5.5,50],
   [-6,52.3, -6,54, -7.5,55.3, -10,54, -10,52, -6,52.3],
   [-22.5,64, -14,64.7, -15,66.3, -22.5,66.3, -22.5,64],
   [12.5,38, 15.5,38.2, 15,36.7, 12.5,38],
   [9.4,43, 9.7,40, 9,39, 8.3,41, 9.4,43],
-  [23.5,35.3, 26.3,35.2], [32.4,35, 34.5,35.6], [2.9,39.6],
   // Japan, Taiwan, the Philippines, Indonesia and New Guinea.
   [130,31.3, 130,33.7, 136,35.7, 140,38, 141,43.2, 145,44, 143.3,42, 140.9,41.4, 142,39.5, 140.8,35.7, 139,34.8, 135.8,33.5, 130,31.3],
   [121.5,25.2, 121,22, 120.2,23.5, 121.5,25.2],
@@ -172,14 +212,21 @@ const COASTS: readonly (readonly number[])[] = [
   [144.7,-40.7, 148.3,-41, 147,-43.6, 144.7,-40.7],
   [172.7,-34.5, 178.4,-37.7, 175.2,-41.6, 174,-39.3, 172.7,-34.5],
   [172.7,-40.6, 174.2,-41.7, 172.8,-43.7, 170.7,-46, 166.5,-46, 172.7,-40.6],
-  // Madagascar, Sri Lanka, the Caribbean, Hawaii, Newfoundland and Greenland.
+  // Madagascar, Sri Lanka, Newfoundland and Greenland.
   [49.3,-12, 50,-16, 47,-25, 43.5,-23, 44.5,-16, 49.3,-12],
   [80,9.5, 81.8,7, 80.3,6, 80,9.5],
-  [-84.5,21.9, -74.3,20.2], [-74,18.5, -68.5,18.5], [-67,18.2, -65.7,18.2], [-78,18.2, -76.3,18],
-  [-159.5,22, -156,20, -155.5,19.3],
   [-59,47.7, -53,47, -55.5,51.5, -59,47.7],
   [-45,60, -22,70, -20,80, -60,80, -54,70, -45,60],
-  // Islands on their own: the Atlantic's, the Indian Ocean's and the Pacific's.
-  [-27,38.5], [-17,32.7], [-16,28.3], [-24,15.5], [-64.8,32.3], [-7,62], [-59,-51.7],
-  [55.5,-21.1], [57.5,-20.3], [165.5,-21.3], [178,-17.8], [-172,-13.7], [-149.5,-17.7],
+];
+
+/** The islands rule 4 is for, as {@link COASTS} is written: small ones, and one by itself is a point. */
+// prettier-ignore
+const ISLANDS: readonly (readonly number[])[] = [
+  // Crete, Cyprus, Mallorca, the Caribbean and Hawaii.
+  [23.5,35.3, 26.3,35.2], [32.4,35, 34.5,35.6], [2.9,39.6],
+  [-84.5,21.9, -74.3,20.2], [-74,18.5, -68.5,18.5], [-67,18.2, -65.7,18.2], [-78,18.2, -76.3,18],
+  [-159.5,22, -156,20, -155.5,19.3],
+  // The Atlantic's, the Indian Ocean's and the Pacific's.
+  [-27,38.5], [-17,32.7], [-16,28.3], [-24,15.5], [-64.8,32.3], [-7,62], [-59,-51.7], [-12.3,-37.1],
+  [55.5,-21.1], [57.5,-20.3], [69.5,-49.3], [165.5,-21.3], [178,-17.8], [-172,-13.7], [-149.5,-17.7],
 ];

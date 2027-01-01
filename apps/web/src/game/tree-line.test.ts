@@ -47,6 +47,67 @@ describe('the height trees stop at — #5214', () => {
     expect(Math.abs(stopsAt(latitude, longitude) - published)).toBeLessThan(200);
   });
 
+  it.each([
+    // Wikipedia, "Tree line", its table: the south beyond 20° S.
+    ['the Sierra de Córdoba', -31, -64.8, 2000],
+    ['the Australian Alps', -36, 148.3, 1800],
+    ['Laguna del Laja in Chile', -37, -71.3, 1600],
+    ['Mount Taranaki', -39, 174, 1500],
+    ['the north-east of Tasmania', -41, 148, 1200],
+    ['the south-west of Tasmania', -43, 146, 750],
+    ['Fiordland', -45, 167.5, 950],
+    ['Lago Argentino', -50, -73, 1000],
+    ['the Torres del Paine', -51, -73, 950],
+    ['Navarino Island', -55, -67.6, 600],
+    // And an island far out at sea.
+    ['Hawaii', 20, -155.8, 3000],
+  ])(
+    'is no further from the published one in %s than the old line was',
+    (_, latitude, longitude, published) => {
+      const line = stopsAt(latitude, longitude);
+      expect(line).toBe(treeLineMetres(Math.abs(latitude)));
+      expect(Math.abs(line - published)).toBeLessThan(800);
+    },
+  );
+
+  it('is level to 20° S, and has no step on the way to the south’s', () => {
+    // Wikipedia's table: the Andes of Peru.
+    expect(Math.abs(stopsAt(-11, -75) - 3900)).toBeLessThan(200);
+    for (let latitude = -5; latitude > -35; latitude -= 0.25) {
+      const step = stopsAt(latitude, 134) - stopsAt(latitude - 0.25, 134);
+      expect(Math.abs(step), String(latitude)).toBeLessThan(110);
+    }
+  });
+
+  it('is the eastern mountains’ own from the Gulf coast to the Ozarks and Quebec, and no step at their edges', () => {
+    const cogbill = (latitude: number): number => 1480 - ((1480 - 550) / 11) * (latitude - 44);
+    for (const [latitude, longitude] of [
+      [34.9, -83.8],
+      [35.5, -85],
+      [35.8, -93.5],
+      [58, -64],
+    ] as const) {
+      expect(stopsAt(latitude, longitude)).toBeCloseTo(cogbill(latitude), 6);
+    }
+    for (const latitude of [32, 40, 50, 60]) {
+      for (let longitude = -108; longitude < -85; longitude += 0.25) {
+        const step = stopsAt(latitude, longitude) - stopsAt(latitude, longitude + 0.25);
+        expect(Math.abs(step), `${String(latitude)}, ${String(longitude)}`).toBeLessThan(110);
+      }
+    }
+    for (let latitude = 20; latitude < 75; latitude += 0.25) {
+      const step = stopsAt(latitude, -90) - stopsAt(latitude + 0.25, -90);
+      expect(Math.abs(step), String(latitude)).toBeLessThan(110);
+    }
+  });
+
+  it('takes no place to be nearer the sea than its coast can tell', () => {
+    // On the shore, and 50 km from it: one line, 167 m under the latitude's mean.
+    const shore = stopsAt(45, -124);
+    expect(coastKilometres({ latitude: 45, longitude: -124 })).toBeLessThan(20);
+    expect(shore).toBeCloseTo(20 * 75 + 5 * 130 + 554 * Math.log10(0.5), 6);
+  });
+
   it('is over the highest forest of southern Arizona, where no mountain has a tree line', () => {
     // Nearest with one, 300 km north: the San Francisco Peaks, forest to 3 505 m
     // (Arizona Game and Fish Department). The rule is 300 m over it.
