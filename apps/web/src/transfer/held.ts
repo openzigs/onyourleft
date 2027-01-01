@@ -21,10 +21,20 @@ import type { AthleteHoldings, WriteCondition } from '@onyourleft/store';
 import { pictureMark, rideMark, rowMark } from './export-everything';
 import type { AccountStore, DraftStore, TransferPort } from './store-port';
 
-/** The members of the port that an erase forgets and {@link holdsAnything} asks. */
-type Beside = {
-  [K in keyof TransferPort]-?: Exclude<TransferPort[K], undefined> extends DraftStore ? K : never;
-}[keyof TransferPort];
+/**
+ * The members of the port that an erase forgets and {@link holdsAnything} asks.
+ * ⚠️ Picked by `forget()` and not by `held()`, so that one which cannot say
+ * whether it holds anything is a type error below, and not left out unseen.
+ */
+type Beside = Exclude<
+  {
+    [K in keyof TransferPort]-?: Exclude<TransferPort[K], undefined> extends { forget(): void }
+      ? K
+      : never;
+  }[keyof TransferPort],
+  // Asked by its own name: it counts what is waiting.
+  'heldSnapshots'
+>;
 
 /**
  * Whether there is anything on this device for *Erase everything* to remove —
