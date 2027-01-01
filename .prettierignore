@@ -85,3 +85,7 @@ apps/web/browser/valhalla-grid/
 # YAML library. Prettier's YAML printer rewrites every double quote as a single
 # one, which YAML still reads and JSON.parse does not.
 apps/instance/deploy/alerting/rules.yaml
+
+# #5128: the events' course figures, one course a line, written by
+# `apps/web/tools/event-courses/event-courses.ts`: a changed course is one changed line.
+apps/web/event-courses.json
