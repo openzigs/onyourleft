@@ -197,6 +197,9 @@ const MEDIA_TYPE: Readonly<Record<ActivityFileFormat, string>> = {
   tcx: 'application/vnd.garmin.tcx+xml',
 };
 
+/** Said of a ride with a row that this build cannot read. Never the store's own message. */
+export const RIDE_UNREADABLE_TEXT = 'This device could not read the ride.';
+
 /** Why an export produced nothing. */
 export type ExportFaultCode = 'no-such-activity' | 'no-streams' | 'all-in-a-zone';
 

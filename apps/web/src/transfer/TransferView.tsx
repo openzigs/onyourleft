@@ -73,7 +73,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { heldInCopy, stillHolds } from './held';
+import { heldInCopy, holdsAnything, recordingsToSave, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -132,6 +132,7 @@ import {
   eraseDecision,
   eraseDevice,
   eraseSentence,
+  recordingsNotInCopyText,
   type CopyState,
   type EraseRefusal,
 } from './erase-device';
@@ -558,7 +559,6 @@ function FileJobBody({
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
           {...(onBicyclePaintReset === undefined ? {} : { onBicyclePaintReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
-          storeRevision={storeRevision}
           onStoreChanged={onStoreChanged}
         />
       );
@@ -1331,13 +1331,14 @@ function TakeEverythingPanel({
       const unchecked = ended.kind === 'unchecked';
       if (!unchecked) for (const mark of report.carried) carried.current.add(mark);
       const current = !stale && (await holdsEverything(carried.current, port));
+      const recordings = current ? 0 : await recordingsIn(port);
       if (current) saved = { at: new Date(), carried: carried.current };
       setArchived({
         tone:
           !unchecked && isWhole(report, format) && (current || report.continueAfter !== undefined)
             ? 'success'
             : 'warning',
-        text: archiveSentence(report, { format, resumed, current, stale, unchecked }),
+        text: archiveSentence(report, { format, resumed, current, stale, unchecked, recordings }),
       });
     } catch (error) {
       setArchived(ARCHIVE_NOT_SAVED[failureOf(error)]);
@@ -1565,6 +1566,15 @@ async function holdsEverything(carried: ReadonlySet<string>, port: TransferPort)
   }
 }
 
+/** How many recordings here could still be saved as rides. Not known is none. */
+async function recordingsIn(port: TransferPort): Promise<number> {
+  try {
+    return recordingsToSave((await port.store.readHoldings(port.athleteId)).recordings).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** What single rides lost in a format that holds the rest of them. */
 function lostIn(report: AccountExportReport): readonly string[] {
   return [...new Set(report.outcomes.flatMap((each) => each.lost))];
@@ -1592,6 +1602,7 @@ export function archiveSentence(
     current = true,
     stale = false,
     unchecked = false,
+    recordings = 0,
   }: {
     readonly format?: ActivityFileFormat;
     /** An earlier file holds the rides before these. */
@@ -1602,6 +1613,8 @@ export function archiveSentence(
     readonly stale?: boolean;
     /** Whether the system took it and the app could not see all of it there. */
     readonly unchecked?: boolean;
+    /** How many recordings that no export carries could be saved as rides (#5189). */
+    readonly recordings?: number;
   } = {},
 ): string {
   const count = (many: number, one: string): string =>
@@ -1630,7 +1643,12 @@ export function archiveSentence(
       : [
           ...(missing === 0 ? [] : [`${count(missing, 'picture')} you kept did not fit in it.`]),
           ...(resumed && !stale ? ['That is the end of your library.'] : []),
-          ...(current || unchecked || !isWhole(report, format) ? [] : [COPY_NOT_CONFIRMED_TEXT]),
+          ...(current || unchecked || !isWhole(report, format)
+            ? []
+            : [
+                COPY_NOT_CONFIRMED_TEXT,
+                ...(recordings === 0 ? [] : [recordingsNotInCopyText(recordings)]),
+              ]),
         ]),
   ].join(' ');
 }
@@ -1698,7 +1716,6 @@ function ErasePanel({
   onArchive,
   importing,
   focusable,
-  storeRevision,
   onStoreChanged,
   onUnitsReset,
   onMassReset,
@@ -1714,7 +1731,6 @@ function ErasePanel({
   readonly importing: boolean;
   /** The job's heading's focus target while the job is chosen. @see FileJobBody */
   readonly focusable: HeadingFocus;
-  readonly storeRevision: number;
   readonly onStoreChanged: () => void;
   readonly onUnitsReset?: ((units: UnitSystem | undefined) => void) | undefined;
   readonly onMassReset?: ((mass: Kilograms | undefined) => void) | undefined;
@@ -1725,7 +1741,6 @@ function ErasePanel({
   readonly onRiderBodyReset?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }): JSX.Element {
   const [typed, setTyped] = useState('');
-  const [holds, setHolds] = useState(false);
   const [done, setDone] = useState<string | undefined>(undefined);
   const [refused, setRefused] = useState<EraseRefusal | undefined>(undefined);
   /** The rider says that they have a copy, or want none. */
@@ -1741,44 +1756,16 @@ function ErasePanel({
           ? 'settled'
           : 'unknown';
 
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      // ⚠️ Not rides alone. A device with routes, workouts, privacy zones and
-      // a signing key but no rides yet would otherwise be refused with "there
-      // is nothing on this device to erase" — which is false, and false in the
-      // direction that leaves a home address on the disk.
-      const [rides, routes, workouts, zones, key] = await Promise.all([
-        port.store.listActivitySummaries(port.athleteId, { limit: 1 }),
-        port.store.listRoutes(port.athleteId, 1),
-        port.store.listWorkouts(port.athleteId, 1),
-        port.store.listPrivacyZones(port.athleteId),
-        port.store.getDeviceKey(port.athleteId),
-      ]);
-      if (live) {
-        setHolds(
-          rides.length > 0 ||
-            routes.length > 0 ||
-            workouts.length > 0 ||
-            zones.length > 0 ||
-            key !== undefined ||
-            // #5097: outside the store, and all a device may hold.
-            port.instance.held(),
-        );
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [port, storeRevision]);
-
   async function run(): Promise<void> {
-    const decision = eraseDecision(
-      typed,
-      // Asked again at the press: a second tab may have signed in since (#5097).
-      holds || port.instance.held(),
-      copy,
-    );
+    let holds: boolean;
+    try {
+      // Asked at the press, so what another tab wrote since is found too (#5097).
+      holds = await holdsAnything(port);
+    } catch {
+      setRefused('failed');
+      return;
+    }
+    const decision = eraseDecision(typed, holds, copy);
     if (!decision.ready) {
       setRefused(decision.refusal);
       return;
@@ -1818,7 +1805,6 @@ function ErasePanel({
       setDone(eraseSentence(outcome));
       setTyped('');
       setSettled(false);
-      setHolds(false);
       // ⚠️ After the erase succeeded, never before, and never on the failure
       // path below: the units on screen must follow the row that is actually
       // on disk. `port.athleteRow` is the row `eraseDevice` just put back, so

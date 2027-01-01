@@ -19,13 +19,67 @@
 import type { AthleteHoldings, WriteCondition } from '@onyourleft/store';
 
 import { pictureMark, rideMark, rowMark } from './export-everything';
-import type { AccountStore, TransferPort } from './store-port';
+import type { AccountStore, DraftStore, TransferPort } from './store-port';
+
+/**
+ * The members of the port that an erase forgets and {@link holdsAnything} asks.
+ * ⚠️ Picked by `forget()` and not by `held()`, so that one which cannot say
+ * whether it holds anything is a type error below, and not left out unseen.
+ */
+type Beside = Exclude<
+  {
+    [K in keyof TransferPort]-?: Exclude<TransferPort[K], undefined> extends { forget(): void }
+      ? K
+      : never;
+  }[keyof TransferPort],
+  // Asked by its own name: it counts what is waiting.
+  'heldSnapshots'
+>;
+
+/**
+ * Whether there is anything on this device for *Erase everything* to remove —
+ * #5194. ⚠️ Anything: a new install holds a half-drawn route, or a paired
+ * sensor, before it holds a ride. One member of the port left out below is a
+ * type error.
+ */
+export async function holdsAnything(
+  port: Pick<TransferPort, Beside | 'athleteId' | 'heldSnapshots'> & {
+    readonly store: Pick<AccountStore, 'holdsAnything'>;
+  },
+): Promise<boolean> {
+  const beside: Readonly<Record<Beside, DraftStore | undefined>> = {
+    drafts: port.drafts,
+    theme: port.theme,
+    retiredHostedKey: port.retiredHostedKey,
+    instance: port.instance,
+    instanceAnalysis: port.instanceAnalysis,
+    trainerTargets: port.trainerTargets,
+    rememberedSensors: port.rememberedSensors,
+    changedWorkouts: port.changedWorkouts,
+    restorationHold: port.restorationHold,
+  };
+  return (
+    Object.values(beside).some((each) => each?.held() === true) ||
+    (port.heldSnapshots?.snapshotsWaiting() ?? 0) > 0 ||
+    (await port.store.holdsAnything(port.athleteId))
+  );
+}
 
 /** The recordings not yet saved as rides, which no export carries. */
-function unsaved({ sessions, unreadable }: AthleteHoldings['recordings']): readonly string[] {
-  return [...sessions.filter((recording) => recording.savedAs === undefined), ...unreadable].map(
+function unsaved(recordings: AthleteHoldings['recordings']): readonly string[] {
+  return [...recordingsToSave(recordings), ...recordings.unreadable].map(
     (recording) => `recording ${String(recording.id)}`,
   );
+}
+
+/**
+ * Those of them that the Ride screen can save, so the rider can put it right —
+ * #5189. One that cannot be read can only be discarded there.
+ */
+export function recordingsToSave({
+  sessions,
+}: AthleteHoldings['recordings']): AthleteHoldings['recordings']['sessions'] {
+  return sessions.filter((recording) => recording.savedAs === undefined);
 }
 
 /**

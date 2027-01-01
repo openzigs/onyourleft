@@ -53,7 +53,7 @@ import { sealedAt } from '../sealed/sealed-testing.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { registrationFixture } from '../store/testing/index.ts';
-import { backupsBody } from './pages.ts';
+import { backupsBody, claimBody } from './pages.ts';
 import type { SecretFromFile } from './secrets.ts';
 import { localTimeText, SETUP_CODE_FILE, setupCodeFileText } from './setup-code.ts';
 import { SETUP_ROUTES } from './setup-routes.ts';
@@ -382,6 +382,15 @@ async function register(at: World, device: TestDevice, inviteCode?: string) {
 }
 
 const CARD_LINE = /oyl-instance:[^ <]+ ([a-z2-9]{4}(?:-[a-z2-9]{4}){3})/;
+
+/**
+ * What a page says in its own words: the page with each instance card left
+ * out. A card ends in the instance key's fingerprint, random base32, and now
+ * and then those letters spell a short word such as `UTC` (#5197). So a short
+ * word in capitals that a page must not say is looked for here, not in the
+ * whole page.
+ */
+const ownWords = (page: string): string => page.replaceAll(/oyl-instance:[^ <]+/g, '');
 
 /** "Show the claim code", and the claim step it lands on, showing the QR. */
 async function showClaim(browser: Browser): Promise<Answer> {
@@ -770,7 +779,7 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
       '<form method="get" action="/setup/claim" aria-label="I’ve scanned it"><button type="submit">I’ve scanned it</button></form>',
     );
     expect(waiting.body).toMatch(/It works once, and stops working in (9|10) minutes\./);
-    expect(waiting.body).not.toContain('UTC');
+    expect(ownWords(waiting.body)).not.toContain('UTC');
     expect(waiting.body).not.toContain('Show the claim code');
     const again = await browser.get('/setup/claim');
     expect(CARD_LINE.exec(again.body)?.[1]).toBe(claim);
@@ -853,6 +862,27 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
     expect(summaryOf((await browser.get('/setup/finish')).body)).toContain(
       'Who may join: Nobody new.',
     );
+  });
+
+  it('finds a time said in UTC on the claim step, and never the letters UTC in the key’s fingerprint (#5197)', () => {
+    const step = claimBody(
+      {
+        kind: 'code',
+        card: `oyl-instance:${TEST_ORIGIN}#UTC${'A'.repeat(49)}`,
+        code: 'abcd-efgh-jkmn-pqrs',
+        expiresAt: '2026-12-31T10:30:00.000Z',
+        secondsLeft: 600,
+        reach: { origin: TEST_ORIGIN, path: 'internet', checked: null },
+      },
+      'a'.repeat(64),
+    );
+    expect(step).toContain('#UTCAAAA');
+    expect(CARD_LINE.exec(step)?.[1]).toBe('abcd-efgh-jkmn-pqrs');
+    expect(ownWords(step)).not.toContain('UTC');
+    // The same step, were its sentence to name the moment the code ends.
+    const late = step.replace('It works once, and stops', 'It works until 10:30 UTC, and stops');
+    expect(late).not.toBe(step);
+    expect(ownWords(late)).toContain('UTC');
   });
 
   it('stops showing a claim code once its ten minutes are over, and offers a new one', async () => {
@@ -952,7 +982,7 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
     expect(later.body).toContain(
       `<p>The last backup ran <time ${stamp}>14 minutes ago</time>.</p>`,
     );
-    expect(later.body).not.toContain('UTC');
+    expect(ownWords(later.body)).not.toContain('UTC');
     expect(later.body).not.toContain('The last backup ran at');
   });
 

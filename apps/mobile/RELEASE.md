@@ -24,8 +24,8 @@ either (§8). The table says what is still outstanding.
 | The App Bundle (`.aab`) Play needs | **Built, signed with the upload key, verified, and kept as the `android-aab` workflow artefact** ([#958](https://github.com/openzigs/onyourleft/issues/958)). Never uploaded to Play from CI, and never a GitHub Release asset. §11 |
 | The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what was entered and what is not recorded |
 | A published privacy policy | **Written and linked.** [`docs/privacy-policy.md`](../../docs/privacy-policy.md), reachable from the app's About page. §4 |
-| The Health apps declaration | ⚠️ **Not recorded.** Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play, and 0.9.0 and 0.10.0 are published, but the public listing does not show it and nothing here says it was filed. The owner confirms it in Play Console (§11) |
-| The Data Safety form | **Filed, for 0.9.0 and again for 0.10.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`; read again 2026-12-29, it also shows **Email address**, which 0.10.0 added. §11 lists what the page cannot show. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
+| The Health apps declaration | **Filed, 2026-11-25**, and nothing of it is waiting: read in Play Console on 2026-12-31 ([#3754](https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813)). Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play. The public listing does not show it. §11 |
+| The Data Safety form | **Filed, for 0.9.0 and again for 0.10.0**, and nothing of it is waiting: read in Play Console on 2026-12-31 ([#3754](https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813)). [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`; read again 2026-12-29, it also shows **Email address**, which 0.10.0 added. §11 lists what the page cannot show. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
 | A signed build installed on a device | **Done**, 2026-11-25: the APK of a dispatch run, installed and launched on a phone (recorded on #95) |
 
 docs/agents/commands.md §4a's rule — that a documented command nobody has run is the most
@@ -795,6 +795,11 @@ shows, read on 2026-12-24, before 0.10.0. An unticked line is one the listing
 cannot show, at least in part, and nothing here records: ⚠️ **unticked there means not
 recorded, not "not done"**, and the owner confirms it in Play Console.
 
+**Read in Play Console on 2026-12-31** ([#3754](https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813)):
+no declaration under *App content* is waiting. Data safety shows 7 kinds of data, which
+are the seven of Play's categories that `src/android/data-safety.ts` says something is
+collected in. A line ticked from that reading says so.
+
 - [x] Create the app: name _On Your Left_, default language, **app** (not game), **free**.
       The listing is under *Health & Fitness*, and free.
 - [x] Store listing: short and full description, 512 px icon, 1024×500 feature
@@ -829,15 +834,17 @@ recorded, not "not done"**, and the owner confirms it in Play Console.
         that was entered, as the owner ruled on 2026-11-24, is not recorded.
 
       The listing shows neither the contact nor the explanation.
-- [ ] Data Safety, account deletion: the app lets a rider create an account (on
+- [x] Data Safety, account deletion: the app lets a rider create an account (on
       an instance), so answer that it does, and paste `ACCOUNT_DELETION_URL`
       from `apps/web/src/privacy/policy.ts` into the delete-account URL field,
-      never one typed by hand (§4, #906). Not recorded: the listing says that a
-      rider can ask for deletion, and does not show the URL.
-- [ ] Health apps declaration (§4). Not recorded.
+      never one typed by hand (§4, #906). The form has the address, read in Play
+      Console on 2026-12-31; the listing does not show it.
+- [x] Health apps declaration (§4). Filed on 2026-11-25, read in Play Console on
+      2026-12-31.
 - [x] Content rating questionnaire. The listing says *Everyone*, with *Users Interact*.
-- [ ] Target audience: **adults; not likely to be accessed by children** (owner
-      ruling). Not recorded.
+- [x] Target audience: **adults; not likely to be accessed by children** (owner
+      ruling). The target age group is 18 and over, read in Play Console on
+      2026-12-31.
 - [ ] App access: the core app needs no sign-in; features behind an instance
       sign-in need the rider's own instance, which a reviewer does not have. Not
       recorded.
@@ -955,22 +962,22 @@ two stop pairing, when Play re-answers a row that its Apple row was not re-read 
 Apple row says "not collected" where Play says "collected" without a written reason; and
 `src/ios/privacy-manifest.test.ts` holds `PrivacyInfo.xcprivacy` to the same rows.
 
-⚠️ **Every row but Email Address is the owner's answer, confirmed on 2026-11-29**
+⚠️ **Every row is the owner's answer: Email Address since 2026-12-31** (below), **and every other
+row since 2026-11-29**
 ([#3531](https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110)), as
 recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos) declared collected
 rather than under-declared; each row records the date and where it was given. Nothing tracks, and
 every collected type is *Linked to You* for *App Functionality*.
 
-**The label is entered, but for Email Address**: the
-[App Store listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303), read on
-2026-12-24, shows the types these rows gave for 0.9.0. App Store Connect, read on 2026-12-29, lists
-the same nine: Name, Health, Fitness, Precise Location, Coarse Location, Photos or Videos, Other
-User Content, User ID and Device ID. ⚠️ **Email Address is not there: 0.10.0 went out without it.**
-Its row was corrected on 2026-12-11, after 0.9.0 was submitted
-([#3754](https://github.com/openzigs/onyourleft/issues/3754)). The iOS app hides the instance
-(`IOS_OFFERED`), so no rider can enter an address there yet, in 0.9.0 or 0.10.0; the row is declared
-with the others (§15). The owner still has to add it in App Store Connect as its row gives it, and
-the row stays `to confirm` until then.
+**The label is entered, all of it.** App Store Connect, read on 2026-12-31, lists 10 types: Name,
+Email Address, Health, Fitness, Precise Location, Coarse Location, Photos or Videos, Other User
+Content, User ID and Device ID. Email Address is on the published label for App Functionality,
+linked to the user and not used for tracking
+([#3754](https://github.com/openzigs/onyourleft/issues/3754#issuecomment-8267153813)).
+⚠️ **This section used to say that Email Address was missing; a reader who remembers that is reading
+the old file.** 0.9.0 and 0.10.0 went out without it: its row was corrected on 2026-12-11, after 0.9.0
+was submitted. The iOS app hides the instance (`IOS_OFFERED`), so no rider could enter an address
+there in either; the row is declared with the others (§15).
 
 ## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 
@@ -1148,7 +1155,7 @@ here; read them again for the next release. **0.10.1 and 0.11.0 have not been su
 | Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. **Entered**, for 0.9.0 and for 0.10.0, whose listing shows `APP_STORE.md`'s description, read on 2026-12-29 |
 | Unready features hidden on iOS | **Done** (#1780's pull request, the ruling of 2026-12-01): the side camera, the rider's own computer, and the instance with everything that needs one (`apps/web/src/shell/offered.ts`) |
 | Screenshots | **Submitted** with 0.9.0, and not committed. The owner approved the Home screenshots from the iOS Simulator, at both sizes, on 2026-11-30 (#1780). The 0.10.0 listing shows 7 for iPhone and 8 for iPad, read on 2026-12-29 |
-| App Privacy label | **Answered** (§13) and **entered**, but for Email Address (§13): the listing shows a label |
+| App Privacy label | **Answered** and **entered**, Email Address too since 2026-12-31 (§13) |
 | Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
 | DSA trader status | **Declared** by the organisation in App Store Connect on 2026-11-29, Active for the EU storefronts ([#1750](https://github.com/openzigs/onyourleft/issues/1750)) |
 | Counsel on ADR 0025's permission | **Answered** 2026-11-29: fine as written, external TestFlight included (#1750, D-5) |

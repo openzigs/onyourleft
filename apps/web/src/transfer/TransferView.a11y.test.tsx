@@ -31,6 +31,8 @@ import {
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
 import { AppShell } from '../shell/AppShell';
+// The screen's own modules, loaded here so that the first case does not wait for them.
+import '../shell/lazy/more';
 import { hrefForFileJob } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
@@ -92,14 +94,14 @@ async function openBusyScreen(): Promise<void> {
       saved.push(file);
       return Promise.resolve('downloads');
     },
-    drafts: { forget: () => forgotten.push('draft') },
-    theme: { forget: () => forgotten.push('theme') },
-    retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },
+    drafts: { held: () => false, forget: () => forgotten.push('draft') },
+    theme: { held: () => false, forget: () => forgotten.push('theme') },
+    retiredHostedKey: { held: () => false, forget: () => forgotten.push('retired-hosted-key') },
     instance: { held: () => false, forget: () => forgotten.push('instance') },
-    instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
-    trainerTargets: { forget: () => forgotten.push('trainer-targets') },
-    rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
-    changedWorkouts: { forget: () => forgotten.push('changed-workouts') },
+    instanceAnalysis: { held: () => false, forget: () => forgotten.push('instance-analysis') },
+    trainerTargets: { held: () => false, forget: () => forgotten.push('trainer-targets') },
+    rememberedSensors: { held: () => false, forget: () => forgotten.push('remembered-sensors') },
+    changedWorkouts: { held: () => false, forget: () => forgotten.push('changed-workouts') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
 
