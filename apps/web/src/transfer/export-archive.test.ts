@@ -7,9 +7,10 @@
  */
 
 import { seconds, unixSeconds } from '@onyourleft/domain';
-import { activityId, type AthleteHoldings } from '@onyourleft/store';
+import { activityId, type AthleteHoldings, type AthleteId } from '@onyourleft/store';
 import {
   ATHLETE_A,
+  ATHLETE_B,
   cameraFrameFor,
   createStoreHarness,
   recordingFor,
@@ -98,8 +99,13 @@ async function archive(
   );
 }
 
-/** Spoil the first row of a table that is this rider's, behind the store's back. */
-async function damageRow(table: string, damage: object, kind?: string): Promise<void> {
+/** Spoil the first row of a table that is this owner's, behind the store's back. */
+async function damageRow(
+  table: string,
+  damage: object,
+  kind?: string,
+  owner: AthleteId = ATHLETE_A,
+): Promise<void> {
   await harness.discard();
   const done = async <T>(request: IDBRequest<T>): Promise<T> =>
     new Promise((resolve, reject) => {
@@ -114,7 +120,7 @@ async function damageRow(table: string, damage: object, kind?: string): Promise<
   const rows = database.transaction(table, 'readwrite').objectStore(table);
   const row = ((await done(rows.getAll())) as Record<string, unknown>[]).find(
     (each) =>
-      (each['athleteId'] ?? each['createdBy']) === ATHLETE_A &&
+      (each['athleteId'] ?? each['createdBy']) === owner &&
       (kind === undefined || each['kind'] === kind),
   );
   if (row === undefined) throw new Error(`no row in ${table}`);
@@ -390,19 +396,26 @@ describe('a library too large for one file — #5068', () => {
     expect(missing(now, [...(one?.carried ?? []), ...(two?.carried ?? [])])).toStrictEqual([]);
   });
 
-  it.each([
+  /** Rows that this build cannot list or read: the table, the damage, and which of a table's kinds. */
+  const UNREADABLE = [
     ['a ride with a damaged date', 'activities', { startedAt: null }],
     ['a route with a damaged date', 'routes', { createdAt: null }],
     ['a workout with a damaged date', 'workouts', { createdAt: null }],
     ['a segment with a damaged date', 'segments', { createdAt: null }],
     ['a picture with a damaged date', 'cameraFrames', { capturedAt: null }],
+    ['a lap with a damaged number', 'laps', { ordinal: null }],
+    ['a lap whose number is not one', 'laps', { ordinal: Number.NaN }],
+    ['a lap with a damaged ride', 'laps', { activityId: null }],
+    ['a lap of a ride that is not here', 'laps', { activityId: 'no-such-ride' }],
     ['a note', 'riderTexts', { text: 5 }, 'note'],
     ['a document', 'riderTexts', { text: 5 }, 'document'],
     ['the goals', 'riderTexts', { text: 5 }, 'goal'],
     ['a write-up', 'rideWriteUps', { text: 5 }],
     ['a side camera’s report', 'sideCameraReports', { summary: 5 }],
     ['the workout goals', 'workoutGoals', { goals: 5 }],
-  ] as const)(
+  ] as const;
+
+  it.each(UNREADABLE)(
     'does not hold a row that this build cannot read: %s',
     async (_, table, damage, kind?: string) => {
       await seedEveryTable(harness, ATHLETE_A);
@@ -423,6 +436,20 @@ describe('a library too large for one file — #5068', () => {
       const now = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
       if (whole !== undefined && table !== 'cameraFrames')
         expect(stillHolds(whole).onlyIf(now)).toBe(false);
+    },
+  );
+
+  it.each(UNREADABLE)(
+    'is not stopped by a row of another athlete’s that this build cannot read: %s',
+    async (_, table, damage, kind?: string) => {
+      const read = async (): Promise<AthleteHoldings> =>
+        harness.read(async (store) => store.readHoldings(ATHLETE_A));
+      await seedEveryTable(harness, ATHLETE_A);
+      await seedEveryTable(harness, ATHLETE_B);
+      const before = await read();
+      expect(before.unlisted).toStrictEqual([]);
+      await damageRow(table, damage, kind, ATHLETE_B);
+      expect(await read()).toStrictEqual(before);
     },
   );
 
