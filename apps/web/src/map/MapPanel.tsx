@@ -162,6 +162,8 @@ export interface MapEditing {
   readonly emptyView: TrackBounds;
   /** The live map, and `undefined` once it is gone: the planner reads its centre. */
   readonly onView?: ((view: MapView | undefined) => void) | undefined;
+  /** Whether the live map's basemap could be loaded, as `MapView.onBasemapFailed` says it (#5079). */
+  readonly onBasemapFailed?: ((failed: boolean) => void) | undefined;
   /**
    * A map moved by hand, with a cluster of icon buttons on it instead of rows
    * of text buttons under it (#2889). @see MapDirect
@@ -464,8 +466,12 @@ export function MapPanel({
     created.onMoved(() => {
       askCoverage.current(created);
     });
-    setNotLoaded(false);
-    created.onBasemapFailed(setNotLoaded);
+    const tellNotLoaded = (failed: boolean): void => {
+      setNotLoaded(failed);
+      latest.current?.onBasemapFailed?.(failed);
+    };
+    tellNotLoaded(false);
+    created.onBasemapFailed(tellNotLoaded);
     if (editable) {
       created.listen({
         tap: (position) => {

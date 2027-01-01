@@ -11,7 +11,7 @@
  * a constant the listing must agree with, read from where it is decided.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -170,6 +170,16 @@ describe('APP_STORE.md, the listing', () => {
 
   it('links the source code in the description (ADR 0025 D-7)', () => {
     expect(field('Description')).toContain(SOURCE_CODE_URL);
+  });
+
+  it('says how many built-in roads there are, as many as there are route files (#5024)', () => {
+    const files = readdirSync(new URL('apps/web/src/game/presets/data/', ROOT)).filter((name) =>
+      name.endsWith('.json'),
+    );
+    const words = 'Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve'.split(' ');
+    const said = /^- (\S+) famous US roads built in,/m.exec(field('Description'))?.[1];
+    // A count past the list has no word here, and must not read as agreement.
+    expect(said).toBe(words[files.length] ?? `a word for ${String(files.length)}`);
   });
 
   it('gives the privacy policy URL the app itself links to', () => {
