@@ -182,14 +182,43 @@ function car(more: Partial<ParkedCar> = {}): ParkedCar {
   };
 }
 
+/** How many corners the mesh draws: its arrays have room for the worst frame's, always. */
+function drawnCorners(belt: ParkedCarBelt): number {
+  expect(belt.mesh.geometry.drawRange.start).toBe(0);
+  return belt.mesh.geometry.drawRange.count;
+}
+
 /** The mesh's corners, `x, y, z` each. */
 function corners(belt: ParkedCarBelt): readonly (readonly [number, number, number])[] {
   const position = belt.mesh.geometry.getAttribute('position');
-  return Array.from({ length: position.count }, (_, at) => [
+  return Array.from({ length: drawnCorners(belt) }, (_, at) => [
     position.getX(at),
     position.getY(at),
     position.getZ(at),
   ]);
+}
+
+/**
+ * Which corners the belt has asked to have uploaded, as three will take them:
+ * the ranges are off the attribute once it has (`WebGLAttributes.js` §`updateBuffer`).
+ */
+function uploaded(belt: ParkedCarBelt): readonly { start: number; count: number }[] {
+  const ranges = ['position', 'normal', 'color', 'uv'].map((name) => {
+    const attribute = belt.mesh.geometry.getAttribute(name) as unknown as {
+      readonly itemSize: number;
+      readonly updateRanges: readonly { start: number; count: number }[];
+      clearUpdateRanges: () => void;
+    };
+    const taken = attribute.updateRanges.map(({ start, count }) => ({
+      start: start / attribute.itemSize,
+      count: count / attribute.itemSize,
+    }));
+    attribute.clearUpdateRanges();
+    return taken;
+  });
+  // The four attributes of a corner go up together.
+  for (const each of ranges) expect(each).toEqual(ranges[0]);
+  return ranges[0] as readonly { start: number; count: number }[];
 }
 
 /** sRGB hex to the linear channels a material multiplies by. */
@@ -238,7 +267,7 @@ describe('the parked cars’ belt — #3278', () => {
       for (const level of ['near', 'far'] as const) {
         belt.update({ cars: [car({ look: lookOf(body), level })] });
         expect(belt.stats.triangles, `${String(body)} ${level}`).toBe(committed(body, level));
-        expect(belt.mesh.geometry.getAttribute('position').count).toBe(committed(body, level) * 3);
+        expect(drawnCorners(belt)).toBe(committed(body, level) * 3);
         seen.add(committed(body, level));
         // Never the roster every Delivery obstacle instance submits.
         expect(belt.stats.triangles).toBeLessThan(DELIVERY_REALISTIC_OBSTACLE_TRIANGLES / 3);
@@ -257,10 +286,7 @@ describe('the parked cars’ belt — #3278', () => {
       near: 1,
       triangles: committed(0, 'near') + committed(1, 'far'),
     });
-    for (const name of ['position', 'normal', 'color']) {
-      expect(belt.mesh.geometry.getAttribute(name).count).toBe(belt.stats.triangles * 3);
-    }
-    expect(belt.mesh.geometry.getAttribute('uv').count).toBe(belt.stats.triangles * 3);
+    expect(drawnCorners(belt)).toBe(belt.stats.triangles * 3);
     belt.dispose();
   });
 
@@ -396,7 +422,7 @@ describe('the parked cars’ belt — #3278', () => {
       belt.update({ cars: [car({ look: lookOf(0, paint), level: 'far' })] });
       const colour = belt.mesh.geometry.getAttribute('color');
       const [r, g, b] = linear(hex);
-      for (const at of [0, 30, 299, colour.count - 1]) {
+      for (const at of [0, 30, 299, drawnCorners(belt) - 1]) {
         expect(colour.getX(at)).toBeCloseTo((body.colour[at * 3] as number) * r, 5);
         expect(colour.getY(at)).toBeCloseTo((body.colour[at * 3 + 1] as number) * g, 5);
         expect(colour.getZ(at)).toBeCloseTo((body.colour[at * 3 + 2] as number) * b, 5);
@@ -422,18 +448,20 @@ describe('the parked cars’ belt — #3278', () => {
     for (let frame = 0; frame < 5; frame += 1) belt.update(view);
     expect(belt.stats.rebuilds).toBe(1);
     expect(belt.mesh.geometry).toBe(built);
-    // Another list is another mesh.
+    // Another list is written into the mesh it has.
     belt.update({ cars: [car({ z: 20 })] });
     expect(belt.stats.rebuilds).toBe(2);
-    expect(belt.mesh.geometry).not.toBe(built);
+    expect(belt.mesh.geometry).toBe(built);
+    expect(Math.min(...corners(belt).map(([, , z]) => z))).toBeGreaterThan(17);
     belt.dispose();
   });
 
   /** Every corner's position, normal, colour and uv, as the mesh holds them. */
   function held(belt: ParkedCarBelt): readonly (readonly number[])[] {
-    return ['position', 'normal', 'color', 'uv'].map((name) =>
-      Array.from(belt.mesh.geometry.getAttribute(name).array),
-    );
+    return ['position', 'normal', 'color', 'uv'].map((name) => {
+      const attribute = belt.mesh.geometry.getAttribute(name);
+      return Array.from(attribute.array.slice(0, drawnCorners(belt) * attribute.itemSize));
+    });
   }
 
   /** The same cars in a belt that has held none before: every car baked. */
@@ -478,6 +506,78 @@ describe('the parked cars’ belt — #3278', () => {
     expect(belt.stats.rebuilds).toBe(3);
     expect(belt.bakedCars).toBe(street.length + 2);
     expect(held(belt)).toEqual(fresh(replanned));
+    belt.dispose();
+  });
+
+  it('makes no array and no buffer after the first, and uploads only the cars that stand elsewhere in the mesh — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    const arrays = (): readonly unknown[] =>
+      ['position', 'normal', 'color', 'uv'].map(
+        (name) => belt.mesh.geometry.getAttribute(name).array,
+      );
+    const made = arrays();
+    const geometry = belt.mesh.geometry;
+    // Room for the worst frame before the first car, so no street outgrows it.
+    for (const [at, size] of [3, 3, 3, 2].entries()) {
+      expect((made[at] as Float32Array).length).toBe(REALISTIC_PARKED_CAR_TRIANGLES * 3 * size);
+    }
+    const street = [0, 1, 2, 3].map((at) => car({ x: 6, z: at * 8, level: 'far' }));
+    const body = committed(0, 'far') * 3;
+    belt.update({ cars: street });
+    expect(uploaded(belt)).toEqual([0, 1, 2, 3].map((at) => ({ start: at * body, count: body })));
+    // The third car is another: its corners alone go up.
+    const swapped = street.map((each, at) => (at === 2 ? { ...each, z: 100 } : each));
+    belt.update({ cars: swapped });
+    expect(uploaded(belt)).toEqual([{ start: 2 * body, count: body }]);
+    expect(held(belt)).toEqual(fresh(swapped));
+    // The first gains its wheels, so every car after it stands further along.
+    const nearer = swapped.map((each, at): ParkedCar =>
+      at === 0 ? { ...each, level: 'near' } : each,
+    );
+    belt.update({ cars: nearer });
+    expect(uploaded(belt)).toHaveLength(4);
+    expect(held(belt)).toEqual(fresh(nearer));
+    // Fewer cars, and a moving one over where a parked car was; then that parked car again.
+    belt.update({ cars: swapped });
+    belt.update({ cars: swapped.slice(0, 3) }, [moving({ z: -10 })]);
+    belt.update({ cars: swapped });
+    expect(held(belt)).toEqual(fresh(swapped));
+    // A street of none draws none, and the next is drawn whole.
+    belt.update({ cars: [] });
+    expect(drawnCorners(belt)).toBe(0);
+    belt.update({ cars: swapped });
+    expect(held(belt)).toEqual(fresh(swapped));
+    expect(belt.mesh.geometry).toBe(geometry);
+    arrays().forEach((array, at) => expect(array).toBe(made[at]));
+    belt.dispose();
+  });
+
+  it('asks for what a rebuild wrote to go up even where a moving car moved before it had — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    const view = { cars: [car({ z: 30 })] };
+    belt.update(view, [moving({ z: -10 })]);
+    belt.update(view, [moving({ z: -6 })]);
+    expect(belt.stats).toMatchObject({ rebuilds: 1, moves: 1 });
+    expect(uploaded(belt)[0]).toEqual({ start: 0, count: committed(0, 'near') * 3 });
+    belt.dispose();
+  });
+
+  it('is sorted by where its cars stand, every corner inside its sphere — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    for (const z of [0, 400]) {
+      belt.update({ cars: [car({ z }), car({ x: 9, y: 2, z: z + 30, heading: 1 })] });
+      const sphere = belt.mesh.geometry.boundingSphere;
+      expect(sphere?.center.z).toBeCloseTo(z + 15, 5);
+      for (const [x, y, at] of corners(belt)) {
+        expect(
+          Math.hypot(
+            x - (sphere?.center.x ?? 0),
+            y - (sphere?.center.y ?? 0),
+            at - (sphere?.center.z ?? 0),
+          ),
+        ).toBeLessThanOrEqual(sphere?.radius ?? 0);
+      }
+    }
     belt.dispose();
   });
 
@@ -824,7 +924,7 @@ describe('the parked cars’ belt — #3278', () => {
     const belt = new ParkedCarBelt(WORN);
     // As the view makes it, before any frame: hidden, and nothing to draw.
     const made = keyed(belt);
-    expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+    expect(drawnCorners(belt)).toBe(0);
     // A ride's first frame with no car in reach, which `prepare` builds programs from.
     belt.update({ cars: [] });
     const empty = keyed(belt);
@@ -978,6 +1078,7 @@ describe('moving cars in the parked cars’ belt — #3283', () => {
     const view = { cars: [car({ z: 30 }), car({ z: 40, level: 'far' })] };
     belt.update(view, [moving({ z: -10 })]);
     const built = belt.mesh.geometry;
+    uploaded(belt);
     const before = corners(belt);
     const parked = committed(0, 'near') + committed(0, 'far');
     expect(belt.stats).toMatchObject({ rebuilds: 1, moves: 0 });
@@ -990,11 +1091,8 @@ describe('moving cars in the parked cars’ belt — #3283', () => {
     expect(after.slice(0, parked * 3)).toEqual(before.slice(0, parked * 3));
     expect(after[parked * 3]?.[2]).toBeCloseTo((before[parked * 3]?.[2] ?? 0) + 4, 5);
     // Only its range goes up to the GPU.
-    const position = belt.mesh.geometry.getAttribute('position') as unknown as {
-      updateRanges: readonly { start: number; count: number }[];
-    };
-    expect(position.updateRanges).toEqual([{ start: parked * 9, count: committed(0, 'near') * 9 }]);
-    // Another body is another mesh; so are other parked cars.
+    expect(uploaded(belt)).toEqual([{ start: parked * 3, count: committed(0, 'near') * 3 }]);
+    // Another body is a rebuild; so are other parked cars.
     belt.update(view, [moving({ z: -6, look: lookOf(1) })]);
     expect(belt.stats.rebuilds).toBe(2);
     belt.update({ cars: [car({ z: 50 })] }, [moving({ z: -6, look: lookOf(1) })]);

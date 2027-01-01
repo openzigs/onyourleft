@@ -214,6 +214,7 @@ import {
   ShaderMaterial,
   ShadowMaterial,
   Shape,
+  Sphere,
   SphereGeometry,
   RGB_ETC1_Format,
   RGB_ETC2_Format,
@@ -258,7 +259,6 @@ import {
   Object3D,
   SkinnedMesh,
   Skeleton,
-  type Sphere,
   type Texture,
   ZeroFactor,
 } from 'three';
@@ -24821,10 +24821,9 @@ function parkedCarShapeOf(
  * #3278: `parked-cars.ts` §`PARKED_CARS_NEAR_MAX` cars each the heaviest body
  * with its wheels, and the rest of §`PARKED_CARS_MAX` each the heaviest body
  * alone. A hard bound: the belt draws no more cars, and each submits its own
- * body's triangles and no other's.
- *
- * @test-facing held to `realistic-budget.ts` §`REALISTIC_PARKED_CAR_TRIANGLES`
- * by `parked-car-belt.test.ts`, on the committed cars
+ * body's triangles and no other's. The belt's mesh is made with room for it
+ * (#4709). Held to `realistic-budget.ts` §`REALISTIC_PARKED_CAR_TRIANGLES` by
+ * `parked-car-belt.test.ts`, on the committed cars.
  */
 export function parkedCarWorstTriangles(car: DeliveryCarGeometry): number {
   const heaviest = (level: ParkedCarLevel): number =>
@@ -25035,8 +25034,9 @@ export const PARKED_CAR_HOLD_PITCH = 0.002;
  * two holds, the most a held car's corner is from where a fresh bake would
  * put it: 5 mm and 2.4 m × 0.002, **9.8 mm**.
  *
- * @test-facing the bound `parked-car-belt.test.ts` holds every committed
- * body's farthest corner to; the belt itself reads the two holds, never this
+ * `parked-car-belt.test.ts` holds every committed body's farthest corner to
+ * it. What is kept and what is baked again reads the two holds, never this;
+ * {@link sphereAbout} reads it for how far a car reaches from where it stands.
  */
 export const PARKED_CAR_HOLD_REACH_METRES = 2.4;
 
@@ -25072,19 +25072,35 @@ function heldAsBaked(baked: BakedCar | undefined, car: ParkedCar): baked is Bake
  * none while it held no car would be compiled, in `ThreeGameView.prepare`, as
  * a program no car is drawn with, and the first car in reach would link
  * another inside its frame.
+ *
+ * ⚠️ **And room for `corners` from the start, none of them drawn yet.** The
+ * belt is made with the most a frame can carry ({@link parkedCarWorstTriangles},
+ * 1.8 MB), and the draw range says how many of them the frame does carry.
  */
-function parkedCarGeometry(
-  position: Float32Array,
-  normal: Float32Array,
-  colour: Float32Array,
-  uv: Float32Array,
-): BufferGeometry {
+function parkedCarGeometry(corners: number): BufferGeometry {
   const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-  geometry.setAttribute('color', new BufferAttribute(colour, 3));
-  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('uv', new BufferAttribute(new Float32Array(corners * 2), 2));
+  geometry.setDrawRange(0, 0);
   return geometry;
+}
+
+/**
+ * A sphere about `cars`, from where each stands: what three sorts the belt's
+ * one draw by, and would read every corner of the mesh for.
+ */
+function sphereAbout(cars: readonly Pick<ParkedCar, 'x' | 'y' | 'z'>[]): Sphere {
+  const box = new Box3();
+  const at = new Vector3();
+  for (const car of cars) box.expandByPoint(at.set(car.x, car.y, car.z));
+  const sphere = new Sphere();
+  if (cars.length === 0) return sphere.set(at, 0);
+  box.getBoundingSphere(sphere);
+  // And a car's own reach about where it stands.
+  sphere.radius += PARKED_CAR_HOLD_REACH_METRES;
+  return sphere;
 }
 
 /**
@@ -25128,6 +25144,13 @@ function parkedCarGeometry(
  * {@link PARKED_CAR_HOLD_METRES} and {@link PARKED_CAR_HOLD_PITCH} of what
  * they were baked at: what the mesh holds is the same corner for corner
  * where neither moved, and within a centimetre where they did.
+ * ⚠️ **And a rebuild writes into the arrays the mesh has.** Until then each
+ * made four new arrays and a new geometry, which three uploads to four new
+ * buffers and reads corner by corner for its bounding sphere: about two
+ * rebuilds a second in a town, 1.5 MB each, 283 MB in the first 95 s of a
+ * made-up one (counted 2026-12-31), every byte of it garbage a few seconds
+ * later. Now none is made, and only the cars that stand somewhere else in the
+ * mesh than they did are written and uploaded.
  *
  * #3283: **and the moving cars** (`moving-cars.ts`), in the same mesh and the
  * same call, after the parked ones and inside their caps: each moving car is
@@ -25174,6 +25197,8 @@ export class ParkedCarBelt {
   #drivingBodies: readonly number[] = [];
   /** The corner the moving cars' start at. */
   #movingFrom = 0;
+  /** The parked car each place in the mesh holds, by its first corner. */
+  #laid: ReadonlyMap<number, BakedCar> = new Map();
   #stats: ParkedCarStats = { cars: 0, near: 0, moving: 0, triangles: 0, rebuilds: 0, moves: 0 };
 
   constructor(car: DeliveryCarGeometry) {
@@ -25184,14 +25209,9 @@ export class ParkedCarBelt {
     };
     this.#moving = bodies.map((body) => movingCarShapeOf(car, body));
     this.#bodies = car.bodies;
-    // #4709: no car yet, and a car's attributes. @see parkedCarGeometry
+    // #4709: no car yet, and a car's attributes, with room for the worst frame's. @see parkedCarGeometry
     this.#mesh = new Mesh(
-      parkedCarGeometry(
-        new Float32Array(0),
-        new Float32Array(0),
-        new Float32Array(0),
-        new Float32Array(0),
-      ),
+      parkedCarGeometry(parkedCarWorstTriangles(car) * 3),
       parkedCarMaterial(car.atlas),
     );
     // Spread along a street: a sphere about them all culls nothing, and it is one call.
@@ -25267,34 +25287,40 @@ export class ParkedCarBelt {
     const parkedCorners = drawn.reduce((sum, each) => sum + each.shape.triangles * 3, 0);
     const corners =
       parkedCorners + movingShapes.reduce((sum, shape) => sum + shape.triangles * 3, 0);
-    const position = new Float32Array(corners * 3);
-    const normal = new Float32Array(corners * 3);
-    const colour = new Float32Array(corners * 3);
-    const uv = new Float32Array(corners * 2);
+    const geometry = this.#mesh.geometry;
+    const [position, normal, colour, uv] = this.#arrays();
     let at = 0;
     // #4709: every car the last mesh held at this level is copied, not baked again.
     const kept = this.#baked;
     const baked = new Map<string, BakedCar>();
+    const laid = new Map<number, BakedCar>();
     for (const { car, near, shape } of drawn) {
       const key = bakedCarKey(car, near);
       const known = kept.get(key) ?? baked.get(key);
       // Kept while its height and its pitch are within the hold of what it was baked at.
       const corners = heldAsBaked(known, car) ? known : this.#bake(car, shape);
       baked.set(key, corners);
-      position.set(corners.position, at * 3);
-      normal.set(corners.normal, at * 3);
-      colour.set(corners.colour, at * 3);
-      uv.set(shape.uv, at * 2);
-      at += shape.triangles * 3;
+      laid.set(at, corners);
+      const end = at + shape.triangles * 3;
+      // A car whose corners stand in the mesh where they stood is left as it is.
+      if (this.#laid.get(at) !== corners) {
+        position.set(corners.position, at * 3);
+        normal.set(corners.normal, at * 3);
+        colour.set(corners.colour, at * 3);
+        uv.set(shape.uv, at * 2);
+        this.#upload(at, end);
+      }
+      at = end;
     }
     // Only this mesh's cars are kept: a car out of reach is forgotten with its mesh.
     this.#baked = baked;
+    this.#laid = laid;
     this.#movingFrom = parkedCorners;
     this.#write(driving, movingShapes, position, normal, colour, uv);
     this.#drivingBodies = driving.map((car) => parkedCarBody(car, bodies));
-    const geometry = parkedCarGeometry(position, normal, colour, uv);
-    this.#mesh.geometry.dispose();
-    this.#mesh.geometry = geometry;
+    this.#upload(parkedCorners, corners);
+    geometry.setDrawRange(0, corners);
+    geometry.boundingSphere = sphereAbout([...drawn.map((each) => each.car), ...driving]);
     this.#stats = {
       cars: drawn.length + driving.length,
       near: drawn.filter((each) => each.near).length + driving.length,
@@ -25327,29 +25353,34 @@ export class ParkedCarBelt {
 
   /** The moving cars rewritten in place, with the bodies the mesh already holds for them. */
   #move(driving: readonly MovingCar[]): void {
-    const geometry = this.#mesh.geometry;
-    const position = geometry.getAttribute('position') as BufferAttribute;
-    const normal = geometry.getAttribute('normal') as BufferAttribute;
-    const colour = geometry.getAttribute('color') as BufferAttribute;
-    const uv = geometry.getAttribute('uv') as BufferAttribute;
     const bodies = this.#moving.length;
     const shapes = driving.map((car) => this.#moving[parkedCarBody(car, bodies)] as MovingCarShape);
-    this.#write(
-      driving,
-      shapes,
-      position.array as Float32Array,
-      normal.array as Float32Array,
-      colour.array as Float32Array,
-      uv.array as Float32Array,
-    );
+    this.#write(driving, shapes, ...this.#arrays());
     const corners = shapes.reduce((sum, shape) => sum + shape.triangles * 3, 0);
     // Only the moving cars' range is uploaded: the street's corners are as they were.
-    for (const attribute of [position, normal, colour, uv]) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(this.#movingFrom * attribute.itemSize, corners * attribute.itemSize);
+    this.#upload(this.#movingFrom, this.#movingFrom + corners);
+    this.#stats = { ...this.#stats, moves: this.#stats.moves + 1 };
+  }
+
+  /** The mesh's own arrays: its corners' places, normals, paints and places in the atlas. */
+  #arrays(): [Float32Array, Float32Array, Float32Array, Float32Array] {
+    const geometry = this.#mesh.geometry;
+    const of = (name: string): Float32Array => geometry.getAttribute(name).array as Float32Array;
+    return [of('position'), of('normal'), of('color'), of('uv')];
+  }
+
+  /**
+   * Asks for the corners from `from` up to `to` to be uploaded. ⚠️ Added to
+   * what was asked for before and not in its place: three takes the ranges
+   * off as it uploads them, so one still there has not been.
+   */
+  #upload(from: number, to: number): void {
+    if (to <= from) return;
+    for (const name of ['position', 'normal', 'color', 'uv']) {
+      const attribute = this.#mesh.geometry.getAttribute(name) as BufferAttribute;
+      attribute.addUpdateRange(from * attribute.itemSize, (to - from) * attribute.itemSize);
       attribute.needsUpdate = true;
     }
-    this.#stats = { ...this.#stats, moves: this.#stats.moves + 1 };
   }
 
   /** Each moving car's corners from {@link #movingFrom}: posed, placed and painted. */
