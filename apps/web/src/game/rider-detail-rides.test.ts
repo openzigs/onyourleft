@@ -11,7 +11,9 @@
  *
  * ⚠️ **Twenty frames a second of ride time**, a third of a screen's: a frame
  * here is a step of the ride, and what a dissolve moves in one is three times
- * what a rider is shown.
+ * what a rider is shown. Two more rides of the group are drawn between the
+ * steps, as the product draws them (#5018): at 60 frames a second, and at a
+ * rate that wanders from 13 to 60.
  */
 
 import { kilograms, metres, metresPerSecond, seconds } from '@onyourleft/domain';
@@ -83,7 +85,16 @@ afterEach(() => {
 });
 
 describe('another rider keeps their body on a real ride — #5003', () => {
-  function* groupOfFive() {
+  /** The next frame's time after one at `at`, seconds. */
+  type NextFrame = (at: number) => number;
+  const everyStep: NextFrame = (at) => at + SIMULATION_STEP_SECONDS;
+
+  function* groupOfFive(
+    next: NextFrame = everyStep,
+    from = 0,
+    minutesRidden = GROUP_MINUTES,
+    parts = GROUP_MINUTES,
+  ) {
     const profile = windingRoute(4_000);
     const origin = corridorOrigin(profile);
     const start = atStartLine(profile);
@@ -91,15 +102,21 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
     const fronts = new Set<string>();
     let unnamed = 0;
-    let minutes = 0;
-    for (let at = SIMULATION_STEP_SECONDS; at < GROUP_MINUTES * 60; at += SIMULATION_STEP_SECONDS) {
-      if (at >= (minutes + 1) * 60) {
-        minutes += 1;
+    let part = 0;
+    let [shortest, longest] = [Infinity, 0];
+    const until = from + minutesRidden * 60;
+    for (let last = from, at = next(from); at < until; last = at, at = next(at)) {
+      if (at >= from + ((part + 1) * minutesRidden * 60) / parts) {
+        part += 1;
         yield;
       }
+      shortest = Math.min(shortest, at - last);
+      longest = Math.max(longest, at - last);
       if (rideOn(ride, at - 1e-9)) throw new Error('the ride ended early');
-      const along = ride.rider.distanceM;
-      const drawing = groupRideDrawing(ride.session, along, 0);
+      // The newest step is at or after this frame, which is drawn that much behind it.
+      const behind = Math.max(0, ride.step * SIMULATION_STEP_SECONDS - at);
+      const along = ride.rider.distanceM - ride.rider.speedMps * behind;
+      const drawing = groupRideDrawing(ride.session, along, behind);
       const { markers, camera } = riddenFrame({
         profile,
         origin,
@@ -120,11 +137,11 @@ describe('another rider keeps their body on a real ride — #5003', () => {
       before.see(markers, camera, true);
       after.see(markers, camera, true);
     }
-    return { before, after, unnamed, fronts };
+    return { before, after, unnamed, fronts, shortest, longest };
   }
 
   // A case a minute, for time (#5173): one ride, each step from the one before.
-  const group = inParts(groupOfFive);
+  const group = inParts(() => groupOfFive());
   it.each(Array.from({ length: GROUP_MINUTES - 1 }, (_, minute) => minute + 1))(
     'rides in a group of five, minute %d',
     (minute) => {
@@ -149,6 +166,36 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     expect(after.mostRealistic).toBe(REALISTIC_REMOTE_RIDERS);
     // And a detailed body is spent on a rider nobody can see less often.
     expect(after.wasted).toBeLessThan(before.wasted);
+  });
+
+  /** A rate, its next frame, and its shortest and longest frame, seconds. */
+  const RATES: readonly (readonly [string, NextFrame, number, number])[] = [
+    ['60 frames a second', (at) => at + 1 / 60, 1 / 60, 1 / 60],
+    [
+      'a rate that wanders from 13 to 60',
+      (at) => at + 1 / (36.5 + 23.5 * Math.sin(at * 1.7)),
+      1 / 60,
+      1 / 13,
+    ],
+  ];
+  // The one minute of the four in which riders in view change body.
+  it.each(RATES)('in a group of five drawn at %s — #5018', (_, next, least, most) => {
+    const walk = groupOfFive(next, 120, 1, 1).next();
+    if (walk.done !== true) throw new Error('a minute in one part');
+    const { before, after, unnamed, shortest, longest } = walk.value;
+    // The rate is the one named.
+    expect(shortest).toBeCloseTo(least, 3);
+    expect(longest).toBeCloseTo(most, 3);
+    expect(unnamed).toBe(0);
+    expect(aMinute(before, 1).pops).toBeGreaterThan(3);
+    const { changes, seen, pops } = aMinute(after, 1);
+    // In view they still change, as often as at a step a frame, and never at once.
+    expect(seen).toBeGreaterThan(0);
+    expect(changes).toBeLessThan(5);
+    expect(pops).toBe(0);
+    expect(after.mostInOneFrame).toBeGreaterThan(0);
+    expect(after.mostInOneFrame).toBeLessThanOrEqual(longest / DISSOLVE_SECONDS + 1e-6);
+    expect(after.mostRealistic).toBe(REALISTIC_REMOTE_RIDERS);
   });
 
   function* raceOfEight() {
