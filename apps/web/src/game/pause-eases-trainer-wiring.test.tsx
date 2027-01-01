@@ -572,6 +572,11 @@ describe('a refusal is said once for each step refused — the review of #5061',
 
   describe('while *End ride* is asking, its question keeps the HUD’s region', () => {
     const asking = (): boolean => root().querySelector('[data-oyl-end-ride]') !== null;
+    /** Whether the refusal is on the screen: the trainer has refused, and no step is on its way. */
+    const standing = (): boolean =>
+      queryAll(root(), '.oyl-status').some((each) =>
+        (each.textContent ?? '').includes('The trainer refused that gradient'),
+      );
 
     /** Paused with one refusal said and the step after it on the trainer; the next is refused. */
     async function aSecondRefusalAhead(): Promise<void> {
@@ -624,16 +629,83 @@ describe('a refusal is said once for each step refused — the review of #5061',
       expect(await saidOver(6)).toStrictEqual([REFUSED]);
     });
 
+    it('a refusal that later steps have put right is never said', async () => {
+      const refusing = { now: false };
+      const bench = await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(true);
+      refusing.now = false;
+      expect(await saidOver(12)).toStrictEqual([]);
+      expect(bench.told()).toStrictEqual(['4 %', '2 %', '0 %']);
+      await press(endRideAnswer(document, 'Keep riding'));
+      const heard = [announced(), ...(await saidOver(6))];
+      await press(button('Resume'));
+      await rideFor(0.25);
+      expect([...heard, announced()]).not.toContain(REFUSED);
+    });
+
+    it('nor is one put right in the moment before the question is closed', async () => {
+      const refusing = { now: false };
+      const bench = await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      refusing.now = false;
+      let landed: string[] = [];
+      for (let quarter = 0; quarter < 20 && landed.length === 0; quarter += 1) {
+        await waitFor(0.25);
+        landed = bench.told();
+      }
+      expect(landed).toStrictEqual(['4 %']);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect([announced(), ...(await saidOver(6))]).not.toContain(REFUSED);
+    });
+
+    it('a refusal is not forgotten while the step after it is unanswered, and is said once', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      // The step is made again, and is on its way: nothing has landed.
+      for (let quarter = 0; quarter < 20 && standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(false);
+      await waitFor(0.25);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect([announced(), ...(await saidOver(8))].filter((each) => each === REFUSED)).toHaveLength(
+        1,
+      );
+    });
+
+    it('a refusal the rider has heard is not said again by the ride after *Resume*', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      expect(await saidOver(3)).toStrictEqual([REFUSED]);
+      await press(button('End ride'));
+      await press(endRideAnswer(document, 'Keep riding'));
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(true);
+      refusing.now = false;
+      const before = announced();
+      expect(before).not.toBe(REFUSED);
+      await press(button('Resume'));
+      await rideFor(0.25);
+      expect(announced()).toBe(before);
+    });
+
     it('and a refusal still standing is said by the first frame after *Resume*', async () => {
       const refusing = { now: false };
       await pausedOver(refusing);
       refusing.now = true;
       await press(button('Pause'));
       await press(button('End ride'));
-      const standing = (): boolean =>
-        queryAll(root(), '.oyl-status').some((each) =>
-          (each.textContent ?? '').includes('The trainer refused that gradient'),
-        );
       for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
       expect(standing()).toBe(true);
       // Every write from here on lands, so nothing else would say it.
