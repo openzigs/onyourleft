@@ -382,6 +382,12 @@ describe('what a saved archive is said to hold — #5068', () => {
     expect(archiveSentence(whole, { current: false })).toBe(
       'One file with 3 rides was saved in the folder you chose. ' + COPY_NOT_CONFIRMED_TEXT,
     );
+    expect(archiveSentence(whole, { current: false, recordings: 2 })).toBe(
+      'One file with 3 rides was saved in the folder you chose. ' +
+        COPY_NOT_CONFIRMED_TEXT +
+        ' This device holds 2 recordings that are not saved as rides, and no export carries them. ' +
+        'Save or discard them on the Ride screen, then export again.',
+    );
   });
 
   it.each([
@@ -702,6 +708,50 @@ describe('erase, in an app — #5068', () => {
     });
     database.close();
   }
+
+  it('says that an unsaved recording is in no export, and where to save or discard it — #5189', async () => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    await startRecording();
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    const one =
+      'This device holds a recording that is not saved as a ride, and no export carries it. ' +
+      'Save or discard it on the Ride screen, then export again.';
+    expect(screen()).toContain(`${COPY_NOT_CONFIRMED_TEXT} ${one}`);
+    audited();
+    // The erase still counts it as not in the copy.
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect((await port.store.readHoldings(ATHLETE_A)).recordings.sessions).toHaveLength(1);
+    // Discarded, as it said, the next export is a whole copy.
+    await harness?.write(async (store) =>
+      store.deleteRecordingSession(ATHLETE_A, recordingSessionId('riding')),
+    );
+    await go('everything');
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the next');
+    expect(screen()).not.toContain(one);
+    expect(screen()).not.toContain(COPY_NOT_CONFIRMED_TEXT);
+  });
+
+  it.each([
+    ['a recording that it cannot read', { startedAt: 'zzzz' }],
+    ['a recording whose ride was saved', { state: 'stopped', savedAs: 'a-ride' }],
+  ])('does not send the rider to save %s — #5189', async (_, change) => {
+    await open(scriptedAppFiles(), 'everything');
+    await startRecording();
+    await spoil('recordingSessions', 'riding', change);
+    // Something else that no copy holds, so today's sentence is said of both.
+    const note = riderTextFor(ATHLETE_A, 'document');
+    await harness?.write(async (store) => store.putRiderText(note));
+    await spoil('riderTexts', [ATHLETE_A, note.kind, note.key], { text: 5 });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
+    expect(screen()).not.toContain('on the Ride screen');
+  });
 
   it('never erases a note that it cannot read unless the box is ticked', async () => {
     const { port, go } = await open(scriptedAppFiles(), 'everything');
