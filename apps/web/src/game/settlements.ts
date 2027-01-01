@@ -58,7 +58,8 @@
  * {@link FIELD_EDGE_LATERAL_METRES} from the centreline, and out from the road
  * along its first edge to {@link FIELD_DEPTH_METRES}. What encloses it is
  * where it is: **stone walls** on higher or steeper ground, and **hedges** or
- * **fences** on the low flat land, hashed per field. Each is one instanced
+ * **fences** on the low flat land, hashed per field; in North America what
+ * `field-boundaries.ts` says instead (#5242). Each is one instanced
  * draw, whatever the count (`three-renderer.ts` §`ScatterBelt`).
  *
  * Every item is a {@link ScatterItem}, admitted on its own unwrapped `along`
@@ -163,6 +164,12 @@ import {
   type Waterways,
 } from './waterways';
 import { treeLineMetres } from './world';
+import {
+  americanDivider,
+  americanFields,
+  type FieldDivider,
+  inNorthAmerica,
+} from './field-boundaries';
 
 /**
  * How far apart the places a settlement may stand are, along the route, in
@@ -294,7 +301,17 @@ export function structuresAt(
   seed: number,
   fromMetres: number,
   toMetres: number,
-  budget: { readonly maxItems: number; readonly riderMetres: number },
+  budget: {
+    readonly maxItems: number;
+    readonly riderMetres: number;
+    /**
+     * #5242: every boundary that stood before it, for what only keeps clear
+     * of them. A flag or a billboard then stands where it did, and not in
+     * each verge that has lost its wall; and no boundary that is drawn stands
+     * where none of these does.
+     */
+    readonly everyBoundary?: true;
+  },
   footprints?: SettlementFootprint[],
   land: LandClassMask = NO_LAND_CLASS,
   town: MappedTown | null = NO_MAPPED_TOWN,
@@ -316,6 +333,7 @@ export function structuresAt(
     land,
     countryside,
     town,
+    budget.everyBoundary === true,
   );
   // #1274: and the chain-link beside the mapped grounds, as boundaries are.
   const fenced = town?.chainLinkAt?.(profile, origin, seed, land);
@@ -2058,6 +2076,26 @@ function ringNearLot(ring: Float32Array, query: Float64Array, squared: number): 
   return false;
 }
 
+/** How much of a road is read for whether it is a mountain's, in metres: **1 000**. */
+const MOUNTAIN_ROAD_METRES = 1_000;
+
+/**
+ * How steep a road is over {@link MOUNTAIN_ROAD_METRES} of it, in percent, for
+ * its level places to be a mountain road's too — #5242: **3**. A climb's own
+ * grade falls under {@link WALL_GRADE_PERCENT} for a field's length every few
+ * hundred metres, and one field's fence stood alone there.
+ */
+const MOUNTAIN_ROAD_PERCENT = 3;
+
+/** How steep the road is over the {@link MOUNTAIN_ROAD_METRES} about `middle`, in percent. */
+function climbOver(profile: RouteProfile, middle: number): number {
+  const from = distanceOnRoute(profile, middle - MOUNTAIN_ROAD_METRES / 2);
+  const to = distanceOnRoute(profile, middle + MOUNTAIN_ROAD_METRES / 2);
+  const up = elevationAt(profile, to) - elevationAt(profile, from);
+  // A road that ends is read as far as it goes.
+  return (100 * Math.abs(up)) / (profile.loop ? MOUNTAIN_ROAD_METRES : Math.max(1, to - from));
+}
+
 /** Even-odd: whether a lot's place is inside a ring of `x, z` pairs. */
 function ringHoldsLot(ring: Float32Array, lot: Float64Array): boolean {
   const x = lot[0] as number;
@@ -2110,6 +2148,8 @@ function fieldEdgesAt(
   land: LandClassMask,
   countryside: Countryside,
   houses: MappedFootprintIndex | null,
+  /** @see structuresAt */
+  everyBoundary: boolean,
 ): void {
   // The ground's own field grid, so the patchwork and the walls agree (#425),
   // counted in ride distance on an open-world view (#3055).
@@ -2131,24 +2171,40 @@ function fieldEdgesAt(
     const wrappedField = wrappedCell(grid, field);
     const start = field * span - shift;
     const middle = distanceOnRoute(profile, start + span / 2);
-    const latitude = Math.abs(positionAt(profile, middle).latitude);
-    const treeLine = treeLineMetres(latitude);
+    const { latitude, longitude } = positionAt(profile, middle);
+    const treeLine = treeLineMetres(Math.abs(latitude));
     const altitude = elevationAt(profile, middle);
     const steep = Math.abs(gradeAt(profile, middle));
     if (altitude >= treeLine || steep > FIELD_GRADE_PERCENT) continue;
     const walled = altitude > treeLine * WALL_TREE_LINE_FRACTION || steep > WALL_GRADE_PERCENT;
+    // #5242: and in North America, what is there.
+    const american = inNorthAmerica(latitude, longitude);
+    const farmed =
+      everyBoundary ||
+      !american ||
+      americanFields(
+        latitude,
+        longitude,
+        altitude,
+        steep > WALL_GRADE_PERCENT || climbOver(profile, middle) > MOUNTAIN_ROAD_PERCENT,
+      );
     // Along the verge, the whole length of the field.
     const pieces = Math.max(1, Math.round(span / BOUNDARY_PIECE_METRES));
     const piece = span / pieces;
     let frames: readonly (Frame | undefined)[] | undefined;
     for (const side of [1, -1] as const) {
       const hash = slotHash(seed, wrappedField, FIELD_KEY + (side === 1 ? 1 : 2));
-      const enclosed = uniformFrom(hash, 0) < ENCLOSED_SHARE;
-      const kind: StructureKind = walled
-        ? 'wall'
-        : uniformFrom(hash, 1) < HEDGE_SHARE
-          ? 'hedge'
-          : 'fence';
+      const enclosed = farmed && uniformFrom(hash, 0) < ENCLOSED_SHARE;
+      const chance = uniformFrom(hash, 1);
+      // What bounds a mapped field, and what bounds one of this grid's.
+      const divider: FieldDivider =
+        american && !everyBoundary
+          ? americanDivider(latitude, longitude, chance)
+          : walled
+            ? 'wall'
+            : 'hedge';
+      const kind: FieldDivider =
+        divider === 'hedge' ? (chance < HEDGE_SHARE ? 'hedge' : 'fence') : divider;
       // #1542's `hedge-breaks`: which of this side's pieces is the field's gate.
       const gate = Math.floor(uniformFrom(hash, 2) * pieces);
       for (let index = 0; index < pieces; index += 1) {
@@ -2171,11 +2227,8 @@ function fieldEdgesAt(
         // #1542: a mapped field beside the road is hedged along it, whatever
         // the procedural field's hash says.
         if (onFarmland(item.x, item.z)) {
-          if (walled || !countryside['hedge-breaks']) {
-            found.push({
-              item: walled ? { ...item, kind: 'wall' } : { ...item, kind: 'hedge' },
-              along,
-            });
+          if (divider === 'wall' || !countryside['hedge-breaks'] || (everyBoundary && american)) {
+            found.push({ item: { ...item, kind: divider }, along });
             continue;
           }
           // The owner's ruling of 2026-10-24: low and broken, not a solid
@@ -2183,7 +2236,16 @@ function fieldEdgesAt(
           // #3286: and the field's gate where its boundary meets the road.
           const chosen = atFieldMouth(profile, origin, land, along, piece, side)
             ? FIELD_GATE_PIECE
-            : roadsidePiece(seed, wrappedField, side, index, pieces, piece, gate);
+            : roadsidePiece(
+                seed,
+                wrappedField,
+                side,
+                index,
+                pieces,
+                piece,
+                gate,
+                american ? 'fence' : 'hedge',
+              );
           if (chosen === undefined) continue;
           const placed =
             chosen.shift === 0
@@ -2220,7 +2282,7 @@ function fieldEdgesAt(
         frames ??= Array.from({ length: pieces + 1 }, (_, index) =>
           frameAt(profile, origin, distanceOnRoute(profile, start + (index - 0.5) * piece)),
         );
-        landEdgesAt(profile, origin, seed, start, frames, piece, side, walled, ways, land, {
+        landEdgesAt(profile, origin, seed, start, frames, piece, side, divider, ways, land, {
           fromMetres,
           toMetres,
           inVillage,
@@ -2394,6 +2456,8 @@ export function roadsidePiece(
   pieces: number,
   piece: number,
   gate: number,
+  /** #5242: what the field is bounded by; a fence has no low hedges among it. */
+  divider: FieldDivider = 'hedge',
 ): RoadsidePiece | undefined {
   const sideKey = side === 1 ? 0 : 1;
   const run = Math.floor(index / ROADSIDE_RUN_PIECES);
@@ -2402,6 +2466,7 @@ export function roadsidePiece(
   if (what < OPEN_VERGE_SHARE) return undefined;
   if (what < OPEN_VERGE_SHARE + FENCE_RUN_SHARE) return { kind: 'fence', scale: 1, shift: 0 };
   if (index === gate) return { kind: 'fence', scale: FIELD_GATE_SCALE, shift: 0 };
+  if (divider === 'fence') return { kind: 'fence', scale: 1, shift: 0 };
   const each = slotHash(seed, field, ROADSIDE_KEY + 0x8000 + 2 * index + sideKey);
   if (uniformFrom(each, 0) < HEDGE_GAP_SHARE) return undefined;
   const [lowest, highest] = LOW_HEDGE_SCALE;
@@ -2433,8 +2498,8 @@ interface EdgeSpan {
  * between two points along it, **along the road** between two points out from
  * it. Each is admitted on its own odometer, half-open, as every piece is.
  *
- * What it is: a hedge, a fence where the field meets a wood or a park, a wall
- * on the high or steep ground every boundary is walled on.
+ * What it is: the field's own `divider`, a fence where a hedged field meets a
+ * wood or a park.
  *
  * ⚠️ **Out of the structures' own budget**, nearest the rider first, as every
  * boundary: `realistic-budget.ts` §`REALISTIC_STRUCTURE_ITEMS` (36) bounds what a
@@ -2451,7 +2516,7 @@ function landEdgesAt(
   frames: readonly (Frame | undefined)[],
   piece: number,
   side: 1 | -1,
-  walled: boolean,
+  divider: FieldDivider,
   ways: ReturnType<typeof waterways>,
   land: LandClassMask,
   span: EdgeSpan,
@@ -2472,11 +2537,8 @@ function landEdgesAt(
     if (along < span.fromMetres || along >= span.toMetres || span.inVillage(along)) return;
     const wrapped = distanceOnRoute(profile, along);
     if (inWater(ways, profile, wrapped, lateral * side)) return;
-    const kind: StructureKind = walled
-      ? 'wall'
-      : neighbour === 'wood' || neighbour === 'park'
-        ? 'fence'
-        : 'hedge';
+    const kind: FieldDivider =
+      divider === 'hedge' && (neighbour === 'wood' || neighbour === 'park') ? 'fence' : divider;
     span.found.push({
       item: {
         kind,

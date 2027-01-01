@@ -928,6 +928,30 @@ describe('the ground under snow — #4710', () => {
     expect(plain.uniforms['oylGroundSnow']).toBe(blended.uniforms['oylGroundSnow']);
   });
 
+  it('takes the grain’s colour out on stone too, before the snow and in a branch the grass does not take — #5241', () => {
+    for (const { fragment, uniforms } of [
+      snowed(ALL_SURFACES),
+      snowed({ treeLine: { value: 123 } }),
+    ]) {
+      expect(uniforms['oylStonyGround']).toEqual({ value: 0 });
+      const stone = fragment.indexOf(
+        'if (oylStonyGround > 0.0) oylTexel = oylSnowedTexel(oylTexel, oylTexel, oylMean, 0.0, oylStonyGround);',
+      );
+      expect(stone).toBeGreaterThan(fragment.indexOf('vec3 oylMean = max('));
+      expect(stone).toBeLessThan(
+        fragment.indexOf('if (oylGroundSnow > 0.0) {\n    float oylSnowFaded'),
+      );
+      expect(stone).toBeLessThan(fragment.indexOf('diffuseColor.rgb *= oylTexel / oylMean;'));
+    }
+    // All stone: one number in all three channels, and as light as the grain was.
+    const drawn = snowedTexel(BLENDED, BLENDED, MEAN, 0, 1).map(
+      (channel, index) => channel / (MEAN[index] as number),
+    );
+    for (const channel of drawn) {
+      expect(channel).toBeCloseTo(luminance(BLENDED) / luminance(MEAN), 12);
+    }
+  });
+
   it('fades the grain by the fragment’s depth, between the mean’s read and the multiply, in a branch the grass does not take', () => {
     for (const { fragment } of [snowed(ALL_SURFACES), snowed({ treeLine: { value: 123 } })]) {
       const mean = fragment.indexOf(
@@ -1111,7 +1135,7 @@ describe('the ground under snow — #4710', () => {
     const { fragment } = snowed(ALL_SURFACES);
     const fade = fragment.slice(
       fragment.indexOf('float oylSnowFaded = '),
-      fragment.indexOf('oylTexel = oylSnowedTexel('),
+      fragment.indexOf('oylTexel = oylSnowedTexel(oylTexel, oylNear,'),
     );
     expect(fade).toContain('vViewPosition.z');
     expect(fade).not.toContain('-vViewPosition.z');

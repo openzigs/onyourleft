@@ -229,9 +229,8 @@ function fullStyle(
         id: TRACK_LAYER_ID,
         type: 'line',
         source: TRACK_SOURCE_ID,
-        // Round joins and caps so a one-point run renders as a dot rather
-        // than as nothing — the same choice `detail/TraceChart.tsx` makes,
-        // and `track.ts` explains why a lone fix is kept at all.
+        // A one-point run is not drawn, round cap or not (#5297); `track.ts`
+        // says why a lone fix is kept at all.
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': options.trackColour, 'line-width': 3 },
       },

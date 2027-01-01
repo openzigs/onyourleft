@@ -22,10 +22,16 @@ import { elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
 
 import { cameraRig } from './camera';
 import { groundHeightsUnder } from './landform';
-import { outAndBackRoute, reversalRoute } from './route-fixtures-testing';
+import {
+  REVERSAL_AT_METRES,
+  outAndBackRoute,
+  reversalRoute,
+  turnThenCornerRoute,
+} from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
+import { TURNED_ROW } from './waterways';
 
 type Frame = ReturnType<typeof sceneFrame>;
 
@@ -69,23 +75,35 @@ function heightsAhead(frame: Frame): Map<string, number> {
   return new Map(names.map((name, at) => [name, heights[at] as number]));
 }
 
-/** The furthest any one place's ground moved between two frames next to each other. */
+/**
+ * The furthest any one place's ground moved between two frames next to each
+ * other, ridden `from` to `to` metres past the turn. The turn is half way
+ * along, but for a road that says where its own is.
+ */
 function furthestJump(
   profile: RouteProfile,
   from: number,
   to: number,
-): { readonly jump: number; readonly at: number; readonly asked: number } {
-  const turn = profile.totalDistance / 2;
+  turn = profile.totalDistance / 2,
+): {
+  readonly jump: number;
+  readonly at: number;
+  readonly asked: number;
+  /** How many places moved by more than half a metre between two frames next to each other. */
+  readonly tall: number;
+} {
   let before = heightsAhead(frameAt(profile, turn + from));
   let jump = 0;
   let at = from;
   let asked = 0;
+  let tall = 0;
   for (let along = from + STEP_METRES; along <= to; along += STEP_METRES) {
     const now = heightsAhead(frameAt(profile, turn + along));
     for (const [place, height] of now) {
       const moved = Math.abs(height - (before.get(place) ?? Number.NaN));
       if (Number.isNaN(moved)) continue;
       asked += 1;
+      if (moved > 0.5) tall += 1;
       if (moved > jump) {
         jump = moved;
         at = along;
@@ -93,19 +111,82 @@ function furthestJump(
     }
     before = now;
   }
-  return { jump, at, asked };
+  return { jump, at, asked, tall };
 }
 
 describe('the hills beside the road stand still on the way to a turnaround — #4594', () => {
   // Each figure is what `main` read before: the worst jump, metres.
+  describe.each([
+    ['a return 1 m over, was 8.2', outAndBackRoute({ offset: 1 }), 0.05],
+    ['a return 2 m over, was 8.2', outAndBackRoute({ offset: 2 }), 0.05],
+    // One frame moves one place by 9 cm, where the far points are 10 m apart (#4605).
+    ['a return 8 m over, was 0.33', outAndBackRoute({ offset: 8 }), 0.1],
+  ] as const)('from 200 m to 30 m before the turn: %s', (_name, profile, most) => {
+    // In five stretches, each from the frame the one before it ended on: a
+    // case that rides them all is over half a test's 5 s under coverage.
+    it.each([-200, -166, -132, -98, -64])('the 34 m from %s m', (from) => {
+      const { jump, at, asked } = furthestJump(profile, from, from + 34);
+      expect(asked).toBeGreaterThan(10_000);
+      expect(jump, `at ${String(at)} m`).toBeLessThan(most);
+    });
+  });
+
+  // #4605: with their points standing still, two ways back moved more ground
+  // than before. The first hides no pass, and took the corridor's start for a
+  // leg beside it; the second's ground went and came back within 4 m.
+  it('from 4 m to 40 m past the turn on a return 9.5 m over, where 670 places moved', () => {
+    const { tall, asked } = furthestJump(outAndBackRoute({ offset: 9.5 }), 4, 40);
+    expect(asked).toBeGreaterThan(10_000);
+    expect(tall).toBe(0);
+  });
+  it('from 170 m to 155 m before the turn on a return 7 m over, where 155 places moved', () => {
+    const { tall, asked } = furthestJump(outAndBackRoute({ offset: 7 }), -170, -155);
+    expect(asked).toBeGreaterThan(5_000);
+    expect(tall).toBe(0);
+  });
+
+  // The same point lies about 135° off the way the road runs here, and the
+  // ground is brought round at the turn: no frame may leave that out.
+  it('the ground is brought round from 170 m to 150 m before a 172° turn', () => {
+    const profile = reversalRoute(172, 'right');
+    for (let along = -170; along <= -150; along += 1) {
+      const { turned } = frameAt(profile, profile.totalDistance / 2 + along).terrain.mesh;
+      const rows = [...(turned?.roles ?? [])].filter((role) => role === TURNED_ROW).length;
+      expect(rows, `${String(along)} m`).toBeGreaterThan(0);
+    }
+  });
+
+  // Two straight legs at 150° are 30° apart, the very limit within which two
+  // passes run along each other: rounding chose, frame by frame, and 3,875
+  // places moved past the turn. A turn either side of it is asked too. On the
+  // slope the road goes on for 2 000 m, so its turn is not half way along; it
+  // is where the same 1 000 m end on the level road.
+  it.each(
+    [149.9, 150, 150.1].flatMap((degrees) =>
+      (['right', 'left'] as const).flatMap((hand) =>
+        [0, 0.05, -0.05].map((grade) => [degrees, hand, grade] as const),
+      ),
+    ),
+  )('from 3 m to 45 m past a turn of %s° to the %s, climbing at %s', (degrees, hand, grade) => {
+    const level = reversalRoute(degrees, hand);
+    const turn = level.totalDistance / 2;
+    const road =
+      grade === 0
+        ? level
+        : turnThenCornerRoute(hand === 'right' ? degrees : -degrees, 0, REVERSAL_AT_METRES, grade);
+    const { tall, asked } = furthestJump(road, 3, 45, turn);
+    expect(asked).toBeGreaterThan(10_000);
+    expect(tall).toBeLessThan(grade === 0 ? 150 : 250);
+  });
+
+  // #4594: the corridor's far points, 10 m apart, slid with the rider.
   it.each([
-    ['a return 1 m over, was 8.2', outAndBackRoute({ offset: 1 })],
-    ['a return 2 m over, was 8.2', outAndBackRoute({ offset: 2 })],
-    ['a return 8 m over, was 0.33', outAndBackRoute({ offset: 8 })],
-  ])('from 200 m to 30 m before the turn: %s', (_name, profile) => {
-    const { jump, at, asked } = furthestJump(profile, -200, -30);
-    expect(asked).toBeGreaterThan(50_000);
-    expect(jump, `at ${String(at)} m`).toBeLessThan(0.05);
+    ['right, was 8.2', reversalRoute(172, 'right')],
+    ['left, was 9.6', reversalRoute(172, 'left')],
+  ])('from 150 m to 112 m before a 172° turn to the %s', (_name, profile) => {
+    const { jump, at, asked } = furthestJump(profile, -150, -112);
+    expect(asked).toBeGreaterThan(10_000);
+    expect(jump, `at ${String(at)} m`).toBeLessThan(0.1);
   });
 
   // The frame changes which pass it draws 25 m before the turn, and some

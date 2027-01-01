@@ -154,7 +154,7 @@ describe('the terms settings (#909)', () => {
     // The CC BY 4.0 attribution travels with the served text.
     expect(html).toContain('Basecamp open-source policies');
     // Nothing above the marker, and no single-asterisk emphasis the renderer would print as text.
-    expect(html).not.toContain('A draft, pending the owner');
+    expect(html).not.toContain('no lawyer has checked it');
     expect(html).not.toContain('#3515');
     expect(settings?.text ?? '').not.toMatch(/(^|[^*])\*[^*\s][^*]*\*(?!\*)/m);
   });
