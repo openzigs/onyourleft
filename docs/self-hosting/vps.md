@@ -1413,40 +1413,72 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
        where they say.
 
      If anything there is not yours, stop. Then move the folders, as one command: it stops at the first
-     thing that is wrong.
+     thing that is wrong. `<the clone's folder>` is the path `pwd -P` prints in the clone.
 
      ```bash
      (
        set -eu
        clone="<the clone's folder>"
        vps=apps/instance/deploy/vps
+       state='nothing was moved'
+       stop() { trap - EXIT; echo "STOP: $1; $state"; exit 1; }
+       trap 'echo "STOP: a command failed; $state"' EXIT
+       trap 'exit 1' HUP INT TERM
+       # What is carried over, in $names: plain files and folders, in a folder reached through no link.
+       carried() {
+         if [ "$(cd "$clone/$vps" && pwd -P)" != "$clone/$vps" ]; then stop 'the way to the deploy folder has a link in it, or is not as pwd -P prints it'; fi
+         names=''
+         for name in .env .deployed secrets secrets-restic secrets-alloy; do
+           if [ -e "$clone/$vps/$name" ] || [ -L "$clone/$vps/$name" ]; then names="$names $name"; fi
+         done
+         if [ -z "$names" ]; then return; fi
+         odd="$(cd "$clone/$vps" && sudo find $names ! -type f ! -type d)"
+         if [ -n "$odd" ]; then stop "not a plain file or folder: $(LC_ALL=C; printf %q "$odd")"; fi
+       }
        cd "$clone/.."
-       if [ -e onyourleft-old ] || [ -L onyourleft-old ]; then echo 'STOP: onyourleft-old is already there'; exit 1; fi
-       if [ ! -d "onyourleft-new/$vps" ]; then echo 'STOP: onyourleft-new is not there'; exit 1; fi
-       set --
-       for name in .env .deployed secrets secrets-restic secrets-alloy; do
-         if [ -e "$clone/$vps/$name" ] || [ -L "$clone/$vps/$name" ]; then set -- "$@" "$clone/$vps/$name"; fi
+       if [ -e onyourleft-old ] || [ -L onyourleft-old ]; then stop 'onyourleft-old is already there'; fi
+       if [ ! -d "onyourleft-new/$vps" ]; then stop 'onyourleft-new is not there'; fi
+       carried
+       before="$names"
+       mv -T "$clone" onyourleft-old
+       state='the clone was moved: deploy nothing, and keep onyourleft-old'
+       mv -T onyourleft-new "$clone"
+       for name in $before; do
+         sudo mv -T "onyourleft-old/$vps/$name" "$clone/$vps/$name"
+         echo "moved: $name"
        done
-       if [ "$#" -gt 0 ]; then
-         odd="$(sudo find "$@" ! -type f ! -type d)"
-         if [ -n "$odd" ]; then echo "STOP: not a plain file or folder: $odd"; exit 1; fi
-       fi
-       mv "$clone" onyourleft-old
-       mv onyourleft-new "$clone"
-       for path in "$@"; do
-         sudo mv "onyourleft-old/$vps/${path##*/}" "$clone/$vps/"
-         echo "moved: ${path##*/}"
-       done
+       carried
+       if [ "$names" != "$before" ]; then stop 'not everything arrived'; fi
+       trap - EXIT
+       echo 'done: everything arrived, as plain files and folders'
      )
      ```
 
-     It refuses when `onyourleft-old` is already there, because `mv` would put the clone inside it and the
-     secrets would stay behind, and when one of those names, or anything in the folders, is a link or
-     anything else but a plain file or folder. After a `STOP` nothing has been moved. Otherwise it prints a
-     `moved:` line for each thing that it carried over. `.env` and `secrets` must be there, and `.deployed` if you have
-     deployed. Check them in the new clone too: `sudo ls -lA <the clone's folder>/apps/instance/deploy/vps
-     <the clone's folder>/apps/instance/deploy/vps/secrets`. If one is missing, deploy nothing and keep
-     `onyourleft-old`: it is still in there.
+     It refuses when `onyourleft-old` is already there, because the secrets could stay behind in it, and when
+     one of those names, anything in the folders, or the way to them is a link or anything else but a plain
+     file or folder. It looks again in the new clone after the moves. Each way it can fail ends in one `STOP`
+     line, which says whether anything was moved:
+
+     - `nothing was moved`: this try moved nothing. Put right what the line names, and run it again. A link
+       that you did not make is not yours: stop.
+     - `the clone was moved`: deploy nothing. What has no `moved:` line is still in `onyourleft-old`.
+
+     **If a try ended part-way, finish it by hand.** The next try says only that nothing was moved, because it
+     stops before it moves anything: at `onyourleft-old is already there`, or at `a command failed` when the
+     clone's folder is gone. First put right what the first try named.
+
+     - The clone's folder is gone: `mv -T onyourleft-old <the clone's folder>` puts it back, and you can start
+       again.
+     - The new clone is in its place: move each of the five names that is still in
+       `onyourleft-old/apps/instance/deploy/vps` to the same place in the new clone, one at a time, with
+       `sudo mv -T`. Then, in the new clone's `apps/instance/deploy/vps`, `sudo find .env .deployed secrets*
+       ! -type f ! -type d` prints nothing (leave out `.deployed` if you have not deployed), and that counts
+       as the `done:` line.
+
+     Go on only after the `done:` line. `.env` and `secrets` must have a `moved:` line, and `.deployed` if you
+     have deployed: if one is missing, deploy nothing and keep `onyourleft-old`. **Before anything is deployed
+     or started, read `.env` and `.deployed` again, now in the new clone**, for the same things as above:
+     somebody else could have changed them after you read them the first time.
 
      Then, if the stack is running, start Caddy and Alloy again, because both still
      read the old folder (leave `alloy` out until section 7.3 is done):
