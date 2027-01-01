@@ -116,15 +116,19 @@ function furthestJump(
 
 describe('the hills beside the road stand still on the way to a turnaround — #4594', () => {
   // Each figure is what `main` read before: the worst jump, metres.
-  it.each([
+  describe.each([
     ['a return 1 m over, was 8.2', outAndBackRoute({ offset: 1 }), 0.05],
     ['a return 2 m over, was 8.2', outAndBackRoute({ offset: 2 }), 0.05],
     // One frame moves one place by 9 cm, where the far points are 10 m apart (#4605).
     ['a return 8 m over, was 0.33', outAndBackRoute({ offset: 8 }), 0.1],
   ] as const)('from 200 m to 30 m before the turn: %s', (_name, profile, most) => {
-    const { jump, at, asked } = furthestJump(profile, -200, -30);
-    expect(asked).toBeGreaterThan(50_000);
-    expect(jump, `at ${String(at)} m`).toBeLessThan(most);
+    // In five stretches, each from the frame the one before it ended on: a
+    // case that rides them all is over half a test's 5 s under coverage.
+    it.each([-200, -166, -132, -98, -64])('the 34 m from %s m', (from) => {
+      const { jump, at, asked } = furthestJump(profile, from, from + 34);
+      expect(asked).toBeGreaterThan(10_000);
+      expect(jump, `at ${String(at)} m`).toBeLessThan(most);
+    });
   });
 
   // #4605: with their points standing still, two ways back moved more ground
