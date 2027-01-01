@@ -550,7 +550,9 @@ export const HORIZON_RADIUS_METRES = 1_100;
  * How high the ridge stands above the middle of the route's own elevation
  * range, in metres: from **30** to **150**. A flat route still has hills on its
  * horizon — a dead-flat skyline reads as the edge of the world rather than as
- * distance — and a mountain route's ridge is lifted by its own range.
+ * distance — and a mountain route's ridge is lifted by its own range. That is
+ * the stylised world's picture; the realistic world moves the whole ridge to
+ * the rider's own height (`realistic-light.ts` §`ridgeLift`, #5026).
  */
 export const HORIZON_RISE_METRES = [30, 150] as const;
 
@@ -4883,7 +4885,7 @@ const horizonSeas = new WeakMap<
 
 /**
  * #4065: the height a segment's crest is drawn at, in local metres — its hill
- * ({@link HorizonRelief.tops}) lifted by `lift` (`realistic-light.ts`
+ * ({@link HorizonRelief.tops}) moved by `lift` (`realistic-light.ts`
  * §`ridgeLift`), lowered toward {@link HorizonRelief.seaLevel} by its
  * {@link HorizonRelief.sea} share, and never under `floor`, the realistic
  * world's crest floor (`realistic-light.ts` §`skylineCrestFloor`), so the

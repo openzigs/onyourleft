@@ -3210,7 +3210,8 @@ ridge is then lifted, and from there it rises and falls with the rider one for o
 a backdrop at infinity. So in the realistic world a rider who climbs does **not** rise past the
 hills, and a rider who descends does not drop below them. (The stylised world keeps the route's
 own heights, and there the rider does rise past the hills.) AG3 and AG5 ask whether that reads as
-wrong.
+wrong. Since #5026 the ridge is brought down to the same 5° at the foot of a long climb, where the
+route's own heights had stood it 26 to 44° high, over the whole sky.
 
 Same tablet, same debug-APK route as Part Z (§"Build and install"), from a `main` that has #544 in
 it. Choose the realistic world in Settings.
