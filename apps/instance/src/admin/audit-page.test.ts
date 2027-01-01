@@ -613,7 +613,7 @@ describe('a search of the Audit log (#5123)', () => {
         const { body } = await ask(made, session, { words });
         expect(entriesOn(body).sort(), words).toEqual([...found].sort());
         // Drawn back as it was typed.
-        expect(body).toContain(`value="${words.replace("'", '&#39;')}"`);
+        expect(body).toContain(`value="${words.replaceAll("'", '&#39;')}"`);
       }
     }
   });
