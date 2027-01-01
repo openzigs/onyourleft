@@ -1268,17 +1268,16 @@ export class ActivityStore {
     }
     // A lap is listed by its ride and its number, so one with either damaged is
     // in no ride's file, and nothing says so (#5098). One with a ride in
-    // Recently deleted is where it should be.
-    const rides = await this.#ridesInRecentlyDeleted(owner);
-    for (const ride of await this.#activities
-      .where(INDEX.activityByAthlete)
-      .equals(owner)
-      .primaryKeys())
-      rides.add(ride);
+    // Recently deleted is where it should be, whatever its number.
+    const away = await this.#ridesInRecentlyDeleted(owner);
+    const rides = new Set<string>(
+      await this.#activities.where(INDEX.activityByAthlete).equals(owner).primaryKeys(),
+    );
     await this.#laps
       .where(INDEX.lapByAthlete)
       .equals(owner)
       .each((row) => {
+        if (away.has(row.activityId)) return;
         if (!rides.has(row.activityId) || !Number.isFinite(row.ordinal))
           unlisted.push(`laps ${row.id}`);
       });
