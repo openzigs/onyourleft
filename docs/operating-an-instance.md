@@ -1762,7 +1762,9 @@ only when the restore succeeded. That the restore itself reports `"rotated":fals
 - **"`OYL_INSTANCE_SECRET_KEY` is not set"**: you can go on only if this instance has never had that
   secret. On a VPS, and at home unless you set it yourself, the instance makes the secret on its
   first start and keeps it in its secrets folder, so there this answer means that the secret was not
-  found. Put the folder right, and run the second command again, alone.
+  found. Put the folder right (the emergency kit holds the secret) and run the second command again,
+  alone, **before you start the instance**: a start without the file makes a new secret, which does
+  not open the keys.
 - **Anything else**: put right what it names and run it again, alone, before you start the instance.
 
 Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again.
