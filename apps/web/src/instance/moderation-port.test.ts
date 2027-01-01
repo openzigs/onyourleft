@@ -823,6 +823,32 @@ describe('reports, suspending and hiding — #83, #905, #955', () => {
     expect(asModerator(await moderator.read()).reports).toEqual([]);
   });
 
+  it.each([
+    ['names the room as its reporter', 'a-room'],
+    ['names no reporter', null],
+  ])('reads a room’s report without figures from an instance that %s (#5309)', async (_, sent) => {
+    const row = {
+      reportId: 9,
+      reporterAthleteId: sent,
+      targetAthleteId: 'c'.repeat(32),
+      reason: 'In a room: a plausibility flag',
+      createdAt: 1_790_000_000,
+      roomId: 'room-1',
+      roomTick: 12,
+      flag: null,
+    };
+    const world = await moderatedWorld();
+    const read = (reports: unknown[]) =>
+      answeredAt(world, '/v1/moderation/reports', () =>
+        Response.json({ soleModerator: true, reports }),
+      ).read();
+    expect(asModerator(await read([row])).reports).toEqual([
+      expect.objectContaining({ reportId: 9, reporterAthleteId: null }),
+    ]);
+    // A room's report names its room, whichever way it says who made it.
+    expect((await read([{ ...row, roomId: null, roomTick: null }])).kind).toBe('unreachable');
+  });
+
   it('says the same whether an account does not exist or cannot be acted on', async () => {
     const { moderator, rider, me } = await moderatedWorld();
     const carys = await rider('Carys');

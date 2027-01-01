@@ -70,7 +70,7 @@
  * `soleModerator` is read as naming two, which offers no control.
  */
 
-import { parseModerationItem } from '@onyourleft/domain';
+import { parseModerationItem, ROOM_REPORTER } from '@onyourleft/domain';
 
 import {
   heldAccountSession,
@@ -596,10 +596,12 @@ function reportFrom(value: unknown): OpenReport | undefined {
   if (room === undefined || flag === undefined) return undefined;
   // Nobody files a report but a rider or a room, whose flag has no figures
   // once the rider it is about erased their account (#5309).
-  if (row.reporterAthleteId === null && room === null) return undefined;
+  // The instance then names the room, for older apps; `null` is read too.
+  const reporter = row.reporterAthleteId === ROOM_REPORTER ? null : row.reporterAthleteId;
+  if (reporter === null && room === null) return undefined;
   return {
     reportId: row.reportId,
-    reporterAthleteId: row.reporterAthleteId,
+    reporterAthleteId: reporter,
     targetAthleteId: row.targetAthleteId,
     reason,
     createdAt: row.createdAt,

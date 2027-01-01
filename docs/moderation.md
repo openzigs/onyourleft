@@ -381,9 +381,9 @@ account, from the report's flag and from its reason, which then reads *In a room
 flag*. The room, the time and how you decided the report stay. Migration 0078 does the same, when
 you update, for accounts erased before it, and undoing it puts nothing back. ⚠️ **What you typed
 yourself stays as you wrote it**: a reason, or the facts of a statement, that repeats a figure keeps
-it, so write *over the room's power limit* and not the number. ⚠️ **An app older than the one
-that came with this cannot read such a report**: while one is open, its Moderation screen shows
-nothing, and says the instance did not answer. Update the app and decide the report there.
+it, so write *over the room's power limit* and not the number. An app up to v0.11.0 shows
+such a report as *from account a-room*, which is nobody's account: the room made it. Nothing else on
+its screen changes, and the report can be decided there.
 
 ⚠️ **Migrating the database back past migration 0007 would delete the log**, so `migrate … down`
 refuses to undo 0007 while the log holds a single entry, and changes nothing.
