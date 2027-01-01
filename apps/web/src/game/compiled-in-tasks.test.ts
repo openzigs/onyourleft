@@ -7,7 +7,8 @@
  * screen.
  *
  * What is held here is what `compile` is handed: every drawn object of the
- * scene exactly once, in the scene's own order and hidden ones too, a few at
+ * scene exactly once, in the scene's own order (what reflects the sky's
+ * photograph before the rest, #4761) and hidden ones too, a few at
  * a time with the scene as their target, with a task between slices, read
  * from the scene as it stands, and nothing once the view has gone. The
  * renderer is a double that writes down each call; the scene is plain
@@ -140,6 +141,29 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
       expect(call.target).toBe(scene);
       expect(call.camera).toBe(CAMERA);
     }
+  });
+
+  it('hands over what reflects the sky’s photograph first, and the rest in the scene’s order — #4761', async () => {
+    // three turns the photograph into a cube map there, and reads that
+    // program back at once: the page waits for every link sent before it.
+    const reflecting = (name: string, mapping: number): Node =>
+      Object.assign(mesh(name), { material: { envMap: { mapping } } });
+    const scene = node('scene', {}, [
+      mesh('ground'),
+      Object.assign(mesh('a wall'), { material: [{ envMap: null }, {}] }),
+      // three's `CubeReflectionMapping`, a cube already, and its `EquirectangularReflectionMapping`.
+      reflecting('a mirror', 301),
+      node('a group', {}, [reflecting('the sky', 303)]),
+      mesh('tree'),
+    ]);
+    await compiledInTasks(compiler, sceneOf(scene), CAMERA, () => false);
+    expect(calls.flatMap((call) => call.prepared)).toEqual([
+      'the sky',
+      'ground',
+      'a wall',
+      'a mirror',
+      'tree',
+    ]);
   });
 
   it('hands over two at a time', async () => {

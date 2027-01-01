@@ -8920,7 +8920,10 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       // program that reflects it, and draws that with a program of its own
       // there and then.
       const early = scene.filter((at) => at < ready);
-      expect(early.length).toBeLessThanOrEqual(1);
+      expect(early).toHaveLength(1);
+      // That one waits for every link sent before it, so it is the first
+      // written but for the one that reflects the cube map.
+      expect(programsAt.filter((at) => at < (early[0] as number)).length).toBeLessThanOrEqual(2);
       expect(early.filter((at) => !within(written, at))).toEqual([]);
       const inTheDraw = programsAt.filter((at) => within(firstDraw, at)).length;
       expect(inTheDraw).toBeLessThanOrEqual(2);

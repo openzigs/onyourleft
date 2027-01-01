@@ -42338,6 +42338,17 @@ class CompileSlice extends Object3D {
   }
 }
 
+/**
+ * Whether preparing `object` has three turn the sky's photograph into a cube
+ * map, which it does the first time a material that reflects it is prepared.
+ */
+function reflectsThePhotograph(object: Object3D): boolean {
+  const worn = (object as Partial<Mesh>).material;
+  const material = (Array.isArray(worn) ? worn[0] : worn) as
+    { readonly envMap?: Texture | null } | undefined;
+  return material?.envMap?.mapping === EquirectangularReflectionMapping;
+}
+
 /** Whether three's `compile` prepares a material for `object`: its own test. */
 function isCompiled(object: Object3D): boolean {
   const kind = object as {
@@ -42362,8 +42373,8 @@ function isCompiled(object: Object3D): boolean {
  * and puts the work down between batches once a slice is spent
  * (`steps.ts` §`LOADING_SLICE_MS`).
  *
- * **The programs are the ones one pass builds, in the order it builds them**:
- * the same objects in the scene's own order, each prepared against the
+ * **The programs are the ones one pass builds**: the same objects in the
+ * scene's own order, but for one put first (below), each prepared against the
  * scene's lights, fog and environment, which `compile` reads from its target.
  * `compiled-in-tasks.test.ts` holds what `compile` is handed, and the browser
  * gate that a prepared view builds no program in its ride
@@ -42373,6 +42384,12 @@ function isCompiled(object: Object3D): boolean {
  * earlier slice has: a rung that changes while this waits swaps meshes and
  * disposes materials, and a list made at the start would then prepare
  * programs for materials nothing draws.
+ *
+ * ⚠️ **What reflects the sky's photograph goes first** — #4761. three draws
+ * the cube map it reflects there and then, with a program of its own that it
+ * reads back at once, and the page waits for every link sent before it. In
+ * the scene's order that was the 56th program of 72, and the one wait left:
+ * 207 to 252 ms of 301 to 323, drawn in software.
  *
  * `sent` is called at the end of every slice that prepared something: the
  * view flushes there (#4761), so that the graphics side links what one slice
@@ -42400,6 +42417,8 @@ export async function compiledInTasks(
       if (isCompiled(object) && !prepared.has(object)) left.push(object);
     });
     if (left.length === 0) return;
+    // A stable sort: the rest keep the scene's order.
+    left.sort((a, b) => Number(reflectsThePhotograph(b)) - Number(reflectsThePhotograph(a)));
     let from = 0;
     do {
       slice.drawn = left.slice(from, from + COMPILE_BATCH);
