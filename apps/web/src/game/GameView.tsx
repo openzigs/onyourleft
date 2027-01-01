@@ -2402,6 +2402,11 @@ function GameScreen({
         setWithLapRace(false);
         setWithDelivery(false);
         changePacer({ on: false });
+      } else {
+        // The device can hold both on (#3369). The group's "off" keeps the pacer
+        // as it is shown too, or the next visit opens with one the rider last
+        // saw off (#5095).
+        changePacer({});
       }
     },
     [changeGroup, changePacer],
