@@ -649,6 +649,10 @@ describe('erasing, against the real store', () => {
         instance: instanceEraser({
           getItem: (key) => kept.get(key) ?? null,
           removeItem: (key) => void kept.delete(key),
+          get length() {
+            return kept.size;
+          },
+          key: (index) => [...kept.keys()][index] ?? null,
         }),
       }),
     );

@@ -106,6 +106,18 @@ describe('instanceEraser', () => {
     expect([...kept.keys()]).toEqual(others);
     expect(eraser.held()).toBe(false);
   });
+
+  it('takes no storage that cannot list its keys: the typecheck refuses one', () => {
+    const getItem = () => null;
+    const removeItem = () => undefined;
+    const key = () => null;
+    // ⚠️ The assertion is `pnpm run typecheck`, which goes red on an unused
+    // directive. Such a storage would read as holding no review.
+    // @ts-expect-error — no `length`.
+    instanceEraser({ getItem, removeItem, key });
+    // @ts-expect-error — no `key`.
+    instanceEraser({ getItem, removeItem, length: 0 });
+  });
 });
 
 describe('main.tsx — no export to call, so its code is read', () => {
