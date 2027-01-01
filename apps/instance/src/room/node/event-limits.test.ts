@@ -158,6 +158,20 @@ describe('one account, one seat on the instance', () => {
     expect(third.client.socket.readyState).toBe(third.client.socket.OPEN);
   });
 
+  it('gives up the seat of the rider who sat down, and of nobody else in the room', async () => {
+    const router = await start({ oneSeatEach: true });
+    const [here, there] = [roomOn(0), roomOn(1)];
+    const bob = await seat(here, 'bob');
+    const first = await seat(there, 'ann');
+    await until(() => router.accountsSeated() === 2, 'both seats known', WAIT_MS);
+    const second = await seat(here, 'ann');
+    expect(second.said).toBe('welcome');
+    expect(await first.client.closed).toEqual({ code: 4006, reason: 'replaced' });
+    expect(await seatsOf('ann', 1)).toEqual([here]);
+    expect(await seatsOf('bob', 1)).toEqual([here]);
+    expect(bob.client.socket.readyState).toBe(bob.client.socket.OPEN);
+  });
+
   it('gives up a seat held for a rider who dropped', async () => {
     const router = await start({ oneSeatEach: true });
     const first = await seat(roomOn(0), 'ann');

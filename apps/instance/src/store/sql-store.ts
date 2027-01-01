@@ -3015,7 +3015,10 @@ export interface SqlStore {
    */
   listEventsKeptBack(now: number, startsBy: number): Promise<readonly EventKeptBack[]>;
   /** #5131: the events that began by `startedBy`, have not ended at `now`, and never had a room. */
-  listEventsNeverOpened(now: number, startedBy: number): Promise<readonly string[]>;
+  listEventsNeverOpened(
+    now: number,
+    startedBy: number,
+  ): Promise<readonly { readonly eventId: string; readonly endsAt: number }[]>;
   /**
    * #5131: an event {@link listEventsNeverOpened} names is over, because there
    * was no place for its room. `false`, changing nothing, for one that has had
@@ -7771,14 +7774,14 @@ function storeOver(
       exclusive(async () => {
         const rows = await db
           .selectFrom('event')
-          .select('id')
+          .select(['id', 'ends_at'])
           .where('state', 'in', ['planned', 'moved'])
           .where('starts_at', '<=', startedBy)
           .where('ends_at', '>', now)
           .where(neverOpened)
           .orderBy('id')
           .execute();
-        return rows.map((row) => row.id);
+        return rows.map((row) => ({ eventId: row.id, endsAt: row.ends_at }));
       }),
 
     endEventNeverOpened: (eventId) =>

@@ -1507,8 +1507,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       /** One that fails is tried again next time, and keeps no other from being done. */
       const attempt = (work: () => Promise<unknown>): Promise<unknown> =>
         work().catch((error: unknown) => logUnhandled(log, null, error));
-      /** Events no room was made for, which had a place when they were asked about. */
-      const hadAPlace = new Set<string>();
+      /**
+       * Events no room was made for, which had a place when they were asked
+       * about, and when each ends. Forgotten then, and not when one is missing
+       * from a round: a clock put back takes it out of one and into the next.
+       */
+      const hadAPlace = new Map<string, number>();
       /**
        * #5131: an event that waited for a place as long as it may, and has
        * none, is over. Each is asked about once, so one that had a place and
@@ -1516,11 +1520,11 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
        */
       const endNeverOpened = async (at: number): Promise<void> => {
         const never = await eventStore.listEventsNeverOpened(at, at - WAITS_FOR_ROOM_SECONDS);
-        for (const eventId of hadAPlace) if (!never.includes(eventId)) hadAPlace.delete(eventId);
-        for (const eventId of never) {
+        for (const [eventId, endsAt] of hadAPlace) if (endsAt <= at) hadAPlace.delete(eventId);
+        for (const { eventId, endsAt } of never) {
           if (hadAPlace.has(eventId)) continue;
           if (router.noPlaceForEvent()) await eventStore.endEventNeverOpened(eventId);
-          else hadAPlace.add(eventId);
+          else hadAPlace.set(eventId, endsAt);
         }
       };
       let checking = false;
