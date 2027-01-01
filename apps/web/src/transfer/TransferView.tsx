@@ -82,6 +82,7 @@ import {
   type ImportProgress,
   type ImportSource,
 } from './import-batch';
+import { openingCompressed } from './compressed-file';
 import { exportArchive } from './export-archive';
 import {
   failureOf,
@@ -708,6 +709,11 @@ function ImportPanel({
     <>
       <p className="oyl-muted">
         Import a FIT, GPX or TCX file — including the bulk export from your Strava account.
+      </p>
+      {/* #5284, draft wording. Apart from the line above, which is ADR 0009 R3's own. */}
+      <p className="oyl-muted">
+        Compressed rides (.gz) are opened for you. A .zip has to be unzipped first: then choose the
+        folder it made.
       </p>
       <div className="oyl-transfer__form">
         <label htmlFor="oyl-import-files" id="oyl-import-files-label">
@@ -2003,21 +2009,23 @@ function sourcesOf(files: FileList | null): readonly ImportSource[] {
   if (files === null) {
     return [];
   }
-  return [...files].map((file) => ({
-    // `webkitRelativePath` is what the folder input above fills in, and it is
-    // the name the rider recognises from their archive —
-    // `activities/2019-01-10_1234567.gpx` rather than a bare filename that a
-    // deep archive repeats. Empty for the plain file picker beside it, in which
-    // case the bare name is the whole of it.
-    //
-    // ⚠️ **Tested for truthiness, not against `''`.** `lib.dom.d.ts` types
-    // `webkitRelativePath` as a `string`, but it is a non-standard attribute
-    // and jsdom does not implement it at all — so `=== ''` is `false` for
-    // `undefined`, and every `File` a test constructs would be imported under
-    // the filename `undefined`, typed as a `string` the whole way down into
-    // `originalFile.key`. The store's own validation is what caught it.
-    fileName: file.webkitRelativePath || file.name,
-    byteLength: file.size,
-    bytes: async () => new Uint8Array(await file.arrayBuffer()),
-  }));
+  return [...files].map((file) =>
+    openingCompressed({
+      // `webkitRelativePath` is what the folder input above fills in, and it is
+      // the name the rider recognises from their archive —
+      // `activities/2019-01-10_1234567.gpx` rather than a bare filename that a
+      // deep archive repeats. Empty for the plain file picker beside it, in which
+      // case the bare name is the whole of it.
+      //
+      // ⚠️ **Tested for truthiness, not against `''`.** `lib.dom.d.ts` types
+      // `webkitRelativePath` as a `string`, but it is a non-standard attribute
+      // and jsdom does not implement it at all — so `=== ''` is `false` for
+      // `undefined`, and every `File` a test constructs would be imported under
+      // the filename `undefined`, typed as a `string` the whole way down into
+      // `originalFile.key`. The store's own validation is what caught it.
+      fileName: file.webkitRelativePath || file.name,
+      byteLength: file.size,
+      bytes: async () => new Uint8Array(await file.arrayBuffer()),
+    }),
+  );
 }

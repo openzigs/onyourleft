@@ -35,6 +35,7 @@ import { bestLapIndex } from '../recording/laps';
 
 import { webCryptoDigest } from './browser';
 import { corpusSource } from './corpus';
+import { openingCompressed } from './compressed-file';
 import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import {
   FAILURE_SENTENCE,
@@ -126,7 +127,10 @@ describe('importActivityFiles — a bulk archive', () => {
       bytesSource('activities.csv', 'name,date\nMorning Ride,2024-01-01\n'),
       corpusSource('zero-length.fit', 'activities/empty.fit'),
       corpusSource('xxe-external-entity.gpx', 'activities/hostile.gpx'),
-      bytesSource('activities/ride-1.fit.gz', new Uint8Array([0x1f, 0x8b, 0x08, 0x00])),
+      // As the Files screen hands it over, and cut short.
+      openingCompressed(
+        bytesSource('activities/ride-1.fit.gz', new Uint8Array([0x1f, 0x8b, 0x08, 0x00])),
+      ),
       bytesSource('README.md', '# my rides\n'),
     ];
 
@@ -143,7 +147,7 @@ describe('importActivityFiles — a bulk archive', () => {
     expect(report.failed).toBe(5);
     expect(report.cancelled).toBe(0);
     expect(named(report.outcomes, 'activities.csv').code).toBe('unsupported-format');
-    expect(named(report.outcomes, 'activities/ride-1.fit.gz').code).toBe('unsupported-format');
+    expect(named(report.outcomes, 'activities/ride-1.fit.gz').code).toBe('compressed-damaged');
     expect(named(report.outcomes, 'README.md').code).toBe('unsupported-format');
     expect(named(report.outcomes, 'activities/empty.fit').code).toBe('undecodable');
     expect(named(report.outcomes, 'activities/hostile.gpx').code).toBe('undecodable');

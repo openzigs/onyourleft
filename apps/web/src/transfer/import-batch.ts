@@ -53,6 +53,7 @@ import {
   type RecordedCourseLap,
 } from '@onyourleft/store';
 
+import { CompressedFileError, nameInside, type CompressedFaultCode } from './compressed-file';
 import type { CourseVerdict } from './course-shaped';
 import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import {
@@ -103,6 +104,7 @@ export type ImportOutcomeKind =
 /** Why a file failed, beyond what the codec itself can say. */
 export type ImportFailureCode =
   | ImportFaultCode
+  | CompressedFaultCode
   /** The file could not be read off the disk at all. */
   | 'unreadable'
   /** It decoded, and the store refused or failed to hold it. */
@@ -124,6 +126,14 @@ export const FAILURE_SENTENCE: Readonly<Record<ImportFailureCode, string>> = {
   'no-timestamped-samples': 'This file has no times in it, so it isn’t a ride this app can read.',
   'too-many-samples': 'This ride is longer than this app can import.',
   'too-large': 'This file is larger than this app can import.',
+  // #5284, draft wording for the maintainer.
+  archive:
+    'This is a .zip archive, not a ride. Unzip it on your device first, then choose the files or the folder from it.',
+  'compressed-damaged':
+    'This compressed file is empty, damaged or incomplete, so the ride in it could not be read.',
+  'compressed-twice':
+    'This file was compressed twice. Unpack it on your device first, then choose the file from it.',
+  'opens-too-large': 'The file in this compressed file is larger than this app can import.',
   unreadable: 'This file could not be read from your device. Choose it again and retry.',
   'not-stored': 'This ride could not be saved on this device, so nothing was imported.',
 };
@@ -378,6 +388,7 @@ async function importOne(
   try {
     bytes = await source.bytes();
   } catch (error: unknown) {
+    if (error instanceof CompressedFileError) return failure(source, error.code, error.message);
     // Separate from a decode failure on purpose. "This file could not be read"
     // is a permission or a removed drive and the rider's next step is
     // different from "this file is not an activity file".
@@ -388,7 +399,7 @@ async function importOne(
   let ride: ImportedRide;
   try {
     sha256 = await options.digest(bytes);
-    ride = readActivityFile(source.fileName, bytes);
+    ride = readActivityFile(nameInside(source.fileName), bytes);
   } catch (error: unknown) {
     if (error instanceof ActivityImportError) {
       return failure(source, error.code, error.message, error.course);
