@@ -50,6 +50,8 @@ import {
 } from '@onyourleft/domain';
 import type { PrivacyZoneRecord, Samples } from '@onyourleft/store';
 
+import { POSITION_GAP_SECONDS } from '../transfer/track-distance';
+
 /**
  * How far the trim radius is jittered, as a fraction of the zone's radius.
  *
@@ -125,9 +127,10 @@ export interface SharedTrack {
   /**
    * The emitted runs, in order.
    *
-   * More than one means the ride passed through a zone and came back out; the
-   * break between two segments is a **gap** and ADR 0004 decision B requires a
-   * renderer never to join across it. A chord drawn across that gap has a
+   * More than one means the recording has a hole in it ({@link gapSeconds}), or
+   * the ride passed through a zone and came back out. The break between two
+   * segments is a **gap** and ADR 0004 decision B requires a renderer never to
+   * join across it. A chord drawn across that gap has a
    * perpendicular bisector through the zone's centre, which hands an observer
    * the thing the zone exists to hide.
    */
@@ -178,6 +181,43 @@ export interface SharedTrackInput {
 }
 
 /**
+ * How many seconds from one fix to the next are a hole in this ride's track,
+ * and not its ordinary spacing — #5297.
+ *
+ * The stored series has a slot a second, and a file with a point every five
+ * seconds leaves four of every five empty. Until #5297 each empty slot ended
+ * the line, so such a ride was all single points and nothing of it was drawn.
+ *
+ * **Twice the ride's own spacing**: long enough to have lost a fix. For a ride
+ * with a point a second that is any empty slot, as it always was, so a tunnel
+ * or a pause breaks a recorded ride's line exactly where it did. The spacing is
+ * the step that nine in ten of the ride's are no longer than, not the median: a
+ * recorder that writes only when something changes takes short steps in a bend
+ * and long ones on a straight, and the straights are ridden too.
+ *
+ * Never more than {@link POSITION_GAP_SECONDS}, past which an import's distance
+ * counts a hole as well.
+ *
+ * ⚠️ **Not for a track that a privacy zone is applied to.** See {@link sharedTrack}.
+ */
+function gapSeconds(
+  latitude: Samples<'latitude'> | undefined,
+  longitude: Samples<'longitude'> | undefined,
+  length: number,
+): number {
+  const steps: number[] = [];
+  let last: number | undefined;
+  for (let index = 0; index < length; index += 1) {
+    if (latitude?.[index] === undefined || longitude?.[index] === undefined) continue;
+    if (last !== undefined) steps.push(index - last);
+    last = index;
+  }
+  steps.sort((a, b) => a - b);
+  const spacing = steps[Math.floor((steps.length - 1) * 0.9)] ?? 1;
+  return Math.min(2 * spacing, POSITION_GAP_SECONDS + 1);
+}
+
+/**
  * The track a shared copy of this ride would carry.
  *
  * A point is withheld when it lies within any zone's jittered trim radius. A
@@ -208,6 +248,11 @@ export async function sharedTrack(input: SharedTrackInput): Promise<SharedTrack>
     })),
   );
 
+  // ⚠️ With a zone applied, any empty second ends the line, as it always did:
+  // a step over empty seconds can cross a zone with no fix inside it, and a line
+  // drawn over it would go through the zone (ADR 0004 decision B item 2). So
+  // only a track that nothing is withheld from is joined by its own spacing.
+  const gap = zones.length > 0 ? 2 : gapSeconds(latitude, longitude, length);
   const segments: TrackSegment[] = [];
   let current: TrackPoint[] = [];
   let trimmedPoints = 0;
@@ -224,9 +269,8 @@ export async function sharedTrack(input: SharedTrackInput): Promise<SharedTrack>
     const lat = latitude?.[index];
     const lon = longitude?.[index];
     if (lat === undefined || lon === undefined) {
-      // A gap in the stored track is a gap in the emitted one. Not counted as
-      // trimmed: nothing was withheld, there was never a reading.
-      closeSegment();
+      // Not counted as trimmed: nothing was withheld, there was never a
+      // reading. Whether it is a gap is known at the next fix.
       continue;
     }
     const position = geographicPosition(lat, lon);
@@ -237,7 +281,11 @@ export async function sharedTrack(input: SharedTrackInput): Promise<SharedTrack>
     }
     const previous = current.at(-1);
     if (previous !== undefined) {
-      distance += distanceBetween(previous.position, position);
+      if (index - previous.index >= gap) {
+        closeSegment();
+      } else {
+        distance += distanceBetween(previous.position, position);
+      }
     }
     current.push({ index, position });
   }

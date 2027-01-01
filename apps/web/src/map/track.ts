@@ -7,7 +7,7 @@
  *
  * The runs this converts come from `detail/privacy.ts`'s `sharedTrack`, and
  * they come from it **for the owner's own whole track too** — called with no
- * zones, it trims nothing and splits only where the stored stream has a gap.
+ * zones, it trims nothing and splits only where the recording has a hole.
  * That is deliberate rather than convenient: it means the plain path and the
  * privacy path cannot diverge, so a future change to how a gap is decided
  * cannot fix one and leave the other drawing a line across a tunnel.
@@ -75,11 +75,11 @@ export interface TrackFeature {
  * an empty one centred on wherever a default put it. #63's first criterion is
  * that exact failure, and #50 already answers it for the no-GPS case.
  *
- * A run of one point becomes a two-position line at the same coordinate. It is
- * valid GeoJSON — a `LineString` needs two positions — and a round line cap
- * draws it as a dot, which is the same choice `detail/TraceChart.tsx` makes for
- * an isolated reading and for the same reason: dropping it would be this
- * function deciding a real fix is noise.
+ * A run of one point becomes a two-position line at the same coordinate, which
+ * is valid GeoJSON: a `LineString` needs two positions. ⚠️ **The map draws
+ * nothing for it** (#5297, measured in Chromium): MapLibre leaves a line of no
+ * length out, whatever its cap. It is kept because {@link trackBounds} fits the
+ * map to it, and so that a ride of one fix still has a map.
  */
 export function trackGeometry(segments: readonly TrackSegment[]): TrackGeometry | undefined {
   const coordinates: MapPosition[][] = [];
