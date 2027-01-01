@@ -167,7 +167,9 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   workflow may name (`WF002`); the job never runs on a pull request. Since #4272 (owner ruling
   2026-12-22) the workflow also runs every Monday: a GHCR referrer list that lost a VEX document
   still verifies, and only a mirror run finds that and writes the list again, so without a schedule
-  it waited for the next push to the mirror's paths. A same-repository pull request
+  it waited for the next push to the mirror's paths. Since #4659 a run that fails opens an issue, or
+  comments on the open one (its `report` job: `issues: write` alone, no checkout, never in the mirror's
+  environment), and `mirror-dhi-image.test.sh` pins the schedule and that job. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
   fails any workflow that names the credential and has a `pull_request` trigger of either kind.
   Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
