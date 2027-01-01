@@ -6247,14 +6247,10 @@ const GHOST_SPEED_HALF_WINDOW_SECONDS = 0.5;
  * past its far end — it is `fallback`, the segment's heading, unturned.
  */
 function facingAt(
-  corridor: RoadCorridor,
-  atDistance: number,
+  { rear, front }: WheelsOnRoad,
   across: Across,
   fallback: { readonly headingX: number; readonly headingZ: number },
 ): { readonly headingX: number; readonly headingZ: number } {
-  const half = BICYCLE_LENGTH_METRES / 2;
-  const rear = placeOnCorridor(corridor, atDistance - half);
-  const front = placeOnCorridor(corridor, atDistance + half);
   const dx = front.x - rear.x;
   const dz = front.z - rear.z;
   const chord = Math.hypot(dx, dz);
@@ -6267,6 +6263,36 @@ function facingAt(
   const cos = Math.cos(turn);
   const sin = Math.sin(turn);
   return { headingX: roadX * cos - roadZ * sin, headingZ: roadZ * cos + roadX * sin };
+}
+
+/** Where the road is under a bicycle's two wheels, and how far apart along it those are. */
+interface WheelsOnRoad {
+  readonly rear: CorridorPlacement;
+  readonly front: CorridorPlacement;
+  /** Metres ridden from one to the other: a bicycle's length, and less at the corridor's ends. */
+  readonly apart: number;
+}
+
+function wheelsOnRoad(corridor: RoadCorridor, atDistance: number): WheelsOnRoad {
+  const rear = clampedTo(corridor, atDistance - BICYCLE_LENGTH_METRES / 2);
+  const front = clampedTo(corridor, atDistance + BICYCLE_LENGTH_METRES / 2);
+  return {
+    rear: placeOnCorridor(corridor, rear),
+    front: placeOnCorridor(corridor, front),
+    apart: front - rear,
+  };
+}
+
+/**
+ * How much the drawn road rises for each metre ridden under a bicycle — #5026:
+ * between the places {@link facingAt} faces it by, so it slides past a corridor
+ * point with no step either. ⚠️ Over the metres RIDDEN between them, and not
+ * the straight line, which a tight bend all but closes: that read a steady
+ * 10 % as 50 in a hairpin of 2 m. Nought past the corridor's end and on a
+ * one-point corridor. @see RiderMarker.roadRise
+ */
+function roadRiseAt({ rear, front, apart }: WheelsOnRoad): number {
+  return apart < 1e-9 ? 0 : (front.y - rear.y) / apart;
 }
 
 /**
@@ -6313,6 +6339,7 @@ function markerAt(
       z,
       headingX: facing.headingX,
       headingZ: facing.headingZ,
+      roadRise: roadRiseAt(wheelsOnRoad(corridor, atDistance)),
       lean: roll.bicycle,
       bodyLean: roll.body,
       pedalling: motion.pedalling,
@@ -6345,7 +6372,8 @@ function markerAt(
   // (#1995's review on the owner's course). A pure function of distance, so
   // frame-rate independent, and every rider's marker is placed here, bots
   // included.
-  const facing = facingAt(corridor, atDistance, across, road);
+  const wheels = wheelsOnRoad(corridor, atDistance);
+  const facing = facingAt(wheels, across, road);
   // #499: across the road along its own normal, `(−headingZ, headingX)` —
   // the rider's right, on the screen and since #583 on the map (it was called
   // the left until then) — and at the road's
@@ -6357,6 +6385,7 @@ function markerAt(
     z: at.z + road.headingX * lateral,
     headingX: facing.headingX,
     headingZ: facing.headingZ,
+    roadRise: roadRiseAt(wheels),
     lean: roll.bicycle,
     bodyLean: roll.body,
     pedalling: motion.pedalling,

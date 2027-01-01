@@ -538,6 +538,7 @@ import {
   CASTS_CONTACT_SHADOW,
   CONTACT_SHADOW_DARKNESS,
   CONTACT_SHADOW_LIFT_METRES,
+  onTheSlope,
   placeContactShadow,
   sunThrowPerMetre,
   type ContactShadow,
@@ -5327,7 +5328,9 @@ export class ContactShadowBelt {
       this.#position.set(shadow.x, shadow.y, shadow.z);
       this.#turn.setFromAxisAngle(this.#up, shadow.yaw);
       this.#stretch.set(shadow.halfAcross, 1, shadow.halfAlong);
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#stretch));
+      this.#matrix.compose(this.#position, this.#turn, this.#stretch);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       slot += 1;
     }
     this.#mesh.count = slot;
@@ -5342,6 +5345,9 @@ export class ContactShadowBelt {
     this.#material.dispose();
   }
 }
+
+/** Where the realistic bicycle's two hubs are along it. */
+const AERO_HUBS_Z = [AERO_REAR_HUB_Z, AERO_FRONT_HUB_Z] as const;
 
 /** The blob's instance attribute: how much of its rider is faded out — #2596. */
 const BLOB_FADED_ATTRIBUTE = 'oylFaded';
@@ -5633,7 +5639,9 @@ export class RiderSilhouetteBelt {
       }
       this.#position.set(marker.x, marker.y + CONTACT_SHADOW_LIFT_METRES, marker.z);
       this.#turn.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
-      this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#unit));
+      this.#matrix.compose(this.#position, this.#turn, this.#unit);
+      onTheSlope(this.#matrix.elements, marker);
+      this.#mesh.setMatrixAt(slot, this.#matrix);
       this.#throws.setXYZW(slot, this.#throw.x, this.#throw.z, faded, 0);
       slot += 1;
     }
@@ -27123,8 +27131,8 @@ export class RealisticRiderBelt {
     rider.root.visible = false;
     const triangles = new Float32Array(corners);
     return {
-      day: softenedSilhouette(triangles, DAY_RIM),
-      dusk: softenedSilhouette(triangles, DUSK_RIM),
+      day: softenedSilhouette(triangles, DAY_RIM, AERO_HUBS_Z),
+      dusk: softenedSilhouette(triangles, DUSK_RIM, AERO_HUBS_Z),
     };
   }
 
