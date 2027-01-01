@@ -944,6 +944,7 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['nothing that matches', () => signInsPage(NO_SIGN_INS, { country: 'FR' })],
     ['riders’ not kept here', () => signInsPage({ ...NO_SIGN_INS, kept: false, countries: false })],
     ['unreadable', () => signInsPage({ kind: 'unreadable' })],
+    ['read and not shown', () => signInsPage({ kind: 'not-shown' })],
   ],
   '/admin/audit': [
     ['the newest page', () => auditPage(AUDIT_SHOWN)],

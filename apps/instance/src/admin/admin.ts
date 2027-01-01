@@ -246,9 +246,9 @@ import {
 } from './rider-changes.ts';
 import { riderPath, type Closing } from './rider-closing.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
-import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
+import { auditBody, AUDIT_HEADING } from './audit-page.ts';
 import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
-import { signInsAsked, signInsBody, type SignInsShown, type SignInsView } from './sign-ins-page.ts';
+import { signInsAsked, signInsBody, type SignInsShown } from './sign-ins-page.ts';
 import {
   AfterEntryError,
   AUDIT_DATA_ROUTE,

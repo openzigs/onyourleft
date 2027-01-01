@@ -243,8 +243,10 @@ const counted = (n: number, one: string, many: string): string =>
 
 function list(view: SignInsView): string {
   const { shown, query } = view;
-  if (shown.kind === 'unreadable') return `<p class="problem">${SIGN_INS_UNREADABLE_TEXT}</p>`;
-  if (shown.kind === 'not-shown') return `<p class="problem">${SIGN_INS_NOT_SHOWN_TEXT}</p>`;
+  if (shown.kind !== 'page') {
+    const text = shown.kind === 'unreadable' ? SIGN_INS_UNREADABLE_TEXT : SIGN_INS_NOT_SHOWN_TEXT;
+    return `<p class="problem">${text}</p>`;
+  }
   const read = `<span class="hint">Read ${readableMoment(inSeconds(shown.readAt))}.</span>`;
   const narrowed = addressOf({ ...query, after: null }, null) !== '/admin/sign-ins';
   const first =
