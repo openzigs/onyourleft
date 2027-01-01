@@ -125,6 +125,10 @@ async function connected(
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => void map.set(key, value),
     removeItem: (key) => void map.delete(key),
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
   };
   const ensure = () => store.write(async (open) => ensureLocalAthlete(open, NOW));
   const signingKey = () =>
@@ -320,7 +324,13 @@ describe('the statements of reasons about this rider (#910)', () => {
   it('sends nothing on a device connected to no instance', async () => {
     const send = vi.fn() as unknown as InstanceSend;
     const port = createStatementsPort({
-      storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+        length: 0,
+        key: () => null,
+      },
       loadedFrom: LOADED_LOCALLY,
       ensureLocalAthlete: () => Promise.resolve(),
       signingKey: () => Promise.reject(new Error('no key is asked for')),
@@ -417,7 +427,13 @@ describe('a SUSPENDED rider takes their data out and deletes their account (#151
   it('sends nothing on a device connected to no instance', async () => {
     const send = vi.fn() as unknown as InstanceSend;
     const port = createStatementsPort({
-      storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+        length: 0,
+        key: () => null,
+      },
       loadedFrom: LOADED_LOCALLY,
       ensureLocalAthlete: () => Promise.resolve(),
       signingKey: () => Promise.reject(new Error('no key is asked for')),

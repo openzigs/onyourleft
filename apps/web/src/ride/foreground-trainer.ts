@@ -30,8 +30,10 @@
  * a release's #2348 step-down, written before the Stop. So does
  * `RELEASE_FLAT_ROAD`, the release's ease after a gradient — and only that
  * flat road: a workout's free stretch (`FLAT_ROAD`) is held like any other
- * setpoint (owner, 2026-12-15). A Stop sent from the background lets
- * resistance go; holding it would keep the rider on the last target.
+ * setpoint (owner, 2026-12-15). The steps a release takes up from a descent
+ * are held too, and it then ends with that one flat road and its Stop. A Stop
+ * sent from the background lets resistance go; holding it would keep the rider
+ * on the last target.
  *
  * ⚠️ **What the trainer does meanwhile is hold its last target**, and that is
  * the trade D-15 makes: a stalled rider gets no relief written from the

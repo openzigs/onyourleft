@@ -1001,3 +1001,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   D-2.9: that the answer at a wrong address gives the right one**, and the same words in D-2's table
   ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). **Accepted** by the maintainer on that
   date. The rest of D-2.9 stands. This entry only points there. The body above is not edited.
+- **2026-12-30** — **[ADR 0132](0132-how-the-riders-pages-log-count-and-ask-again.md) changes parts
+  of D-2, D-2.10, D-6 and D-7** ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): how a day's look-ups are
+  counted and what the phone is told, that Accounts and Rooms are logged whatever the setting says, the order of
+  an entry and its read, a withdrawn consent, the owner's own account, and that a decision with a passkey check of its own does not wait
+  for the one reading needs. **Accepted** by the maintainer on 2026-12-31. The rest of those parts stands.
+  This entry only points there. The body above is not edited.

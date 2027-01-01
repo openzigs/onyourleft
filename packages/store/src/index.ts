@@ -20,7 +20,9 @@ export type {
   ActivityOrder,
   AthleteDeletionCounts,
   AthleteHoldings,
+  ActivityListEntry,
   ListActivitiesOptions,
+  OnUnreadable,
   SortDirection,
   WriteCondition,
 } from './activity-store';

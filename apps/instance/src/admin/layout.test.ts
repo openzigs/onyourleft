@@ -29,7 +29,7 @@ import {
   type RoomAnswer,
   type ShellView,
 } from './pages.ts';
-import { ADMIN_STYLE } from './style.ts';
+import { ADMIN_SHEET, ADMIN_STYLE } from './style.ts';
 import { ADMIN_COLOURS, colourProperty } from './tokens.ts';
 
 const ROOMS: readonly RoomAnswer[] = [
@@ -162,6 +162,7 @@ describe('a change is drawn with the app’s button kinds; one hard to undo is d
       registrations: [
         { athleteId: 'a1', displayName: 'Sam', createdAt: 1_763_100_000, adultConfirmed: true },
       ],
+      waiting: { total: 1, page: 1 },
       strength: 'passkey',
       csrf,
       notice: null,
@@ -254,6 +255,14 @@ const declarations = (selector: string): string => {
 };
 
 describe('/admin/admin.css (#2771)', () => {
+  it('holds the rules of one rider’s page (#5119), which the public pages do not', () => {
+    expect(ADMIN_SHEET.startsWith(ADMIN_STYLE)).toBe(true);
+    const own = ADMIN_SHEET.slice(ADMIN_STYLE.length);
+    expect(own).toContain('.closing:not([data-tall]) { position: sticky;');
+    expect(own).toMatch(/\.closing a, \.reach a \{[^}]*min-height: var\(--admin-target\)/);
+    expect(own).not.toMatch(/url\(|@import|@font-face|https?:|\/\//);
+  });
+
   it('asks for nothing of its own: no font file, no import, no other origin', () => {
     expect(ADMIN_STYLE).not.toMatch(/url\(|@import|@font-face|https?:|\/\//);
   });

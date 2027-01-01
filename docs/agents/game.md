@@ -107,9 +107,16 @@ the trainer does not confirm is told as `workout/session.ts` §`STEP_DOWN_UNCONF
 released_. ⚠️ **Since 2026-12-15 every release does, not only a workout's: the owner reversed the end-of-ride
 retention above.** `beginRelease` writes the ease itself on every path — _End ERG_, a game ride ending
 by button, by navigating away or by a fault, stopping a ride, Forget, `dispose`, a workout's end —
-chosen by what this app last wrote to that device so it never raises resistance: a `0x11` flat road
+chosen by what this app last wrote to that device: a `0x11` flat road
 after a gradient, the floor after an ERG target (never above it, never above
-`workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. The ease waits about a second
+`workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. ⚠️ **After a descent the flat road
+is the heavier of the two**, so the release first walks up to it on the controller's tick, 2 % a second
+by the domain's `limitGradeChange`, and the ride is saved without waiting for it; a gradient or a target
+asked for meanwhile goes out after the Stop. A walk that cannot go on (the page hidden, `dispose`, a step
+refused or unanswered) sends the flat road and the Stop at once; one cut off by a lost link or lost
+control owes the trainer its Stop (`controller.ts` §`endTheWalkOnALoss`), and the next ride's first
+gradient is walked from the lowest grade the trainer may still hold, not from flat (§`heldSinceLoss`,
+which `gradient.ts` reads as `startsFrom`). The ease waits about a second
 for its answer, and a refused floor is followed by a flat road and a second Stop. One place, so no
 way out of a ride can skip it; `controller.test.ts` §"every way a ride or a trainer mode ends leaves
 the trainer easy to pedal" reads each from the simulated machine.

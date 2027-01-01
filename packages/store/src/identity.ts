@@ -55,7 +55,7 @@ import {
 
 import { StoreDecodeError } from './errors';
 import { activityId, athleteId, type ActivityId, type AthleteId } from './ids';
-import { decodedNumber, decodedString } from './persisted';
+import { decoded, decodedId, decodedNumber, decodedString } from './persisted';
 
 /**
  * The athlete's identity on this device.
@@ -147,11 +147,15 @@ export function fromPersistedDeviceKey(row: PersistedDeviceKey): DeviceKeyRecord
     throw new StoreDecodeError('deviceKey.privateKey must be a private CryptoKey');
   }
   return {
-    athleteId: athleteId(decodedString('deviceKey.athleteId', row.athleteId)),
+    athleteId: decodedId('deviceKey.athleteId', row.athleteId, athleteId),
     algorithm: SIGNATURE_ALGORITHM,
     publicKey: decodedString('deviceKey.publicKey', row.publicKey),
     privateKey: row.privateKey,
-    createdAt: unixSeconds(decodedNumber('deviceKey.createdAt', row.createdAt)),
+    createdAt: decoded(
+      'deviceKey.createdAt',
+      decodedNumber('deviceKey.createdAt', row.createdAt),
+      unixSeconds,
+    ),
   };
 }
 
@@ -204,9 +208,13 @@ export function fromPersistedTrimKey(row: PersistedTrimKey): TrimKeyRecord {
     throw new StoreDecodeError('trimKey.key must be a secret HMAC CryptoKey');
   }
   return {
-    athleteId: athleteId(decodedString('trimKey.athleteId', row.athleteId)),
+    athleteId: decodedId('trimKey.athleteId', row.athleteId, athleteId),
     key: row.key,
-    createdAt: unixSeconds(decodedNumber('trimKey.createdAt', row.createdAt)),
+    createdAt: decoded(
+      'trimKey.createdAt',
+      decodedNumber('trimKey.createdAt', row.createdAt),
+      unixSeconds,
+    ),
   };
 }
 
@@ -227,8 +235,8 @@ export function fromPersistedActivityRecord(row: PersistedActivityRecord): Store
     );
   }
   return {
-    activityId: activityId(decodedString('activityRecord.activityId', row.activityId)),
-    athleteId: athleteId(decodedString('activityRecord.athleteId', row.athleteId)),
+    activityId: decodedId('activityRecord.activityId', row.activityId, activityId),
+    athleteId: decodedId('activityRecord.athleteId', row.athleteId, athleteId),
     record: parsed.record,
   };
 }

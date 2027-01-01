@@ -141,12 +141,12 @@ export interface ImportOutcome {
    * Whether this file looked like a **course** rather than a ride — #232, and
    * `course-shaped.ts` for the rule.
    *
-   * Carried on **every** kind of outcome that decoded a GPX, including
+   * Carried on **every** kind of outcome that decoded a file, including
    * `duplicate` and `failed`, and that is the point of putting it here rather
    * than on {@link ImportedRide} alone: the two outcomes a rider most needs
    * the offer on are the file that was refused for having no times — which is
    * what a planner exports — and the file they already imported as a ride
-   * yesterday. `undefined` where there was no decoded GPX behind the row.
+   * yesterday. `undefined` where there was no decoded file behind the row.
    */
   readonly course: CourseVerdict | undefined;
   /**

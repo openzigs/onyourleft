@@ -200,7 +200,7 @@ describe('activity encode and decode', () => {
   it('rejects a missing visibility rather than defaulting it', () => {
     const row = { ...toPersistedActivity(ACTIVITY) } as Partial<PersistedActivity>;
     delete row.visibility;
-    expect(() => fromPersistedActivity(row as PersistedActivity)).toThrow(StoreValidationError);
+    expect(() => fromPersistedActivity(row as PersistedActivity)).toThrow(StoreDecodeError);
   });
 
   it('rejects half an original-file reference in either direction', () => {

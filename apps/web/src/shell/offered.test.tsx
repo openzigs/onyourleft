@@ -238,6 +238,22 @@ describe.each(PLATFORMS)('#1780 — on %s', (platform) => {
     expect(headings()).toContain('Storage');
   });
 
+  it('Settings → You says where the weight and the rider go only where an instance is offered — #5232', async () => {
+    await open('settings', platform);
+    await go(hrefForSettingsGroup('you'));
+    // Written out: Android and the browser say these word for word.
+    for (const sentence of [
+      'Joining a private room sends it to that room’s instance, and asking for a ride analysis sends it to the model you chose. A ride you sync with an instance carries your power per kilogram.',
+      'Other riders in a room see the rider you chose.',
+    ]) {
+      expect(text().includes(sentence), sentence).toBe(!hidden);
+    }
+    // What holds everywhere stays, under each heading.
+    expect(headings()).toEqual(expect.arrayContaining(['Your weight', 'Your rider']));
+    expect(text()).toContain('It is stored on this device with your rides.');
+    expect(text()).toContain('One choice for both: the rider you are drawn as');
+  });
+
   it('About links to an instance only where one is offered', async () => {
     await open('about', platform);
     // #5059: that sentence is the browser copy's alone.

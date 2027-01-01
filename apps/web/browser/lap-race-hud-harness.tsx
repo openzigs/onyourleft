@@ -535,6 +535,9 @@ function Corner(): JSX.Element {
             heartRate={{ value: 168, live: true }}
             movingSeconds={MOVING_SECONDS}
             elapsedSeconds={MOVING_SECONDS}
+            // #5027: a pacer, whose gap is the reading that takes a row here. With
+            // nobody chased the list may fit whole, and then there is no scroll to hold.
+            chases={CHASES.filter((chase) => chase.to === 'bot')}
             paused={false}
             onPause={() => undefined}
             onEnd={() => undefined}

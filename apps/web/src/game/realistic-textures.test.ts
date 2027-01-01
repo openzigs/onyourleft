@@ -4426,8 +4426,12 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     };
     // The road more than 0.9 covered in the shadow approved on 2026-11-28,
     // measured the same way on `main` at d392e176f, by the rider's heading.
+    // ⚠️ At 45° the sun is in line with the bicycle and that build drew 2.10 m²:
+    // it spread 32 reads over the rider's whole height and missed about half of
+    // its own shape. What it meant is here instead, its shape read 800 times.
     const APPROVED = [
       [0, 6.22],
+      [45, 3.86],
       [90, 6.19],
       [135, 5.59],
       [180, 6.29],
@@ -4442,7 +4446,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
       expect(share, `heading ${String(heading)}°`).toBeLessThan(1.1);
     }
     // THE CONTROL, and the defect: the day's rim under the same sun keeps a third of it.
-    expect(solid(day, APPROVED[1][0]) / APPROVED[1][1]).toBeLessThan(0.5);
+    expect(solid(day, 90) / 6.19).toBeLessThan(0.5);
   });
 
   it('casts none for the ghost, and none under a sun on the horizon', async () => {
