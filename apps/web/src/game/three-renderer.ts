@@ -7715,8 +7715,8 @@ export class HorizonRing {
    * Centres the ring on the camera, and colours it from this frame's world
    * and `horizon` — the colour the view's fog is this frame, in linear light.
    *
-   * `crestFloor` is the lowest any crest is drawn, in local metres, reached by
-   * lifting the whole ridge so its shape is kept: nothing in
+   * `crestFloor` is where the lowest crest is drawn, in local metres, reached by
+   * moving the whole ridge, up or down (#5026), so its shape is kept: nothing in
    * the stylised world, and in the realistic world the photograph's own
    * skyline (`realistic-light.ts` §`skylineCrestFloor`, #544) — which follows
    * the eye and binds on practically every realistic frame, so there the
@@ -7754,7 +7754,7 @@ export class HorizonRing {
     if (this.#built !== relief || this.#floor !== crestFloor) {
       this.#built = relief;
       this.#floor = crestFloor;
-      // #544: the WHOLE ridge is lifted until its lowest crest meets the
+      // #544: the WHOLE ridge is moved until its lowest crest meets the
       // floor, never each crest clamped to it — clamping flattened every low
       // crest onto one level line, which is a hard straight edge of its own.
       const lift = ridgeLift(relief.tops, crestFloor);

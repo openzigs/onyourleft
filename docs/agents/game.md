@@ -2569,7 +2569,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         walked once a 5 m place of the camera, not a frame. `horizonRelief` takes the
                         mask and the camera, and `horizonTop` is the one crest
                         the ring draws and the browser probe aims at. The
-                        realistic crest floor (#544) still holds it at 5°
+                        realistic crest floor (#544) still holds it at 5°,
+                        and since #5026 it brings the whole ridge DOWN to 5°
+                        too: at the foot of a long climb the route's own
+                        heights stood it 26 to 44° high, over the whole sky
     src/game/waterways.ts
                         water and bridges (#459) — a stream at every valley
                         floor of the route's own elevation, a lake beside a
