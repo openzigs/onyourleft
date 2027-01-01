@@ -14424,20 +14424,27 @@ html:has(.oyl-open-world__go) {
  * Under 49 rem, the owner's full-screen room, so full screen the two stay
  * stacked as the owner saw them in #3371. ⚠️ A 4:3 tablet full screen,
  * 1024×768, has 752 px of room and so has the pair in one row too, with
- * nothing else changed. On a group ride only, and only
- * on a tablet on its side: `container-type: size` contains the HUD's layout,
+ * nothing else changed.
+ *
+ * **Held upright, at any height (#5029).** With sounds on, a row for *Sit in*
+ * made the actions panel 375 px tall and put its top over the leaning rider:
+ * 40 px at 820×1180, 31 px at 1032×1376. In one row with *Pull off left* it is
+ * 52 px shorter. *Pause* and *End ride* come down with the panel's top; no
+ * control is hidden, and none moves sideways but *Sit in*.
+ *
+ * On a group ride only: `container-type: size` contains the HUD's layout,
  * and every other ride keeps the HUD it had. Its size is the stage's, never
  * its content's (`position: absolute; inset: 0` above), so the containment
  * changes no box. Taller than 30 rem, because the phone's rule already holds
  * below it.
  */
-@media (min-width: 46rem) and (height > 30rem) and (orientation: landscape) {
+@media (min-width: 46rem) and (height > 30rem) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] {
     container: oyl-hud / size;
   }
 }
 
-@container oyl-hud (height < 49rem) {
+@container oyl-hud (height < 49rem) or (orientation: portrait) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
     grid-template-columns: repeat(2, max-content);
     column-gap: var(--oyl-space-sm);
@@ -14458,6 +14465,19 @@ html:has(.oyl-open-world__go) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item > .oyl-hud__pull-off ~ button {
     grid-column: 2;
     grid-row: 1;
+  }
+}
+
+/* #5029: and upright it keeps only the panel's own 8 px gap under *Pause*, as
+   in a room's lap race on a phone (§"#1912"): with 24 px
+   safe areas at 820×1180 the panel's top was still 4 px over the rider.
+   ⚠️ And the second column is what the panel has left, never the widest row's
+   own width: the touch lock's sentence spans both, and in a `max-content`
+   track it ran off the screen on one line and took *Sit in* with it. */
+@container oyl-hud (orientation: portrait) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    grid-template-columns: max-content 1fr;
+    margin-block-start: 0;
   }
 }
 
@@ -18558,11 +18578,11 @@ html:has(.oyl-open-world__go) {
  * at 768×1024 it measured 13 px under the rider with no insets, which a
  * gesture bar's inset would take, so a tablet that short keeps it hidden.
  *
- * Under 51 rem wide only, the upright templates' three-column range
- * (§"THE HUD'S TEXT SIZE" §"Upright"). From 51 to 60 rem wide, an upright
- * 820×1180, 834×1194 or 900×1100, the larger text sizes' actions column is
- * 132 to 212 px, its cells 27 to 54 px, and every value ran over the next
- * one (PR #2413's review), so a tablet that wide upright keeps it hidden.
+ * Under 51 rem wide only. From 51 to 60 rem, upright at 820×1180 or 834×1194,
+ * it is not drawn, since the strip was measured at 800×1280 alone. The first
+ * reason has gone: the larger text sizes' second column was 132 to 212 px and
+ * every value ran over the next one (PR #2413's review), and since #5025 the
+ * actions panel uses the whole row, 320 px at every text size.
  *
  * A phone held upright is not given it (§"Anywhere else" above): between the
  * leaning rider and the actions panel there are 135 px at 412×915, 115 at
@@ -19148,6 +19168,26 @@ html:has(.oyl-open-world__go) {
   }
 }
 
+/* And *Elapsed* gets a track as wide as `9:59:59`, 135.2 px (#5029): it falls
+   in the fourth, cut for *Distance*, and ran 6 to 11 px over *Clock*. From
+   60 rem wide it falls in the first of three columns, 15 px over at 960 px
+   wide: there the tab gives its own column's spare width to the readings. */
+@media (min-width: 46rem) and (width < 60rem) and (min-height: 50rem) and (orientation: portrait) {
+  .oyl-game--riding
+    .oyl-hud:has(> .oyl-hud__fields--primary.oyl-hud__panel--collapsed)
+    > .oyl-hud__fields--secondary.oyl-hud__panel {
+    grid-template-columns:
+      minmax(6.875rem, 1fr) minmax(7.25rem, 1fr) minmax(9.625rem, 1fr) minmax(8.5rem, 1fr)
+      minmax(6.25rem, 1fr) minmax(5rem, 7.25rem);
+  }
+}
+
+@media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait) {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--primary.oyl-hud__panel--collapsed) {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  }
+}
+
 @media (min-width: 46rem) and (min-height: 47rem) and (height < 50rem) {
   .oyl-game--riding
     .oyl-hud:has(> .oyl-hud__fields--secondary.oyl-hud__panel--collapsed)
@@ -19187,8 +19227,9 @@ html:has(.oyl-open-world__go) {
  *   at 800×1280: a row of four left this panel 146 px at 834. Narrower than
  *   60 rem a notice stands beside them, where it is clear of the rider.
  *
- * Narrower than 60 rem, "upright" is a window at least a quarter taller than it
- * is wide, as every tablet that wide is. `orientation: portrait` alone is true
+ * Narrower than 60 rem, "upright" is a window at least a fifth taller than it
+ * is wide: every tablet that wide is a quarter taller, and a browser's bars
+ * take up to 100 px of it (834×1012 to 1042, #5029). `orientation: portrait` alone is true
  * of a 900×900 desktop window too, where the row under the primary panel puts
  * the notices over the leaning rider; that window keeps the rules above.
  *
@@ -19204,7 +19245,7 @@ html:has(.oyl-open-world__go) {
 }
 
 @media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait),
-  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 5/6) {
   .oyl-game--riding .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large) {
     grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
   }
@@ -19216,7 +19257,7 @@ html:has(.oyl-open-world__go) {
   }
 }
 
-@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 5/6) {
   .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--secondary) {
     grid-template-areas:
       'primary beside'
@@ -19244,6 +19285,17 @@ html:has(.oyl-open-world__go) {
 
   .oyl-game--riding .oyl-hud > .oyl-hud__actions {
     grid-column: 1 / -1;
+  }
+
+  /* #5029: with a safe area at the top the readings went 1 to 9 px into the
+     leaning rider's box at extra-large text. A numeral has no descender, so the
+     lines of these two rows can close up under it: the readings rise 29 px
+     (26 at large text), and no size changes. */
+  .oyl-game--riding
+    :is(.oyl-hud--text-large, .oyl-hud--text-extra-large)
+    .oyl-hud__fields--primary
+    .oyl-hud__value {
+    line-height: 0.9;
   }
 
   /* The map credit keeps the `notices` row; only a notice moves up. */
