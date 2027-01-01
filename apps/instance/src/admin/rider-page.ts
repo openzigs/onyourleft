@@ -98,6 +98,9 @@ const MODERATION_TEXT: Readonly<Record<Exclude<LoggedActionKind, `refused_${stri
   rotate_voice: 'Replaced a room’s Discord voice channel',
 };
 
+/** The moderation log's actions, each once: a refused one is its action's, with `refused_` before it. */
+export const MODERATION_ACTIONS: readonly string[] = Object.keys(MODERATION_TEXT);
+
 /** A moderation action in words; one this build does not know, by its own name. */
 export function moderationText(action: string): string {
   const refused = /^refused_(.+)$/.exec(action)?.[1];
@@ -120,18 +123,18 @@ const words = (text: string): string =>
     .join('<br>');
 
 /** Whose the reason of a moderation entry is: two actions have the server's own sentence, and one a host's. */
-function whose(action: string): string {
+export function whose(action: string): string {
   const name = action.replace(/^refused_/, '');
   if (name === 'rotate_voice' || name === 'activate_moderator_key') return 'The server’s words';
   return name === 'host_remove_from_room' ? 'The host’s words' : 'The moderator’s words';
 }
 
 /** Somebody's own words, and whose they are. */
-const quoted = (by: string, text: string): string =>
+export const quoted = (by: string, text: string): string =>
   `<p class="whose">${by}</p>\n<blockquote>${words(text)}</blockquote>`;
 
 /** The account's name and its whole id, which a name cannot pass for. */
-const account = ({ id, displayName }: NamedAccount): string =>
+export const account = ({ id, displayName }: NamedAccount): string =>
   `${displayName === null ? 'An account that is no longer here' : riderText(displayName)} <code>${escapeHtml(id)}</code>`;
 
 /** `<dl>` lines: each value is markup the caller escaped. */

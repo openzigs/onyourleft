@@ -271,6 +271,13 @@ interface RiderChanges {
   readonly LIFT_HEADING: string;
 }
 
+/** `apps/instance` §`admin/audit-page.ts` (#5123), as far as it is used here. */
+interface AuditPages {
+  auditBody(view: Readonly<Record<string, unknown>>): string;
+  readonly AUDIT_HEADING: string;
+}
+
+let auditPages: AuditPages;
 let riderPages: RiderPages;
 let riderChanges: RiderChanges;
 let oneRiderPage: OneRiderPage;
@@ -279,6 +286,7 @@ let style: AdminStyle;
 let tokens: AdminTokens;
 
 beforeAll(async () => {
+  auditPages = (await import(/* @vite-ignore */ join(ADMIN, 'audit-page.ts'))) as AuditPages;
   [pages, riderPages, oneRiderPage, riderChanges, routes, style, tokens] = (await Promise.all([
     import(/* @vite-ignore */ join(ADMIN, 'pages.ts')),
     import(/* @vite-ignore */ join(ADMIN, 'rider-pages.ts')),
@@ -718,6 +726,87 @@ const AWKWARD_MODELS = {
   models: [{ ...SCRIPTED_MODELS.models[0]!, name: 'alpha:"14b" <x> & y' }],
 };
 
+/** The Audit log page (#5123), as the Riders page is. */
+const auditPage = (
+  shown: Readonly<Record<string, unknown>>,
+  asked: Readonly<Record<string, unknown>> = {},
+  name: string | null = null,
+): string =>
+  pages.shellPage(
+    { ...shell('/admin/audit', name, 'passkey'), listener: 'loopback', riderPages: true },
+    auditPages.AUDIT_HEADING,
+    auditPages.auditBody({
+      csrf: 'a'.repeat(64),
+      owner: 'owner',
+      asked: {
+        from: null,
+        to: null,
+        log: null,
+        who: null,
+        action: null,
+        outcome: null,
+        before: null,
+        words: null,
+        ...asked,
+      },
+      shown,
+    }),
+  );
+/** One entry of each kind: of each log, with an account that is there and one that is gone, and one not drawn. */
+const AUDIT_SHOWN = {
+  kind: 'page',
+  readAt: 1_763_120_000,
+  total: 1234,
+  older: { at: 1_763_100_000, log: 'moderation', id: 7 },
+  entries: [
+    {
+      log: 'operator',
+      id: 9,
+      at: 1_763_110_000,
+      by: { id: 'owner', displayName: 'Sam' },
+      source: 'admin_loopback',
+      action: 'rider_opened',
+      outcome: 'done',
+      detail: 'shown=1',
+      passkeyId: '0123456789abcdef',
+      about: { id: '0a'.repeat(16), displayName: AWKWARD_NAME },
+      reportId: null,
+      roomId: null,
+      reason: null,
+    },
+    {
+      log: 'operator',
+      id: 8,
+      at: 1_763_105_000,
+      by: null,
+      source: 'cli',
+      action: 'not_an_action',
+      outcome: 'done',
+      detail: null,
+      passkeyId: null,
+      about: null,
+      reportId: null,
+      roomId: null,
+      reason: null,
+    },
+    {
+      log: 'moderation',
+      id: 7,
+      at: 1_763_100_000,
+      by: { id: 'b'.repeat(32), displayName: 'Ada' },
+      source: null,
+      action: 'refused_suspend',
+      outcome: 'refused',
+      detail: null,
+      passkeyId: null,
+      about: { id: 'c'.repeat(32), displayName: null },
+      reportId: 4,
+      roomId: 'room-1',
+      reason: AWKWARD_NAME,
+    },
+  ],
+};
+
 /**
  * Every admin page, by its route, in every state it is drawn in. A page
  * sub-issue adds its route here; the derived test below fails until it does.
@@ -738,6 +827,37 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['nobody yet', () => ridersPage({ ...RIDERS_LISTED, riders: [], total: 0, next: null })],
     ['a next page that is gone', () => ridersPage({ kind: 'gone' }, { after: 'a' })],
     ['unreadable', () => ridersPage({ kind: 'unreadable' })],
+  ],
+  '/admin/audit': [
+    ['the newest page', () => auditPage(AUDIT_SHOWN)],
+    [
+      'an older page with every filter, an awkward name',
+      () =>
+        auditPage(
+          AUDIT_SHOWN,
+          {
+            from: '2025-11-01',
+            to: '2025-11-30',
+            log: 'operator',
+            who: 'owner',
+            action: 'rider_opened',
+            outcome: 'done',
+            before: '5-operator-1',
+          },
+          AWKWARD_NAME,
+        ),
+    ],
+    ['a search', () => auditPage(AUDIT_SHOWN, { words: AWKWARD_NAME })],
+    [
+      'nothing that matches',
+      () => auditPage({ ...AUDIT_SHOWN, entries: [], total: 0, older: null }, { words: 'x' }),
+    ],
+    ['nothing yet', () => auditPage({ ...AUDIT_SHOWN, entries: [], total: 0, older: null })],
+    [
+      'nothing older',
+      () => auditPage({ ...AUDIT_SHOWN, entries: [], older: null }, { before: '5-operator-1' }),
+    ],
+    ['unreadable', () => auditPage({ kind: 'unreadable' })],
   ],
   '/admin/riders/{id}': [
     ['a new account', () => riderPage({}, {})],

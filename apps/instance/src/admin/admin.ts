@@ -163,6 +163,7 @@ import type {
   OperatorChange,
   SqlStore,
 } from '../store/sql-store.ts';
+import type { AuditPage } from '../store/audit.ts';
 import { type RiderList, type RiderRecord, type ShownAddress } from '../store/one-rider.ts';
 import type { RidersPage, RidersQuery } from '../store/rider-admin.ts';
 import type { RiderToDecide } from '../store/rider-changes.ts';
@@ -245,7 +246,10 @@ import {
 } from './rider-changes.ts';
 import { riderPath, type Closing } from './rider-closing.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
+import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
+import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
 import {
+  AUDIT_DATA_ROUTE,
   createRiderData,
   isRiderSort,
   isRiderState,
@@ -2214,6 +2218,52 @@ export function createAdmin(options: AdminOptions): Admin {
       );
     }
 
+    /**
+     * The Audit log (#5123, ADR 0130 D-7): one page of both logs, read through
+     * the riders' own seam. A search is the answer to its form, because its
+     * words may not be in an address; with no words the form leads to one.
+     */
+    async function auditPage(
+      view: PageCall,
+      session: Session,
+      asked: AuditAsked | undefined,
+      form = false,
+    ): Promise<Response> {
+      if (asked === undefined || auditQueryOf(asked) === undefined) {
+        return plainAnswer(
+          {
+            title: 'Not a list of entries',
+            heading: 'There is no such list',
+            text: '<p>This address or form does not ask for a list this page can show.</p>',
+            next: { path: '/admin/audit', label: 'Go to the audit log' },
+          },
+          400,
+        );
+      }
+      if (form && asked.words === null) return seeOther(auditPath(asked));
+      const answer = await view.seam.riders('POST', AUDIT_DATA_ROUTE, view.client, {
+        caller: view.caller,
+        outside: view.outside === true,
+        body: { ...asked },
+      });
+      if (answer.status === 404) await askIfNeeded(session);
+      const shell = await shellOf('/admin/audit', session);
+      const shown: AuditView['shown'] =
+        answer.status === 200
+          ? { kind: 'page', ...((await answer.json()) as AuditPage & { readonly readAt: number }) }
+          : { kind: 'unreadable' };
+      const { csrf } = shell;
+      return adminResponse(
+        shellPage(
+          shell,
+          AUDIT_HEADING,
+          auditBody({ csrf, owner: view.caller.athleteId, asked, shown }),
+        ),
+        shown.kind === 'page' ? 200 : 503,
+        HTML,
+      );
+    }
+
     /** The shell's view of this session, for the page at `path`. */
     async function shellOf(path: string, session: Session): Promise<ShellView> {
       return {
@@ -2247,6 +2297,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const shell = await shellOf(path, session);
       const view = { caller: callerOf(owner, session), client, seam, outside };
       if (path === '/admin/riders') return ridersPage(view, session, listAsked(url.searchParams));
+      if (path === '/admin/audit') return auditPage(view, session, auditAsked(url.searchParams));
       if (path === '/admin/status')
         return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
@@ -3624,6 +3675,14 @@ export function createAdmin(options: AdminOptions): Admin {
             { caller: callerOf(owner, session), client, seam },
             session,
             searchAsked(form),
+          ).catch(orAsk(session, row, true, from));
+        case '/admin/audit/search':
+          if (!searches.allow(session.record.tokenSha256)) return tooManyPages();
+          return auditPage(
+            { caller: callerOf(owner, session), client, seam },
+            session,
+            auditAsked(form, true),
+            true,
           ).catch(orAsk(session, row, true, from));
         case '/admin/riders/{id}/email':
           return riderEmailShown(

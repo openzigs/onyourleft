@@ -37,6 +37,7 @@ import {
 } from '../store/rider-admin.ts';
 import { CHANGE_REASONS, type RiderChangeOutcome } from '../store/rider-changes.ts';
 import type { SqlStore } from '../store/sql-store.ts';
+import { auditQueryOf } from './audit-query.ts';
 
 /** The list of riders, and a search in it. */
 export const RIDERS_DATA_ROUTE = '/admin-data/riders';
@@ -49,6 +50,9 @@ export const RIDER_EMAIL_DATA_ROUTE = '/admin-data/riders/{id}/email';
 export const RIDER_DECIDE_DATA_ROUTE = '/admin-data/riders/{id}/decide';
 export const RIDER_SESSIONS_DATA_ROUTE = '/admin-data/riders/{id}/end-sessions';
 export const RIDER_REVOKE_DATA_ROUTE = '/admin-data/riders/{id}/revoke-device';
+
+/** The operator and the moderation log as one list (#5123). */
+export const AUDIT_DATA_ROUTE = '/admin-data/audit';
 
 /** The longest search, in characters. */
 export const MAXIMUM_SEARCH_LENGTH = 100;
@@ -99,6 +103,7 @@ const PATHS: ReadonlySet<string> = new Set([
   RIDER_DECIDE_DATA_ROUTE,
   RIDER_SESSIONS_DATA_ROUTE,
   RIDER_REVOKE_DATA_ROUTE,
+  AUDIT_DATA_ROUTE,
 ]);
 
 /** What the list is asked for, or `undefined` when the call is not one of it. */
@@ -190,6 +195,12 @@ export function createRiderData(options: RiderDataOptions): RiderData {
           const page = await store.listRidersForOwner(lookUp, query);
           if (page === 'ask') return errorResponse('not_found');
           return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
+        }
+        if (path === AUDIT_DATA_ROUTE) {
+          const query = auditQueryOf(body);
+          if (query === undefined) return errorResponse('validation_failed');
+          const page = await store.readAuditForOwner(lookUp, query);
+          return page === 'ask' ? errorResponse('not_found') : json({ readAt: at, ...page });
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');
