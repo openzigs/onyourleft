@@ -17,6 +17,7 @@ import type { UnixSeconds } from '@onyourleft/domain';
 import type {
   ActivityId,
   ActivityRecord,
+  ActivityListEntry,
   ActivitySummary,
   AthleteId,
   AthleteRecord,
@@ -32,6 +33,7 @@ import type {
   LapRecord,
   ListActivitiesOptions,
   NewFinishedRide,
+  OnUnreadable,
   PrivacyZoneRecord,
   RouteId,
   RouteRecord,
@@ -100,10 +102,22 @@ export interface AccountStore {
    * discard the display name, the creation instant and the thresholds.
    */
   ensureAthlete(record: AthleteRecord): Promise<AthleteRecord>;
-  listPrivacyZones(owner: AthleteId): Promise<PrivacyZoneRecord[]>;
-  listSegments(owner: AthleteId, limit?: number): Promise<SegmentRecord[]>;
-  listRoutes(owner: AthleteId, limit?: number): Promise<RouteRecord[]>;
-  listWorkouts(owner: AthleteId, limit?: number): Promise<WorkoutRecord[]>;
+  /**
+   * The rows this build cannot read go to `onUnreadable`, here and in the lists
+   * below; without it one of them throws (#5208).
+   */
+  listPrivacyZones(owner: AthleteId, onUnreadable?: OnUnreadable): Promise<PrivacyZoneRecord[]>;
+  listSegments(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<SegmentRecord[]>;
+  listRoutes(owner: AthleteId, limit?: number, onUnreadable?: OnUnreadable): Promise<RouteRecord[]>;
+  listWorkouts(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<WorkoutRecord[]>;
   getDeviceKey(owner: AthleteId): Promise<DeviceKeyRecord | undefined>;
   /**
    * The signed record for one ride, or `undefined` — #221, ADR 0019.
@@ -144,7 +158,11 @@ export interface AccountStore {
    * owner's ruling of 2026-10-30): a snapshot follows its ride out of the
    * export, and back into it when the ride is restored.
    */
-  listCameraFrames(owner: AthleteId, limit?: number): Promise<CameraFrameRecord[]>;
+  listCameraFrames(
+    owner: AthleteId,
+    limit?: number,
+    onUnreadable?: OnUnreadable,
+  ): Promise<CameraFrameRecord[]>;
   /**
    * How many pictures this athlete has kept — **all of them**, whatever the
    * export's own budget is.
@@ -192,6 +210,11 @@ export interface AccountStore {
    * about, #801's criterion. Read per ride, like the report.
    */
   getRideWriteUp(owner: AthleteId, activity: ActivityId): Promise<RideWriteUpRecord | undefined>;
+  /** `listActivitySummaries`, with a ride that cannot be read in its place (#5208). */
+  listActivityEntries(
+    owner: AthleteId,
+    options?: ListActivitiesOptions,
+  ): Promise<ActivityListEntry[]>;
   /** What a copy has to hold before an erase may rest on it (#5068, `held.ts`). */
   readHoldings(owner: AthleteId): Promise<AthleteHoldings>;
   /** Whether there is anything for an erase to remove (#5194, `held.ts`). */

@@ -9,8 +9,15 @@
  * Every state is audited (§4e), because a browser draws none of these.
  */
 
-import { seconds, unixSeconds } from '@onyourleft/domain';
-import { activityId, recordingSessionId, routeId } from '@onyourleft/store';
+import {
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  seconds,
+  unixSeconds,
+} from '@onyourleft/domain';
+import { activityId, privacyZoneId, recordingSessionId, routeId } from '@onyourleft/store';
 import {
   ATHLETE_A,
   createStoreHarness,
@@ -367,6 +374,7 @@ describe('what a saved archive is said to hold — #5068', () => {
     cancelled: 0,
     signedRecords: 0,
     pictures: { kept: 2, written: 2 },
+    unreadable: 0,
     carried: [],
     continueAfter: undefined,
   };
@@ -772,6 +780,52 @@ describe('erase, in an app — #5068', () => {
     expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
     expect(await held(port)).toBe(3);
   });
+
+  it.each([
+    ['a privacy zone', 'privacyZones', { radius: null }, 'fit'],
+    ['a privacy zone', 'privacyZones', { radius: null }, 'gpx'],
+    ['a ride', 'activities', { elapsedTime: null }, 'fit'],
+  ])(
+    'exports past %s that it cannot read, says so, and asks for the box — #5208',
+    async (_, table, damage, format) => {
+      const { port, go } = await open(scriptedAppFiles(), 'everything');
+      const ride = rideFor(ATHLETE_A, { name: 'Another ride', hasPosition: true });
+      const zone = {
+        id: privacyZoneId('zone'),
+        athleteId: ATHLETE_A,
+        centre: geographicPosition(degreesLatitude(0.5), degreesLongitude(0.5)),
+        radius: metres(500),
+        label: 'zone',
+        createdAt: unixSeconds(1_700_000_000),
+      };
+      await harness?.write(async (store) => {
+        await store.putActivity(ride);
+        await store.putPrivacyZone(zone);
+      });
+      await spoil(table, table === 'activities' ? ride.id : zone.id, damage);
+      const select = document.querySelector<HTMLSelectElement>('#oyl-everything-format');
+      if (select === null) throw new Error('no format');
+      select.value = format;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle();
+      await press('Export everything');
+      await until(() => screen().includes('was saved'), 'the end');
+      expect(screen()).toContain(
+        table === 'activities'
+          ? '1 ride could not be put in it, and the file says which.'
+          : COPY_NOT_CONFIRMED_TEXT,
+      );
+      await go('erase');
+      expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+      await erase();
+      await until(() => screen().includes(ERASE_REFUSAL_TEXT['copy-not-settled']), 'the refusal');
+      box()?.click();
+      await settle();
+      await erase();
+      await until(() => screen().includes('holds nothing about you'), 'the erase');
+      expect(await port.store.holdsAnything(ATHLETE_A)).toBe(false);
+    },
+  );
 
   it('erases no ride written between the check and the erase', async () => {
     let late = async (): Promise<void> => putRide('Late');

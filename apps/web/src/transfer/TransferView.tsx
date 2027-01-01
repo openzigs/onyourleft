@@ -1500,7 +1500,10 @@ function TakeEverythingPanel({
         </StatusMessage>
       ) : null}
       {report === undefined ? null : (
-        <StatusMessage tone={report.failed === 0 ? 'success' : 'warning'} live>
+        <StatusMessage
+          tone={report.failed === 0 && report.unreadable === 0 ? 'success' : 'warning'}
+          live
+        >
           {everythingSentence(report, resumedRun)}
         </StatusMessage>
       )}
@@ -1576,6 +1579,7 @@ function isWhole(report: AccountExportReport, format: ActivityFileFormat): boole
   return (
     format === 'fit' &&
     report.failed === 0 &&
+    report.unreadable === 0 &&
     lostIn(report).length === 0 &&
     (report.continueAfter !== undefined || report.pictures.written === report.pictures.kept)
   );
@@ -1630,6 +1634,8 @@ export function archiveSentence(
           ...(resumed && !stale ? ['That is the end of your library.'] : []),
           ...(current || unchecked || !isWhole(report, format) ? [] : [COPY_NOT_CONFIRMED_TEXT]),
         ]),
+    // #5208: a zone or a route that could not be read, whatever the format.
+    ...(report.unreadable === 0 ? [] : [COPY_NOT_CONFIRMED_TEXT]),
   ].join(' ');
 }
 
@@ -1676,7 +1682,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
     // the library is now behind you.
     parts.push('that is the end of your library');
   }
-  return `${parts.join('; ')}.`;
+  return `${parts.join('; ')}.${report.unreadable === 0 ? '' : ` ${COPY_NOT_CONFIRMED_TEXT}`}`;
 }
 
 /**

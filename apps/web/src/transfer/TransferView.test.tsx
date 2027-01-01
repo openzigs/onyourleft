@@ -93,7 +93,12 @@ import {
   NO_FILE_JOB_HEADING,
   TransferView,
 } from './TransferView';
-import { ERASE_CANNOT_REACH, ERASE_REFUSAL_TEXT, ERASE_REMOVES } from './erase-device';
+import {
+  COPY_NOT_CONFIRMED_TEXT,
+  ERASE_CANNOT_REACH,
+  ERASE_REFUSAL_TEXT,
+  ERASE_REMOVES,
+} from './erase-device';
 import { FILE_JOBS } from './file-jobs';
 import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
@@ -1912,6 +1917,7 @@ describe('everythingSentence', () => {
     cancelled: 0,
     signedRecords: 0,
     pictures: { kept: 0, written: 0 },
+    unreadable: 0,
     carried: [],
     continueAfter: undefined,
   };
@@ -1925,6 +1931,12 @@ describe('everythingSentence', () => {
 
   it('counts the signed records that went with the rides', () => {
     expect(everythingSentence({ ...clean, signedRecords: 2 })).toContain('2 signed records');
+  });
+
+  it('says that the files are not all of it when something else could not be read — #5208', () => {
+    expect(everythingSentence({ ...clean, unreadable: 1 })).toBe(
+      `Saved 3 rides. ${COPY_NOT_CONFIRMED_TEXT}`,
+    );
   });
 
   it('says one record in the singular', () => {
