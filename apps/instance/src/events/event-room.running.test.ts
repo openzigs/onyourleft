@@ -45,7 +45,11 @@ afterEach(async () => {
   ahead = 0;
 });
 
-const databasePath = (): string => join(directory ?? '', 'instance.sqlite');
+/** Never a path of the working directory's: a case that is over asks for no database. */
+function databasePath(): string {
+  if (directory === undefined) throw new Error('no instance');
+  return join(directory, 'instance.sqlite');
+}
 
 /** The database, on a connection the instance never used: an operator's command is another process. */
 async function asOperator<T>(run: (store: SqlStore) => Promise<T>): Promise<T> {
@@ -365,6 +369,14 @@ describe('an event’s room on the running instance', () => {
     const roomId = await joinEvent(url, ann);
     await take(url, ann, roomId);
     expect(await elsewhere.closed).toEqual({ code: 4006, reason: 'replaced' });
+  });
+
+  it('has nothing kept back 45 minutes before its start (#5131)', async () => {
+    await planned(45 * 60);
+    const url = await serve({ maxRoomsRunning: '2' });
+    for (const roomId of ['one', 'two']) await openRide(roomId);
+    await take(url, await signIn(url), 'one');
+    await take(url, await signIn(url), 'two');
   });
 
   it('has its place kept from when it was planned, and is left open where nobody came (#5131)', async () => {
