@@ -726,6 +726,8 @@ describe('who can be in a room — ruling Q18', () => {
       'disconnect',
       // Closes a rider's connection, as `disconnect` does; it seats nobody.
       'end',
+      // #5131: takes a rider out, and adds none.
+      'giveUp',
       'receive',
       // #789: takes a rider OUT; it adds nobody.
       'remove',

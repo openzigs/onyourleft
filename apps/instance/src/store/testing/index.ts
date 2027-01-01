@@ -578,6 +578,8 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       at: 1_790_000_555,
       roomId: eventRoom ?? null,
     });
+    // Over, so that it is in no list of open rooms.
+    await store.closePrivateRoom(eventRoom ?? '', 1_790_000_556);
     // Migration 0020's (#1095): a job that ran, with a progress event and its result.
     await seedAnalysisJob(store, athlete);
     // Migration 0021's (#1199): the rider's own hosted key, and their consent naming its origin.
