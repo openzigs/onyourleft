@@ -14470,9 +14470,13 @@ html:has(.oyl-open-world__go) {
 
 /* #5029: and upright it keeps only the panel's own 8 px gap under *Pause*, as
    in a room's lap race on a phone (§"#1912"): with 24 px
-   safe areas at 820×1180 the panel's top was still 4 px over the rider. */
+   safe areas at 820×1180 the panel's top was still 4 px over the rider.
+   ⚠️ And the second column is what the panel has left, never the widest row's
+   own width: the touch lock's sentence spans both, and in a `max-content`
+   track it ran off the screen on one line and took *Sit in* with it. */
 @container oyl-hud (orientation: portrait) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    grid-template-columns: max-content 1fr;
     margin-block-start: 0;
   }
 }

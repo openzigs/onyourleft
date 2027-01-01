@@ -389,3 +389,72 @@ for (const query of ['', '?trainer=workout&text=extra-large']) {
     ).toEqual([]);
   });
 }
+
+/** The touch lock's sentence, where its words are drawn, and *Sit in*, in the actions panel. */
+interface LockedRow {
+  readonly panel: Box;
+  readonly sitIn: Box;
+  /** Nothing while the screen is not locked. */
+  readonly sentence: Box | undefined;
+}
+
+async function lockedRow(page: Page): Promise<LockedRow> {
+  return page.evaluate(() => {
+    const plain = (rect: DOMRect): Box => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    });
+    const panel = document.querySelector('.oyl-hud__actions');
+    const sitIn = [...(panel?.querySelectorAll('button') ?? [])].find(
+      (each) => each.textContent.trim() === 'Sit in',
+    );
+    if (panel === null || sitIn === undefined) throw new Error('no group ride controls');
+    const sentence = [...panel.querySelectorAll('p')].find((each) =>
+      each.textContent.startsWith('Screen locked:'),
+    );
+    const words = document.createRange();
+    if (sentence !== undefined) words.selectNodeContents(sentence);
+    return {
+      panel: plain(panel.getBoundingClientRect()),
+      sitIn: plain(sitIn.getBoundingClientRect()),
+      sentence: sentence === undefined ? undefined : plain(words.getBoundingClientRect()),
+    };
+  });
+}
+
+const SMALLEST_UPRIGHT: Viewport = {
+  name: 'a small tablet upright — 744×1133',
+  width: 744,
+  height: 1133,
+  unstagedFails: false,
+};
+
+for (const viewport of [SMALLEST_UPRIGHT, TABLET_820, ...WIDE_UPRIGHT_TABLETS.slice(0, 1)]) {
+  for (const text of ['', '&text=extra-large']) {
+    test(`#5029 the screen locked and unlocked: the sentence is whole and Sit in stays put${text} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, `?group=ride&sounds=on${text}`);
+      const unlocked = await lockedRow(page);
+      expect(unlocked.sentence).toBeUndefined();
+      const lock = page.locator('.oyl-hud__actions').getByRole('button', { name: 'Lock' });
+      await lock.click();
+      await expect(lock).toHaveAttribute('aria-pressed', 'true');
+      const locked = await lockedRow(page);
+      if (locked.sentence === undefined) throw new Error('the lock’s sentence is not drawn');
+      expect.soft(locked.sentence.left).toBeGreaterThanOrEqual(locked.panel.left);
+      expect.soft(locked.sentence.right).toBeLessThanOrEqual(locked.panel.right);
+      expect.soft(locked.sentence.bottom).toBeLessThanOrEqual(locked.panel.bottom);
+      expect.soft(locked.sitIn.right).toBeLessThanOrEqual(locked.panel.right);
+      expect.soft(locked.sitIn.left).toBeCloseTo(unlocked.sitIn.left, 0);
+      // A finger holds it to unlock; a key does so at once (`TouchLockButton.tsx`).
+      await lock.press('Enter');
+      await expect(lock).toHaveAttribute('aria-pressed', 'false');
+      expect(await lockedRow(page)).toEqual(unlocked);
+    });
+  }
+}
