@@ -24,7 +24,10 @@
 # (oyl-mail-failed, oyl-mail-budget-refused) read oyl_mail_*, which the
 # instance writes only with a mailer configured (#3508, vps.md section 5.5),
 # from 0 at its start: import them once the box sends mail, or they alert on
-# no data from the moment they are imported (#3856).
+# no data from the moment they are imported (#3856). oyl-ai-no-credit reads
+# oyl_hosted_ai_no_credit_total, which the instance writes only in Share mode
+# (#5168, vps.md section 5.6), from 0 at its start: import it once Share mode
+# is on.
 {
   "apiVersion": 1,
   "groups": [
@@ -543,6 +546,40 @@
           "for": "0s",
           "annotations": {
             "summary": "The month has no room for another write-up on the project's key: every such job is refused until the month ends."
+          },
+          "labels": { "area": "spend" }
+        },
+        {
+          "uid": "oyl-ai-no-credit",
+          "title": "Check the hosted AI's prepaid credit",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 7200, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(oyl_hosted_ai_no_credit_total[1h]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "Either the model service refused a call in the last hour because the prepaid credit behind the project's key has run out, or the count of such calls no longer arrives. If a call was refused, add credit at the model service: hosted AI starts again by itself within a few minutes, and this alert ends an hour after the last refusal. If the count does not arrive, check that the instance is up and that Share mode is on."
           },
           "labels": { "area": "spend" }
         }

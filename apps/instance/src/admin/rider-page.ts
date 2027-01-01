@@ -24,6 +24,7 @@ import {
   type Rows,
   type ShownAddress,
 } from '../store/one-rider.ts';
+import { SETUP_INVITE_REASON } from '../setup/setup-routes.ts';
 import type { LoggedActionKind } from '../store/sql-store.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { card, logCells, outcomeHtml, readableMoment, stepUpForm } from './pages.ts';
@@ -122,10 +123,18 @@ const words = (text: string): string =>
     .map(riderText)
     .join('<br>');
 
-/** Whose the reason of a moderation entry is: two actions have the server's own sentence, and one a host's. */
-export function whose(action: string): string {
+/**
+ * Whose the reason of a moderation entry is. The server writes three itself
+ * (ADR 0130 D-7): two by their action, and the setup page's invitation by its
+ * sentence, because a moderator gives the reason of one made in the app.
+ */
+export function whose(action: string, reason: string): string {
   const name = action.replace(/^refused_/, '');
-  if (name === 'rotate_voice' || name === 'activate_moderator_key') return 'The server’s words';
+  const isServers =
+    name === 'rotate_voice' ||
+    name === 'activate_moderator_key' ||
+    (action === 'mint_invite' && reason === SETUP_INVITE_REASON);
+  if (isServers) return 'The server’s words';
   return name === 'host_remove_from_room' ? 'The host’s words' : 'The moderator’s words';
 }
 
@@ -301,7 +310,7 @@ const actionsPart = (view: RiderView): string =>
             ...(reportId === null ? [] : [['Report', String(reportId)] as const]),
             ...(roomId === null ? [] : [['Room', `<code>${escapeHtml(roomId)}</code>`] as const]),
           ]),
-          quoted(whose(action), reason),
+          quoted(whose(action, reason), reason),
         ].join('\n'),
       ),
     ),

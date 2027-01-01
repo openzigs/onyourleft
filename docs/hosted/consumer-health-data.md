@@ -4,7 +4,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2026-12-31.**
+**Last updated: 2027-01-01.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
@@ -87,8 +87,9 @@ the words that were looked for. An entry about a list does not say who was on it
 rider's page or email address holds that rider's account id, and it stays when the account is
 erased. So does an entry for a time the address was asked for and not shown. A rider's page also
 names the accounts that reported the rider or decided about them. Its entry counts them, and does
-not say whose they are. When many riders have been shown in one day, the log notes that number too,
-and names no account. Other reading is not logged, and the owner, who signs in to the server itself,
+not say whose they are. The page that shows both logs names accounts too. Opening it is logged once
+for each sign-in, without how many names it showed. When many riders have been shown in one day, the
+log notes that number too, and names no account. Other reading is not logged, and the owner, who signs in to the server itself,
 can also read its database and backup files directly, which leaves no entry anywhere.
 
 ## Who we share it with

@@ -1695,11 +1695,46 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. It removes the database there with every file SQLite
-reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes every file SQLite reads as part of the
+database there (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one, and then
+puts the checked copy over the database in one rename. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
+
+**If a restore stops part way**, do the same restore again, with `--force`, before you start the
+instance: it clears what the first one left. At every moment there is a whole database in place, the
+one that was there or the snapshot's ([#5164](https://github.com/openzigs/onyourleft/issues/5164)),
+unless the one that was there could not be read to begin with. The database goes first and the
+riders' files after it, so a restore that stopped between the two has the snapshot's database and
+not all its files. Do not start the instance in between.
+
+Changes still only in the old database's `-wal` file are put into it first. If that cannot be done,
+because the disk is full, the file may not be written or another program has it open, the restore
+stops and nothing is lost. If it can never be done, a failing disk for example, and you can do
+without those changes, move `instance.sqlite` and its `-wal` and `-shm` files somewhere else
+together, then restore.
+
+A restore that fails is written to the operator log too, unless an `instance.sqlite-journal` is
+beside the database: opening the database would play that file into it, so the restore leaves both
+closed and says so. Two restores cannot run into one place at once: `instance.sqlite.restore-lock`,
+an empty file, stays beside the database for that. The files' folder cannot be a volume of its own,
+since a volume cannot be renamed: the restore refuses one before it changes anything. Set
+`OYL_INSTANCE_BLOBS` to a folder inside that volume, and once the restore has finished, remove the
+old files at the top of the volume by hand: they are riders' files from before.
+
+**The files it replaces** are moved to `blobs.replaced`, beside the new ones, and removed at the
+end. If they cannot all be removed, the restore is complete all the same, says so, and has
+`"oldFilesLeft":true` in its report. Remove that folder by hand: it holds riders' files from before.
+The next restore tries that first, and stops if it cannot. A copy of the snapshot that a stopped
+restore could not remove (`instance.sqlite.restoring`, `blobs.restoring`) holds riders' data too: a
+stopped restore's message names it, and the next restore tries to remove it first and stops if it
+cannot. Then remove it by hand. A restore needs room for a second copy of the data, and for a third
+while `blobs.replaced` is still there.
+
+A rollback by `deploy.sh` runs the restore of the image it goes back to. So the first rollback after
+the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
+restores the way the image before it did.
 
 It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
 `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the
@@ -2369,7 +2404,8 @@ first asks for your passkey, which needs the page's one script.
   Each session also counts the riders its pages have shown since the passkey last answered
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
   twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
-  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10; Rooms is one page, however long.
+  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10. Audit log adds
+  at most 100, two accounts for each of its 50 entries, so 299. Rooms is one page, however long.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
   through 1,000 riders.
   **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
@@ -2453,7 +2489,8 @@ first asks for your passkey, which needs the page's one script.
   done, when (to the second, in UTC), which log it is in and its number there, who did it, what came of it, what it was
   about (an account, a report's number, a room, the passkey of a sign-in) and its details in words. A
   moderation entry shows its reason and says whose words it is. It shows no report's own words and no appeal's. *No account* is the server
-  itself, a command run on it, or a count of refused sign-ins. An account that was erased is shown by its id alone. You can show one span of days,
+  itself, a command run on it, or a count of refused sign-ins. An account that was erased is shown by its id alone.
+  A report's number can be given to a new report after the account of an older one was erased and the server started again, so look at the dates too. You can show one span of days,
   one log, one action or one outcome, or what you, another account or no account did, and search for words of an action, a
   detail or a reason, or for a whole account id. What you search for is in no address and no log. The accounts a page names,
   but for your own, count towards the 200 after which your passkey is asked for. They are not in the count of the last 24 hours
