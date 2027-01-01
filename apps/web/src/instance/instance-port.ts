@@ -1109,6 +1109,8 @@ export function instanceEraser(
     INSTANCE_ACCOUNT_STORAGE_KEY,
     // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
     ...INSTANCE_AGREEMENT_STORAGE_KEYS,
+    // #3913: and what this device knew of its post-quantum key, kept by its address.
+    HYBRID_STATE_STORAGE_KEY,
   ];
   return {
     held: () => keys.some((key) => (storage?.getItem(key) ?? null) !== null),

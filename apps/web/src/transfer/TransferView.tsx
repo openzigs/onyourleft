@@ -1772,7 +1772,12 @@ function ErasePanel({
   }, [port, storeRevision]);
 
   async function run(): Promise<void> {
-    const decision = eraseDecision(typed, holds, copy);
+    const decision = eraseDecision(
+      typed,
+      // Asked again at the press: a second tab may have signed in since (#5097).
+      holds || port.instance.held(),
+      copy,
+    );
     if (!decision.ready) {
       setRefused(decision.refusal);
       return;

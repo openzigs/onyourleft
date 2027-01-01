@@ -1376,6 +1376,24 @@ describe('TransferView — what it may say about another platform', () => {
     },
   );
 
+  it('erases a sign-in made in another tab after the panel was opened (#5097)', async () => {
+    const port = { ...(await openPort()), instance: signInEraser() };
+    mounted = await mount(<TransferView selection="erase" port={port} />);
+    await settle();
+    localStorage.setItem(INSTANCE_SESSION_STORAGE_KEY, '{"origin":"https://ride.example"}');
+    const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+    if (box === null) {
+      throw new Error('the confirmation box is not on the page');
+    }
+    await typeInto(box, 'erase everything');
+    await activateWithKeyboard(buttonNamed('Erase everything'));
+    await runToCompletion(
+      () => (document.body.textContent ?? '').includes('holds nothing about you'),
+      'the erase to finish',
+    );
+    expect({ ...localStorage }).toStrictEqual({});
+  });
+
   it('tells the shell what the unit preference has become, so the screen follows the disk', async () => {
     // ⚠️ The preference is athlete data (ADR 0020 D-2), so the cascade takes
     // it and the recreated row decides what it becomes. Without this the
