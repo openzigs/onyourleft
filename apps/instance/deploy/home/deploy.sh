@@ -145,17 +145,20 @@ start() {
 
 # Back to `image`, with `snapshot` restored first when there is one.
 rollback() {
-  local image="$1" snapshot="$2"
+  local image="$1" snapshot="$2" again='run deploy.sh --rollback again'
   [ -n "${image}" ] || die 'there is no previous deploy to roll back to.'
   say "rolling back to ${image}"
   # The backup service too (#2606): it opens the database to look for the
   # owner's "back up now", and must not while a restore replaces it.
   compose stop instance backup >/dev/null 2>&1 || true
+  # What does the same restore again (#5203): --rollback, while .deployed names
+  # this snapshot. After a deploy's own rollback it names an older one.
+  [ "${snapshot}" = "$(state snapshot)" ] || again="restore pre-deploy/${snapshot} by hand"
   if [ -n "${snapshot}" ]; then
     say "restoring ${snapshot}"
     OYL_INSTANCE_IMAGE="${image}" compose run --rm --no-deps --entrypoint node backup \
       src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force ||
-      die 'the restore failed: the data is as the failed deploy left it. See docs/operating-an-instance.md, "Restore".'
+      die "the restore failed, for the reason above. Do not start the instance before a restore has finished: put that right, then ${again}. See docs/operating-an-instance.md, \"Restore\"."
     # A restore ends by rotating the instance's encryption key (#1189, ADR
     # 0047 D-5). The `backup` service holds no secret, so it is done here, in
     # the `instance` service that does; an instance with no keys, or a build

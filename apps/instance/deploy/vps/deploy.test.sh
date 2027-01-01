@@ -298,7 +298,11 @@ case "$*" in
   *'exec -T caddy caddy reload '*) [ "${FAKE_RELOAD:-}" = fail ] && exit 1; exit 0 ;;
   *' up -d --no-deps '*alloy) [ "${FAKE_ALLOY:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts restore '*)
-    [ "${FAKE_RESTORE:-}" = fail ] && exit 1
+    # FAKE_RESTORE_SAYS: what the command says of why, among Compose's own lines.
+    [ "${FAKE_RESTORE:-}" = fail ] && {
+      printf ' Container onyourleft-backup-run Created\n%b\n' "${FAKE_RESTORE_SAYS:-}" >&2
+      exit 1
+    }
     printf '{"command":"restore","integrity":true%s}\n' "${FAKE_RESTORE_MORE:-}"; exit 0 ;;
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*)
@@ -1300,6 +1304,48 @@ if [ "${code}" -eq 0 ] && clean_output && grep -qF 'remove blobs.replaced in the
   ok '--rollback whose restore could not remove the old files says so, and carries on'
 else
   bad '--rollback whose restore could not remove the old files says so, and carries on'
+fi
+
+# #5203: a restore that fails says why and what to do, in every case true of
+# what is in place, and the instance is not started.
+WHY='The restore stopped part way (EBUSY): its files are not all in place.'
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+: > "${FAKE_LOG}"
+FAKE_RESTORE=fail FAKE_RESTORE_SAYS="operator: a line of its own\n${WHY}\r" FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -ne 0 ] && clean_output && ! log_has ' up ' && [ "$(box_state snapshot)" = snapshot-test ] &&
+  grep -qF "FAIL rollback -- the pre-deploy snapshot did not restore. ${WHY} Do not start the instance before a restore has finished: put that right, then run deploy.sh --rollback again" <<< "${out}"; then
+  ok '--rollback whose restore fails gives its reason, starts nothing and can be run again'
+else
+  bad '--rollback whose restore fails gives its reason, starts nothing and can be run again'
+fi
+: > "${FAKE_LOG}"
+run_deploy --rollback
+if [ "${code}" -eq 0 ] && log_has 'cli.ts restore /backups/pre-deploy/snapshot-test --force'; then
+  ok '--rollback run again with no instance running does the same restore'
+else
+  bad '--rollback run again with no instance running does the same restore'
+fi
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+FAKE_RESTORE=fail FAKE_RESTORE_SAYS='The restore stopped at /data/blobs/objects/ab.\nThe restore \033[2J cleared it.' \
+  FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -ne 0 ] && clean_output && ! grep -qF '/data/blobs' <<< "${out}" && ! grep -qF 'cleared it' <<< "${out}" &&
+  ! grep -qF 'Container' <<< "${out}" && grep -qF 'did not restore. The restore gave no reason. Do not start' <<< "${out}"; then
+  ok '--rollback shows no path, no control character and no line of Compose from a failed restore'
+else
+  bad '--rollback shows no path, no control character and no line of Compose from a failed restore'
+fi
+new_box
+run_deploy hosted-v1.0.0
+FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" FAKE_RESTORE=fail run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'put that right, then restore pre-deploy/snapshot-test by hand (docs' <<< "${out}" &&
+  ! grep -qF -- '--rollback again' <<< "${out}"; then
+  ok 'a deploy whose own rollback does not restore names the snapshot, which .deployed does not'
+else
+  bad 'a deploy whose own rollback does not restore names the snapshot, which .deployed does not'
 fi
 
 new_box

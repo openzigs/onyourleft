@@ -1735,9 +1735,24 @@ A rollback by `deploy.sh` runs the restore of the image it goes back to. So the 
 the update that brought all this ([#5164](https://github.com/openzigs/onyourleft/issues/5164)) still
 restores the way the image before it did.
 
-It then **rotates the instance's encryption key** ("The instance's keys", above), which needs
-`OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s rollback restores in the
-`backup` service, which holds no secret, and so rotates afterwards in the `instance` service.
+**If `deploy.sh` says that the snapshot did not restore**, do not start the instance: what is in place
+is the new build's data, or the snapshot's without all its files. Put right what the line names. After
+`deploy.sh --rollback`, run that again: it does the same restore first. After a deploy that went back by
+itself, `.deployed` does not name that snapshot, and `--rollback` would go back to an older one. Restore
+the one the line names by hand, in the folder of `compose.yaml` (with `sudo` on a VPS):
+
+```bash
+docker compose run --rm --no-deps --entrypoint node backup \
+  src/operator/cli.ts restore "/backups/pre-deploy/<snapshot>" --force
+```
+
+Then start the image from before that deploy. On a VPS, deploy the tag that `.deployed` names again; at
+home, run `bash deploy.sh --image <the image .deployed names>`.
+
+Once its files are in place, a restore **rotates the instance's encryption key** ("The instance's
+keys", above), which needs `OYL_INSTANCE_SECRET_KEY` and `OYL_INSTANCE_ORIGIN`. `deploy.sh`'s
+rollback restores in the `backup` service, which holds no secret, and so rotates afterwards in the
+`instance` service.
 
 A restore has been **performed** in a test, not only written: `apps/instance/src/operator/commands.test.ts`
 backs up a populated instance while it is open and writing, restores the snapshot into an empty

@@ -1217,6 +1217,22 @@ verify_previous() {
   pass 'rollback -- the previous tag verified again: signed by the pinned release key, its commit on main'
 }
 
+# restore_said <output>: why a restore failed and what is in place, in the
+# command's own sentence (#5203), or that it gave none. Only a line that
+# begins as its messages do, and never one with a path or a control character
+# in it: the rest of the output is Compose's, or names what this may not.
+restore_said() {
+  local line said=''
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "${line}" in
+      */* | *[[:cntrl:]]*) ;;
+      'The restore '* | 'Another restore '* | 'The snapshot'* | 'That is not a snapshot'*) said="${line}" ;;
+    esac
+  done <<< "$1"
+  printf '%s' "${said:-The restore gave no reason.}"
+}
+
 # back_to <image> <commit> <snapshot> <tag> <from> <left> <whose>: the
 # rollback, by hand or after a deploy that did not come up ready. <from> is
 # the commit whose Alloy config is running (alloy_up). <left> says what a
@@ -1225,7 +1241,7 @@ verify_previous() {
 # started. <whose> says where the snapshot came from (#3998): ".deployed
 # names" for --rollback, "this deploy took" for a deploy's own.
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken report
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken report again
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
   # #3869: what .deployed says, checked before anything uses it. Not the
   # image against the commit (#3898): both callers have refused a mismatch
@@ -1254,6 +1270,10 @@ back_to() {
       stop "rollback -- the pre-deploy snapshot ${whose} is gone (one is removed ${VPS_PRE_DEPLOY_KEEP_DAYS} days after the deploy); ${left}: docs/self-hosting/vps.md section 6.3"
     fi
   fi
+  # What does the same restore again (#5203): --rollback, while .deployed names
+  # this snapshot. After a deploy's own rollback it names an older one.
+  again='run deploy.sh --rollback again'
+  [ "${snapshot}" = "$(state snapshot)" ] || again="restore pre-deploy/${snapshot} by hand"
   tagged="$(state tagged)"
   docker image inspect "${image}" > /dev/null 2>&1 || stop 'rollback -- the previous image is no longer on this box'
   if [ -n "${commit}" ]; then
@@ -1264,8 +1284,8 @@ back_to() {
   compose "${image}" stop instance backup > /dev/null 2>&1 || true
   if [ -n "${snapshot}" ]; then
     report="$(compose "${image}" run --rm --no-deps --entrypoint node backup \
-      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force 2> /dev/null)" ||
-      stop 'rollback -- the pre-deploy snapshot did not restore; the data is as the failed deploy left it (docs/operating-an-instance.md, "Restore")'
+      src/operator/cli.ts restore "/backups/pre-deploy/${snapshot}" --force 2>&1)" ||
+      stop "rollback -- the pre-deploy snapshot did not restore. $(restore_said "${report}") Do not start the instance before a restore has finished: put that right, then ${again} (docs/operating-an-instance.md, \"Restore\")"
     # Nothing of the report is printed but this (#5164): they are riders' files.
     case "${report}" in
       *'"oldFilesLeft":true'*)

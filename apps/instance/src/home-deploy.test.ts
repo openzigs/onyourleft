@@ -109,6 +109,8 @@ function bundle(options: {
   readonly broken?: readonly string[];
   readonly env?: string;
   readonly services?: readonly string[];
+  /** What a restore that fails says; without it, it finishes. */
+  readonly unrestorable?: string;
 }): Bundle {
   const root = mkdtempSync(join(tmpdir(), 'oyl-bundle-'));
   const bin = join(root, 'bin');
@@ -130,6 +132,9 @@ function bundle(options: {
   writeFileSync(join(fake, 'broken'), lines(options.broken));
   writeFileSync(join(fake, 'services'), lines(options.services));
   writeFileSync(join(fake, 'missing'), '');
+  if (options.unrestorable !== undefined) {
+    writeFileSync(join(fake, 'unrestorable'), `${options.unrestorable}\n`);
+  }
   writeFileSync(join(fake, 'calls'), '');
   // A bundle is not a checkout: git is not needed, and asking it is a finding.
   executable(join(bin, 'git'), 'echo "git $*" >> "${OYL_FAKE}/calls"; exit 128');
@@ -156,6 +161,7 @@ function bundle(options: {
       '      *" up "*) exit 0 ;;',
       '      *" exec "*) ! is "$(cat "${fake}/running")" broken ;;',
       '      *" stop "*) rm -f "${fake}/running" ;;',
+      '      *" restore "*) [ ! -f "${fake}/unrestorable" ] || { cat "${fake}/unrestorable" >&2; exit 1; } ;;',
       '      *" run "*" backup "*) echo \'{"snapshot":"/backups/pre-deploy/snapshot-1"}\' ;;',
       '      *" run "*) exit 0 ;;',
       '    esac ;;',
@@ -240,6 +246,46 @@ describe('deploy/home/deploy.sh — from a release bundle, with no checkout (#27
     expect(snapshot).toBeGreaterThanOrEqual(0);
     expect(snapshot).toBeLessThan(failed);
     expect(failed).toBeLessThan(restore);
+  });
+
+  const WHY = 'The restore stopped part way (EBUSY).';
+
+  it('a rollback whose restore fails gives the reason, starts nothing and says to run it again (#5203)', () => {
+    const where = bundle({
+      releaseImage: NEXT,
+      running: NEXT,
+      held: [PREVIOUS],
+      unrestorable: WHY,
+    });
+    writeFileSync(
+      join(where.root, '.deployed'),
+      `image=${NEXT}\nprevious=${PREVIOUS}\nsnapshot=snapshot-1\n`,
+    );
+    const { status, output } = deploy(where, '--rollback');
+    expect(status).toBe(1);
+    expect(output).toContain(WHY);
+    expect(output).toContain('Do not start the instance before a restore has finished');
+    expect(output).toContain('then run deploy.sh --rollback again');
+    expect(calls(where).some((call) => call.includes(' up '))).toBe(false);
+    expect(read(join(where.root, '.deployed'))).toContain('snapshot=snapshot-1');
+  });
+
+  it('a deploy whose own rollback does not restore names the snapshot, which .deployed does not (#5203)', () => {
+    const where = bundle({
+      releaseImage: NEXT,
+      deployed: PREVIOUS,
+      running: PREVIOUS,
+      held: [PREVIOUS],
+      broken: [NEXT],
+      unrestorable: WHY,
+    });
+    const { status, output } = deploy(where);
+    expect(status).toBe(1);
+    expect(output).toContain('then restore pre-deploy/snapshot-1 by hand');
+    expect(output).not.toContain('--rollback again');
+    expect(calls(where).some((call) => call.includes(' up ') && call.endsWith(PREVIOUS))).toBe(
+      false,
+    );
   });
 
   it('first update after a compose-only install (no .deployed): snapshots, and rolls back to the running image', () => {
