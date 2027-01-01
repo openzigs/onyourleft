@@ -884,6 +884,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.':
       'That is why it deserves the same care as the rides themselves.',
     'FIT — carries everything stored': 'FIT — keeps the most',
+    // #5205: a route is made from the other two types as well.
+    'A course you plan to ride is a route, and the Trainer game rides routes — every GPX you choose here can be made into one below, without finding the file again.':
+      'A course you plan to ride is a route, and the Trainer game rides routes — every GPX, TCX or FIT file you choose here that has a GPS track can be made into one below, without finding the file again.',
   };
 
   for (const data of ['empty', 'populated'] as const) {
@@ -981,6 +984,10 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     // #4699: and a ride with no workout on the Ride screen has neither.
     'Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the ride screen.':
       'Off unless you turn it on; Mute sounds and the volume are in the trainer game, and under a workout’s More.',
+    // #5269: on a phone the gradient is beside the map, not on it (#5027).
+    'The compact route panel is a small map with the gradient on it, in place of the height profile and the map.':
+      'The compact route panel is a small map and the gradient, in place of the height profile and the map.',
+    'Compact: a small map with the gradient on it': 'Compact: a small map and the gradient',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,
