@@ -164,3 +164,24 @@ the page points to the app.
 
 **What would make this wrong**: an owner who is asked for the passkey so often that they stop reading why. The
 numbers are in one place in the code.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-31** — **Accounts shows the riders who wait 10 at a time**, the longest wait first
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). This is what the Consequences above say will ask
+  less often and show less. **Accepted** by the maintainer on that date.
+  - Each page is logged and counted by the riders on it, with every lock Accounts has. So the most one answer can
+    show there is 199 and 10 more, **209**, in place of 199 and everybody who waits (D-2). Rooms is as it was.
+  - An owner who decides on a long queue is asked for the passkey about once in 20 decisions, and no longer after
+    every one with 200 or more waiting.
+  - A page has a number in its address, and no account's id. A decision is answered with the page it was made on,
+    where the riders behind have moved up, or with the last page when that one is empty now. The passkey check leads
+    back to that page as well. If somebody else decides in the meantime, a rider can move to the page before the one
+    that is open. Nobody leaves the queue by that, and the count of all who wait is on every page.
+  - The server still reads the whole queue for itself, to know who is on a page and whether a decision was made.
+- **2026-12-31** — **The note that a page about a rider is about to close stays in sight up to half of the screen's
+  height**, and not a third (D-7). The script keeps what takes the focus clear of it, by the note's own height.
+- **2026-12-31** — **Of two decisions in one second by one moderator that say the same report number, only the newer
+  is about the report that is there** (D-7). A refused action in the second its report was made shows no number.

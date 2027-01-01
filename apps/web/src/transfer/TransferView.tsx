@@ -73,7 +73,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { heldInCopy, holdsAnything, recordingsToSave, stillHolds } from './held';
+import { heldInCopy, holdsAnything, isInCopy, recordingsToSave, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -1329,8 +1329,8 @@ function TakeEverythingPanel({
       // One that nobody saw where it went is nothing for an erase to rest on.
       const unchecked = ended.kind === 'unchecked';
       if (!unchecked) for (const mark of report.carried) carried.current.add(mark);
-      const current = !stale && (await holdsEverything(carried.current, port));
-      const recordings = current ? 0 : await recordingsIn(port);
+      const { whole, recordings } = await comparedWith(carried.current, port);
+      const current = !stale && whole;
       if (current) saved = { at: new Date(), carried: carried.current };
       setArchived({
         tone:
@@ -1502,7 +1502,10 @@ function TakeEverythingPanel({
         </StatusMessage>
       ) : null}
       {report === undefined ? null : (
-        <StatusMessage tone={report.failed === 0 ? 'success' : 'warning'} live>
+        <StatusMessage
+          tone={report.failed === 0 && report.unreadable === 0 ? 'success' : 'warning'}
+          live
+        >
           {everythingSentence(report, resumedRun)}
         </StatusMessage>
       )}
@@ -1556,21 +1559,23 @@ export const ARCHIVE_NOT_SAVED: Readonly<
   },
 };
 
-/** Whether `carried` is all that this device holds now. One that cannot be asked is a no. */
-async function holdsEverything(carried: ReadonlySet<string>, port: TransferPort): Promise<boolean> {
+/**
+ * Whether `carried` is all that this device holds now, and how many recordings
+ * here could still be saved as rides. A device that cannot be asked is a no, and
+ * none.
+ */
+async function comparedWith(
+  carried: ReadonlySet<string>,
+  port: TransferPort,
+): Promise<{ readonly whole: boolean; readonly recordings: number }> {
   try {
-    return (await heldInCopy(port, carried)) !== undefined;
+    const held = await port.store.readHoldings(port.athleteId);
+    return {
+      whole: await isInCopy(held, port, carried),
+      recordings: recordingsToSave(held.recordings).length,
+    };
   } catch {
-    return false;
-  }
-}
-
-/** How many recordings here could still be saved as rides. Not known is none. */
-async function recordingsIn(port: TransferPort): Promise<number> {
-  try {
-    return recordingsToSave((await port.store.readHoldings(port.athleteId)).recordings).length;
-  } catch {
-    return 0;
+    return { whole: false, recordings: 0 };
   }
 }
 
@@ -1587,6 +1592,7 @@ function isWhole(report: AccountExportReport, format: ActivityFileFormat): boole
   return (
     format === 'fit' &&
     report.failed === 0 &&
+    report.unreadable === 0 &&
     lostIn(report).length === 0 &&
     (report.continueAfter !== undefined || report.pictures.written === report.pictures.kept)
   );
@@ -1649,6 +1655,8 @@ export function archiveSentence(
                 ...(recordings === 0 ? [] : [recordingsNotInCopyText(recordings)]),
               ]),
         ]),
+    // #5208: a zone or a route that could not be read, whatever the format.
+    ...(report.unreadable === 0 ? [] : [COPY_NOT_CONFIRMED_TEXT]),
   ].join(' ');
 }
 
@@ -1695,7 +1703,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
     // the library is now behind you.
     parts.push('that is the end of your library');
   }
-  return `${parts.join('; ')}.`;
+  return `${parts.join('; ')}.${report.unreadable === 0 ? '' : ` ${COPY_NOT_CONFIRMED_TEXT}`}`;
 }
 
 /**
