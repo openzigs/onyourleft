@@ -599,16 +599,18 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   They never show a recorded ride, a place or a figure of your riding or your health, except where
   somebody wrote about one in a report, an appeal or a decision. A rider's page also shows which
   room a report or decision came from, and says when a room reported them because a riding figure
-  looked implausible, without the figure. **When the owner looks riders up on the server's admin
-  pages, that is logged**: when, which list or which rider's page, how many names it showed, whether
-  a list was searched or narrowed, and each time an email address was shown, but never the words
-  that were looked for. An entry about a list does not say who was on it. One about a rider's page
-  or email address holds that rider's account id, and it stays when the account is erased. So does
-  an entry for a time the address was asked for and not shown. A rider's page also names the
-  accounts that reported the rider or decided about them. Its entry counts them, and does not say
-  whose they are. When many riders have been shown in one day, the log notes that number too, and
-  names no account. Other reading is not logged, and the owner, who signs in to the server itself,
-  can also read its database and backup files directly, which leaves no entry anywhere.
+  looked implausible, without the figure. From there the owner can also suspend your account or lift
+  that, end its sign-ins, or revoke one of its devices. Each is logged. **When the owner looks
+  riders up on the server's admin pages, that is logged**: when, which list or which rider's page,
+  how many names it showed, whether a list was searched or narrowed, and each time an email address
+  was shown, but never the words that were looked for. An entry about a list does not say who was on
+  it. One about a rider's page or email address holds that rider's account id, and it stays when the
+  account is erased. So does an entry for a time the address was asked for and not shown. A rider's
+  page also names the accounts that reported the rider or decided about them. Its entry counts them,
+  and does not say whose they are. When many riders have been shown in one day, the log notes that
+  number too, and names no account. Other reading is not logged, and the owner, who signs in to the
+  server itself, can also read its database and backup files directly, which leaves no entry
+  anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.
