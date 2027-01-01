@@ -572,31 +572,64 @@ describe('a row whose owner cannot be read — #5209', () => {
     },
   );
 
-  it.each(tablesInSchema())(
-    'stays when one row in %s is all that names another athlete',
+  /** Give the first of A's rows in `table` another name, as damage would. */
+  async function rename(table: string, to: string): Promise<unknown> {
+    await harness.discard();
+    return withRaw(harness.databaseName, async (database) => {
+      const rows = (await database.table(table).toArray()) as Row[];
+      const row = rows.find((each) => Object.values(each).includes(ATHLETE_A));
+      if (row === undefined) throw new Error(`no row in ${table}`);
+      return database.table(table).put(
+        Object.fromEntries(
+          Object.entries(row).map(([field, value]) => [
+            field,
+            // A row of its own, where the key is not the athlete's.
+            value === ATHLETE_A ? to : KEYS.get(table)?.[0] === field ? 'only' : value,
+          ]),
+        ),
+      );
+    });
+  }
+  const WITH_OWNER = tablesInSchema().filter((table) => table !== 'athletes');
+
+  it.each(WITH_OWNER)(
+    'in %s, counts and goes as well when its owner is a text that is nobody’s — #5274',
     async (table) => {
-      const damaged = table === 'privacyZones' ? 'routes' : 'privacyZones';
-      const key = await damageOwner(damaged);
-      await withRaw(harness.databaseName, async (database) => {
-        const row = (await database.table(table).toArray()).find((each: Row) =>
-          Object.values(each).includes(ATHLETE_A),
-        ) as Row | undefined;
-        if (row === undefined) throw new Error(`no row in ${table}`);
-        await database.table(table).put(
-          Object.fromEntries(
-            Object.entries(row).map(([field, value]) => [
-              field,
-              // B's own row under another key, where the key is not the athlete's.
-              value === ATHLETE_A ? ATHLETE_B : KEYS.get(table)?.[0] === field ? 'only' : value,
-            ]),
-          ),
-        );
-      });
-      await erase();
-      expect(await keysIn(damaged)).toStrictEqual([key]);
-      expect(await keysIn(table)).toHaveLength(1);
+      const key = await rename(table, ' ');
+      expect(await countedIn(table)).toStrictEqual([`${table} ${JSON.stringify(key)}`]);
+      expect(await erase()).toMatchObject({ leftBehind: 0 });
+      for (const each of tablesInSchema()) expect(await keysIn(each), each).toStrictEqual([]);
     },
   );
+
+  it.each(WITH_OWNER)(
+    'in %s, never goes when it names an athlete of this device — #5274',
+    async (table) => {
+      await addB();
+      const key = await rename(table, ATHLETE_B);
+      expect(await countedIn(table)).toStrictEqual([]);
+      expect(await erase()).toMatchObject({ leftBehind: 0 });
+      for (const each of WITH_OWNER)
+        expect(await keysIn(each), each).toStrictEqual(each === table ? [key] : []);
+    },
+  );
+
+  it('is not made somebody’s by another damaged row — #5274', async () => {
+    // One text that is nobody's does not make a second athlete of this device.
+    await rename('routes', ' ');
+    await damageOwner('privacyZones');
+    await erase();
+    for (const each of tablesInSchema()) expect(await keysIn(each), each).toStrictEqual([]);
+  });
+
+  it('says how many an erase left, for the other athlete here — #5274', async () => {
+    await addB();
+    await damageOwner('privacyZones');
+    await rename('routes', ' ');
+    expect(await erase()).toMatchObject({ leftBehind: 2 });
+    expect(await erase(ATHLETE_B)).toMatchObject({ leftBehind: 0 });
+    for (const each of tablesInSchema()) expect(await keysIn(each), each).toStrictEqual([]);
+  });
 
   it.each(DAMAGES)('is one whose owner is %s', async (_, damage) => {
     const key = await damageOwner('routes', damage);

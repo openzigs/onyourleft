@@ -458,6 +458,7 @@ export interface EraseStore {
     readonly cameraFrames: number;
     /** #1431. Rides held in Recently deleted. */
     readonly recentlyDeleted: number;
+    readonly leftBehind: number;
   }>;
   /**
    * Puts the athlete row back.
@@ -504,6 +505,11 @@ export interface EraseOutcome {
    * is told they went.
    */
   readonly recentlyDeleted: number;
+  /**
+   * What is still here, because it names no rider and this device has another
+   * one — #5274. Said, so that the sentence never claims an empty device.
+   */
+  readonly leftBehind: number;
 }
 
 /**
@@ -603,8 +609,13 @@ export async function eraseDevice(
     segments: counts.segments,
     cameraFrames: counts.cameraFrames,
     recentlyDeleted: counts.recentlyDeleted,
+    leftBehind: counts.leftBehind,
   };
 }
+
+/** Said in place of "holds nothing", when the erase left something (#5274). */
+export const ERASE_LEFT_BEHIND_TEXT =
+  'Some damaged data is still on this device. It does not say whose it is, so it may be about you or about another rider here.';
 
 /** What was removed, in one sentence. Counts, never names. */
 export function eraseSentence(outcome: EraseOutcome): string {
@@ -634,5 +645,7 @@ export function eraseSentence(outcome: EraseOutcome): string {
   // routinely a place. "Removed 4 rides" says what happened; "Removed Home to
   // work" would put it back on the screen after the athlete asked for it to be
   // gone, and possibly into a screenshot.
-  return `Removed ${parts.join(', ')}. This device now holds nothing about you.`;
+  const rest =
+    outcome.leftBehind > 0 ? ERASE_LEFT_BEHIND_TEXT : 'This device now holds nothing about you.';
+  return `Removed ${parts.join(', ')}. ${rest}`;
 }

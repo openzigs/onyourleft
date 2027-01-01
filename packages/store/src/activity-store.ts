@@ -514,6 +514,11 @@ export interface AthleteDeletionCounts {
    * but which blocks it holds says where the rider rides (ADR 0090 D-6.6).
    */
   readonly riddenBlocks: number;
+  /**
+   * Rows that name no athlete of this device and **stay**, because it has
+   * another athlete whose they may be (#5274).
+   */
+  readonly leftBehind: number;
 }
 
 /**
@@ -1310,9 +1315,11 @@ export class ActivityStore {
   }
 
   /**
-   * The rows whose owner cannot be read, and whether any row on the device names
-   * an athlete other than this one — #5209. IndexedDB leaves a row out of an
-   * index whose key it cannot make, so no scoped read, count or delete sees one.
+   * The rows that name no athlete of this device, and whether it has an athlete
+   * other than this one — #5209, #5274. Either nothing can be read as the owner,
+   * and then IndexedDB leaves the row out of the index, or it is a text that is
+   * nobody's: every write asks for the athlete first, and an erase takes their
+   * rows with them, so only damage leaves one. No scoped read sees either kind.
    *
    * ⚠️ Such a row says of nobody that it is theirs. With no other athlete here it
    * can only be this one's, and an erase removes it. With another it may be a
@@ -1324,17 +1331,13 @@ export class ActivityStore {
     readonly rows: readonly { readonly table: Table; readonly keys: readonly IndexableType[] }[];
     readonly others: boolean;
   }> {
-    const named = new Set<unknown>(await this.#athletes.toCollection().primaryKeys());
+    const athletes = await this.#athletes.toCollection().primaryKeys();
     const rows: { table: Table; keys: IndexableType[] }[] = [];
     for (const [name, index] of OWNED_BY) {
       const table = this.#db.table(name);
-      const owners = (await table.orderBy(index).uniqueKeys()).filter(
-        (key) => typeof key === 'string' && key !== '',
-      );
-      for (const each of owners) named.add(each);
       // ⚠️ Made anew for each question: one of Dexie's for several keys keeps its
       // place from the last answer, and would leave rows out of the next.
-      const owned = () => table.where(index).anyOf(owners);
+      const owned = () => table.where(index).anyOf([owner, ...athletes]);
       if ((await owned().count()) === (await table.count())) continue;
       // As text, because some of these tables have a key of two parts.
       const whose = new Set((await owned().primaryKeys()).map((key) => JSON.stringify(key)));
@@ -1345,7 +1348,7 @@ export class ActivityStore {
         ),
       });
     }
-    return { rows, others: [...named].some((each) => each !== owner) };
+    return { rows, others: athletes.some((each) => each !== owner) };
   }
 
   /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
@@ -1501,6 +1504,7 @@ export class ActivityStore {
         // #5209. Before the rest goes, and on a device that is this athlete's alone.
         const { rows, others } = await this.#ownerless(id);
         if (!others) for (const { table, keys } of rows) await table.bulkDelete([...keys]);
+        const leftBehind = others ? rows.reduce((sum, { keys }) => sum + keys.length, 0) : 0;
         // The signed records and the device key go with the athlete. The key is
         // the point: erasure that left it behind would leave the private half
         // of the athlete's identity on the device after they asked for
@@ -1636,6 +1640,7 @@ export class ActivityStore {
           recentlyDeleted,
           worldCorridors,
           riddenBlocks,
+          leftBehind,
         };
       },
     );

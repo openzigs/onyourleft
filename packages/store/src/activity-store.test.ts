@@ -799,6 +799,7 @@ describe('on-delete behaviour — cascade, chosen explicitly', () => {
       recentlyDeleted: 0,
       worldCorridors: 0,
       riddenBlocks: 0,
+      leftBehind: 0,
     });
 
     // Re-create the athlete before reading. If the cascade had left the rows
@@ -866,6 +867,7 @@ describe('on-delete behaviour — cascade, chosen explicitly', () => {
       recentlyDeleted: 0,
       worldCorridors: 0,
       riddenBlocks: 0,
+      leftBehind: 0,
     });
   });
 

@@ -831,11 +831,46 @@ describe('erasing, against the real store', () => {
 
     expect(again.activities).toBe(0);
   });
+
+  it('does not say that the device holds nothing when something is left — #5274', async () => {
+    await seedAthletes(harness);
+    await seed(ATHLETE_A, 1);
+    const route = routeFor(ATHLETE_A);
+    await harness.write(async (store) => store.putRoute(route));
+    await harness.discard();
+    await new Promise<void>((resolve, reject) => {
+      const opening = indexedDB.open(harness.databaseName);
+      opening.onerror = () => {
+        reject(new Error('the database refused'));
+      };
+      opening.onsuccess = () => {
+        const change = opening.result.transaction('routes', 'readwrite');
+        change.objectStore('routes').put({ ...route, createdBy: ' ' });
+        change.oncomplete = () => {
+          opening.result.close();
+          resolve();
+        };
+      };
+    });
+    const outcome = await harness.write(async (store) => eraseDevice(store, ATHLETE_A));
+    expect(outcome.leftBehind).toBe(1);
+    expect(eraseSentence(outcome)).toBe(
+      'Removed 1 ride. Some damaged data is still on this device. It does not say whose it is, ' +
+        'so it may be about you or about another rider here.',
+    );
+  });
 });
 
 describe('the sentence afterwards', () => {
   it('counts the rides that were in Recently deleted, and only when there were some — #1431', () => {
-    const counts = { activities: 2, routes: 0, workouts: 0, segments: 0, cameraFrames: 0 };
+    const counts = {
+      activities: 2,
+      routes: 0,
+      workouts: 0,
+      segments: 0,
+      cameraFrames: 0,
+      leftBehind: 0,
+    };
     expect(eraseSentence({ ...counts, recentlyDeleted: 3 })).toBe(
       'Removed 2 rides, 3 deleted rides held for restore. This device now holds nothing about you.',
     );
@@ -851,6 +886,7 @@ describe('the sentence afterwards', () => {
         segments: 1,
         cameraFrames: 0,
         recentlyDeleted: 0,
+        leftBehind: 0,
       }),
     ).toBe('Removed 4 rides, 2 routes, 1 segment. This device now holds nothing about you.');
   });
@@ -864,6 +900,7 @@ describe('the sentence afterwards', () => {
         segments: 0,
         cameraFrames: 0,
         recentlyDeleted: 0,
+        leftBehind: 0,
       }),
     ).toContain('1 ride.');
   });
@@ -879,6 +916,7 @@ describe('the sentence afterwards', () => {
       segments: 1,
       cameraFrames: 2,
       recentlyDeleted: 1,
+      leftBehind: 0,
     });
     expect(sentence).toMatch(/^Removed [\d\s,a-z]+\. This device now holds nothing about you\.$/);
   });
