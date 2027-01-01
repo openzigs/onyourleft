@@ -430,6 +430,17 @@ describe('hosted turned off, and no Share mode (#2609, ADR 0046 D-9)', () => {
     const tested = await sealed(instance, owner, 'POST', '/v1/analysis/hosted/test');
     expect(tested.status).toBe(409);
     expect((tested.body as { error: { code: string } }).error.code).toBe('hosted_unavailable');
+    // #5167: here, and only where the operator's setting is why, it says so.
+    const asked = await sealed(instance, owner, 'POST', '/v1/analysis/jobs', hostedJob);
+    for (const answer of [tested, asked]) {
+      expect(answer.body).toEqual({
+        error: {
+          code: 'hosted_unavailable',
+          message:
+            'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.',
+        },
+      });
+    }
     expect(sent).toEqual([]);
 
     // Nothing of the operator's was deleted or withdrawn.

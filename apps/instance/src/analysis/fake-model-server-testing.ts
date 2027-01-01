@@ -29,7 +29,8 @@ export type ScriptedReply =
       readonly kind: 'text';
       readonly text: string;
       readonly finish?: 'stop' | 'length';
-      readonly usage?: { readonly prompt: number; readonly completion: number };
+      /** `none` answers with no usage at all (#5167). */
+      readonly usage?: { readonly prompt: number; readonly completion: number } | 'none';
       /**
        * Reasoning sent beside the answer (#1268), in the field a server uses:
        * `reasoning_content` is DeepSeek's, `reasoning` Ollama's. `tokens`, when
@@ -41,9 +42,16 @@ export type ScriptedReply =
         readonly tokens?: number;
       };
     }
-  | { readonly kind: 'tool-calls'; readonly calls: readonly ScriptedCall[] }
+  | {
+      readonly kind: 'tool-calls';
+      readonly calls: readonly ScriptedCall[];
+      /** As on a text reply (#5167). */
+      readonly usage?: 'none';
+    }
   /** An HTTP error with this body, as a server would send it. */
   | { readonly kind: 'status'; readonly status: number; readonly body: string }
+  /** Read the request, then drop the connection with no answer (#5167). */
+  | { readonly kind: 'hang-up' }
   /** Wait, then answer with `then` — unless the client goes first. */
   | { readonly kind: 'slow'; readonly milliseconds: number; readonly then: ScriptedReply };
 
@@ -93,7 +101,7 @@ function completion(reply: Extract<ScriptedReply, { kind: 'text' | 'tool-calls' 
           })),
         };
   const usage =
-    reply.kind === 'text' && reply.usage !== undefined
+    reply.kind === 'text' && reply.usage !== undefined && reply.usage !== 'none'
       ? reply.usage
       : { prompt: 100, completion: 20 };
   return {
@@ -113,14 +121,18 @@ function completion(reply: Extract<ScriptedReply, { kind: 'text' | 'tool-calls' 
               : 'stop',
       },
     ],
-    usage: {
-      prompt_tokens: usage.prompt,
-      completion_tokens: usage.completion,
-      total_tokens: usage.prompt + usage.completion,
-      ...(reply.kind === 'text' && reply.reasoning?.tokens !== undefined
-        ? { completion_tokens_details: { reasoning_tokens: reply.reasoning.tokens } }
-        : {}),
-    },
+    ...(reply.usage === 'none'
+      ? {}
+      : {
+          usage: {
+            prompt_tokens: usage.prompt,
+            completion_tokens: usage.completion,
+            total_tokens: usage.prompt + usage.completion,
+            ...(reply.kind === 'text' && reply.reasoning?.tokens !== undefined
+              ? { completion_tokens_details: { reasoning_tokens: reply.reasoning.tokens } }
+              : {}),
+          },
+        }),
   };
 }
 
@@ -159,6 +171,9 @@ export async function startFakeModelServer(
       case 'status':
         response.writeHead(reply.status, { 'content-type': 'application/json' });
         response.end(reply.body);
+        return;
+      case 'hang-up':
+        response.destroy();
         return;
       case 'slow': {
         const timer = setTimeout(() => {

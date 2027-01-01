@@ -54,7 +54,7 @@ describe('the metrics document — #791', () => {
   });
 
   it('writes the month’s hosted-AI spend with no label, and the ceiling reached as 1 — #3513', () => {
-    const spend = { ceiling: 20, hostingBill: 5.35, spent: 14.5, reserved: 0.1 };
+    const spend = { ceiling: 20, hostingBill: 5.35, spent: 14.5, estimated: 1.25, reserved: 0.1 };
     const reached = renderMetrics([], new HttpCounters(), undefined, undefined, undefined, {
       ...spend,
       ceilingReached: true,
@@ -63,6 +63,7 @@ describe('the metrics document — #791', () => {
       'oyl_hosted_ai_spend_ceiling_dollars 20',
       'oyl_hosted_ai_hosting_bill_dollars 5.35',
       'oyl_hosted_ai_spent_dollars 14.5',
+      'oyl_hosted_ai_estimated_dollars 1.25',
       'oyl_hosted_ai_reserved_dollars 0.1',
       'oyl_hosted_ai_ceiling_reached 1',
     ]) {

@@ -152,6 +152,14 @@ export interface ErrorBody {
 }
 
 /**
+ * `hosted_unavailable`'s sentence where the operator's own setting is why
+ * (#5167). The code's own sentence says no more than that the service is not
+ * available: a pause for want of credit, or a job the allowance does not admit.
+ */
+export const HOSTED_TURNED_OFF =
+  'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.';
+
+/**
  * The sentence each code carries. Fixed, and containing nothing from the
  * request — see "What a message may say" above.
  */
@@ -219,7 +227,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   picture_source_unavailable:
     'No hosted service is set up for your pictures: you hold no key of your own here, or your consent names another service than the one your key is for. The picture was not sent on, and was not kept.',
   hosted_unavailable:
-    'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.',
+    'The hosted model service is not available to you on this instance now. Nothing was read or sent.',
   local_unavailable:
     'This instance’s own model is not offered to you now: its operator has turned it off, or has not let riders other than themselves use it. Nothing was queued.',
   hosted_quota_used:

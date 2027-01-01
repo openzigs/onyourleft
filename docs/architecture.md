@@ -2215,7 +2215,13 @@ takes an athlete, and nothing unscreened is streamed or kept.
 store reserves the job's worst case (its token wall at the higher price) against the UTC month and
 counts it in the rider's counter in one transaction (`sql-store.ts` §`reserveHostedAi`, migration
 0060), keyed by the job's id; the job settles when it ends — to its reported tokens, to nothing (and
-the counter back) when nothing was sent, or to its whole worst case when its spend is unknown. The
+the counter back) when nothing was sent, or to an estimate when a call was sent and gave no figure
+(#5167): its whole worst case, or the most its calls can have been billed where that is more
+(`model-turn.ts` §`createRunBill`, a token for every byte). The month counts estimates apart too
+(`hosted_ai_month.estimated`, migration 0077). A call the service did no work for (`model.ts`
+§`didNoWork`: 401, 402, 403, 429, or never connected) costs nothing and keeps the rider's count. On a
+service that gives no figures a job stops once that bill reaches its reservation (`model-turn.ts`
+§`reachedReservation`). The
 month's figures reach `/metrics` with no rider in them, and the alert rules divide the committed
 spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits and the
 fit-check quota. Since #4004 it also admits each call of the AI pacer or AI bots on the project's
