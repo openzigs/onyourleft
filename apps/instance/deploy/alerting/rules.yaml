@@ -551,7 +551,7 @@
         },
         {
           "uid": "oyl-ai-no-credit",
-          "title": "The hosted AI's prepaid credit has run out",
+          "title": "Check the hosted AI's prepaid credit",
           "condition": "B",
           "data": [
             {
@@ -579,7 +579,7 @@
           "execErrState": "Alerting",
           "for": "0s",
           "annotations": {
-            "summary": "The model service refused a call in the last hour because the prepaid credit behind the project's key has run out. Add credit at the model service. Hosted AI starts again by itself within a few minutes, and this alert ends an hour after the last refusal."
+            "summary": "Either the model service refused a call in the last hour because the prepaid credit behind the project's key has run out, or the count of such calls no longer arrives. If a call was refused, add credit at the model service: hosted AI starts again by itself within a few minutes, and this alert ends an hour after the last refusal. If the count does not arrive, check that the instance is up and that Share mode is on."
           },
           "labels": { "area": "spend" }
         }

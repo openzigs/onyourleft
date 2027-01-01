@@ -1586,7 +1586,9 @@ Grafana's messages (section 7.4).
   (section 5.6), so import it once Share mode is on, or it alerts on no data. If you turn Share mode off,
   pause the rule. It is one alert for as long as calls are refused, however many there are, and it ends an
   hour after the last refusal. If nobody asks for hosted AI for an hour while the credit is still out, it
-  ends too, and comes back at the next refused call.
+  ends too, and comes back at the next refused call. **It hears only a service that answers `402`.** One
+  that reports used-up credit, or a monthly limit reached, with another status (`429`, for one) does not
+  fire it, while riders' calls are refused. Check what yours answers for both when you choose it.
 - **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
   and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
   counted.

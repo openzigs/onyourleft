@@ -279,7 +279,11 @@ describe('the alert for the shared key’s credit running out (#5168)', () => {
   it('says what happened and what to do, and names no rider, amount, account or vendor', () => {
     const said = `${rule?.title ?? ''} ${rule?.annotations.summary ?? ''}`;
     expect(said).toMatch(/credit .*has run out/);
-    expect(said).toMatch(/Add credit at the model service/);
+    expect(said).toMatch(/add credit at the model service/);
+    // It goes out for no data too, when no call may have been refused.
+    expect(rule?.noDataState).toBe('Alerting');
+    expect(said).toMatch(/Either .* or the count of such calls no longer arrives/);
+    expect(rule?.title).not.toMatch(/run out|refused/);
     expect(said).not.toMatch(/\d|\$|€|£|\{\{/);
     expect(said).not.toMatch(
       /rider|athlete|account|openai|openrouter|anthropic|deepseek|mistral|google|gemini|groq|together/i,
@@ -292,6 +296,7 @@ describe('the alert for the shared key’s credit running out (#5168)', () => {
     expect(rule?.uid).toBe('oyl-ai-no-credit');
     expect(section).toContain('`oyl-ai-no-credit`');
     expect(section).toContain('import it once Share mode is on');
+    expect(section).toMatch(/hears only a\s+service that answers `402`/);
   });
 });
 
