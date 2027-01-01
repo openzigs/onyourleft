@@ -23,10 +23,10 @@ import {
 } from '@onyourleft/domain';
 import type { TrackPoint } from '@onyourleft/fit';
 
+import { POSITION_GAP_SECONDS } from '../detail/position-gap';
 import {
   distanceAlongTrack,
   IMPLAUSIBLE_SPEED_METRES_PER_SECOND,
-  POSITION_GAP_SECONDS,
   STATIONARY_SPEED_METRES_PER_SECOND,
 } from './track-distance';
 

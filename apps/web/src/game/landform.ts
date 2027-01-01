@@ -820,6 +820,7 @@ export function terrainCorridor(
     retraced,
     corridor.retraced,
     turned,
+    corridor.steadied === true,
   );
   const { shallow, meets } = lent;
   // And how far each side may sink past its seam: a metre where it has
@@ -1007,9 +1008,9 @@ export function terrainCorridor(
 
   // #4594: and the ground of the pass behind the rider run on past the
   // corridor's start, under the ground of the one ridden. @see runOnBehind
-  const ranOn = runOnBehind(centre, normals2d, corridor.retraced, retraced, lent, land)
-    ? true
-    : undefined;
+  const atATurnaround = corridor.steadied === true || corridor.retraced.includes(1);
+  const ranOn =
+    atATurnaround && runOnBehind(centre, normals2d, retraced, lent, land) ? true : undefined;
 
   // #1996: and the other pass's points, sunk out of sight, and the ground
   // round the turning point. ⚠️ **Last, after `closeFans`** (#2205): it is
@@ -1256,8 +1257,8 @@ const RUN_ON_UNDER_METRES = 0.7;
  * the edge at the road's end and the verge's foot at the far end of the run,
  * and the two sides meet along it. What is left open is under the road.
  *
- * Only in a frame that holds two passes of one road, where the first row's
- * ground is drawn and the rider faces the other way: before the turn that row
+ * Only in a frame at a turnaround, whether or not it hides a pass (#4605),
+ * where the first row's ground is drawn and the rider faces the other way: before the turn that row
  * is behind them, and each reading of the ground would look in its longer
  * quads for nothing (`landform-rows.test.ts`).
  *
@@ -1266,12 +1267,11 @@ const RUN_ON_UNDER_METRES = 0.7;
 function runOnBehind(
   centre: readonly CorridorPoint[],
   normals2d: Float64Array,
-  pass: Uint8Array,
   roles: Uint8Array,
   lent: NonNullable<typeof terrainScratch>,
   land: LandClassMask,
 ): boolean {
-  if (!pass.includes(1) || roles[0] !== KEPT || roles[1] !== KEPT) return false;
+  if (roles[0] !== KEPT || roles[1] !== KEPT) return false;
   const first = centre[0] as CorridorPoint;
   if (!hasTurnedRound(centre, normals2d)) return false;
   const { vertices, surfaces } = lent;
@@ -2287,10 +2287,30 @@ function doublesBack(
     const dx = each.x - point.x;
     const dz = each.z - point.z;
     if (!(Math.hypot(dx, dz) > 1)) continue;
-    return (dx * headingX + dz * headingZ) * way < 0;
+    const before = centre[row - way] as CorridorPoint;
+    const isFar = Math.abs(each.along - before.along) > NEAR_POINTS_METRES;
+    const behind = isFar ? FAR_TURNS_BACK_COSINE : 0;
+    return (dx * headingX + dz * headingZ) * way < behind * Math.hypot(dx, dz);
   }
   return true;
 }
+
+/**
+ * How far behind an anchor the other pass's nearest point must lie for the road
+ * to double back there, as the cosine of its bearing, where the corridor's
+ * points are the far ones, 10 m apart: **120°** off the way the road runs —
+ * #4605. Anywhere behind will do among the near ones. Half-way round a U-turn
+ * 7 m wide the far points lie just past abreast or just short of it as the
+ * rider comes on, so its way back's ground went and came back within 4 m of
+ * riding, 155 places at once. @see doublesBack
+ */
+const FAR_TURNS_BACK_COSINE = -0.5;
+
+/**
+ * The corridor's near points are about 2 m apart along the road and its far
+ * ones 10 m: a point more than **3** from the one before it is a far one.
+ */
+const NEAR_POINTS_METRES = 3;
 
 /**
  * The least a corridor turns, in radians, for any of its ground to be asked
@@ -6683,6 +6703,8 @@ function seamReach(
   pass: Uint8Array,
   /** {@link turnOf} the corridor. */
   turned: number,
+  /** {@link RoadCorridor.steadied}: the frame is at a turnaround, whether or not it hides a pass. */
+  steadied: boolean,
 ): Float64Array {
   out.fill(Number.POSITIVE_INFINITY);
   shallow.fill(Number.POSITIVE_INFINITY);
@@ -6695,8 +6717,11 @@ function seamReach(
   // #4594: whether the frame holds two passes of one road, one of them not
   // drawn. Nothing that asks it is done in any other frame.
   const holdsTwoPasses = pass.includes(1);
-  const ends = runEndsOf(retraced, pass, holdsTwoPasses);
-  const isPastTheTurn = holdsTwoPasses && hasTurnedRound(centre, normals);
+  const isPastTheTurn = (holdsTwoPasses || steadied) && hasTurnedRound(centre, normals);
+  // ⚠️ Where no pass is hidden, only past the turn: on the way to a hairpin of
+  // 140° the line to the corridor's end is what keeps a bank off the far leg's
+  // road (`landform.test.ts`: "over no bank beyond the bend").
+  const ends = runEndsOf(retraced, pass, holdsTwoPasses || isPastTheTurn);
   if (lentFacing.length < centre.length) lentFacing = new Float64Array(centre.length);
   const facing = lentFacing;
   // #4970: each stretch's own numbers once, and not once a row.
@@ -6815,21 +6840,22 @@ function seamReach(
  * The two ends of the run of drawn road each row is in, into
  * {@link lentRunEnds} — #4594: a run is rows one after another that are all
  * ground of their own and all of one pass. −1 at the corridor's own two ends
- * unless the frame holds two passes of one road, so every other frame's
- * seams are as they were.
+ * unless the frame is `atATurnaround` — it holds two passes of one road, or
+ * since #4605 is just past a turn it hides no pass of (`RoadCorridor.steadied`)
+ * — so every other frame's seams are as they were.
  */
-function runEndsOf(roles: Uint8Array, pass: Uint8Array, holdsTwoPasses: boolean): Int32Array {
+function runEndsOf(roles: Uint8Array, pass: Uint8Array, atATurnaround: boolean): Int32Array {
   const rows = roles.length;
   if (lentRunEnds.length < rows * 2) lentRunEnds = new Int32Array(rows * 2);
   const ends = lentRunEnds;
   const joined = (row: number, next: number): boolean =>
     roles[next] === roles[row] && pass[next] === pass[row];
   for (let row = 0; row < rows; row += 1) {
-    const from = row === 0 ? (holdsTwoPasses ? 0 : -1) : row;
+    const from = row === 0 ? (atATurnaround ? 0 : -1) : row;
     ends[row * 2] = row > 0 && joined(row, row - 1) ? (ends[row * 2 - 2] as number) : from;
   }
   for (let row = rows - 1; row >= 0; row -= 1) {
-    const to = row === rows - 1 ? (holdsTwoPasses ? row : -1) : row;
+    const to = row === rows - 1 ? (atATurnaround ? row : -1) : row;
     ends[row * 2 + 1] = row + 1 < rows && joined(row, row + 1) ? (ends[row * 2 + 3] as number) : to;
   }
   return ends;

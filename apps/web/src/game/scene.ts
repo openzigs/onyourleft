@@ -304,7 +304,13 @@ import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { somethingJoinsAt, wallGaps } from './parapet-mouths';
-import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
+import { inNorthAmerica } from './field-boundaries';
+import {
+  roadsideInView,
+  wallsClearOfRails,
+  wallsOutside,
+  type ParapetSpan,
+} from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
   houseFloors,
@@ -315,9 +321,11 @@ import {
 import {
   CITY_PAVEMENT_WIDTH_METRES,
   cityPavementOn,
+  onCutTail,
   onTheDrawnRoad,
   streetsAt,
   withoutEmptyPlots,
+  withoutTails,
   type VillageStreet,
 } from './streets';
 import {
@@ -1476,6 +1484,16 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     composition === undefined
       ? laidStreets
       : laidStreets.filter(({ from, to }) => !coversAny(composition, input.profile, from, to));
+  // #4560: and those as they are drawn, with the tail cut off any that stands in
+  // the air over the ground of the pass coming out of a descending hairpin.
+  // What is kept off the streets is still kept off the whole of them.
+  const shortened = withoutTails(
+    roadStreets,
+    input.profile,
+    input.origin,
+    (corridor.centre[0] as CorridorPoint).along,
+    ground,
+  );
   // #3095: and each village's street along every way out, so its pavements,
   // and the people on them, stay where they were through a choice.
   const { streets, trees: wayStreetTrees } = withVillageStreetsOnWays(
@@ -1558,12 +1576,15 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     standingOnGround(
       [
         ...inTheirBudget(
-          streetTreesAt(
-            roadStreets,
-            input.profile,
-            input.origin,
-            seed,
-            input.landClass ?? NO_LAND_CLASS,
+          offCutTails(
+            streetTreesAt(
+              roadStreets,
+              input.profile,
+              input.origin,
+              seed,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+            shortened,
           ),
           planted,
           corridor,
@@ -1746,7 +1767,10 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           standingOnGround(asked, ground, footingWith(among), onItsOwn),
         );
   const scatter = standingOnGround(
-    items,
+    // #5242: no field wall behind a guard rail, where the walls are its own.
+    inNorthAmerica(input.origin.latitude, input.origin.longitude)
+      ? wallsClearOfRails(items, corridor, roadside)
+      : items,
     ground,
     footingWith(crowded),
     onItsOwn,
@@ -1767,7 +1791,12 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #4810: and the streets as they are drawn, with no front path to an empty
   // plot, and one walked to the foot of the steps of a house on a base. What is
   // kept off the streets is kept off every path of them, above.
-  const drawnStreets = withoutEmptyPlots(streets, [
+  // #4560: and with no tail in the air.
+  const inView =
+    shortened === roadStreets
+      ? streets
+      : streets.map((street) => shortened[roadStreets.indexOf(street)] ?? street);
+  const drawnStreets = withoutEmptyPlots(inView, [
     ...houseFloors(...settling),
     // Two ways plan one village's plots a hand apart, and one of the two may stand.
     ...emptiedOnWays
@@ -2088,14 +2117,35 @@ function people(
     );
     return beside === undefined || !onOpenWater(ways, profile, beside.along, beside.lateral);
   };
+  // #4560: nor on the tail cut off a pavement, whose walk is still the whole street's.
+  const standing = (person: Person): boolean =>
+    dry(person) && (person.on !== 'pavement' || offCutTails([person], streets).length > 0);
   return {
     ...placed,
-    near: stood(placed.near, dry, ground),
-    far: stood(placed.far, dry, ground),
+    near: stood(placed.near, standing, ground),
+    far: stood(placed.far, standing, ground),
   };
 }
 
-/** #2728: `people` kept off the drawn water, and a mapped footway's walkers stood on the drawn ground. @see people */
+/**
+ * How far from the walk of a pavement what stands on it is, at most, in metres:
+ * **5** — #4560: a tree in the verge behind a city's is under 4 m.
+ */
+const ON_A_PAVEMENT_METRES = 5;
+
+/** `items` without any on the tail cut off one of `streets`; `items` itself where none is cut. */
+function offCutTails<Item extends { readonly x: number; readonly z: number }>(
+  items: readonly Item[],
+  streets: readonly VillageStreet[],
+): readonly Item[] {
+  const cut = streets.filter(({ cutAt }) => cutAt !== undefined);
+  if (cut.length === 0) return items;
+  return items.filter(
+    ({ x, z }) => !cut.some((street) => onCutTail(street, x, z, ON_A_PAVEMENT_METRES)),
+  );
+}
+
+/** #2728: `people` kept off the drawn water (and off any other place `dry` refuses), and a mapped footway's walkers stood on the drawn ground. @see people */
 function stood(
   people: readonly Person[],
   dry: (person: Person) => boolean,
@@ -4628,19 +4678,27 @@ const NONE_CROWDED: ReadonlySet<ScatterItem> = new Set();
  * every one of them crowded, and of those it leaves out one stays wherever
  * nothing that is drawn is in its place: the first by {@link inPlaceOrder},
  * which is theirs and not the rider's, so a frame and the next keep the same one.
+ *
+ * ⚠️ **But never one this frame draws no ground under**, which stands nowhere
+ * however little is asked of it: kept in the place of its neighbour, it left the
+ * neighbour out for a building the rider cannot see.
+ *
+ * Exported for `crowded-on-ways.test.ts`, which says with `isOnAWay` which
+ * buildings are along a way out.
  */
-function crowdedOnWays(
+export function crowdedOnWays(
   items: readonly ScatterItem[],
   stands: (
     asked: readonly ScatterItem[],
     crowded: ReadonlySet<ScatterItem>,
   ) => readonly ScatterItem[],
+  isOnAWay: (item: ScatterItem) => boolean = (item) => alongWays.has(item),
 ): ReadonlySet<ScatterItem> {
   const buildings = items.filter(({ kind }) => isBuiltKind(kind));
   /** Each crowded building, with every one that stands in its place. */
   const crowds = new Map<ScatterItem, readonly ScatterItem[]>();
   for (const item of buildings) {
-    if (item.house !== undefined || !alongWays.has(item)) continue;
+    if (item.house !== undefined || !isOnAWay(item)) continue;
     const own = STRUCTURE_FOOTPRINTS[item.kind as StructureKind];
     const inItsPlace = buildings.filter((other) => {
       if (other === item) return false;
@@ -4654,9 +4712,11 @@ function crowdedOnWays(
   const crowded = new Set(crowds.keys());
   const asked = [...new Set([...crowds].flatMap(([item, others]) => [item, ...others]))];
   const drawn = keptOf(asked, stands(asked, crowded));
-  // One past the ground drawn is among these too, and stands on no footing.
   const out = asked.filter((item) => crowded.has(item) && !drawn.has(item)).sort(inPlaceOrder);
+  // With nothing in its place, all but one past the ground drawn stand.
+  const onGround = out.length === 0 ? drawn : keptOf(out, stands(out, NONE_CROWDED));
   for (const item of out) {
+    if (!onGround.has(item)) continue;
     if (crowds.get(item)?.some((other) => drawn.has(other)) === true) continue;
     crowded.delete(item);
     drawn.add(item);

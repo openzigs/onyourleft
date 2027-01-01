@@ -2571,6 +2571,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         pass being ridden (§`runOnBehind`, `TerrainMesh.ranOn`):
                         just after a turn that row is beside the rider, and its
                         bare edge showed. `turnaround-hills.test.ts`
+                        ⚠️ **The corridor's points near a turn are put at whole
+                        steps from its tip, and since #4594 the far ones at
+                        whole 10 m steps** (`terrain.ts` §`steadiedAtTurns`):
+                        at 2 m steps they slid with the rider, and the ground
+                        held between the two passes with them. A turn is found
+                        out to 10.5 m between the passes (#4605), which is as
+                        far as the far pass is moved. Such a frame hides no
+                        pass, so the corridor says it is at a turnaround
+                        (`RoadCorridor.steadied`) and no seam is taken past
+                        its start there either, once the rider has turned
+                        round. Before that the line to the corridor's end keeps
+                        a bank off a hairpin's far leg
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band
@@ -4059,8 +4071,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         read afresh each frame a piece was shown and taken
                         off 11 times in 20 m. ⚠️ Behind the NEAR end a piece
                         is kept (it holds the pavement beside the rider): under
-                        the ground on a climb, up to 14 m over it descending
-                        stacked hairpins — not fixed, its tail needs cutting
+                        the ground on a climb. Over it, descending stacked
+                        hairpins, its tail is cut off in 12 m steps (#4560,
+                        §`withoutTails`), and with it what stands there
+                        (§`onCutTail`); its walks stay whole, so nobody moves
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard

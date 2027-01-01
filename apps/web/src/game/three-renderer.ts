@@ -1210,6 +1210,7 @@ import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
   type GroundNow,
+  grassShare,
   groundNowIn,
   roofSnowIn,
   SNOW,
@@ -13420,6 +13421,8 @@ const SEASON = {
   oylSnowPixel: { value: 0 },
   oylSnowEven: { value: 0 },
   oylBareGround: { value: new Color(UNSET_COLOUR) },
+  /** #5241: how much of the ground's own colour is stone, and not grass (`world.ts` §`grassShare`). */
+  oylStonyGround: { value: 0 },
   oylSnowGround: { value: new Color(SNOW) },
   /**
    * #4728: how many mip levels under the rung's read the ground's near sample
@@ -26329,11 +26332,12 @@ export function photographicGroundMaterial(
     // #4710: the season's snow on the ground, shared by every ground as the
     // slush is and written by the view that draws.
     shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.uniforms['oylStonyGround'] = SEASON.oylStonyGround;
     shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       // #4759: and what of it lies at this fragment, the same unless it lies in patches.
-      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOW_PATCH_PARS}\n${SNOWED_TEXEL_GLSL}`,
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylStonyGround;\nuniform float oylSnowGrainLevels;\n${SNOW_PATCH_PARS}\n${SNOWED_TEXEL_GLSL}`,
     );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
@@ -26396,6 +26400,9 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
 ${blended && varied ? GRASS_PIECE_TEXEL : `  vec3 oylNear = texture(map, vMapUv, ${GRASS_BIAS}).rgb;`}
   vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
+  // #5241: and on stone its light and dark with none of its colour, which on a
+  // grey ground was blades of magenta and green. A branch on a uniform.
+  if (oylStonyGround > 0.0) oylTexel = oylSnowedTexel(oylTexel, oylTexel, oylMean, 0.0, oylStonyGround);
   // #4710: under snow the photograph's grain, whose one patch showed as a
   // quilt, fades to its mean with distance, and (#4728) what stays of it is
   // its light and dark with none of its colour. A branch on a uniform: the
@@ -40325,6 +40332,9 @@ class ThreeGameView implements GameView {
     const { snowCover, drawn: ground } = now;
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
+    // #5241: by the ground's own colour, before its season and its snow.
+    SEASON.oylStonyGround.value =
+      this.#drawing === 'realistic' ? 1 - grassShare(frame.world.snow.bareColour) : 0;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
