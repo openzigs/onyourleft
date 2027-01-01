@@ -1017,6 +1017,13 @@ const ACCOUNT_CHANGE_KINDS: readonly AccountChangeEntry['kind'][] = [
   'key_added',
   'key_revoked',
   'username_set',
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
+];
+/** What the instance's operator did (#5119): these entries have no key as their actor, and no others. */
+const BY_THE_OPERATOR: readonly AccountChangeEntry['kind'][] = [
+  'key_revoked_by_operator',
+  'address_cleared_by_operator',
 ];
 const ACCOUNT_CHANGE_VIA: readonly NonNullable<AccountChangeEntry['via']>[] = [
   'link_code',
@@ -1047,13 +1054,17 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | 'unknown-kind' 
     typeof field === 'string' && DEVICE_KEY.test(field);
   const kind = ACCOUNT_CHANGE_KINDS.find((each) => each === row.kind);
   const via = row.via === null ? null : ACCOUNT_CHANGE_VIA.find((each) => each === row.via);
+  const operators = kind !== undefined && BY_THE_OPERATOR.includes(kind);
+  // A kind this app does not know may be the operator's too.
+  const actor =
+    row.actorKey === null ? operators || kind === undefined : key(row.actorKey) && !operators;
   const nameable = typeof row.kind === 'string' && NAMEABLE_KIND.test(row.kind);
   if (
     !whole(row.id) ||
     !whole(row.at) ||
     (kind === undefined && !nameable) ||
     via === undefined ||
-    !key(row.actorKey) ||
+    !actor ||
     !(row.subjectKey === null || key(row.subjectKey)) ||
     !(row.subjectAddedAt === null || whole(row.subjectAddedAt)) ||
     !(row.address === null || typeof row.address === 'string')
@@ -1065,7 +1076,7 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | 'unknown-kind' 
     id: row.id,
     at: row.at,
     kind,
-    actorKey: row.actorKey,
+    actorKey: row.actorKey as string | null,
     subjectKey: row.subjectKey,
     subjectAddedAt: row.subjectAddedAt,
     via,
@@ -2828,11 +2839,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         // Sealed-only (#1193, #1208): a copy that may not seal sends nothing.
         const session = await sealedSessionOf(dependencies, kit);
         if (session.kind === 'closed') return { kind: 'unavailable', text: session.text };
-        // #3931: the instance hands a `username_set` entry only to an app
-        // that names it, so an app from before it is never handed one.
+        // #3931, #5119: the instance hands an entry of these kinds only to an
+        // app that names them, so an app from before one is never handed it.
         const answer = await session.sealed.call('GET', '/v1/auth/account-changes', {
           token: session.token,
-          query: { include: 'username_set' },
+          query: { include: ['username_set', ...BY_THE_OPERATOR] },
         });
         if (answer.status === 401) return { kind: 'unavailable', text: unavailable['signed-out'] };
         const body = answer.body as Record<string, unknown> | null;

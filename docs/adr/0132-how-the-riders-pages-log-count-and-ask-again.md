@@ -185,3 +185,24 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   height**, and not a third (D-7). The script keeps what takes the focus clear of it, by the note's own height.
 - **2026-12-31** — **Of two decisions in one second by one moderator that say the same report number, only the newer
   is about the report that is there** (D-7). A refused action in the second its report was made shows no number.
+- **2026-12-31** — **An account is suspended, or let back in, on a page of its own, and what is typed there can be lost**
+  ([#5119](https://github.com/openzigs/onyourleft/issues/5119)). It opens from the rider's page. **Accepted** by the
+  maintainer on that date.
+  - It shows what is needed to decide about the right person: the name, the account id, the state, and the number of the
+    report it answers. It shows no email address, no device and no history. It has every lock of a rider's page, its
+    entry and its count.
+  - It closes as a rider's page does (D-7). It says at its start when, and that what is typed is not kept. The note 2
+    minutes before says to send the text now or to copy it, and that opening the page again loses it.
+  - What is typed is kept nowhere until the change is sent: not on the server, in the browser, in an address or in a
+    log. While the passkey is asked for, the server keeps a hash of the whole change for up to 2 minutes, as for every
+    change.
+  - The three forms of D-2 stay the only ones that need no answer from the last 15 minutes. So that this form is not
+    refused for that, its page opens only on an answer from the last 3 minutes that has a rider left to show after
+    this one. Otherwise it asks for the passkey first and leads back. What is wrong with the text is said before the
+    passkey is asked for, and a check that is cancelled or fails leaves the text in the form.
+  - **The limit this leaves is one of accessibility.** Somebody who writes slowly, or who uses a switch or their voice,
+    may need longer than 12 minutes and can lose the text. They can write it elsewhere and paste it, or suspend from
+    the app's Moderation screen, which does not close by itself.
+  - A moderator's account cannot be suspended, here or in the app. **Ending the sessions and revoking a device do work on a
+    deputy's account**, with the same locks and entries, so that the owner can act when a deputy's device is lost. They do
+    not on the owner's own account (D-6).

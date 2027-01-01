@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { ADMIN_FORM_LIMIT_BYTES } from './step-up.ts';
+
+/** What a passkey's answer adds to a form, about: the script leaves room for it before it asks. */
+const PROOF_BYTES = 1000;
+
 /**
  * **`/admin/passkey.js`: the admin pages' one script** (#2642, ADR 0069 D-4),
  * served by the instance under `script-src 'self'` — no inline script, no
@@ -16,7 +21,8 @@
  *   `navigator.credentials.create`, and submits the form with the response;
  * - **step-up** (every form marked `data-step-up`): asks `/admin/step-up` for
  *   a challenge bound to the form's action and its fields, calls
- *   `navigator.credentials.get`, and submits the form with the assertion;
+ *   `navigator.credentials.get`, and submits the form with the assertion. A form
+ *   that fails before that is as it was, with what was typed in it, and says why;
  * - **one rider's page** (#5119, ADR 0132 D-7): takes the page's own clock
  *   over from its `refresh` header, which it stops. It hides an email address
  *   and leaves the reader where they are, says before the page closes, and
@@ -32,6 +38,8 @@
  */
 export const PASSKEY_SCRIPT = `'use strict';
 (function () {
+  // A form is on its way: what came of it is the server's to say, so no page takes its place.
+  var sent = false;
   var closing = document.querySelector('[data-closes]');
   if (closing) {
     var began = Date.now();
@@ -69,7 +77,7 @@ export const PASSKEY_SCRIPT = `'use strict';
       if (!left && due(closing, 'data-closes')) {
         left = true;
         document.querySelector('main').textContent = '';
-        window.location.replace(closing.getAttribute('data-closed'));
+        if (!sent) window.location.replace(closing.getAttribute('data-closed'));
       }
     };
     window.addEventListener('load', function () {
@@ -138,6 +146,10 @@ export const PASSKEY_SCRIPT = `'use strict';
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(fields).toString()
     }).then(function (response) {
+      // What is wrong with a form, in the server's own sentence, while its text is still in it.
+      if (response.status === 422) {
+        return response.json().then(function (problem) { throw problem; });
+      }
       if (!response.ok) throw new Error('refused');
       return response.json();
     });
@@ -165,15 +177,32 @@ export const PASSKEY_SCRIPT = `'use strict';
       };
     });
   }
+  // Whether the form, sent now with so many bytes more, is over what the server reads: what was typed would be lost.
+  function tooLong(form, more) {
+    var text = new URLSearchParams(new FormData(form)).toString();
+    // The browser sends the end of a line as two characters, and here it is one.
+    var lines = text.split('%0A').length - 1;
+    return text.length + lines * 3 + more > ${String(ADMIN_FORM_LIMIT_BYTES)};
+  }
+  var TOO_LONG = 'Nothing was changed: the text is too long to send from this page. Make it shorter.';
   function ceremony(form, run, failed) {
     form.addEventListener('submit', function (event) {
       event.preventDefault();
+      if (tooLong(form, ${String(PROOF_BYTES)})) {
+        say(form, TOO_LONG);
+        return;
+      }
       say(form, 'Waiting for your passkey…');
       run().then(function (values) {
         fill(form, values);
+        if (tooLong(form, 0)) {
+          say(form, TOO_LONG);
+          return;
+        }
+        sent = true;
         form.submit();
-      }, function () {
-        say(form, failed);
+      }, function (problem) {
+        say(form, (problem && problem.say) || failed);
       });
     });
   }
