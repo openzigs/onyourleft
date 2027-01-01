@@ -269,10 +269,9 @@ What it does, in short (the script's header says why for each):
 
    Both read sudo's own answer (`sudo -l -U <ops user>`), so a rule counts in whichever file it is and
    however it names the user: by name, group, user ID, alias or `ALL`. A rule for one command counts too,
-   because many commands are a way to root. **They do not cover** other users' rules, the `docker` and
-   `lxd` groups (the bootstrap refuses those, `check.sh` does not look:
-   [#5084](https://github.com/openzigs/onyourleft/issues/5084)), changed PAM or polkit settings, or how long
-   sudo remembers a password.
+   because many commands are a way to root. The `docker` and `lxd` groups have a line of their own in
+   `check.sh --inside`, and the bootstrap stops at either. **Neither covers** other users' rules or
+   groups, changed PAM or polkit settings, or how long sudo remembers a password.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash
@@ -406,9 +405,10 @@ sudo bash apps/instance/deploy/vps/check.sh --inside
 It checks ufw (deny incoming, logging off, only the three rules, and each of them for IPv6 too with
 `IPV6=yes`), sshd (no password or root login, hybrid post-quantum key exchange only (section 10),
 listening on the tailnet only), that `sudo` asks the ops user (the one name in sshd's `AllowUsers`)
-for a password whatever it runs (section 3.1, step 2), Tailscale SSH off, that
-nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
-two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
+for a password whatever it runs (section 3.1, step 2) and that the same user is in neither the `docker`
+nor the `lxd` group (section 2), Tailscale SSH off, that nothing listens publicly except 80 and 443,
+unattended upgrades (all three origins, a run in the last two days), core dumps and swap off, Docker's
+log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
 `DOCKER-USER`, `FORWARD` still jumping to that chain with nothing before the jump but Tailscale's
 `ts-forward`, its unit enabled, no rule in the chain logging, and both commands on the nft backend),
