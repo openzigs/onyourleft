@@ -944,6 +944,20 @@ test.describe('Report’s reasons open, and a race on its start line, with sound
       page,
     }) => {
       await openRide(page, viewport, query);
+      const failuresNow = async (): Promise<string[]> =>
+        roomWithSoundsFailures(await measure(page), viewport).filter(
+          (each) => !givesWayIn1407(query, viewport).some((name) => each.startsWith(`${name} [`)),
+        );
+      // #5029: how far the undone layout runs over depends on where its words
+      // wrap, and the body's face is the machine's own: 7 px in CI, none on a
+      // Mac. So the HUD is set in the face the app ships, spaced as wide as CI's.
+      await page.evaluate(() => document.fonts.load('16px Barlow'));
+      await page.addStyleTag({
+        content: `.oyl-hud, .oyl-hud * {
+          font-family: Barlow !important; letter-spacing: 0.06em !important;
+        }`,
+      });
+      expect(await failuresNow(), 'as the ride is laid out').toEqual([]);
       await page.addStyleTag({
         content: `
           .oyl-game--riding .oyl-hud .oyl-hud__room-row > :is(.oyl-hud__follow, .oyl-hud__report) {
@@ -959,10 +973,7 @@ test.describe('Report’s reasons open, and a race on its start line, with sound
             flex-basis: 8rem !important;
           }`,
       });
-      const seen = await measure(page);
-      const failures = roomWithSoundsFailures(seen, viewport).filter(
-        (each) => !givesWayIn1407(query, viewport).some((name) => each.startsWith(`${name} [`)),
-      );
+      const failures = await failuresNow();
       console.log(`#1407 control — ${query} — ${viewport.name}: ${failures.join('; ')}`);
       expect(failures).not.toEqual([]);
     });

@@ -20,6 +20,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { applyInsets, NO_INSETS, type Insets } from './insets';
 import { sizeFaults } from './ride-hud-faults';
 import {
   bothWays,
@@ -265,5 +266,126 @@ for (const viewport of WIDE_UPRIGHT_TABLETS) {
       expect.soft(stage.givenWay, name).toEqual([]);
       expect.soft(wideFaults(stage, viewport), name).toEqual([]);
     }
+  });
+}
+
+/** #5029's two tablets, at their full-screen sizes. */
+const TABLET_820: Viewport = {
+  name: 'a tablet upright — 820×1180',
+  width: 820,
+  height: 1180,
+  unstagedFails: false,
+};
+const TABLET_834: Viewport = {
+  name: 'a tablet upright — 834×1194',
+  width: 834,
+  height: 1194,
+  unstagedFails: false,
+};
+/** And the two edges of the widths a rule here begins or ends at. */
+const TABLET_800: Viewport = {
+  name: 'the smallest upright tablet — 800×1280',
+  width: 800,
+  height: 1280,
+  unstagedFails: false,
+};
+const TABLET_960: Viewport = {
+  name: 'the narrowest with three readings columns — 960×1300',
+  width: 960,
+  height: 1300,
+  unstagedFails: false,
+};
+/** A browser's bars have taken 184 px: as close to square as this layout goes. */
+const WITH_BROWSER_BARS: Viewport = {
+  name: 'a tablet upright under a browser’s bars — 834×1010',
+  width: 834,
+  height: 1010,
+  unstagedFails: false,
+};
+
+/** An upright tablet's status bar and gesture bar. ⚠️ Not read off a device. */
+const TABLET_INSETS_ASSUMED: Insets = { top: 24, right: 0, bottom: 24, left: 0 };
+
+/** Every fault of the ride as it draws itself both ways, and with the widest values in it. */
+async function faultsOf(page: Page, viewport: Viewport): Promise<string[]> {
+  const faults: string[] = [];
+  for (const [how, seen] of await bothWays(page)) {
+    faults.push(...sizeFaults(seen, viewport).faults.map((each) => `${how}: ${each}`));
+  }
+  const stage = await wideStage(page, '.oyl-game--riding');
+  return [...faults, ...wideFaults(stage, viewport)];
+}
+
+/** The reading or panel a fault is about is one of these, or the case measured another page. */
+async function expectDrawn(page: Page, ...selectors: readonly string[]): Promise<void> {
+  for (const selector of selectors) await expect(page.locator(selector).first()).toBeVisible();
+}
+
+for (const viewport of [TABLET_800, TABLET_820, TABLET_834, TABLET_960, ...WIDE_UPRIGHT_TABLETS]) {
+  for (const text of ['', '&text=large', '&text=extra-large']) {
+    test(`#5029 an AI group ride with sounds on clears the leaning rider${text} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, `?group=ride&sounds=on${text}`);
+      await expectDrawn(
+        page,
+        '.oyl-hud__actions .oyl-hud__pull-off',
+        '.oyl-hud__actions .oyl-hud__pull-length',
+        '.oyl-hud__actions .oyl-sound__volume',
+      );
+      expect(await faultsOf(page, viewport)).toEqual([]);
+    });
+  }
+
+  for (const query of ['?collapsed=primary', '?group=ride&collapsed=primary'] as const) {
+    test(`#5029 no reading is over another with Power tucked away${query} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, query);
+      await expectDrawn(page, '.oyl-hud__fields--primary.oyl-hud__panel--collapsed');
+      const stage = await wideStage(page, '.oyl-game--riding');
+      expect(stage.readings.map((each) => each.name)).toEqual(
+        expect.arrayContaining(['Elapsed', 'Clock', 'Distance']),
+      );
+      expect(wideFaults(stage, viewport)).toEqual([]);
+    });
+  }
+}
+
+for (const viewport of [TABLET_820, TABLET_834]) {
+  for (const query of [
+    '?group=ride&text=extra-large',
+    '?group=ride&sounds=on&text=extra-large',
+    '?delivery=round&deliveryview=everything&text=extra-large',
+  ]) {
+    test(`#5029 clear of the rider inside a tablet’s safe areas — ${query} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await applyInsets(page, TABLET_INSETS_ASSUMED);
+      await openRide(page, viewport, query);
+      try {
+        expect(await faultsOf(page, viewport)).toEqual([]);
+      } finally {
+        await applyInsets(page, NO_INSETS);
+      }
+    });
+  }
+}
+
+/**
+ * The widest window that is still laid out as an upright tablet (`theme.css`
+ * §"A WIDE TABLET HELD UPRIGHT"). The route panel's map reaches the leaning
+ * rider's box here, as it does in every window this short, so what is held is
+ * that no reading and no control is lost.
+ */
+for (const query of ['', '?trainer=workout&text=extra-large']) {
+  test(`#5029 nothing is lost under a browser’s bars${query} — ${WITH_BROWSER_BARS.name}`, async ({
+    page,
+  }) => {
+    await openRide(page, WITH_BROWSER_BARS, query);
+    const faults = await faultsOf(page, WITH_BROWSER_BARS);
+    expect(
+      faults.filter((each) => !/over the rider: oyl-hud__panel oyl-hud__route /.test(each)),
+    ).toEqual([]);
   });
 }
