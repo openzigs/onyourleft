@@ -610,7 +610,8 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   page also names the accounts that reported the rider or decided about them. Its entry counts them,
   and does not say whose they are. The page that shows both logs names accounts too. Opening it is
   logged once for each sign-in, without how many names it showed. When many riders have been shown
-  in one day, the log notes that number too, and names no account. Other reading is not logged, and
+  in one day, the log notes that number too, and names no account. These entries are not in your
+  account export. Ask us, and we will tell you the ones about you. Other reading is not logged, and
   the owner, who signs in to the server itself, can also read its database and backup files
   directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
@@ -672,7 +673,7 @@ the fact and the date, in [processing agreements](hosted/processing-agreements.m
 | **Paddle**, the seller of the paid plan | none yet: **no checkout is open**, and none opens until the owner records a decision to open one | if a paid plan opens: a payer's email address, payment details and country, which it needs as the seller, and an opaque reference; never a ride |
 | **Cloudflare** | answers the lookup of the hosted instance's name (DNS) only | none of your requests: the connection does not pass through Cloudflare |
 | **Grafana Cloud, healthchecks.io and Better Stack** | watch the server from outside and alert the owner | no rider's data: the server's own numbers, whether its jobs ran, and whether it answers |
-| **ntfy**, a push service | carries the server's alerts to the owner's phone, including one at every sign-in to the server itself | no rider's data: fixed sentences about the server |
+| **ntfy**, a push service | carries the server's alerts to the owner's phone, including one when somebody signs in to the server itself or to its admin pages, one when a report or a notice comes in, and one when the admin pages have shown many riders' details | no rider's data: fixed sentences that never say who or what an alert is about |
 
 The server runs **no error tracker** that records requests and **no tool that bans internet
 addresses by reading logs**, because either would keep the internet address this policy says the

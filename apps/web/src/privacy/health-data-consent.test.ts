@@ -79,6 +79,10 @@ const PUBLISHED_WORDS: Readonly<Record<string, string>> = {
 };
 const POLICY = asProse(read('docs/privacy-policy.md'));
 
+/** How a rider gets the entries of the log of look-ups that are about them. */
+const ASK =
+  'These entries are not in your account export. Ask us, and we will tell you the ones about you.';
+
 describe('the consent to health data, as published (#3515)', () => {
   it('is on the screen in the words of the module that names its version', () => {
     expect(SIGN_UP_TEXT.consentLabel).toBe(HEALTH_DATA_CONSENT.label);
@@ -246,10 +250,24 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
       expect(text).not.toContain('every action taken there is written');
       expect(text).not.toContain('every action there is written');
       expect(text).not.toContain('Reading is not logged');
-      expect(text).toContain(
+      // The policy alone says how to ask for them, just before "Other reading".
+      expect(text.replace(` ${ASK} Other reading`, ' Other reading')).toContain(
         `When the owner looks riders up on the server's admin pages, that is logged: when, which list or which rider's page, how many names it showed, whether a list was searched or narrowed, and each time an email address was shown, but never the words that were looked for. An entry about a list does not say who was on it. One about a rider's page or email address holds that rider's account id, and it stays when the account is erased. So does an entry for a time the address was asked for and not shown. A rider's page also names the accounts that reported the rider or decided about them. Its entry counts them, and does not say whose they are. The page that shows both logs names accounts too. Opening it is logged once for each sign-in, without how many names it showed. When many riders have been shown in one day, the log notes that number too, and names no account. Other reading is not logged, and the owner, who signs in to the server itself, can also read its database and backup files directly, which leaves no entry anywhere.`,
       );
     }
+  });
+
+  it('says in the policy that the log of look-ups is not in the export, and how to ask for it (ADR 0130 D-6)', () => {
+    expect(POLICY).toContain(`the log notes that number too, and names no account. ${ASK}`);
+  });
+
+  it('says on both pages what the phone alerts are about, and that they say nobody’s name (ADR 0130 D-11, #5124)', () => {
+    expect(POLICY).toContain(
+      "carries the server's alerts to the owner's phone, including one when somebody signs in to the server itself or to its admin pages, one when a report or a notice comes in, and one when the admin pages have shown many riders' details | no rider's data: fixed sentences that never say who or what an alert is about |",
+    );
+    expect(asProse(PAGE)).toContain(
+      "which receive the server's own numbers and fixed sentences, such as whether it is up, how busy it is, that somebody signed in to it or that a report came in, and no rider's data.",
+    );
   });
 
   it('puts write-ups and, since #4004, the AI pacer’s and AI bots’ minutes on the project’s key, and no fit checks (Fable finding 4; the owner’s ruling of 2026-12-08 on #4004)', () => {

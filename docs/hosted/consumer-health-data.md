@@ -127,8 +127,9 @@ Two more companies serve the hosted instance and receive **none** of your consum
 **Resend**, which sends its mail (your email address, the codes it mails you, and notices that
 something about your account changed), and the services that watch the server from outside and
 alert the owner (Grafana Cloud, healthchecks.io, Better Stack and the ntfy push service), which
-receive the server's own numbers and fixed sentences about it — whether it is up, how busy it is —
-and no rider's data. **Paddle**, which would sell the paid plan, is not in use: no checkout is open.
+receive the server's own numbers and fixed sentences, such as whether it is up, how busy it is, that
+somebody signed in to it or that a report came in, and no rider's data. **Paddle**, which would sell
+the paid plan, is not in use: no checkout is open.
 
 The privacy policy lists each of them, with what it receives, under **The project's hosted
 instance**.

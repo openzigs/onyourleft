@@ -468,6 +468,8 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
   it('has every page on the admin listener, and on the main one finds none with the same cookie', async () => {
     const box = await start(
       testConfig({ moderators: { owner: OWNER_KEY }, projectDocuments: true, port: 0 }),
+      // As the VPS file has it: the paths below are then pages, and not missing anyway.
+      { adminRiderPages: true },
     );
     try {
       const loopback = portOf(box.instance.adminLoopback);

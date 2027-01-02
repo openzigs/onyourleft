@@ -1080,7 +1080,9 @@ for line in 'has its agreement **dated**' 'its account is set to **zero data ret
   "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box" \
   "A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day of each month" \
   "\`OYL_INSTANCE_ADMIN_RIDER_PAGES\` is \`'on'\` in \`apps/instance/deploy/vps/compose.yaml\`" \
-  '**Riders** opens on the admin pages with a confirmed passkey' \
+  '`OYL_INSTANCE_ADMIN_PAGES=on` is in `.env`' \
+  '**Riders** opens on them with a confirmed passkey' \
+  'the push of `phone-alerts test` arrived under it' \
   'says what those pages show the owner, and that looking riders up is logged' \
   "\`OYL_INSTANCE_SIGN_IN_RECORDS\` and \`OYL_INSTANCE_COUNTRY_FILE\` are \`'off'\` in the same file, as it ships." \
   'Turning the records of sign-ins on is a reviewed change to that file'; do

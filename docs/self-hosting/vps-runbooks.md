@@ -491,6 +491,9 @@ pull request or your private notes; never the raw output.
       among them ([vps.md 5.4](vps.md#54-prove-it-smokesh)).
 - [ ] The alerting fire drill ([vps.md 7.3](vps.md#73-set-it-up)): the email, the ntfy push and the
       uptime monitor each fired, with their timings.
+- [ ] The instance's own phone alerts ([vps.md 7.5](vps.md#75-what-the-instance-pushes)): it has a topic of
+      its own, and the push of `phone-alerts test` arrived under it. With no topic both scripts say `PASS`,
+      and nobody is told that the admin pages have shown many riders.
 - [ ] The restore drill ([vps.md 8.5](vps.md#85-the-restore-drill-monthly)): `PASS` this month.
 - [ ] The provider's automatic disk backup keeps images by age, 7 days or fewer (not 7 images by count),
       read in its console. A pre-deploy snapshot lives 21 days (`restic.sh backup` removes it, every
@@ -525,7 +528,8 @@ pull request or your private notes; never the raw output.
 - [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
       step 7), so the first rider invited gives the health-data consent and its date.
 - [ ] `OYL_INSTANCE_ADMIN_RIDER_PAGES` is `'on'` in `apps/instance/deploy/vps/compose.yaml`, as it ships,
-      and **Riders** opens on the admin pages with a confirmed passkey. `/privacy` on the hosted instance
+      `OYL_INSTANCE_ADMIN_PAGES=on` is in `.env`, without which there are no admin pages at all, and
+      **Riders** opens on them with a confirmed passkey. `/privacy` on the hosted instance
       says what those pages show the owner, and that looking riders up is logged.
 - [ ] `OYL_INSTANCE_SIGN_IN_RECORDS` and `OYL_INSTANCE_COUNTRY_FILE` are `'off'` in the same file, as it ships.
       Turning the records of sign-ins on is a reviewed change to that file, made once the words about them in
