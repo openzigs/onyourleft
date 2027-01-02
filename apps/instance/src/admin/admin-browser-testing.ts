@@ -64,8 +64,11 @@ export interface AdminBrowserInstance {
 export async function startAdminInstance({
   loopback = false,
   riders = [],
+  entries = '',
 }: {
   readonly loopback?: boolean;
+  /** SQL run on the file before the instance starts: entries of its two logs (#5123). */
+  readonly entries?: string;
   /** Made-up accounts beside the owner's; with any, the pages about riders are switched on (#5119). */
   readonly riders?: readonly (Athlete & {
     readonly joinedBy?: JoinedBy;
@@ -96,6 +99,7 @@ export async function startAdminInstance({
   await store.close();
   const file = openDatabase(path);
   try {
+    file.exec(entries);
     for (const { id, email, ownService, secondDevice } of riders) {
       if (secondDevice === true) {
         file

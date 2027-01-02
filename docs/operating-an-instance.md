@@ -2454,7 +2454,7 @@ first asks for your passkey, which needs the page's one script.
   lifetime of its own, so it goes when the browser closes. The instance ends it after **15 minutes
   without use** and **2 hours after sign-in** whatever its use, and on **Sign out**. It keeps only
   the token's SHA-256. A session opened with a code can **add one passkey** and read the pages
-  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Rooms and Log.
+  that name no rider, and nothing else. The pages that name a rider are Accounts, Riders, Rooms, Log and Audit log.
 - **Passkeys** ([#2642](https://github.com/openzigs/onyourleft/issues/2642), ADR 0069 D-1). Signed
   in with a code, open **Passkeys** and **Add a passkey**: the browser asks your authenticator (a
   phone, a security key, the computer's own) to make one, with user verification, Ed25519 or ES256
@@ -2468,14 +2468,15 @@ first asks for your passkey, which needs the page's one script.
   admin-passkeys confirm <id>` confirms it. An edge that swapped its own passkey in while you
   enrolled cannot run that.
 - **A page that names a rider asks for your passkey every 15 minutes, and after 200 riders have been shown**
-  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Rooms and
-  Log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Riders, Rooms, Log
+  and Audit log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
   the check the page then asks for. After the check you are back on the page you asked for. That check
   changes nothing and is never taken for a change's. At most 60 such pages open in a minute.
   Each session also counts the riders its pages have shown since the passkey last answered
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119), ADR 0132 D-2). A rider shown twice counts
   twice. The page that brings the count to 200 opens, and the next one asks. So one answer shows at most 249
-  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10; Rooms is one page, however long.
+  riders on Riders, where a page holds 50, and 209 on Accounts, where it holds 10. Audit log adds
+  at most 100, two accounts for each of its 50 entries, so 299. Rooms is one page, however long.
   **On a large instance**, expect to be asked after every fourth full page of Riders: four times on the way
   through 1,000 riders.
   **Approve, Refuse and End room do not wait for this check.** Each asks for the passkey for that one change
@@ -2528,6 +2529,20 @@ first asks for your passkey, which needs the page's one script.
     and the text is gone. It says so at its start. 2 minutes before, it says to send the text or to copy it. If you
     write slowly, write the text somewhere else first and paste it. The page opens only when your passkey answered in the last
     3 minutes, and asks for it first when it did not. When you cancel the passkey check of the change, or it fails, the text stays in the form.
+- **Audit log** ([#5123](https://github.com/openzigs/onyourleft/issues/5123), ADR 0130 D-7) shows the operator
+  log and the moderation log as one list, newest first, 50 entries to a page. It is there where Riders is, and
+  nowhere else: with the same setting, on the server machine's own address, for the owner. Each entry says what was
+  done, when (to the second, in UTC), which log it is in and its number there, who did it, what came of it, what it was
+  about (an account, a report's number, a room, the passkey of a sign-in) and its details in words. A
+  moderation entry shows its reason and says whose words it is. Here and on a rider's page, a reason, a report or an appeal longer
+  than 2,000 characters shows only its start, and says so; a search reads that start too. It shows no report's own words and no appeal's. *No account* is the server
+  itself, a command run on it, or a count of refused sign-ins. An account that was erased is shown by its id alone.
+  A report's number can be given to a new report after the account of an older one was erased and the server started again, so look at the dates too. You can show one span of days,
+  one log, one action or one outcome, or what you, another account or no account did, and search for words of an action, a
+  detail or a reason, or for a whole account id. What you search for is in no address and no log. The accounts a page names,
+  but for your own, count towards the 200 after which your passkey is asked for. They are not in the count of the last 24 hours
+  (below). No entry can be changed or deleted here, and there is no file of it to download. The **Log** page is as it was: the
+  operator log alone, on either address.
 - **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
   site, or on another port of the same machine, is answered *Open this page from the admin pages*,
   and nothing is read. So is a browser that does not say where a page was opened from.
@@ -2537,7 +2552,7 @@ first asks for your passkey, which needs the page's one script.
   passkey opened. On the host, `admin-passkeys revoke <id>` does the same with nothing but the
   shell; lost every passkey, mint a code and add one again.
 - **With no passkey support**, or with the page's script blocked, the pages that name no
-  rider still read with a one-time code. Accounts, Riders, Rooms and Log need a confirmed passkey, and no
+  rider still read with a one-time code. Accounts, Riders, Rooms, Log and Audit log need a confirmed passkey, and no
   change can be made.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
@@ -2551,7 +2566,7 @@ first asks for your passkey, which needs the page's one script.
   `OYL_INSTANCE_CLIENT_ADDRESS_HEADER` behind the tunnel) and 30 a minute from everybody — a code
   redeemed and a passkey sign-in begun or finished alike — counted before any code or passkey is
   looked at; at most 30 passkey checks a minute in one session, for a change or for reading, counted
-  together; and at most 60 pages that show riders a minute in one session, and 20 uses of the form on Riders.
+  together; and at most 60 pages that show riders a minute in one session, and 20 uses of the forms on Riders and Audit log, counted together.
 - **What is logged** in the operator log (above): `admin_code_minted` when the CLI mints a code
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
@@ -2566,15 +2581,17 @@ first asks for your passkey, which needs the page's one script.
   such check in the last 15 minutes, after the 200 riders one check allows, or without a confirmed passkey (`read_locked`)) with how many there were
   and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
-  used, which is kept in the database and shown on no page.
+  used, which is kept in the database and shown on the Audit log page alone.
   **Opening a page that shows riders is logged too**
   ([#5119](https://github.com/openzigs/onyourleft/issues/5119)): `accounts_listed`, `rooms_listed` and
   `riders_listed`, with how many riders were shown (`shown`; on Rooms, a host who rides too is shown twice and counts twice), and `outside` when the page was opened by a typed
   address or a bookmark. For Riders it also says `searched` or `filtered`, and never what was searched for.
   `rider_opened` is one rider's page, with how many accounts it named (`shown`: the rider and everybody else on it, once each), and `rider_email_shown` each email address shown. These two name the
-  account they are about, by its id, on that rider's page and nowhere else: the Log page and the app show the
+  account they are about, by its id, on that rider's page and the Audit log page and nowhere else: the Log page and the app show the
   entry without it. They stay when the account is erased. `refused` is an id that no account has, or an
-  address past the 20 of an hour. An entry that cannot be written shows no rider. The riders shown in the last 24 hours are
+  address past the 20 of an hour. `audit_opened` is the Audit log page, once for each sign-in and not for
+  each page, so that reading the log does not fill it. A sign-in that is still open when the server starts again gets a second one. It
+  never says what was filtered or searched for. An entry that cannot be written shows no rider. The riders shown in the last 24 hours are
   added up over every session, a rider's own page by the accounts it named. At 200, 1,000 and 5,000 `riders_shown` says which number was reached, once a
   day for each, and your phone is told if you set that up. The Log page writes these details in words
   (`shown=50,searched` is *50 riders shown, by search*), and other details only where every code of the action has

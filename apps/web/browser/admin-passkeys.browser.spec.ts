@@ -38,6 +38,7 @@ interface AdminBrowserInstance {
 interface AdminBrowserTesting {
   startAdminInstance(options?: {
     readonly loopback?: boolean;
+    readonly entries?: string;
     readonly riders?: readonly {
       readonly id: string;
       readonly displayName: string;
@@ -350,6 +351,81 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(waiting).toHaveText(
       Array.from({ length: 8 }, (_, index) => `Example Rider ${String(192 + index)}`),
     );
+  });
+
+  test('the Audit log, on the server machine: both logs, its filters, a search and the older page of one, whose words are in no address, and no width it runs out of (#5123)', async ({
+    page,
+  }) => {
+    await instance.close();
+    const wide = 'W'.repeat(120);
+    instance = await testing.startAdminInstance({
+      loopback: true,
+      riders: [
+        {
+          id: 'example1',
+          displayName: `Example${'W'.repeat(57)}`,
+          createdAt: 1_790_000_000,
+          registrationState: 'active',
+        },
+      ],
+      entries: `
+        insert into moderation_log (actor_athlete_id, action, target_athlete_id, report_id, reason, at)
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 60)
+        select 'admin-browser-owner', 'dismiss_report', 'example1', i, 'Example ${wide}', 1790000000 + i from n;
+        insert into operator_log (at, source, action, outcome) values (1790000030, 'cli', 'backup', 'failed');`,
+    });
+    const own = new URL(await instance.open());
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await virtualAuthenticator(cdp);
+    await page.goto(`${own.origin}/admin`);
+    await page.getByLabel('One-time code').fill(await instance.mint());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Passkeys', exact: true }).click();
+    await page.getByLabel('A name for this passkey').fill('Server machine');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByText('Your passkey was added')).toBeVisible();
+    await instance.confirm((await instance.passkeys())[0]?.id as string);
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+
+    await page.getByRole('link', { name: 'Audit log', exact: true }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/audit`);
+    await expect(page.getByRole('rowheader').first()).toHaveText('Audit log opened');
+    const box = page.getByRole('region', { name: 'Log entries, newest first' });
+    const beyond = () => box.evaluate((region) => region.scrollWidth - region.clientWidth);
+    const wider = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    for (const width of [1280, 1024, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, 0, 0]);
+    }
+    await expect(page.getByRole('columnheader')).toHaveCount(7);
+    // With the text at twice its size too.
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect([width, await beyond(), await wider()]).toEqual([width, 0, 0]);
+    }
+
+    await page.getByLabel('Outcome').selectOption({ label: 'Failed' });
+    await page.getByLabel('From', { exact: true }).fill('2026-09-21');
+    await page.getByRole('button', { name: 'Show entries' }).click();
+    await expect(page).toHaveURL(`${own.origin}/admin/audit?from=2026-09-21&outcome=failed`);
+    await expect(page.getByText('1 entry matches. 1 on this page.')).toBeVisible();
+    await page.getByRole('link', { name: 'Show every entry' }).click();
+
+    await page.getByLabel('Words or account id').fill('example w');
+    await page.getByRole('button', { name: 'Show entries' }).click();
+    await expect(page.getByText('60 entries match. 50 on this page.')).toBeVisible();
+    await page.getByRole('button', { name: 'Older entries' }).click();
+    await expect(page.getByText('60 entries match. 10 on this page.')).toBeVisible();
+    await expect(page).toHaveURL(`${own.origin}/admin/audit/search`);
+    await expect(page).toHaveTitle(/^Audit log — /);
+    await expect(page.getByLabel('Words or account id')).toHaveValue('example w');
   });
 
   test('Riders, on the server machine: the list, its filter, a search and the next page of one, whose words are in no address and no title (#5119)', async ({

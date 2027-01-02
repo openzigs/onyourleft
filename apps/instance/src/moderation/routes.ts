@@ -896,7 +896,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
-      'A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log.',
+      'A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log with its reason, of 1 to 1,000 characters.',
     identity: true,
     auth: 'session',
     request: object({ reason: string }),

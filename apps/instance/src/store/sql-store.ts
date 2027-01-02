@@ -75,8 +75,10 @@ import type {
   SyncItemTable,
   SyncKind,
 } from './schema.ts';
+import { auditPage, type AuditPage, type AuditQuery } from './audit.ts';
 import {
   DAY_COUNTS,
+  LOOK_UP_WINDOW_SECONDS,
   recordListing,
   ridersPage,
   type JoinedBy,
@@ -1273,6 +1275,8 @@ export const OPERATOR_ACTIONS = [
   'rider_unsuspended',
   'rider_sessions_ended',
   'rider_device_revoked',
+  // #5123 (ADR 0130 D-6): the Audit log page, once for each admin session.
+  'audit_opened',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1523,6 +1527,8 @@ export const OPERATOR_DETAILS: {
     counts: ['ended'],
     oneWord: true,
   },
+  // Never what was filtered or searched for.
+  audit_opened: { words: ['outside'], counts: [] },
 };
 
 /**
@@ -3657,6 +3663,12 @@ export interface SqlStore {
     | 'many'
   >;
   /**
+   * One page of the operator and the moderation log as one, for the owner alone
+   * (#5123, `audit.ts`), and the session's one `audit_opened` entry. It answers
+   * `'ask'` and throws as {@link listRidersForOwner} does.
+   */
+  readAuditForOwner(lookUp: LookUp, query: AuditQuery): Promise<AuditPage | 'ask'>;
+  /**
    * The rider the page to suspend an account is about (#5119), with the entry
    * and the count of an opened rider's page; `'no_report'` where `reportId` is
    * no open report about them. It answers `'ask'` sooner than that page does
@@ -5569,6 +5581,9 @@ function storeOver(
   newestReport: { id: number },
 ): SqlStore {
   let queue: Promise<unknown> = Promise.resolve();
+  /** The admin sessions with an `audit_opened` entry (`audit.ts`), and when: no session lives a day. */
+  const auditOpenedIn = new Map<string, number>();
+
   function exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const next = queue.then(operation, operation);
     queue = next.catch(() => undefined);
@@ -9346,6 +9361,24 @@ function storeOver(
           .transaction()
           .execute((trx) => riderEmail(trx, appendCheckedEntry, storedBytes, lookUp, id)),
       ),
+
+    readAuditForOwner: (lookUp, query) =>
+      exclusive(async () => {
+        const { tokenSha256, at } = lookUp;
+        const page = await db
+          .transaction()
+          .execute((trx) =>
+            auditPage(trx, appendCheckedEntry, lookUp, query, auditOpenedIn.has(tokenSha256)),
+          );
+        // Only once it is committed, and before the next call begins.
+        if (page !== 'ask' && !auditOpenedIn.has(tokenSha256)) {
+          for (const [token, since] of auditOpenedIn) {
+            if (since < at - LOOK_UP_WINDOW_SECONDS) auditOpenedIn.delete(token);
+          }
+          auditOpenedIn.set(tokenSha256, at);
+        }
+        return page;
+      }),
 
     readRiderToDecide: (lookUp, id, reportId) =>
       exclusive(() =>

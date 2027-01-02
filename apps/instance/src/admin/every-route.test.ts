@@ -115,6 +115,8 @@ const RIDER_PAGES: readonly string[] = [
   'POST /admin/riders/{id}/end-sessions',
   'POST /admin/riders/{id}/revoke-device',
   'GET /admin/riders/{id}/closed',
+  'GET /admin/audit',
+  'POST /admin/audit/search',
 ];
 /** The changes those of them make, by name. */
 const RIDER_CHANGES: readonly AdminChange[] = [
@@ -206,7 +208,7 @@ const SAMPLES: Samples = {
 
 /**
  * What every form that is no change is sent, beside the session's token: words that find
- * {@link HOST_NAME}, and that no answer can be mistaken for a rider by. So a form that
+ * {@link HOST_NAME}, or on the Audit log the entry of a decision about them, and that no answer can be mistaken for a rider by. So a form that
  * reads riders shows them here, whatever its row and its decision say of it.
  */
 const FINDS = { words: 'Hosting' };
@@ -251,6 +253,8 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
     namesARider: true,
   },
   [CLOSED]: { is: 'page', namesARider: false },
+  'GET /admin/audit': { is: 'page', namesARider: true },
+  'POST /admin/audit/search': { is: 'search' },
   'GET /admin/backups': { is: 'page', namesARider: false },
   'POST /admin/backups': { is: 'change', action: 'backup_now', namesARider: false },
   'GET /admin/analysis': { is: 'page', namesARider: false },
@@ -339,7 +343,7 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
       expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
     }
-    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(15);
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(17);
   });
 
   it('those behind OYL_INSTANCE_ADMIN_RIDER_PAGES are the ones named, each on the admin listener only (ADR 0130 D-2.1, D-2.10)', () => {
@@ -527,17 +531,17 @@ beforeAll(async () => {
   });
   const now = (): Date => new Date(world.clock.ms);
   const paths = { database: world.path, blobs: `${world.path}.blobs` };
-  const approve = async (rider: Rider): Promise<void> => {
+  const approve = async (rider: Rider, reason = 'Known to the club'): Promise<void> => {
     const done = await world.as(
       world.owner,
       'POST',
       `/v1/moderation/registrations/${rider.athleteId}/approve`,
-      { reason: 'Known to the club' },
+      { reason },
     );
     expect(done.status).toBe(200);
   };
   const rider = await world.rider(HOST_NAME);
-  await approve(rider);
+  await approve(rider, 'Hosting for the club');
   const suspended = await world.rider('Suspended Marked-Rider');
   await approve(suspended);
   expect(
@@ -1052,7 +1056,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
         }
         namesNobody(beyondItsAddress(route.key, answer.body), route.key);
       }
-      // Only the search is a form that reads with the session's answer, and it is there with its switch on.
+      // Only the two searches are forms that read with the session's answer, and they are there with their switch on.
       const forms = by !== 'stale' || (RIDER_PAGES_ON && where === 'loopback');
       expect([...refusals.keys()].sort()).toEqual(forms ? ['GET', 'POST'] : ['GET']);
       expect(everythingKept()).toBe(before);
@@ -1203,6 +1207,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
     if (RIDER_PAGES_ON && where === 'loopback') {
       expect(await shown('/admin/riders')).toContain(HOST_NAME);
       expect(await shown(`/admin/riders/${everybody.rider.athleteId}`)).toContain(HOST_NAME);
+      expect(await shown('/admin/audit')).toContain(HOST_NAME);
     }
   });
 });
@@ -1593,6 +1598,16 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
     RIDER_DATA_ROUTE: (id) => ({ id, list: null, before: null }),
     RIDER_EMAIL_DATA_ROUTE: (id) => ({ id }),
     RIDER_DECIDE_DATA_ROUTE: (id) => ({ id, reportId: null }),
+    AUDIT_DATA_ROUTE: () => ({
+      from: null,
+      to: null,
+      log: null,
+      who: null,
+      action: null,
+      outcome: null,
+      before: null,
+      words: null,
+    }),
     RIDER_SESSIONS_DATA_ROUTE: () => ({ id: changed.athleteId, why: 'rider_asked' }),
     RIDER_REVOKE_DATA_ROUTE: () => ({
       id: changed.athleteId,
@@ -1613,6 +1628,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
     'rider_unsuspended',
     'rider_sessions_ended',
     'rider_device_revoked',
+    'audit_opened',
   ];
   /** A third device of the rider who is changed: the data routes' own case revokes the second. */
   const THIRD_DEVICE = 'c'.repeat(64);
@@ -1657,6 +1673,13 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
           `insert into recovery_email (athlete_id, address, confirmed_at) values (?, 'marked@example.org', 1)`,
         )
         .run(rider.athleteId);
+      // For the Audit log: an entry about a rider, and one whose reason a search finds.
+      database
+        .prepare(
+          `insert into moderation_log (actor_athlete_id, action, target_athlete_id, reason, at)
+           values (?, 'approve_registration', ?, 'Hosting for the club', 1)`,
+        )
+        .run(world.owner.athleteId, rider.athleteId);
     });
     const room = await madeRoom(world, rider.token, { kind: 'group' });
     router.held.push({ roomId: room.roomId, phase: 'running', athleteIds: [rider.athleteId] });
@@ -1686,7 +1709,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
         database
           .prepare(
             `select source, action from operator_log
-             where id > ? and (action like 'rider%' or action like '%_listed') order by id`,
+             where id > ? and (action like 'rider%' or action like '%_listed' or action = 'audit_opened') order by id`,
           )
           .all(after) as { source: string; action: string }[]
       ).map(({ source, action }) => `${source} ${action}`),
@@ -1783,6 +1806,8 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
   });
 
   it('its pages and forms leave an entry for each look-up and change with it on, and none with it off; Accounts and Rooms leave theirs either way', async () => {
+    // The Audit log's entry is one for each session, and the test before this read it.
+    owner = { ...owner, loopback: await freshLoopback() };
     for (const where of WHERE) {
       const start = newestEntry();
       const served = RIDER_PAGES_ON && where === 'loopback';
@@ -1904,8 +1929,8 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
       if (holdsARider(await answer.text())) named.push(route.key);
     }
     expect(named).toEqual(forms.filter(namesARider).map(({ key }) => key));
-    // The control: with the switch on, one of them is there to name somebody.
-    expect(named).toHaveLength(RIDER_PAGES_ON && where === 'loopback' ? 1 : 0);
+    // The control: with the switch on, both of them are there to name somebody.
+    expect(named).toHaveLength(RIDER_PAGES_ON && where === 'loopback' ? 2 : 0);
   });
 
   it.each(

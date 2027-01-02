@@ -28,7 +28,8 @@
  *   admitted report — silence, a dropped connection, a refused or late report
  *   — is 0 W and the coasting flag; never the last power.
  * - **Rule 2** is judged incrementally over the power the room simulated
- *   (`ceilings.ts`) and **flags**; nothing here stops a flagged rider.
+ *   (`ceilings.ts`) and **flags**; nothing here stops a flagged rider. A race
+ *   sends the flag to every rider in it; a group ride sends it to none (#5316).
  * - **Rule 5**: the decoder refuses a hello from another protocol or physics
  *   version, and the room answers `refuse` and closes.
  *
@@ -249,6 +250,11 @@ export interface SeatView {
   readonly state: SeatState;
   readonly distanceMetres: number;
   readonly speedMetresPerSecond: number;
+  /**
+   * The flags the riders of this room are sent for this seat: a group ride's
+   * never hold `FLAG_PLAUSIBILITY` (#5316). {@link flaggedDurationsSeconds}
+   * says a breach in either kind of room.
+   */
   readonly flags: number;
   /**
    * A finisher's crossing, in ticks from the start: the tick plus the share of
@@ -812,8 +818,14 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     };
   }
 
+  /**
+   * What the riders of this room are told of a seat. Only a race shows who
+   * breached a ceiling (#5316, ADR 0028's 2027-01-01 entry); a group ride's
+   * breach goes to the moderator alone, from `flaggedDurationsSeconds`.
+   */
   function flagsOf(seat: Seat): number {
-    return (seat.coasting ? FLAG_COASTING : 0) | (seat.ceilings.flagged ? FLAG_PLAUSIBILITY : 0);
+    const marked = settings.kind === 'race' && seat.ceilings.flagged;
+    return (seat.coasting ? FLAG_COASTING : 0) | (marked ? FLAG_PLAUSIBILITY : 0);
   }
 
   function ride(seat: Seat): void {

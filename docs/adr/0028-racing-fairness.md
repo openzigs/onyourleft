@@ -628,3 +628,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   Categories, which Q5 put off, are designed there. **D-1 to D-3, D-4.1 to D-4.3, D-5, D-6 and D-7.2 to
   D-7.6 are unchanged, and D-7.7 stays as ADR 0051 left it.** **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
   points there; nothing else in this ADR changes.
+- **2027-01-01** — **D-2 rule 3's sentence *"A flag is visible to every rider in the room"* now holds
+  for a race only** ([#5316](https://github.com/openzigs/onyourleft/issues/5316)). This follows the
+  maintainer's decision of this day that the terms say only a race shows the mark. **In a group ride
+  the flag goes to the moderator alone**: the room still judges rule 2 and still files its report, and
+  no message to a rider carries the flag. Rule 3's reason was that *"a result nobody can see is
+  questioned is not a fair result"*, and a group ride has no result (D-7.2); no screen showed the flag
+  there, so this stops sending data that nothing used. The 2026-09-22 entry quotes the same sentence
+  and is read the same way: in a group ride there is no visible flag for its publication rule to
+  count. **Unchanged**: a race, where every rider is still sent the flag in the frames and the
+  standings and reads it in the result; the rest of D-2; and the protocol version, since a frame
+  without the flag is one every released app already reads.

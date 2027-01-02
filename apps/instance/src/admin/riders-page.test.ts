@@ -49,6 +49,7 @@ const MANY = { limit: 100_000, windowMs: 60_000 };
 const DATA = '/admin-data/riders';
 const ONE = `${DATA}/{id}`;
 const EMAIL = `${DATA}/{id}/email`;
+const AUDIT_DATA = '/admin-data/audit';
 
 let worlds: ModerationWorld[] = [];
 afterEach(async () => {
@@ -143,9 +144,10 @@ const search = async (
   browser: AdminBrowser,
   session: PasskeySession,
   form: Record<string, string>,
+  path = '/admin/riders/search',
 ): Promise<{ status: number; body: string }> => {
   const csrf = await csrfOnPage(browser, session.token, '/admin/status');
-  const answer = await browser.send('POST', '/admin/riders/search', {
+  const answer = await browser.send('POST', path, {
     cookie: session.token,
     form: { csrf, ...form },
   });
@@ -1463,6 +1465,13 @@ describe('what one answer of the passkey can show (#5119, ADR 0132 D-2)', () => 
 describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
   const ASKED = { state: null, sort: 'newest', search: null, after: null };
   const NEWEST = { list: null, before: null };
+  /** Every entry of both logs (#5123). */
+  const EVERY_ENTRY = Object.fromEntries(
+    ['from', 'to', 'log', 'who', 'action', 'outcome', 'before', 'words'].map((name) => [
+      name,
+      null,
+    ]),
+  );
   const LOOPBACK: ClientInfo = { address: null, listener: 'loopback' };
 
   /** `POST /admin-data/riders` in-process for `caller`, from a request that came as `client`. */
@@ -1497,12 +1506,13 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     standing: 'active',
   });
 
-  /** The same call to each of the three data routes, which are all to refuse it alike. */
+  /** The same call to each of the data routes that read, which are all to refuse it alike. */
   const dispatchEach = async (made: ModerationWorld, caller: Caller, client?: ClientInfo) => {
     const answers = [
       await dispatch(made, caller, client),
       await dispatch(made, caller, client, ['POST', ONE], { id: made.owner.athleteId, ...NEWEST }),
       await dispatch(made, caller, client, ['POST', EMAIL], { id: made.owner.athleteId }),
+      await dispatch(made, caller, client, ['POST', AUDIT_DATA], EVERY_ENTRY),
     ];
     for (const answer of answers) expect(answer).toEqual(answers[0]);
     return answers[0] as { status: number; body: unknown };
@@ -1520,6 +1530,17 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     const { status, body } = await dispatch(made, caller);
     expect(status).toBe(200);
     expect(body).toMatchObject({ total: 2 });
+  });
+
+  it('refuses the owner a list of the two logs that is asked for with a field missing or of another kind (#5123)', async () => {
+    const made = await world();
+    const caller = await callerIn(made.owner, (await signedIn(made)).token);
+    const audit = (body: Record<string, unknown>) =>
+      dispatch(made, caller, LOOPBACK, ['POST', AUDIT_DATA], body);
+    for (const body of [{}, { ...EVERY_ENTRY, log: 'both' }, { ...EVERY_ENTRY, words: 1 }]) {
+      expect(coded(await audit(body))).toEqual({ status: 400, code: 'validation_failed' });
+    }
+    expect((await audit(EVERY_ENTRY)).status).toBe(200);
   });
 
   it('answers one of sixty calls made at once at 199', async () => {
@@ -1798,6 +1819,16 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     'report.reason',
     'report.room_id',
   ];
+  /** What the Audit log shows (#5123): a moderator's reason, and never a reporter's words or an appeal's. */
+  const AUDIT = [
+    'athlete.display_name',
+    'moderation_log.action',
+    'moderation_log.at',
+    'moderation_log.id',
+    'moderation_log.reason',
+    'moderation_log.report_id',
+    'moderation_log.room_id',
+  ];
   /** Which columns each page may show a rider's own value of. ⚠️ A column nobody lists here fails. */
   const MAY_SHOW: Readonly<Record<string, readonly string[]>> = {
     '/admin/riders': ['athlete.created_at', 'athlete.display_name'],
@@ -1806,6 +1837,9 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     '/admin/rooms': ['athlete.display_name'],
     'one rider': ONE_RIDER,
     'one rider, with *Show*': [...ONE_RIDER, 'recovery_email.address'].sort(),
+    // Of the operator log no word, as on one rider's page: what is planted is not in the log's own.
+    '/admin/audit': [...AUDIT, 'operator_log.at', 'operator_log.id'],
+    'a search of the audit log': AUDIT,
     '/admin/log': [],
     '/admin/status': [],
     '/admin/problems': [],
@@ -1929,7 +1963,9 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
             ? await read(local(made), session, `/admin/riders/${waiting.athleteId}`)
             : page === 'one rider, with *Show*'
               ? await shown()
-              : await read(local(made), session, page);
+              : page === 'a search of the audit log'
+                ? await search(local(made), session, { words: 'planted' }, '/admin/audit/search')
+                : await read(local(made), session, page);
       expect(status, page).toBe(200);
       const shows = [...planted]
         .filter(([, marks]) => marks.some((mark) => body.includes(mark)))

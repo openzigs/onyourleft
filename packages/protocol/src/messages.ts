@@ -438,7 +438,11 @@ export interface Refuse {
   readonly reason: RefuseReason;
 }
 
-/** The room's plausibility rule has flagged this rider (ADR 0028 D-2 rule 3). */
+/**
+ * The room's plausibility rule has flagged this rider (ADR 0028 D-2 rule 3).
+ * A race's rooms send it, in the frame and the standings. A group ride's do not
+ * since #5316, and one that still does is read as before: no version changed.
+ */
 export const FLAG_PLAUSIBILITY = 1;
 
 /** The room is coasting this rider: its last report was inadmissible or never came (rule 1). */
@@ -477,7 +481,7 @@ export interface FrameRider {
    * alone and in a room with drafting off.
    */
   readonly draftPercent: number;
-  /** {@link FLAG_PLAUSIBILITY}, {@link FLAG_COASTING} and {@link FLAG_BOT}, or'd. */
+  /** {@link FLAG_PLAUSIBILITY} (in a race), {@link FLAG_COASTING} and {@link FLAG_BOT}, or'd. */
   readonly flags: number;
   /**
    * A lap race only: how far items have moved this rider from their effort
