@@ -321,6 +321,7 @@ const COUNTRY_NOTES: Readonly<Record<CountryFileUse, readonly string[]>> = {
   none: [SIGN_INS_NO_COUNTRIES_TEXT],
   newest: [],
   older: [SIGN_INS_OLDER_COUNTRIES_TEXT],
+  unseen: [],
 };
 
 export function signInsBody(view: SignInsView): string {

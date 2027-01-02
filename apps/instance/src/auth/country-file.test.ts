@@ -268,20 +268,110 @@ describe('a file is used whole or not at all', () => {
     expect((await read(content)).reports).toEqual([{ state: 'read', rows: 9 }]);
   });
 
-  it('refuses a packed file whose reading fails midway, and does not wait for the rest', async () => {
-    const packed = gzipSync(FILE);
-    await nextOpened((handle) => {
+  /** The next file opened read up to its 40th byte, and no further. */
+  const nextStopsMidway = (content: Uint8Array): Promise<void> =>
+    nextOpened((handle) => {
       vi.spyOn(handle, 'createReadStream').mockImplementation(
         () =>
           Readable.from(
             (function* () {
-              yield packed.subarray(0, 40);
-              throw new Error('EIO');
+              yield content.subarray(0, 40);
+              throw Object.assign(new Error('EIO'), { code: 'EIO' });
             })(),
           ) as unknown as ReturnType<typeof handle.createReadStream>,
       );
     });
-    expect((await read(packed)).reports).toEqual([{ state: 'refused', problem: 'unreadable' }]);
+
+  it.each([
+    ['as it is', Buffer.from(FILE)],
+    ['packed', gzipSync(FILE)],
+  ])(
+    'reads one again at each look whose reading failed midway, %s, and says so once',
+    async (_how, content) => {
+      await nextStopsMidway(content);
+      const { refresh, reports, countryOf } = await read(content);
+      expect(reports).toEqual([{ state: 'refused', problem: 'unreadable' }]);
+      await nextStopsMidway(content);
+      await refresh();
+      expect(reports).toHaveLength(1);
+      expect(countryOf('192.0.2.1')).toBeUndefined();
+      await refresh();
+      expect(reports.slice(1)).toEqual([{ state: 'read', rows: 9 }]);
+      expect(countryOf('192.0.2.1')).toBe('GB');
+    },
+  );
+
+  it.each([
+    ['not a list', Buffer.from('not a row\n')],
+    ['not a whole archive', gzipSync(FILE).subarray(0, 60)],
+  ])('does not read one again that was read and is %s', async (_what, content) => {
+    const { refresh, reports } = await read(content);
+    const reading = vi.fn();
+    await nextOpened((handle) => vi.spyOn(handle, 'read').mockImplementation(reading));
+    await refresh();
+    expect(reading).not.toHaveBeenCalled();
+    expect(reports).toHaveLength(1);
+  });
+
+  it('says again that it cannot be read, when it was read, refused or gone in between', async () => {
+    const { refresh, reports } = await read(FILE);
+    const denied = () => {
+      vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+      return refresh();
+    };
+    await denied();
+    await refresh();
+    await denied();
+    await writeFile(path, 'not a row\n');
+    await refresh();
+    await denied();
+    await rm(path);
+    await refresh();
+    await denied();
+    const unreadable = { state: 'refused', problem: 'unreadable' };
+    expect(reports.slice(1)).toEqual([
+      unreadable,
+      { state: 'read', rows: 9 },
+      unreadable,
+      { state: 'refused', problem: 'not_a_row' },
+      unreadable,
+      { state: 'none' },
+      unreadable,
+    ]);
+  });
+
+  it('says that a newer file could not be used only where there is one', async () => {
+    const { countryOf, refresh, use } = await read('192.0.2.0,192.0.2.255,GB\n');
+    const denied = () => {
+      vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+      return refresh();
+    };
+    const put = async (content: string): Promise<void> => {
+      await writeFile(`${path}.new`, content);
+      await rename(`${path}.new`, path);
+    };
+    await denied();
+    expect(use(), 'the one in use').toBe('unseen');
+    await nextStopsMidway(Buffer.from('192.0.2.0,192.0.2.255,GB\n'));
+    await refresh();
+    expect(use(), 'the one in use, not read through').toBe('unseen');
+    await put('192.0.2.0,192.0.2.255,NL\n');
+    await denied();
+    expect(use(), 'a newer one that may not be opened').toBe('older');
+    await refresh();
+    expect([use(), countryOf('192.0.2.1')]).toEqual(['newest', 'NL']);
+    await put(FILE);
+    await nextStopsMidway(Buffer.from(FILE));
+    await refresh();
+    expect([use(), countryOf('192.0.2.1')], 'a newer one not read through').toEqual([
+      'older',
+      'NL',
+    ]);
+    await put('not a row\n');
+    await refresh();
+    await nextOpened((handle) => vi.spyOn(handle, 'stat').mockRejectedValue(new Error('EIO')));
+    await refresh();
+    expect(use(), 'one refused before, and nothing known since').toBe('older');
   });
 
   it.each([
@@ -303,7 +393,7 @@ describe('a file is used whole or not at all', () => {
         }
         await refresh();
         expect(countryOf('192.0.2.1')).toBe('GB');
-        expect(use()).toBe('older');
+        expect(use()).toBe('unseen');
       }
       expect(reports).toEqual([
         { state: 'read', rows: 1 },

@@ -574,14 +574,19 @@ describe('what this server keeps, said on the page', () => {
   });
 
   it('says when the newest file of countries could not be used and the one before it still is', async () => {
-    const shown = async (countryFile: 'newest' | 'older') => {
+    const shown = async (countryFile: 'newest' | 'older' | 'unseen') => {
       const made = await world({ admin: { countryFile } });
       return (await read(made, await signedIn(made))).body;
     };
     const older = await shown('older');
     expect(older).toContain(`<p class="notice">${SIGN_INS_OLDER_COUNTRIES_TEXT}</p>`);
     expect(older).not.toContain(SIGN_INS_NO_COUNTRIES_TEXT);
-    expect(await shown('newest')).not.toContain(SIGN_INS_OLDER_COUNTRIES_TEXT);
+    // `unseen`: the file in use cannot be read now, and no newer one is known of.
+    for (const use of ['newest', 'unseen'] as const) {
+      const body = await shown(use);
+      expect(body, use).not.toContain(SIGN_INS_OLDER_COUNTRIES_TEXT);
+      expect(body, use).not.toContain(SIGN_INS_NO_COUNTRIES_TEXT);
+    }
   });
 
   it('says whose failures it counts, and that one left out of the list is among them', async () => {

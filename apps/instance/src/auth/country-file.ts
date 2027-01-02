@@ -19,8 +19,8 @@
  * ⚠️ No problem here quotes a row: an operator may have put any file there.
  */
 
-import { constants } from 'node:fs';
-import { open, type FileHandle } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import { createGunzip } from 'node:zlib';
 
 import { ipv4Octets, ipv6Groups, isLocalAddress } from '../history/address.ts';
@@ -199,7 +199,11 @@ async function countriesIn(
   };
 }
 
-/** The file `handle` is open on, which held `size` bytes: no more of it is read, however it grows. */
+/**
+ * The file `handle` is open on, which held `size` bytes: no more of it is read,
+ * however it grows. What is wrong with the file is a {@link CountryFileError};
+ * any other error is that it could not be read through, which may pass.
+ */
 async function readCountries(
   handle: FileHandle,
   size: number,
@@ -215,9 +219,17 @@ async function readCountries(
   if (!packed) return countriesIn(file, limits);
   const text = createGunzip();
   // `pipe` carries no error over: a read that fails would leave the unpacking waiting for ever.
-  file.on('error', (error) => text.destroy(error));
+  let stopped = false;
+  file.on('error', (error) => {
+    stopped = true;
+    text.destroy(error);
+  });
   try {
     return await countriesIn(file.pipe(text), limits);
+  } catch (error) {
+    if (stopped || error instanceof CountryFileError) throw error;
+    // It was read, and is no whole archive.
+    throw new CountryFileError('unreadable');
   } finally {
     file.destroy();
     text.destroy();
@@ -230,8 +242,16 @@ export type CountryFileReport =
   | { readonly state: 'none' }
   | { readonly state: 'refused'; readonly problem: CountryFileProblem };
 
-/** Which file is in use now: none, the newest there is, or the one before a newest that could not be used. */
-export type CountryFileUse = 'none' | 'newest' | 'older';
+/**
+ * Which file is in use now: none, the newest there is, the one before a newest
+ * that could not be used, or one held while the file cannot be read, with no
+ * newer one known of (`unseen`).
+ */
+export type CountryFileUse = 'none' | 'newest' | 'older' | 'unseen';
+
+/** Which file it is, and which version of it. */
+const versionOf = ({ dev, ino, size, mtimeMs }: Stats): string =>
+  [dev, ino, size, mtimeMs].join('-');
 
 export interface CountryFile {
   readonly countryOf: CountryOf;
@@ -249,21 +269,33 @@ export function createCountryFile(options: {
 }): CountryFile {
   const { path, report, limits = COUNTRY_FILE_LIMITS } = options;
   let held: Countries | undefined;
+  /** The file {@link held} was read from. */
+  let heldFrom: string | undefined;
   /** The file last looked at, used or refused: one refused is not read again every hour. */
   let looked: string | undefined;
-  /** Whether the last look refused what it found. */
-  let refused = false;
+  /** What {@link held} is, as the last look left it. */
+  let standing: Exclude<CountryFileUse, 'none'> = 'newest';
+  /** Whether the last look could not read what is there, which was said then. */
+  let unread = false;
   let passing: Promise<void> | undefined;
 
   function refuse(problem: CountryFileProblem): void {
-    refused = true;
+    standing = 'older';
+    unread = false;
     report({ state: 'refused', problem });
   }
 
-  /** The file could not be looked at: what is in use stays, and the next look asks again. */
-  function unreadable(): void {
-    if (looked !== 'unreadable') refuse('unreadable');
-    looked = 'unreadable';
+  /**
+   * `file`, where it is known which it is, could not be read: what is in use
+   * stays, and the next look asks again. Only another file than the one in use
+   * is a newer one.
+   */
+  function unreadable(file: string | undefined): void {
+    if (!unread) report({ state: 'refused', problem: 'unreadable' });
+    unread = true;
+    looked = undefined;
+    if (file !== undefined) standing = file === heldFrom ? 'unseen' : 'older';
+    else if (standing === 'newest') standing = 'unseen';
   }
 
   async function look(): Promise<void> {
@@ -273,12 +305,15 @@ export function createCountryFile(options: {
       handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        unreadable();
+        // Which file it is can be known where it may not be read.
+        unreadable(await stat(path).then(versionOf, () => undefined));
         return;
       }
       // Taken away: the operator wants no country, or has none yet.
       held = undefined;
-      refused = false;
+      heldFrom = undefined;
+      standing = 'newest';
+      unread = false;
       if (looked !== 'none') report({ state: 'none' });
       looked = 'none';
       return;
@@ -292,10 +327,11 @@ export function createCountryFile(options: {
   }
 
   async function lookAt(handle: FileHandle): Promise<void> {
+    let file: string;
     let size: number;
     try {
       const found = await handle.stat();
-      const file = [found.dev, found.ino, found.size, found.mtimeMs].join('-');
+      file = versionOf(found);
       if (file === looked) return;
       looked = file;
       if (!found.isFile()) {
@@ -304,16 +340,19 @@ export function createCountryFile(options: {
       }
       ({ size } = found);
     } catch {
-      unreadable();
+      unreadable(undefined);
       return;
     }
     try {
       const read = await readCountries(handle, size, limits);
       held = read;
-      refused = false;
+      heldFrom = file;
+      standing = 'newest';
+      unread = false;
       report({ state: 'read', rows: read.rows });
     } catch (error) {
-      refuse(error instanceof CountryFileError ? error.problem : 'unreadable');
+      if (error instanceof CountryFileError) refuse(error.problem);
+      else unreadable(file);
     }
   }
 
@@ -323,7 +362,7 @@ export function createCountryFile(options: {
       const country = held?.find(address);
       return country === NO_COUNTRY ? undefined : country;
     },
-    use: () => (held === undefined ? 'none' : refused ? 'older' : 'newest'),
+    use: () => (held === undefined ? 'none' : standing),
     refresh: () =>
       (passing ??= look().finally(() => {
         passing = undefined;
