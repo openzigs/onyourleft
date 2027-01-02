@@ -3843,7 +3843,7 @@ export function createAdmin(options: AdminOptions): Admin {
           readCheckSeconds: READ_CHECK_SECONDS,
           consentsInForce:
             options.consentsInForce ?? (() => Promise.resolve({ writeUps: false, tactics: false })),
-          signIns: options.signIns ?? (() => ({ kept: false, countries: false })),
+          signIns: options.signIns ?? (() => ({ kept: false, countries: 'none' })),
         });
 
   return {

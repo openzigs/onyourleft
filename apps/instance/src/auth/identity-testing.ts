@@ -75,6 +75,7 @@ import { NO_LEGAL_SETTINGS } from '../legal.ts';
 import { createInstanceKeys, type InstanceKeys } from '../keys/instance-keys.ts';
 import { secretBytes } from '../keys/instance-keys-testing.ts';
 import type { Route } from '../route-kit.ts';
+import type { CountryFileUse } from './country-file.ts';
 import { instanceHpkePrimitives } from './crypto.ts';
 import { createRecentProblems } from '../log.ts';
 import { createOperate, type OperateRoomSources } from '../operate/operate.ts';
@@ -479,6 +480,8 @@ export async function startIdentityInstance(
       readonly addresses?: readonly string[];
       /** The secrets read from the secrets folder (#2781): the emergency kit's. */
       readonly kitSecrets?: readonly SecretFromFile[];
+      /** Which file of countries is in use (#5122): the newest where a look-up is given, unless said. */
+      readonly countryFile?: CountryFileUse;
     };
   } = {},
 ): Promise<IdentityInstance> {
@@ -783,7 +786,9 @@ export async function startIdentityInstance(
       // #5122: what the world was given, as `instance.ts` says what the settings are.
       signIns: () => ({
         kept: rest.signInRecords !== undefined,
-        countries: rest.signInRecords?.countryOf !== undefined,
+        countries:
+          adminOptions.countryFile ??
+          (rest.signInRecords?.countryOf === undefined ? 'none' : 'newest'),
       }),
     });
     return madeAdmin.value;

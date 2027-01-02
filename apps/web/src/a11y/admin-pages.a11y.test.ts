@@ -264,11 +264,12 @@ interface OneRiderPage {
   readonly RIDER_CLOSED_HEADING: string;
 }
 
-/** `apps/instance` §`admin/rider-changes.ts` (#5119), as far as it is used here. */
+/** `apps/instance` §`admin/sign-ins-page.ts` (#5122), as far as it is used here. */
 interface SignInsPages {
   signInsBody(view: Readonly<Record<string, unknown>>): string;
 }
 
+/** `apps/instance` §`admin/rider-changes.ts` (#5119), as far as it is used here. */
 interface RiderChanges {
   decideBody(view: Readonly<Record<string, unknown>>): string;
   readonly SUSPEND_HEADING: string;
@@ -610,7 +611,8 @@ const SIGN_INS_LISTED = {
   kind: 'page',
   readAt: 1_763_120_000,
   kept: true,
-  countries: true,
+  countries: 'newest',
+  ridersKept: true,
   signIns: [
     A_SIGN_IN,
     { ...A_SIGN_IN, id: 1, displayName: AWKWARD_NAME, kind: 'refused', why: 'suspended' },
@@ -939,10 +941,21 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ],
     [
       'nothing yet, with no file of countries',
-      () => signInsPage({ ...NO_SIGN_INS, countries: false }),
+      () => signInsPage({ ...NO_SIGN_INS, countries: 'none' }),
     ],
     ['nothing that matches', () => signInsPage(NO_SIGN_INS, { country: 'FR' })],
-    ['riders’ not kept here', () => signInsPage({ ...NO_SIGN_INS, kept: false, countries: false })],
+    [
+      'riders’ not kept here',
+      () => signInsPage({ ...NO_SIGN_INS, kept: false, ridersKept: false, countries: 'none' }),
+    ],
+    [
+      'the records off, and those of before',
+      () => signInsPage({ ...SIGN_INS_LISTED, kept: false, countries: 'none' }),
+    ],
+    [
+      'a newer file of countries refused',
+      () => signInsPage({ ...SIGN_INS_LISTED, countries: 'older' }),
+    ],
     ['unreadable', () => signInsPage({ kind: 'unreadable' })],
     ['read and not shown', () => signInsPage({ kind: 'not-shown' })],
   ],

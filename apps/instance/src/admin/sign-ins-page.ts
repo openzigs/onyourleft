@@ -13,6 +13,7 @@
  * filter and the place the next page goes on from, and never an account.
  */
 
+import type { CountryFileUse } from '../auth/country-file.ts';
 import { escapeHtml } from '../html.ts';
 import { SIGN_IN_KINDS } from '../store/sign-ins.ts';
 import type { SignInCount, SignInDevice, SignInKind, SignInRefusal } from '../store/sign-ins.ts';
@@ -33,8 +34,8 @@ export interface SignInsShown extends SignInsPage {
   readonly readAt: number;
   /** Whether this instance keeps a record of riders' sign-ins now. */
   readonly kept: boolean;
-  /** Whether it has a file of countries in use. */
-  readonly countries: boolean;
+  /** Which file of countries it has in use. */
+  readonly countries: CountryFileUse;
 }
 
 export interface SignInsView {
@@ -49,6 +50,11 @@ export const SIGN_INS_CLAIM_TEXT =
   'The kind of device is what the app says of itself, and can be wrong. The country is where the connection came from, so with a VPN it is the VPN’s. The server keeps no internet address.';
 export const SIGN_INS_NOT_KEPT_TEXT =
   'Riders’ sign-ins: not kept here. Sign-ins to the admin pages are in the operator log, and are shown.';
+/** The records are off, and some of before are still kept. */
+export const SIGN_INS_FROM_BEFORE_TEXT =
+  'Riders’ sign-ins are not recorded now. Those from before are shown until they are 90 days old. Sign-ins to the admin pages are in the operator log, and are shown.';
+export const SIGN_INS_OLDER_COUNTRIES_TEXT =
+  'The newest file of countries could not be used. The one before it still is.';
 export const SIGN_INS_NO_COUNTRIES_TEXT =
   'This server has no file of countries it can use, so the country of a new sign-in is unknown.';
 export const NO_SIGN_INS_TEXT = 'There is no sign-in to show yet.';
@@ -58,7 +64,7 @@ export const SIGN_INS_UNREADABLE_TEXT =
 export const SIGN_INS_NOT_SHOWN_TEXT = 'The sign-ins could not be shown. Try again.';
 export const FAILURES_HEADING = 'Failed sign-ins';
 export const FAILURES_TEXT =
-  'How many failed in each hour, and why. Nothing is kept of who tried. Only the dates above narrow these.';
+  'How many of riders’ sign-ins failed, or were left out of the list, in each hour, and why. Nothing is kept of who tried. Failed sign-ins to the admin pages are not counted here. Only the dates above narrow these.';
 export const NO_FAILURES_TEXT = 'None.';
 
 /** ADR 0130 D-4's credit, as DB-IP asks for it, and telling DB-IP nothing of this page. */
@@ -261,7 +267,7 @@ function list(view: SignInsView): string {
   }
   const matches = narrowed ? (shown.total === 1 ? ' matches' : ' match') : '';
   const credited =
-    shown.countries ||
+    shown.countries !== 'none' ||
     shown.signIns.some((signIn) => signIn.who === 'riders' && signIn.country !== 'unknown');
   return [
     `<p class="count">${counted(shown.total, 'sign-in', 'sign-ins')}${matches}. ${String(shown.signIns.length)} on this page, newest first. ${read}</p>`,
@@ -311,16 +317,20 @@ function failures(view: SignInsView): string {
   );
 }
 
+const COUNTRY_NOTES: Readonly<Record<CountryFileUse, readonly string[]>> = {
+  none: [SIGN_INS_NO_COUNTRIES_TEXT],
+  newest: [],
+  older: [SIGN_INS_OLDER_COUNTRIES_TEXT],
+};
+
 export function signInsBody(view: SignInsView): string {
   const { shown } = view;
   const notes =
     shown.kind !== 'page'
       ? []
       : !shown.kept
-        ? [SIGN_INS_NOT_KEPT_TEXT]
-        : shown.countries
-          ? []
-          : [SIGN_INS_NO_COUNTRIES_TEXT];
+        ? [shown.ridersKept ? SIGN_INS_FROM_BEFORE_TEXT : SIGN_INS_NOT_KEPT_TEXT]
+        : COUNTRY_NOTES[shown.countries];
   return `<p>${SIGN_INS_INTRO_TEXT}</p>
 ${notes.map((note) => `<p class="notice">${note}</p>\n`).join('')}${filter(view.query)}${card(list(view))}${failures(view)}`;
 }

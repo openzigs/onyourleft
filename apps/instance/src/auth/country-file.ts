@@ -19,8 +19,8 @@
  * ⚠️ No problem here quotes a row: an operator may have put any file there.
  */
 
-import { createReadStream } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { createGunzip } from 'node:zlib';
 
 import { ipv4Octets, ipv6Groups, isLocalAddress } from '../history/address.ts';
@@ -199,20 +199,19 @@ async function countriesIn(
   };
 }
 
-async function readCountries(path: string, limits: CountryFileLimits): Promise<Countries> {
-  const handle = await open(path, 'r');
-  let packed: boolean;
-  let size: number;
-  try {
-    const head = new Uint8Array(2);
-    const { bytesRead } = await handle.read(head, 0, 2, 0);
-    packed = bytesRead === 2 && head[0] === 0x1f && head[1] === 0x8b;
-    ({ size } = await handle.stat());
-  } finally {
-    await handle.close();
-  }
+/** The file `handle` is open on, which held `size` bytes: no more of it is read, however it grows. */
+async function readCountries(
+  handle: FileHandle,
+  size: number,
+  limits: CountryFileLimits,
+): Promise<Countries> {
+  const head = new Uint8Array(2);
+  const { bytesRead } = await handle.read(head, 0, 2, 0);
+  const packed = bytesRead === 2 && head[0] === 0x1f && head[1] === 0x8b;
   if (size > (packed ? limits.packedBytes : limits.bytes)) throw new CountryFileError('too_large');
-  const file = createReadStream(path);
+  if (size === 0) throw new CountryFileError('empty');
+  // The stream closes the handle when it is done, which the caller may do again.
+  const file = handle.createReadStream({ start: 0, end: size - 1 });
   if (!packed) return countriesIn(file, limits);
   const text = createGunzip();
   // `pipe` carries no error over: a read that fails would leave the unpacking waiting for ever.
@@ -231,10 +230,12 @@ export type CountryFileReport =
   | { readonly state: 'none' }
   | { readonly state: 'refused'; readonly problem: CountryFileProblem };
 
+/** Which file is in use now: none, the newest there is, or the one before a newest that could not be used. */
+export type CountryFileUse = 'none' | 'newest' | 'older';
+
 export interface CountryFile {
   readonly countryOf: CountryOf;
-  /** Whether a file is in use now. */
-  readonly inUse: () => boolean;
+  readonly use: () => CountryFileUse;
   /** Read the file if it is another than the last one looked at. One at a time; it never rejects. */
   readonly refresh: () => Promise<void>;
 }
@@ -250,34 +251,69 @@ export function createCountryFile(options: {
   let held: Countries | undefined;
   /** The file last looked at, used or refused: one refused is not read again every hour. */
   let looked: string | undefined;
+  /** Whether the last look refused what it found. */
+  let refused = false;
   let passing: Promise<void> | undefined;
 
+  function refuse(problem: CountryFileProblem): void {
+    refused = true;
+    report({ state: 'refused', problem });
+  }
+
+  /** The file could not be looked at: what is in use stays, and the next look asks again. */
+  function unreadable(): void {
+    if (looked !== 'unreadable') refuse('unreadable');
+    looked = 'unreadable';
+  }
+
   async function look(): Promise<void> {
-    let file: string;
+    let handle: FileHandle;
     try {
-      const found = await stat(path);
-      file = [found.dev, found.ino, found.size, found.mtimeMs].join('-');
-      if (file === looked) return;
-      if (!found.isFile()) {
-        looked = file;
-        report({ state: 'refused', problem: 'not_a_file' });
+      // `O_NONBLOCK`, or a named pipe in the file's place would be waited for. Windows has none.
+      handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        unreadable();
         return;
       }
-    } catch {
       // Taken away: the operator wants no country, or has none yet.
       held = undefined;
+      refused = false;
       if (looked !== 'none') report({ state: 'none' });
       looked = 'none';
       return;
     }
-    looked = file;
+    // One handle for the check and the read: a file put in its place between the two is the next look's.
     try {
-      const read = await readCountries(path, limits);
+      await lookAt(handle);
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+
+  async function lookAt(handle: FileHandle): Promise<void> {
+    let size: number;
+    try {
+      const found = await handle.stat();
+      const file = [found.dev, found.ino, found.size, found.mtimeMs].join('-');
+      if (file === looked) return;
+      looked = file;
+      if (!found.isFile()) {
+        refuse('not_a_file');
+        return;
+      }
+      ({ size } = found);
+    } catch {
+      unreadable();
+      return;
+    }
+    try {
+      const read = await readCountries(handle, size, limits);
       held = read;
+      refused = false;
       report({ state: 'read', rows: read.rows });
     } catch (error) {
-      const problem = error instanceof CountryFileError ? error.problem : 'unreadable';
-      report({ state: 'refused', problem });
+      refuse(error instanceof CountryFileError ? error.problem : 'unreadable');
     }
   }
 
@@ -287,7 +323,7 @@ export function createCountryFile(options: {
       const country = held?.find(address);
       return country === NO_COUNTRY ? undefined : country;
     },
-    inUse: () => held !== undefined,
+    use: () => (held === undefined ? 'none' : refused ? 'older' : 'newest'),
     refresh: () =>
       (passing ??= look().finally(() => {
         passing = undefined;

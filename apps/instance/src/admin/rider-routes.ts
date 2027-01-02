@@ -21,6 +21,7 @@
  * searched for, a name or an id in an error.
  */
 
+import type { CountryFileUse } from '../auth/country-file.ts';
 import { RECOVERY_ADDRESS_HOLD_SECONDS, type Caller } from '../auth/identity.ts';
 import { errorResponse } from '../errors.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
@@ -99,13 +100,13 @@ export interface RiderDataOptions {
   readonly idleSeconds: number;
   readonly readCheckSeconds: number;
   readonly consentsInForce: (athleteId: string) => Promise<ConsentsInForce>;
-  /** Whether riders' sign-ins are recorded here now, and whether a file of countries is in use (#5122). */
+  /** Whether riders' sign-ins are recorded here now, and which file of countries is in use (#5122). */
   readonly signIns: () => SignInsKept;
 }
 
 export interface SignInsKept {
   readonly kept: boolean;
-  readonly countries: boolean;
+  readonly countries: CountryFileUse;
 }
 
 /**

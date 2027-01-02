@@ -6,12 +6,23 @@
  * documentation ranges, and the countries beside them made up.
  */
 
-import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  open,
+  rename,
+  rm,
+  writeFile,
+  type FileHandle,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   COUNTRY_FILE_LIMITS,
@@ -19,6 +30,23 @@ import {
   type CountryFileLimits,
   type CountryFileReport,
 } from './country-file.ts';
+
+// The real one, until a case changes what the next file opened does.
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, open: vi.fn(real.open) };
+});
+
+/** The next file opened, changed by `change` before it is handed over. */
+async function nextOpened(change: (handle: FileHandle) => void): Promise<void> {
+  const { open: real } =
+    await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(open).mockImplementationOnce(async (...given) => {
+    const handle = await real(...given);
+    change(handle);
+    return handle;
+  });
+}
 
 const FILE = `10.0.0.0,10.255.255.255,ZZ
 192.0.2.0,192.0.2.127,GB
@@ -202,13 +230,106 @@ describe('a file is used whole or not at all', () => {
     expect(reports).toEqual([{ state: 'refused', problem: 'not_a_row' }]);
   });
 
-  it('refuses a folder in its place', async () => {
+  it('refuses a folder in its place, and a pipe, which it does not wait for', async () => {
     await mkdir(path);
+    expect((await read()).reports).toEqual([{ state: 'refused', problem: 'not_a_file' }]);
+    await rm(path, { recursive: true });
+    execFileSync('mkfifo', [path]);
     expect((await read()).reports).toEqual([{ state: 'refused', problem: 'not_a_file' }]);
   });
 
+  /** `then` done once the file has been checked, before it is read. */
+  const onceChecked = (then: () => Promise<void>): Promise<void> =>
+    nextOpened((handle) => {
+      const stat = handle.stat.bind(handle);
+      vi.spyOn(handle, 'stat').mockImplementation(async () => {
+        const found = await stat();
+        await then();
+        return found;
+      });
+    });
+
+  it('reads the file it checked, whatever is put in its place meanwhile', async () => {
+    await writeFile(`${path}.new`, `not a row\n${FILE}`);
+    await onceChecked(() => rename(`${path}.new`, path));
+    const { refresh, reports, countryOf } = await read(FILE, { bytes: FILE.length });
+    expect(reports).toEqual([{ state: 'read', rows: 9 }]);
+    expect(countryOf('192.0.2.1')).toBe('GB');
+    // And the one put there is the next look's, held to the same limit.
+    await refresh();
+    expect(reports[1]).toEqual({ state: 'refused', problem: 'too_large' });
+  });
+
+  it.each([
+    ['as it is', FILE],
+    ['packed', gzipSync(FILE)],
+  ])('reads no more than it checked of a file that grows, %s', async (_how, content) => {
+    await onceChecked(() => appendFile(path, 'x'.repeat(4096)));
+    expect((await read(content)).reports).toEqual([{ state: 'read', rows: 9 }]);
+  });
+
+  it('refuses a packed file whose reading fails midway, and does not wait for the rest', async () => {
+    const packed = gzipSync(FILE);
+    await nextOpened((handle) => {
+      vi.spyOn(handle, 'createReadStream').mockImplementation(
+        () =>
+          Readable.from(
+            (function* () {
+              yield packed.subarray(0, 40);
+              throw new Error('EIO');
+            })(),
+          ) as unknown as ReturnType<typeof handle.createReadStream>,
+      );
+    });
+    expect((await read(packed)).reports).toEqual([{ state: 'refused', problem: 'unreadable' }]);
+  });
+
+  it.each([
+    ['opened', 'EACCES'],
+    ['opened', 'EIO'],
+    ['looked at', 'EIO'],
+  ])(
+    'keeps the one it has when the file cannot be %s (%s), says so once, and takes it up again after',
+    async (what, code) => {
+      const { countryOf, refresh, reports, use } = await read('192.0.2.0,192.0.2.255,GB\n');
+      expect(use()).toBe('newest');
+      const failure = Object.assign(new Error(code), { code });
+      for (let each = 0; each < 2; each += 1) {
+        if (what === 'opened') vi.mocked(open).mockRejectedValueOnce(failure);
+        else {
+          await nextOpened((handle) => {
+            vi.spyOn(handle, 'stat').mockRejectedValue(failure);
+          });
+        }
+        await refresh();
+        expect(countryOf('192.0.2.1')).toBe('GB');
+        expect(use()).toBe('older');
+      }
+      expect(reports).toEqual([
+        { state: 'read', rows: 1 },
+        { state: 'refused', problem: 'unreadable' },
+      ]);
+      await refresh();
+      expect(use()).toBe('newest');
+      expect(reports).toHaveLength(3);
+    },
+  );
+
+  it('leaves no file open that it opened', async () => {
+    const opened: FileHandle[] = [];
+    const keep = () => nextOpened((handle) => opened.push(handle));
+    await keep();
+    const { refresh } = await read(FILE);
+    await keep();
+    await refresh();
+    await writeFile(path, gzipSync('not a row'.repeat(50)));
+    await keep();
+    await refresh();
+    expect(opened.map(({ fd }) => fd)).toEqual([-1, -1, -1]);
+  });
+
   it('takes the next file put in its place, keeps the one it has when that is no good, and forgets it when it is taken away', async () => {
-    const { countryOf, refresh, reports } = await read('192.0.2.0,192.0.2.255,GB\n');
+    const { countryOf, refresh, reports, use } = await read('192.0.2.0,192.0.2.255,GB\n');
     const put = async (content: string): Promise<void> => {
       await writeFile(`${path}.new`, content);
       await rename(`${path}.new`, path);
@@ -218,12 +339,15 @@ describe('a file is used whole or not at all', () => {
     expect(reports).toHaveLength(1);
     await put('192.0.2.0,192.0.2.255,NL\n');
     expect(countryOf('192.0.2.1')).toBe('NL');
+    expect(use()).toBe('newest');
     await put('192.0.2.0,192.0.2.255,NL\nnot a row\n');
     await refresh();
     expect(countryOf('192.0.2.1')).toBe('NL');
+    expect(use()).toBe('older');
     await rm(path);
     await refresh();
     expect(countryOf('192.0.2.1')).toBeUndefined();
+    expect(use()).toBe('none');
     expect(reports).toEqual([
       { state: 'read', rows: 1 },
       { state: 'read', rows: 1 },

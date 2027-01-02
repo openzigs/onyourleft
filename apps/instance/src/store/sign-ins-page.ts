@@ -89,6 +89,8 @@ export interface FailedSignIns {
 
 export interface SignInsPage {
   readonly signIns: readonly ListedSignIn[];
+  /** Whether a rider's sign-in of the last 90 days is kept, whatever was asked for. */
+  readonly ridersKept: boolean;
   /** How many match in all. */
   readonly total: number;
   readonly next: SignInPlace | null;
@@ -176,6 +178,12 @@ export async function signInsPage(
       found.how, found.passkey_id
     from ${matching} left join athlete on athlete.id = found.account_id
     where ${further} ${newest} limit ${SIGN_INS_SHOWN}`.execute(trx);
+  const kept = await trx
+    .selectFrom('sign_in')
+    .select('id')
+    .where('at', '>', lookUp.at - SIGN_IN_KEPT_SECONDS)
+    .limit(1)
+    .executeTakeFirst();
   const last = rows.at(-1);
   const failed = trx
     .selectFrom('sign_in_count')
@@ -198,6 +206,7 @@ export async function signInsPage(
         };
   return {
     signIns: rows.map(listed),
+    ridersKept: kept !== undefined,
     total: Number(total),
     next:
       Number(left) > SIGN_INS_SHOWN && last !== undefined

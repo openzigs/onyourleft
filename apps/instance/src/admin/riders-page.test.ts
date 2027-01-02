@@ -1655,7 +1655,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       idleSeconds: 9_000,
       readCheckSeconds: 900,
       consentsInForce: () => Promise.resolve({ writeUps: false, tactics: false }),
-      signIns: () => ({ kept: false, countries: false }),
+      signIns: () => ({ kept: false, countries: 'none' }),
     });
     const statusFor = async (caller: Caller) =>
       (await data.answer('POST', DATA, { caller, outside: false, body: ASKED })).status;

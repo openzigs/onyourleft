@@ -36,9 +36,11 @@ import {
   NO_SIGN_INS_TEXT,
   REFUSAL_TEXT,
   SIGN_INS_CLAIM_TEXT,
+  SIGN_INS_FROM_BEFORE_TEXT,
   SIGN_INS_NO_COUNTRIES_TEXT,
   SIGN_INS_NOT_KEPT_TEXT,
   SIGN_INS_NOT_SHOWN_TEXT,
+  SIGN_INS_OLDER_COUNTRIES_TEXT,
   SIGN_INS_UNREADABLE_TEXT,
 } from './sign-ins-page.ts';
 
@@ -544,6 +546,50 @@ describe('what this server keeps, said on the page', () => {
       failures: true,
       claim,
     });
+  });
+
+  it('with the records off and some kept from before, says that those are shown until they are 90 days old, whatever is asked for', async () => {
+    const made = await world({ signInRecords: undefined });
+    const ada = await made.rider('Ada');
+    const session = await signedIn(made);
+    const says = async (path = PAGE) => {
+      const { body } = await read(made, session, path);
+      return [SIGN_INS_NOT_KEPT_TEXT, SIGN_INS_FROM_BEFORE_TEXT].map((text) => body.includes(text));
+    };
+    expect(await says(), 'none kept').toEqual([true, false]);
+    seed(made, ada, { at: nowOf(made) - SIGN_IN_KEPT_SECONDS });
+    expect(await says(), 'one that is 90 days old').toEqual([true, false]);
+    seed(made, ada, { at: nowOf(made) - SIGN_IN_KEPT_SECONDS + 60 });
+    expect(await says()).toEqual([false, true]);
+    expect((await read(made, session)).body).toContain('Ada');
+    for (const query of ['who=admins', 'country=FR', 'after=1-riders-1']) {
+      expect(await says(`${PAGE}?${query}`), query).toEqual([false, true]);
+    }
+  });
+
+  it('with the records on, says nothing of records from before', async () => {
+    const made = await world();
+    seed(made, await made.rider('Ada'), { at: nowOf(made) - 500 });
+    expect((await read(made, await signedIn(made))).body).not.toContain(SIGN_INS_FROM_BEFORE_TEXT);
+  });
+
+  it('says when the newest file of countries could not be used and the one before it still is', async () => {
+    const shown = async (countryFile: 'newest' | 'older') => {
+      const made = await world({ admin: { countryFile } });
+      return (await read(made, await signedIn(made))).body;
+    };
+    const older = await shown('older');
+    expect(older).toContain(`<p class="notice">${SIGN_INS_OLDER_COUNTRIES_TEXT}</p>`);
+    expect(older).not.toContain(SIGN_INS_NO_COUNTRIES_TEXT);
+    expect(await shown('newest')).not.toContain(SIGN_INS_OLDER_COUNTRIES_TEXT);
+  });
+
+  it('says whose failures it counts, and that one left out of the list is among them', async () => {
+    const made = await world();
+    const { body } = await read(made, await signedIn(made));
+    expect(body).toContain(
+      '<h2>Failed sign-ins</h2>\n<p>How many of riders’ sign-ins failed, or were left out of the list, in each hour, and why. Nothing is kept of who tried. Failed sign-ins to the admin pages are not counted here. Only the dates above narrow these.</p>',
+    );
   });
 
   it('credits DB-IP for a country kept before the file was taken away', async () => {

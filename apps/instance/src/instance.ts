@@ -1524,7 +1524,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #2781: the emergency kit's, offered on the loopback listener only.
         kitSecrets: options.kitSecrets ?? [],
         // #5122: what the Sign-ins page says is kept here.
-        signIns: () => ({ kept: server.signInRecords, countries: countries?.inUse() === true }),
+        signIns: () => ({ kept: server.signInRecords, countries: countries?.use() ?? 'none' }),
         // #5119: asked as a write-up and a bot's tactics ask.
         consentsInForce: async (athleteId) => ({
           writeUps: await hostedConsentInForce(
