@@ -4039,6 +4039,8 @@ a.oyl-button {
 @container oyl-pane (min-width: 16rem) and (max-width: 29.99rem) {
   .oyl-rider-look__turns {
     position: absolute;
+    /* Of the whole frame: a grid area would be what `inset` is measured from, and the third row is empty here. */
+    grid-area: auto;
     inset: 0 0 auto;
     padding: var(--oyl-space-sm);
     /* Between the two it is the picture that is dragged. */

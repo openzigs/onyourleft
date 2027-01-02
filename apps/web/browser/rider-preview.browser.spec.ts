@@ -368,8 +368,12 @@ test.describe('while it loads', () => {
       [...document.querySelectorAll('.oyl-rider-look__stage button')].map((button) => {
         button.scrollIntoView({ block: 'nearest' });
         const { left, top, width, height } = button.getBoundingClientRect();
-        const stage = button.closest('.oyl-rider-look__stage')?.getBoundingClientRect();
-        if (stage === undefined || stage.width < width) return 'cut off by its pane';
+        const frame = button.closest('.oyl-rider-look__stage');
+        if (frame === null || frame.getBoundingClientRect().width < width) {
+          return 'cut off by its pane';
+        }
+        // It clips, and a script can scroll it where a rider cannot: a button out of sight is not clear.
+        if (frame.scrollTop !== 0 || frame.scrollLeft !== 0) return 'out of sight in its frame';
         for (const [across = 0, down = 0] of [
           [0.5, 0.5],
           [0.1, 0.5],
@@ -390,6 +394,8 @@ test.describe('while it loads', () => {
    * What is not wholly inside the picture's frame, which cuts off what is not:
    * each line of each turn button's words and of the note's, the buttons' and
    * the note's own boxes, and a button too small to press or on the other one.
+   * ⚠️ Asked before {@link overButtons}, which may scroll the frame itself and so
+   * bring into it what a rider never sees.
    */
   const outOfFrame = (page: Page): Promise<string[]> =>
     page.evaluate((words) => {
@@ -397,6 +403,7 @@ test.describe('while it loads', () => {
       if (stage === null) throw new Error('no picture');
       const frame = stage.getBoundingClientRect();
       const wrong: string[] = [];
+      if (stage.scrollTop !== 0 || stage.scrollLeft !== 0) wrong.push('the frame is scrolled');
       const hold = (what: string, box: DOMRect): void => {
         const over = {
           left: frame.left - box.left,
@@ -449,6 +456,14 @@ test.describe('while it loads', () => {
         [false, true].map((refused) => ({ width: 1024, height, percent, app: false, refused })),
       ),
     ),
+    // A tablet whose pane is as narrow as a phone's, and the buttons over the picture.
+    ...[false, true].map((refused) => ({
+      width: 900,
+      height: 700,
+      percent: 100,
+      app: false,
+      refused,
+    })),
   ];
   for (const { width, height, percent, app, refused } of LOADS) {
     test(`covers no button while it loads, and moves nothing when it has${refused ? ' and its realistic files are refused' : ''}, at ${String(width)}×${String(height)} with text at ${String(percent)} %, in ${app ? 'an installed app' : 'a browser'}`, async ({
@@ -477,6 +492,7 @@ test.describe('while it loads', () => {
       else await expect(loading).toBeVisible();
       // And at half as large again, less than a button's.
       const each = height === 390 && percent > 100 ? 'cut off by its pane' : 'clear';
+      if (each === 'clear') expect(await outOfFrame(page), 'cut off, as it loads').toEqual([]);
       expect(await overButtons(page), 'the turn buttons, while it loads').toEqual([each, each]);
 
       await page.locator('#oyl-rider-body-male').focus();
