@@ -25,6 +25,8 @@ import {
   type Schema,
 } from '../route-kit.ts';
 import type { Identity, Outcome } from './identity.ts';
+import { signInDevice } from './sign-in-origin.ts';
+import type { SignInDevice } from '../store/sign-ins.ts';
 
 function identityOf(context: RouteContext): Identity {
   // The handler answers `unavailable` before calling a route that declares
@@ -38,6 +40,12 @@ function callerOf(context: RouteContext): NonNullable<RouteContext['caller']> {
   if (context.caller === undefined) throw new Error('session route called without a caller');
   return context.caller;
 }
+
+/** The kind of device a sign-in says it is from: its `Origin`, or its envelope's where it was sealed (#5122). */
+const deviceOf = ({ client, request }: RouteContext): SignInDevice =>
+  signInDevice(
+    client.sealedOrigin === undefined ? request.headers.get('origin') : client.sealedOrigin,
+  );
 
 function answer<T>(outcome: Outcome<T>, body: (value: T) => unknown = (value) => value): Response {
   if (outcome.ok) return json(body(outcome.value));
@@ -225,6 +233,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
             renew: context.json.renew,
           },
           context.client.address,
+          deviceOf(context),
         ),
       ),
   },
@@ -244,7 +253,14 @@ export const IDENTITY_ROUTES: readonly Route[] = [
       contentType: 'application/json',
       schema: object({ sessionToken: string, expiresAt: integer, athleteId: string }),
     },
-    handle: async (context) => answer(await identityOf(context).openLeaveSession(context.json)),
+    handle: async (context) =>
+      answer(
+        await identityOf(context).openLeaveSession(
+          context.json,
+          context.client.address,
+          deviceOf(context),
+        ),
+      ),
   },
   {
     method: 'GET',

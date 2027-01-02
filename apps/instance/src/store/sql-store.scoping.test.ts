@@ -61,6 +61,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   listDeviceKeys: { probe: (store, athleteId) => store.listDeviceKeys(athleteId) },
   listSessions: { probe: (store, athleteId) => store.listSessions(athleteId) },
+  listSignIns: {
+    probe: async (store, athleteId) =>
+      (await store.listSignIns(athleteId)).map((row) => ({ athleteId: row.athleteId })),
+  },
   getActivityRecord: {
     probe: async (store, athleteId) => {
       // Asked for EVERY athlete's content key: only the caller's may answer.
@@ -269,6 +273,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   putAthlete: { notAScopedRead: 'a write' },
   putDeviceKey: { notAScopedRead: 'a write; ownership is sql-store.test.ts’s' },
   putSession: { notAScopedRead: 'a write; ownership is sql-store.test.ts’s' },
+  recordRefusedSignIn: { notAScopedRead: 'a write, held to the athlete’s own key (#5122)' },
+  countFailedSignIn: { notAScopedRead: 'a count by the hour, of nobody’s (#5122)' },
+  sweepSignIns: { notAScopedRead: 'a clearing by age, over every athlete (#5122)' },
   putActivityRecord: { notAScopedRead: 'a write' },
   ingestActivity: {
     notAScopedRead: 'a write; its scoping is sync/ingest.test.ts’s (two athletes, one file)',

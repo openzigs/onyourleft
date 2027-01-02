@@ -279,7 +279,7 @@ describe('the running instance forgets every rate-limited address when its windo
     // The room connections' sessions are asked after on the next even second.
     const sessionsAsked = pending.find((entry) => entry.at === clock.ms + ROOM_SESSIONS_PERIOD_MS);
     pending.splice(pending.indexOf(sessionsAsked!), 1);
-    expect(pending).toHaveLength(5);
+    expect(pending).toHaveLength(6);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
     pending.splice(pending.indexOf(roomsSweep!), 1);
@@ -300,6 +300,10 @@ describe('the running instance forgets every rate-limited address when its windo
     const owedSweep = pending.find((entry) => entry.at % 3_600_000 === 0);
     expect(owedSweep?.at).toBe(Math.ceil(clock.ms / 3_600_000) * 3_600_000);
     pending.splice(pending.indexOf(owedSweep!), 1);
+    // #5122: and the hourly clearing of sign-in records and ended sessions.
+    const signInSweep = pending.find((entry) => entry.at % 3_600_000 === 0);
+    expect(signInSweep?.at).toBe(Math.ceil(clock.ms / 3_600_000) * 3_600_000);
+    pending.splice(pending.indexOf(signInSweep!), 1);
     await signIn(instance.url, 'Ann Rider', Math.floor(clock.ms / 1000));
     const held = instance.heldRateLimitKeys();
     expect(held).toBeGreaterThan(1);
@@ -323,8 +327,9 @@ describe('the running instance forgets every rate-limited address when its windo
     await instance.stop();
     running = undefined;
     // Every sweep is stopped: the rate limits', the rooms', the jobs', the
-    // notices', the owed recovery notices' and the room connections'.
-    expect(cleared).toBe(6);
+    // notices', the owed recovery notices', the sign-in records' and the room
+    // connections'.
+    expect(cleared).toBe(7);
     // The last is stopped once no rider is in a room.
     expect(lastCleared).toBe(sessionsAsked);
     expect(pending).toHaveLength(0);

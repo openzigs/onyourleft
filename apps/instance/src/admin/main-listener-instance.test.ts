@@ -448,6 +448,16 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
       'adminRiderPages: process.env.OYL_INSTANCE_ADMIN_RIDER_PAGES,',
     );
   });
+
+  it('keeps no record of a sign-in, by a fixed line too, until the same words are published (ADR 0130 D-9)', () => {
+    const lines = read('../../deploy/vps/compose.yaml')
+      .split('\n')
+      .filter((line) => line.includes('OYL_INSTANCE_SIGN_IN_RECORDS'));
+    expect(lines).toEqual(["      OYL_INSTANCE_SIGN_IN_RECORDS: 'off'"]);
+    expect(read('../serve.ts')).toContain(
+      'signInRecords: process.env.OYL_INSTANCE_SIGN_IN_RECORDS,',
+    );
+  });
 });
 
 describe('a signed-in owner on the hosted instance (#5122)', () => {
