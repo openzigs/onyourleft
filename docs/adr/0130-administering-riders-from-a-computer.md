@@ -1011,3 +1011,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   parts of D-3** ([#5122](https://github.com/openzigs/onyourleft/issues/5122)): how often a suspended account's way
   out is recorded, and that it is not a device's first sign-in. **Accepted** on that date. The rest of D-3 stands. This
   entry only points there. The body above is not edited.
+- **2027-01-02** — **The pages about riders are switched on for the hosted instance (D-2.10, D-11, Q6)**
+  ([#5326](https://github.com/openzigs/onyourleft/pull/5326)). The maintainer approved the published words on
+  them, and they are out: what the pages show the owner, that a look-up is logged and how to ask for the
+  entries, and what the phone alerts say. The words on the records of sign-ins are still open, so
+  `OYL_INSTANCE_SIGN_IN_RECORDS` and `OYL_INSTANCE_COUNTRY_FILE` stay `'off'` there. The body above is not
+  edited.
