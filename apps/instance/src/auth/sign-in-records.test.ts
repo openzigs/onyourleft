@@ -362,6 +362,134 @@ describe('a device whose first session is the way out is still new (ADR 0130 D-3
   });
 });
 
+describe('the mark of a device that has only used the way out (ADR 0133)', () => {
+  const MARKS = 'select public_key, only_way_out from device_key where only_way_out = 1';
+
+  /** Everything the file holds, table by table. */
+  const all = (w: IdentityInstance) =>
+    Object.fromEntries(
+      rows<{ name: string }>(
+        w,
+        "select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' order by name",
+      ).map(({ name }) => [name, rows<Record<string, unknown>>(w, `select * from "${name}"`)]),
+    );
+  const change = (w: IdentityInstance, sql: string): void => {
+    const file = openDatabase(w.path);
+    try {
+      file.exec(sql);
+    } finally {
+      file.close();
+    }
+  };
+  const session = (of: { athleteId: string }, device: TestDevice, scope: 'full' | 'leave') => ({
+    tokenSha256: (scope === 'full' ? 'f' : 'e').repeat(64),
+    athleteId: of.athleteId,
+    deviceKey: device.publicKey,
+    expiresAt: 4_000_000_000,
+    revokedAt: null,
+    scope,
+  });
+  const said = (kind: 'way_out' | 'renewed', at: number) => ({
+    kind,
+    at,
+    device: 'browser' as const,
+    country: 'unknown',
+  });
+
+  it('goes at a full session with the records off, which writes nothing else, and the device is a known one when they are on again', async () => {
+    const w = await start();
+    const first = await rider(w);
+    const device = await link(w, first.token);
+    await w.freshRead((store) =>
+      store.putSession(session(first, device, 'leave'), said('way_out', 1_000)),
+    );
+    expect(rows(w, MARKS)).toEqual([{ public_key: device.publicKey, only_way_out: 1 }]);
+    const before = all(w);
+    // The records are off: the session is opened with no record of it.
+    await w.freshRead((store) => store.putSession(session(first, device, 'full')));
+    const after = all(w);
+    expect(after.device_key).toEqual(
+      before.device_key?.map((row) => ({ ...row, only_way_out: 0 })),
+    );
+    expect(after.session).toHaveLength((before.session?.length ?? 0) + 1);
+    const others = (each: typeof before) => ({ ...each, device_key: [], session: [] });
+    expect(others(after)).toEqual(others(before));
+    await w.freshRead((store) => store.touchDeviceKey(first.athleteId, device.publicKey, 2_000));
+    await signIn(w, device, { renew: true });
+    expect(rows(w).at(-1)).toMatchObject({ device_key: device.publicKey, kind: 'renewed' });
+  });
+
+  it('with the records off is neither set by a way out nor written at a full session of a key without it', async () => {
+    const w = await start({ signInRecords: undefined });
+    const first = await rider(w);
+    const device = await link(w, first.token);
+    change(
+      w,
+      `create trigger kept before update of only_way_out on device_key begin select raise(abort, 'written'); end`,
+    );
+    const before = all(w);
+    await w.freshRead((store) => store.putSession(session(first, device, 'leave')));
+    await w.freshRead((store) => store.putSession(session(first, device, 'full')));
+    const after = all(w);
+    expect(after.session).toHaveLength((before.session?.length ?? 0) + 2);
+    expect({ ...after, session: [] }).toEqual({ ...before, session: [] });
+  });
+});
+
+describe('a refusal of a device the account holds stands without its record (ADR 0130 D-3)', () => {
+  it.each([
+    ['its record', 'sign_in', 0],
+    ['its count', 'sign_in_count', 1],
+  ] as const)(
+    'answers as before when %s cannot be written, and the log has the name of the error alone',
+    async (_what, table, earlier) => {
+      const owner = await testDevice();
+      const lines: string[] = [];
+      const w = await start({
+        moderators: { owner: owner.publicKey },
+        log: (line: string) => lines.push(line),
+      });
+      const ownerToken = (await signIn(w, owner)).body.sessionToken as string;
+      const first = await rider(w);
+      const second = await link(w, first.token);
+      await w.call('POST', `/v1/auth/devices/${second.publicKey}/revoke`, {
+        token: first.token,
+        body: {},
+      });
+      const suspended = await w.call('POST', `/v1/moderation/athletes/${first.athleteId}/suspend`, {
+        token: ownerToken,
+        body: { reason: 'Repeated abuse.', statement: TEST_STATEMENT },
+      });
+      expect(suspended.status, JSON.stringify(suspended.body)).toBe(200);
+      const refused = async () => {
+        const answers = [await signIn(w, second), await signIn(w, first.device)];
+        return answers.map(({ status, body }) => [status, (body.error as { code: string }).code]);
+      };
+      const expected = [
+        [401, 'key_revoked'],
+        [403, 'account_suspended'],
+      ];
+      // One of each within the hour, so that the next is only counted.
+      for (let each = 0; each < earlier; each += 1) expect(await refused()).toEqual(expected);
+      const file = openDatabase(w.path);
+      try {
+        file.exec(
+          `create trigger full before insert on ${table} begin select raise(abort, 'full 203.0.113.7'); end`,
+        );
+      } finally {
+        file.close();
+      }
+      const kept = rows(w).length;
+      expect(await refused()).toEqual(expected);
+      expect(rows(w)).toHaveLength(kept);
+      const said = lines.filter((line) => line.includes('not-recorded'));
+      expect(said.map((line) => JSON.parse(line) as unknown)).toEqual(
+        Array.from({ length: 2 }, () => ({ event: 'refusal-not-recorded', error: 'Error' })),
+      );
+    },
+  );
+});
+
 describe('a new account and the record of it are one write (#5122)', () => {
   const refusing = (w: IdentityInstance, sql: string): void => {
     const file = openDatabase(w.path);

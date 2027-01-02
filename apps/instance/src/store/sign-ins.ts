@@ -171,8 +171,8 @@ async function hourHasOne(
  * said: `renew` is the app's own word, and only a known device's may be left
  * out past the day's rows. A way out is no such session: it can only export or
  * delete, so a key that has had nothing else is still new after it, which
- * `only_way_out` says. That is written only while the records are on, as they
- * are: with them off nothing here is kept.
+ * `only_way_out` says (ADR 0133). That is set only while the records are on, as
+ * they are written: with them off nothing here is kept.
  */
 async function kindOf(
   trx: Transaction<InstanceDatabase>,
@@ -188,16 +188,15 @@ async function kindOf(
     .where('public_key', '=', deviceKey)
     .executeTakeFirst();
   if (key === undefined || (key.last_used_at !== null && key.only_way_out === 0)) return said;
-  const onlyWayOut = said === 'way_out' ? 1 : 0;
-  if (key.only_way_out !== onlyWayOut) {
+  if (said === 'way_out') {
     await trx
       .updateTable('device_key')
-      .set({ only_way_out: onlyWayOut })
+      .set({ only_way_out: 1 })
       .where('athlete_id', '=', athleteId)
       .where('public_key', '=', deviceKey)
       .execute();
+    return said;
   }
-  if (said === 'way_out') return said;
   const added = await trx
     .selectFrom('account_change')
     .select('via')
@@ -209,6 +208,25 @@ async function kindOf(
   // None: a key from before additions were logged. A way this does not know is a new device all the same.
   if (added === undefined) return said;
   return FIRST_SESSION[added.via ?? ''] ?? 'new_device';
+}
+
+/**
+ * `only_way_out` taken off a key that opens a full session. ⚠️ With the records
+ * off too, and after {@link recordSignIn} has read it: a device used for weeks
+ * while they were off is no new one when they are on again. Nothing is written
+ * where it was not set.
+ */
+export async function clearOnlyWayOut(
+  trx: Transaction<InstanceDatabase>,
+  session: { readonly athleteId: string; readonly deviceKey: string },
+): Promise<void> {
+  await trx
+    .updateTable('device_key')
+    .set({ only_way_out: 0 })
+    .where('athlete_id', '=', session.athleteId)
+    .where('public_key', '=', session.deviceKey)
+    .where('only_way_out', '=', 1)
+    .execute();
 }
 
 /**

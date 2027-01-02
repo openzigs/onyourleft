@@ -1496,18 +1496,27 @@ export function createIdentity(options: IdentityOptions): Identity {
     return proof;
   }
 
-  /** One more of `reason`. The refusal stands without it: a count that cannot be written is only logged. */
-  async function countFailure(reason: SignInCount): Promise<void> {
-    if (records === undefined) return;
+  /**
+   * What is kept of a refusal. The refusal stands without it, since nobody is let
+   * in: one that cannot be written is only logged, by the error's name.
+   */
+  async function keepOfRefusal(
+    event: 'sign-in-not-counted' | 'refusal-not-recorded',
+    write: () => Promise<void>,
+  ): Promise<void> {
     try {
-      await store.countFailedSignIn(reason, seconds());
+      await write();
     } catch (error) {
       if (options.log !== undefined) {
-        logEvent(options.log, 'sign-in-not-counted', {
-          error: error instanceof Error ? error.name : 'Error',
-        });
+        logEvent(options.log, event, { error: error instanceof Error ? error.name : 'Error' });
       }
     }
+  }
+
+  /** One more of `reason`. */
+  async function countFailure(reason: SignInCount): Promise<void> {
+    if (records === undefined) return;
+    await keepOfRefusal('sign-in-not-counted', () => store.countFailedSignIn(reason, seconds()));
   }
 
   /** Refuse a device that proved `key`, which an account holds, and keep the record of it. */
@@ -1517,13 +1526,15 @@ export function createIdentity(options: IdentityOptions): Identity {
     from: SignInFrom,
   ): Promise<Outcome<never>> {
     if (records !== undefined) {
-      await store.recordRefusedSignIn({
-        athleteId: key.athleteId,
-        deviceKey: key.publicKey,
-        why,
-        at: seconds(),
-        ...originOf(from),
-      });
+      await keepOfRefusal('refusal-not-recorded', () =>
+        store.recordRefusedSignIn({
+          athleteId: key.athleteId,
+          deviceKey: key.publicKey,
+          why,
+          at: seconds(),
+          ...originOf(from),
+        }),
+      );
     }
     return refuse(why === 'suspended' ? 'account_suspended' : why);
   }
