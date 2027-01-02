@@ -5,7 +5,7 @@
  * filmed in the built app, and the colours read back out of its pictures.
  * `tutorial.browser.spec.ts` has #5009's cases and
  * `tutorial-cards.browser.spec.ts` #5010's; they are two files so that the
- * browser shards can divide them (`docs/agents/ci.md` §"Six browser shards").
+ * browser shards can divide them (`docs/agents/ci.md` §"Seven browser shards").
  */
 
 import { fileURLToPath } from 'node:url';

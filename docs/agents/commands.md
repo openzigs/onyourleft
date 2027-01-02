@@ -520,10 +520,10 @@ pnpm --filter @onyourleft/web run web-app:carry-over -- --from <earlier> --into 
 # them in a real headless Chromium through Playwright. ⚠️ **Two builds and two
 # preview servers since #408**: an offline claim about the PRODUCT cannot be
 # measured against the harness, so `playwright.config.ts` serves `dist` on 4320
-# beside `browser/dist` on 4319, and since #1648 `demo/dist` on 4321. ⚠️ SIX CI jobs since #4797 (five since #2376) — the shards
-# `browser-1` to `browser-6`, which the job named `Repository rules` waits for
-# (§4c §"Six browser shards — #4797") — and each runs its own spec files of
-# this command, as `test:browser:shard-1` to `-6` below; this is the whole. ⚠️ Two Playwright PROJECTS
+# beside `browser/dist` on 4319, and since #1648 `demo/dist` on 4321. ⚠️ SEVEN CI jobs since #5305 (six since #4797) — the shards
+# `browser-1` to `browser-7`, which the job named `Repository rules` waits for
+# (§4c §"Seven browser shards — #5305") — and each runs its own spec files of
+# this command, as `test:browser:shard-1` to `-7` below; this is the whole. ⚠️ Two Playwright PROJECTS
 # since #651 — `chromium`, and `game` LAST — in one run and one browser; §4c
 # says why the game spec is last and why it is not split further. ⚠️ Since
 # #1128 they are TWO runs in this one command: `chromium` on three workers,
@@ -583,8 +583,8 @@ pnpm run test:browser:nightly:shard-3
 pnpm run test:browser:nightly:shard-4
 pnpm run test:browser:nightly:shard-5
 
-# The browser gate as CI runs it, in six parts (#4797, §4c §"Six browser
-# shards"; five since #2376): each builds both pages and runs the `chromium`
+# The browser gate as CI runs it, in seven parts (#5305, §4c §"Seven browser
+# shards"; six since #4797): each builds both pages and runs the `chromium`
 # project over the spec files it names, on the whole gate's workers and stop;
 # the third runs the `game` project after its part. Together they are
 # `test:browser`, every spec in exactly one, which `nightly-split.test.ts`
@@ -598,6 +598,7 @@ pnpm run test:browser:shard-3
 pnpm run test:browser:shard-4
 pnpm run test:browser:shard-5
 pnpm run test:browser:shard-6
+pnpm run test:browser:shard-7
 
 # The same gate with its HOSTED block turned on (#63). Renders the same harness
 # page against a real PMTiles archive over the internet and prints #63's eighth
