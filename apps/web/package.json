@@ -69,7 +69,7 @@
     "@radix-ui/react-alert-dialog": "1.1.24",
     "jsqr": "1.4.0",
     "lucide-react": "1.90.0",
-    "maplibre-gl": "6.23.0",
+    "maplibre-gl": "6.23.1",
     "motion": "15.0.3",
     "pmtiles": "4.5.0",
     "react": "19.3.1",
