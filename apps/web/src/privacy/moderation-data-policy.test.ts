@@ -76,6 +76,28 @@ describe('what moderation keeps, in the table of data (#5174)', () => {
     }
   });
 
+  it('says in both terms of service that a group ride checks power too, and that only a race shows the mark', () => {
+    for (const [file, operator] of [
+      ['hosted/terms-of-service.md', 'server'],
+      ['moderation/terms-of-service.md', 'instance'],
+    ] as const) {
+      const terms = asProse(read(`docs/${file}`));
+      expect(terms, file).toContain(
+        `Group rides and races check power. If a rider's power goes over what this ${operator} accepts as possible for a person, the ${operator} tells the moderator. In a race, it also shows a mark beside their name, for everybody in the race. A mark is not a decision. A person looks at it.`,
+      );
+      expect(terms, file).not.toContain('A race checks power');
+    }
+  });
+
+  it('says in the policy that the other riders in a race see the mark too (#5315)', () => {
+    const [, what] = row(
+      'In a room: power, cadence, the weight you declare, and your display name',
+    );
+    expect(what).toContain(
+      "in a race, they also see your name and, every second while it runs, your power-to-weight (watts per kilogram, W/kg), how many seconds ahead of or behind each of them you are, and a mark if the room's check on power has marked you",
+    );
+  });
+
   it('does not say on the health data page that a figure of a room’s check stays', () => {
     expect(HEALTH_PAGE).toContain(
       'One of them can hold a health figure if somebody wrote it there. The only copies',

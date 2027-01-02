@@ -101,9 +101,9 @@ are short on purpose. If anything here is unclear, write to us (section 12).
 - **The rider who made a private room can remove you from it.** That is their choice, not a
   moderator's decision, so it comes with no written reasons and no appeal. If you think it was
   abuse, report it (section 6).
-- **A race checks power.** If a rider's power goes over what this server accepts as possible for a
-  person, the race marks it beside their name, for everybody in the race, and tells the moderator. A
-  mark is not a decision. A person looks at it.
+- **Group rides and races check power.** If a rider's power goes over what this server accepts as
+  possible for a person, the server tells the moderator. In a race, it also shows a mark beside their
+  name, for everybody in the race. A mark is not a decision. A person looks at it.
 - **You can block another rider** from a race's result. From your next ride, neither of you is
   named to the other in a race. The rider is not told. You can undo a block on the Instance screen.
 
