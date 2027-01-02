@@ -10,15 +10,15 @@ submission, #1780) and stand on their own: nothing in §1 to §11 applies to the
 
 ⚠️ **This table used to open "nothing in this document has been executed", and a
 reader who remembers that sentence is reading the old file.** The pipeline has
-been run, and 0.9.0 and 0.10.0 have been published with it (§8). 0.10.1 was made
-on a branch and has not been sent out; `main` says 0.11.0, which is not published
-either (§8). The table says what is still outstanding.
+been run, and 0.9.0, 0.10.0 and 0.11.0 have each been published on GitHub with it
+(§8). 0.10.1 was made on a branch and has not been sent out; `main` says 0.11.1,
+which has no tag yet (§8). The table says what is still outstanding.
 
 | Piece | State |
 | --- | --- |
 | `REL001` — no committed key material | **Enforced and tested.** `scripts/check-repo-rules.sh`, six fixtures, runs on every pull request |
 | `REL002` — target API floor | **Enforced and tested.** Eleven fixtures. ⚠️ Since #95 it reads **every** Gradle file under `android/`, not `variables.gradle` alone — §7 says what it used to miss |
-| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). **Run on a tag twice**, `v0.9.0` on 2026-11-26: [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420), and `v0.10.0` on 2026-12-29: [52534572589](https://github.com/openzigs/onyourleft/actions/runs/52534572589). Each published its GitHub Release (§8) |
+| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). **Run on a tag three times**, `v0.9.0` on 2026-11-26: [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420), `v0.10.0` on 2026-12-29: [52534572589](https://github.com/openzigs/onyourleft/actions/runs/52534572589), and `v0.11.0` on 2027-01-01: [53192494649](https://github.com/openzigs/onyourleft/actions/runs/53192494649). Each published its GitHub Release (§8) |
 | The signing key | **In CI secrets, and used.** Nothing about the key is in this repository, which is `REL001`'s whole job |
 | The key alias | **A repository VARIABLE, set, and the secret deleted** — both on 2026-09-17. `release.yml` stopped reading `secrets.ANDROID_KEY_ALIAS` in [#338](https://github.com/openzigs/onyourleft/issues/338) — a secret's value is redacted from every log line that contains it and that one was the word `upload`. A `workflow_dispatch` run on `main` after the change, [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600), signed and verified with the same certificate as before. ⚠️ **This row used to say the variable was "not set yet" and that "the next release run fails"; a reader who remembers that is reading the old file** (corrected 2026-09-30, #955). §9 is why, §10 is the procedure and its results |
 | The App Bundle (`.aab`) Play needs | **Built, signed with the upload key, verified, and kept as the `android-aab` workflow artefact** ([#958](https://github.com/openzigs/onyourleft/issues/958)). Never uploaded to Play from CI, and never a GitHub Release asset. §11 |
@@ -494,12 +494,15 @@ A TestFlight build off a tag is not stopped: its run shows a warning. Trial runs
 **To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,
 independent of any store (#95's sixth criterion), and the one §5 says is under
-threat. Done twice, each with `app-release.apk`: for `v0.9.0` on 2026-11-26, run
+threat. Done three times, each with `app-release.apk`: for `v0.9.0` on 2026-11-26, run
 [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420)
 published [the release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0),
-and for `v0.10.0` on 2026-12-29, run
+for `v0.10.0` on 2026-12-29, run
 [52534572589](https://github.com/openzigs/onyourleft/actions/runs/52534572589)
-published [its own](https://github.com/openzigs/onyourleft/releases/tag/v0.10.0).
+published [its own](https://github.com/openzigs/onyourleft/releases/tag/v0.10.0),
+and for `v0.11.0` on 2027-01-01, run
+[53192494649](https://github.com/openzigs/onyourleft/actions/runs/53192494649)
+published [its own](https://github.com/openzigs/onyourleft/releases/tag/v0.11.0).
 
 ### The version, and the first tag ([#3221](https://github.com/openzigs/onyourleft/issues/3221))
 
@@ -515,8 +518,13 @@ It is 0.10.0 with the exports that save a file
 ([#5068](https://github.com/openzigs/onyourleft/issues/5068)), on the branch `release/0.10.1`, with
 `versionCode` 3 and no tag. The maintainer decided on 2026-12-30 that **0.11.0** is the next release
 and 0.10.1 only a fallback, so its number is not on `main` but its code is kept: 0.11.0 has
-`versionCode` 4 ([#5171](https://github.com/openzigs/onyourleft/issues/5171)). The numbers are all
-`main` has of 0.11.0: no tag, no store build and no submission yet.
+`versionCode` 4 ([#5171](https://github.com/openzigs/onyourleft/issues/5171)).
+
+**0.11.0 is published on GitHub**: the tag `v0.11.0`, on `main`, and its GitHub Release, both on
+2027-01-01. This file does not record a store build or a submission of it yet.
+
+**0.11.1** has `versionCode` 5 ([#5327](https://github.com/openzigs/onyourleft/issues/5327)). The
+numbers are all `main` has of it: no tag and no release.
 
 The version is stated four times and the tag is a fifth statement of it:
 `versionName` in `apps/mobile/android/app/build.gradle`, `version` in
@@ -1132,7 +1140,7 @@ replaced it in the same three secrets on 2026-11-30 (#1778), and runs 2 to 8 hav
 export step turns that error into an annotation.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
-Mac on 2026-11-29. It stays `1` for 0.10.0 and 0.11.0 too: the workflow builds with a number derived from the
+Mac on 2026-11-29. It stays `1` for 0.10.0, 0.11.0 and 0.11.1 too: the workflow builds with a number derived from the
 run instead ("The build number" above).
 
 ## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
@@ -1146,7 +1154,7 @@ Connect.
 **0.10.0 is on the App Store** since 2026-12-29, and 0.9.0 was from 2026-12-14
 ([listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303)). #1780 holds the record of
 0.9.0's submission. The two checklists below were written for that submission and are not ticked off
-here; read them again for the next release. **0.10.1 and 0.11.0 have not been submitted** (§8).
+here; read them again for the next release. This file records no submission of 0.10.1 or 0.11.0 (§8).
 
 ### What has and has not been done
 

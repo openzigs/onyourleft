@@ -5,9 +5,10 @@
 # ⚠️ This header used to open "NEVER RUN", and a reader who remembers that
 # sentence is reading the old file. Two `workflow_dispatch` runs on 2026-09-16
 # assembled a signed release APK on a GitHub-hosted runner — 35160018484 and
-# 35162828363. It has run on a **tag** twice since, `v0.9.0` on 2026-11-26
-# (45838994420) and `v0.10.0` on 2026-12-29 (52534572589), and each run
-# published its GitHub Release with the step at the bottom.
+# 35162828363. It has run on a **tag** three times since, `v0.9.0` on 2026-11-26
+# (45838994420), `v0.10.0` on 2026-12-29 (52534572589) and `v0.11.0` on
+# 2027-01-01 (53192494649), and each run published its GitHub Release with the
+# step at the bottom.
 # `apps/mobile/RELEASE.md` §1 is the table of what has been run.
 #
 # ⚠️ Deliberately NOT a job inside `rules.yml`. docs/agents/ci.md §4c's rule that a
@@ -443,5 +444,6 @@ jobs:
           files: apps/mobile/android/app/build/outputs/apk/**/*.apk
           fail_on_unmatched_files: true
           # #1745: every release says it is the direct download and that it
-          # and the Play copy do not mix. ⚠️ Never run: no tag has been pushed.
+          # and the Play copy do not mix. Run on every release tag since
+          # `v0.9.0` (#5327).
           body_path: apps/mobile/release-notes.md
