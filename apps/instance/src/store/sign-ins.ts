@@ -17,9 +17,10 @@
  * ## A flood is bounded, and hides nothing
  *
  * {@link CAPPED_KINDS} have at most {@link CAPPED_ROWS_A_DAY} rows a day for
- * an account, and a refusal at most one an hour for each reason. Past that
- * only the hour's `past_limit` grows. Every other kind is always written: a
- * day filled with renewals must not hide the new device behind them. For the
+ * an account, a refusal at most one an hour for each reason, and a way out at
+ * most one an hour for each key. Past that only the hour's `past_limit` grows.
+ * Every other kind is always written: a day filled with renewals must not hide
+ * the new device behind them, and neither may a way out taken first. For the
  * same reason whether a device is new is read here, from the account's own
  * change log, and is not the caller's to say.
  */
@@ -144,11 +145,34 @@ async function dayIsFull(
   return Number(n) >= CAPPED_ROWS_A_DAY;
 }
 
+/** Whether `kind` has a row of the hour before `at` already, for a key's ways out or an account's refusals. */
+async function hourHasOne(
+  trx: Transaction<InstanceDatabase>,
+  athleteId: string,
+  at: number,
+  one: { readonly kind: 'way_out'; readonly deviceKey: string } | { readonly why: SignInRefusal },
+): Promise<boolean> {
+  const rows = trx
+    .selectFrom('sign_in')
+    .select('id')
+    .where('athlete_id', '=', athleteId)
+    .where('at', '>', at - HOUR_SECONDS);
+  const row = await (
+    'why' in one
+      ? rows.where('kind', '=', 'refused').where('why', '=', one.why)
+      : rows.where('kind', '=', one.kind).where('device_key', '=', one.deviceKey)
+  ).executeTakeFirst();
+  return row !== undefined;
+}
+
 /**
  * What a session of a key the account already held is. ⚠️ A key that has
  * opened none yet is a NEW device, by how it was added, whatever the app
  * said: `renew` is the app's own word, and only a known device's may be left
- * out past the day's rows.
+ * out past the day's rows. A way out is no such session: it can only export or
+ * delete, so a key that has had nothing else is still new after it, which
+ * `only_way_out` says. That is written only while the records are on, as they
+ * are: with them off nothing here is kept.
  */
 async function kindOf(
   trx: Transaction<InstanceDatabase>,
@@ -156,14 +180,24 @@ async function kindOf(
   deviceKey: string,
   said: OpenedSignIn['kind'],
 ): Promise<Exclude<SignInKind, 'refused'>> {
-  if (said === 'new_account' || said === 'way_out') return said;
+  if (said === 'new_account') return said;
   const key = await trx
     .selectFrom('device_key')
-    .select('last_used_at')
+    .select(['last_used_at', 'only_way_out'])
     .where('athlete_id', '=', athleteId)
     .where('public_key', '=', deviceKey)
     .executeTakeFirst();
-  if (key === undefined || key.last_used_at !== null) return said;
+  if (key === undefined || (key.last_used_at !== null && key.only_way_out === 0)) return said;
+  const onlyWayOut = said === 'way_out' ? 1 : 0;
+  if (key.only_way_out !== onlyWayOut) {
+    await trx
+      .updateTable('device_key')
+      .set({ only_way_out: onlyWayOut })
+      .where('athlete_id', '=', athleteId)
+      .where('public_key', '=', deviceKey)
+      .execute();
+  }
+  if (said === 'way_out') return said;
   const added = await trx
     .selectFrom('account_change')
     .select('via')
@@ -190,7 +224,11 @@ export async function recordSignIn(
   const { athleteId, deviceKey } = session;
   const { at, device, country } = signIn;
   const kind = await kindOf(trx, athleteId, deviceKey, signIn.kind);
-  if ((CAPPED_KINDS as readonly string[]).includes(kind) && (await dayIsFull(trx, athleteId, at))) {
+  const leftOut =
+    kind === 'way_out'
+      ? await hourHasOne(trx, athleteId, at, { kind, deviceKey })
+      : (CAPPED_KINDS as readonly string[]).includes(kind) && (await dayIsFull(trx, athleteId, at));
+  if (leftOut) {
     await countSignIn(trx, 'past_limit', at);
     return;
   }
@@ -222,15 +260,7 @@ export async function recordRefusal(
     .executeTakeFirst();
   // The account was erased since the refusal was decided: there is nobody to keep it for.
   if (key === undefined) return;
-  const lately = await trx
-    .selectFrom('sign_in')
-    .select('id')
-    .where('athlete_id', '=', athleteId)
-    .where('at', '>', at - HOUR_SECONDS)
-    .where('kind', '=', 'refused')
-    .where('why', '=', why)
-    .executeTakeFirst();
-  if (lately !== undefined || (await dayIsFull(trx, athleteId, at))) {
+  if ((await hourHasOne(trx, athleteId, at, { why })) || (await dayIsFull(trx, athleteId, at))) {
     await countSignIn(trx, 'past_limit', at);
     return;
   }

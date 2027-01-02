@@ -2501,11 +2501,13 @@ first asks for your passkey, which needs the page's one script.
   record says when a device signed in, how (a new account, a new device and which kind of code let it in, a known
   device, the app renewing by itself, a suspended account signing in to export or delete, or refused and why), which of
   the rider's devices it was, and whether that was the Android app, the iOS app or a browser. It never holds an
-  internet address. A record goes after 90 days, or with the account. An account gets at most 50 records a day of a
-  known device, a renewal and a refusal together, and one an hour of each kind of refusal; a new device is
-  always recorded. A sign-in that failed and belongs to no account is one number for the hour and the reason. A
+  internet address. A record goes after 90 days, or with the account. Copies in your backups stay until those
+  backups are deleted. An account gets at most 50 records a day of a known device, a renewal and a refusal
+  together, one an hour of each kind of refusal, and one an hour for each device of a suspended account; a new
+  device is always recorded. A sign-in that failed and belongs to no account is one number for the hour and the reason. A
   rider's own records are in the export of their account. Turning the setting off stops new ones, and
-  what is kept still goes after its 90 days.
+  what is kept still goes after its 90 days. On a server set up from `deploy/vps`, this line does nothing: its
+  compose file keeps the records off.
 - **Countries of sign-ins** ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-4) are
   *Unknown* until you give the instance a file to look them up in. DB-IP publishes one each month, *IP to Country
   Lite* in CSV, free and with no account, under CC BY 4.0. Put it where the instance can read it, packed (`.csv.gz`)
@@ -2518,10 +2520,10 @@ first asks for your passkey, which needs the page's one script.
   the last 90 days, 50 to a page, newest first: when, who, how, the kind of device the app said it was and the
   country. It opens where Riders does, on the same terms and with the same setting, and each opening is in the
   operator log as *Sign-ins looked up*, with the number of riders it showed. Sign-ins to the admin pages are
-  there too, each with its passkey's id as the Passkeys page lists it. You can choose days, a way of signing in, a
-  country, and riders or the admin pages. Below the list are the failed sign-ins, as a number for each hour and
-  reason. One sign-in lasts up to 30 days, so the page does not say who used the app on a day. With the records
-  off it says that riders' sign-ins are not kept here.
+  there too. One made with a passkey has that passkey's id, as the Passkeys page lists it. You can choose days, a way
+  of signing in, a country, and riders or the admin pages. Below the list are the failed sign-ins, as a number for
+  each hour and reason. One sign-in lasts up to 30 days, so the page does not say who used the app on a day. With the
+  records off it says that riders' sign-ins are not recorded, and shows those from before until they are 90 days old.
 - **One rider's page** opens from a rider's name on Riders, and only from there: a typed address or a bookmark
   does not open it. It says what the list says and the username, the devices (the first 8 characters of each
   key, when it was added, and whether it was revoked; the form that revokes a device holds its whole public key, unseen), the consents, how much the account stores, the reports about the rider, their appeals, what moderators

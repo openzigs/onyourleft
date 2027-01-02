@@ -709,6 +709,13 @@ export interface Registration {
    * Registration over HTTP never sets it.
    */
   readonly loadRunAt?: number;
+  /**
+   * The session the rider registered with, and the record of it where records
+   * are kept (#5122), in the same transaction: an account whose first session
+   * or record could not be written was never made, so the same device can
+   * register again and is shown its recovery codes.
+   */
+  readonly first?: { readonly session: Session; readonly signIn?: OpenedSignIn };
 }
 
 /** A registration's username is another athlete's (#3509): nothing was written. */
@@ -5603,6 +5610,48 @@ export function createSqlStore(db: Kysely<InstanceDatabase>): SqlStore {
   return storeOver(db, undefined, { id: 0 });
 }
 
+/** A session written, and with `signIn` the record of it, in the caller's transaction. */
+async function openSessionIn(
+  trx: Transaction<InstanceDatabase>,
+  session: Session,
+  signIn: OpenedSignIn | undefined,
+): Promise<void> {
+  const held = await trx
+    .selectFrom('session')
+    .select('athlete_id')
+    .where('token_sha256', '=', session.tokenSha256)
+    .executeTakeFirst();
+  if (held !== undefined && held.athlete_id !== session.athleteId) {
+    throw new OwnershipConflictError('That session belongs to another athlete.');
+  }
+  const key = await trx
+    .selectFrom('device_key')
+    .select('athlete_id')
+    .where('public_key', '=', session.deviceKey)
+    .executeTakeFirst();
+  if (key !== undefined && key.athlete_id !== session.athleteId) {
+    throw new OwnershipConflictError('That device key belongs to another athlete.');
+  }
+  await trx
+    .insertInto('session')
+    .values({
+      token_sha256: session.tokenSha256,
+      athlete_id: session.athleteId,
+      device_key: session.deviceKey,
+      expires_at: session.expiresAt,
+      revoked_at: session.revokedAt,
+      scope: session.scope ?? 'full',
+    })
+    .onConflict((conflict) =>
+      conflict.column('token_sha256').doUpdateSet({
+        expires_at: session.expiresAt,
+        revoked_at: sql`coalesce(session.revoked_at, excluded.revoked_at)`,
+      }),
+    )
+    .execute();
+  if (signIn !== undefined) await recordSignIn(trx, session, signIn);
+}
+
 /**
  * A store over `db`, or — `inside` given — over an operator action's
  * transaction (#2602, {@link SqlStore.recordOperatorAction}): there a scrub's
@@ -5929,6 +5978,7 @@ function storeOver(
               athlete_id: key.athleteId,
               added_at: key.addedAt,
               revoked_at: key.revokedAt,
+              ...(registration.first === undefined ? {} : { last_used_at: athlete.createdAt }),
             })
             .execute();
           for (const codeSha256 of registration.recoveryCodeSha256s) {
@@ -5957,6 +6007,8 @@ function storeOver(
               })
               .execute();
           }
+          const { first } = registration;
+          if (first !== undefined) await openSessionIn(trx, first.session, first.signIn);
         }),
       ),
 
@@ -6788,44 +6840,7 @@ function storeOver(
       ),
 
     putSession: (session, signIn) =>
-      exclusive(async () => {
-        await db.transaction().execute(async (trx) => {
-          const held = await trx
-            .selectFrom('session')
-            .select('athlete_id')
-            .where('token_sha256', '=', session.tokenSha256)
-            .executeTakeFirst();
-          if (held !== undefined && held.athlete_id !== session.athleteId) {
-            throw new OwnershipConflictError('That session belongs to another athlete.');
-          }
-          const key = await trx
-            .selectFrom('device_key')
-            .select('athlete_id')
-            .where('public_key', '=', session.deviceKey)
-            .executeTakeFirst();
-          if (key !== undefined && key.athlete_id !== session.athleteId) {
-            throw new OwnershipConflictError('That device key belongs to another athlete.');
-          }
-          await trx
-            .insertInto('session')
-            .values({
-              token_sha256: session.tokenSha256,
-              athlete_id: session.athleteId,
-              device_key: session.deviceKey,
-              expires_at: session.expiresAt,
-              revoked_at: session.revokedAt,
-              scope: session.scope ?? 'full',
-            })
-            .onConflict((conflict) =>
-              conflict.column('token_sha256').doUpdateSet({
-                expires_at: session.expiresAt,
-                revoked_at: sql`coalesce(session.revoked_at, excluded.revoked_at)`,
-              }),
-            )
-            .execute();
-          if (signIn !== undefined) await recordSignIn(trx, session, signIn);
-        });
-      }),
+      exclusive(() => db.transaction().execute((trx) => openSessionIn(trx, session, signIn))),
 
     recordRefusedSignIn: (refused) =>
       exclusive(() => db.transaction().execute((trx) => recordRefusal(trx, refused))),

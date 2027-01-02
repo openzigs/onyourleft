@@ -1030,6 +1030,13 @@ describe('the migrations (#769)', () => {
         'country',
       ]);
       expect(columns('sign_in_count')).toEqual(['hour', 'reason', 'count']);
+      // Every key held before is one that is not waiting for its first full session.
+      expect(made.prepare('SELECT DISTINCT only_way_out AS waits FROM device_key').all()).toEqual([
+        { waits: 0 },
+      ]);
+      expect(() => made.exec('UPDATE device_key SET only_way_out = 2')).toThrow(
+        /constraint failed/,
+      );
       const signIn = (values: string) =>
         made.exec(`INSERT INTO sign_in (athlete_id, at, kind, why, device_key, device_kind, country)
           VALUES (${values})`);
@@ -1064,7 +1071,9 @@ describe('the migrations (#769)', () => {
       made.close();
     }
     const { schema } = snapshot(path);
-    const others = schema.filter((each) => !/ sign_in/.test(each));
+    const before = await freshPath();
+    await migratedThrough(before, '0078-erased-report-figures');
+    const others = snapshot(before).schema;
     expect(others.length).toBeLessThan(schema.length);
     await withKysely(path, (db) => migrateDownOne(db));
     expect(snapshot(path).schema).toEqual(others);

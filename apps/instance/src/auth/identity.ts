@@ -126,6 +126,7 @@ import {
   type AccountChange,
   type AccountChangeKind,
   type DeviceKey,
+  type Session,
   isEstablished,
   type KeyAddedVia,
   type RecoveryStepUp,
@@ -142,7 +143,7 @@ import type {
   SignInRefusal,
 } from '../store/sign-ins.ts';
 import { checkUsername, USERNAME_PROBLEMS } from './username.ts';
-import type { LogSink } from '../log.ts';
+import { logEvent, type LogSink } from '../log.ts';
 import { createMailQueue } from './mail-queue.ts';
 import {
   billingMailText,
@@ -1495,8 +1496,18 @@ export function createIdentity(options: IdentityOptions): Identity {
     return proof;
   }
 
+  /** One more of `reason`. The refusal stands without it: a count that cannot be written is only logged. */
   async function countFailure(reason: SignInCount): Promise<void> {
-    if (records !== undefined) await store.countFailedSignIn(reason, seconds());
+    if (records === undefined) return;
+    try {
+      await store.countFailedSignIn(reason, seconds());
+    } catch (error) {
+      if (options.log !== undefined) {
+        logEvent(options.log, 'sign-in-not-counted', {
+          error: error instanceof Error ? error.name : 'Error',
+        });
+      }
+    }
   }
 
   /** Refuse a device that proved `key`, which an account holds, and keep the record of it. */
@@ -1517,31 +1528,50 @@ export function createIdentity(options: IdentityOptions): Identity {
     return refuse(why === 'suspended' ? 'account_suspended' : why);
   }
 
+  /** A session to open for `key`: what the store is to write, and what the device is told. */
+  async function newSession(
+    key: Pick<DeviceKey, 'athleteId' | 'publicKey'>,
+    scope: SessionScope,
+    kind: OpenedSignIn['kind'],
+    from: SignInFrom,
+  ): Promise<{
+    granted: { sessionToken: string; expiresAt: number };
+    write: { session: Session; signIn?: OpenedSignIn };
+    at: number;
+  }> {
+    const sessionToken = randomToken(32);
+    const at = seconds();
+    const expiresAt =
+      at + (scope === 'leave' ? LEAVE_SESSION_LIFETIME_SECONDS : SESSION_LIFETIME_SECONDS);
+    return {
+      granted: { sessionToken, expiresAt },
+      write: {
+        session: {
+          tokenSha256: await sha256Hex(sessionToken),
+          athleteId: key.athleteId,
+          deviceKey: key.publicKey,
+          expiresAt,
+          revokedAt: null,
+          scope,
+        },
+        ...(records === undefined ? {} : { signIn: { kind, at, ...originOf(from) } }),
+      },
+      at,
+    };
+  }
+
   async function openSession(
     key: Pick<DeviceKey, 'athleteId' | 'publicKey'>,
     scope: SessionScope,
     kind: OpenedSignIn['kind'],
     from: SignInFrom,
   ): Promise<{ sessionToken: string; expiresAt: number }> {
-    const sessionToken = randomToken(32);
-    const at = seconds();
-    const expiresAt =
-      at + (scope === 'leave' ? LEAVE_SESSION_LIFETIME_SECONDS : SESSION_LIFETIME_SECONDS);
-    await store.putSession(
-      {
-        tokenSha256: await sha256Hex(sessionToken),
-        athleteId: key.athleteId,
-        deviceKey: key.publicKey,
-        expiresAt,
-        revokedAt: null,
-        scope,
-      },
-      // The record's own transaction is the session's: neither is kept without the other.
-      records === undefined ? undefined : { kind, at, ...originOf(from) },
-    );
+    const { granted, write, at } = await newSession(key, scope, kind, from);
+    // The record's own transaction is the session's: neither is kept without the other.
+    await store.putSession(write.session, write.signIn);
     // After it: a key never used is how the record knows a new device.
     await store.touchDeviceKey(key.athleteId, key.publicKey, at);
-    return { sessionToken, expiresAt };
+    return granted;
   }
 
   /** Whether `publicKey` is the owner key (named or claimed, ADR 0080 D-3) or the deputy's. */
@@ -1802,8 +1832,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     const confirmation =
       recoveryEmail === undefined ? undefined : await confirmationFor(athleteId, recoveryEmail, at);
     const { codes: recoveryCodes, sha256s: recoveryCodeSha256s } = await freshRecoveryCodes();
+    const first = await newSession({ athleteId, publicKey }, 'full', 'new_account', from);
     try {
+      // The account, its first session and the record of it are one write (#5122):
+      // an account with no session shown for it would have lost its recovery codes.
       await store.registerAthlete({
+        first: first.write,
         athlete: { id: athleteId, displayName, createdAt: at, registrationState },
         key: { publicKey, athleteId, addedAt: at, revokedAt: null },
         recoveryCodeSha256s,
@@ -1836,7 +1870,6 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (error instanceof UsernameTakenError) return refuse('username_taken');
       throw error;
     }
-    const session = await openSession({ athleteId, publicKey }, 'full', 'new_account', from);
     if (confirmation !== undefined && mailer !== undefined) {
       // The athlete exists and their recovery codes are about to be shown for
       // the only time: a mail transport that fails must not turn that into an
@@ -1856,7 +1889,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     return {
       ok: true,
       value: {
-        ...session,
+        ...first.granted,
         athleteId,
         displayName,
         registered: true,
