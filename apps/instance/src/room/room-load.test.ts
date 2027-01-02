@@ -82,6 +82,8 @@ describe('200 riders — #779', () => {
         expect(tick).toBe(TICKS);
         expect(seats).toHaveLength(RIDERS_PER_ROOM);
         expect(seats.every((seat) => seat.flags === 0 && seat.distanceMetres > 0)).toBe(true);
+        // A group ride's flags never say a breach (#5316); the durations do.
+        expect(seats.flatMap((seat) => seat.flaggedDurationsSeconds)).toEqual([]);
       }
     },
     HUNG_AFTER_MS,

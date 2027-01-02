@@ -12,13 +12,19 @@ import { createServer, Socket, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
-import type { Frame } from '@onyourleft/protocol';
+import { decodeRoomMessage, FLAG_PLAUSIBILITY, type Frame } from '@onyourleft/protocol';
 
 import { admitByTable, FLAT_COURSE, helloText, reportText } from '../core/room-testing.ts';
 import { roomSettings, type RoomSettings } from '../core/settings.ts';
 import { serveHost, silentPeer, until } from './node-room-testing.ts';
 import type { RaceStarter } from '../room-plan.ts';
-import { RoomHost, type HostOptions, type RoomResult, type SeatCounts } from './room-host.ts';
+import {
+  RoomHost,
+  type HostOptions,
+  type RoomFlagRaised,
+  type RoomResult,
+  type SeatCounts,
+} from './room-host.ts';
 
 /**
  * The bound of a wait inside a case that has Vitest's 5 s (#2567). A wait
@@ -399,6 +405,56 @@ describe('results — handed on as each becomes final, not at the end', () => {
     host.tick('conformance');
     expect(finished).toEqual(['conformance']);
   });
+});
+
+describe('the report a room files when a rider breaches a power ceiling — #789, #5316', () => {
+  it.each([
+    { kind: 'ride', marked: 0 },
+    { kind: 'race', marked: FLAG_PLAUSIBILITY },
+  ] as const)(
+    'is filed once in a $kind, and only a race sends its riders the mark',
+    async ({ kind, marked }) => {
+      const filed: RoomFlagRaised[] = [];
+      let nowMs = 0;
+      let handled = 0;
+      const { host, url } = await hosted(
+        roomSettings({ kind, ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 }),
+        {
+          now: () => nowMs,
+          driven: true,
+          onFlag: (_roomId, flag) => filed.push(flag),
+          onHandled: () => (handled += 1),
+        },
+      );
+      const ann = client(url);
+      const sent: string[] = [];
+      ann.socket.on('message', (data) => sent.push((data as Buffer).toString('utf8')));
+      await ann.open;
+      ann.socket.send(helloText('ticket-ann'));
+      await until(() => handled === 1, 'Ann seated', WAIT_MS);
+      host.start('conformance');
+      for (let second = 1; second <= 8; second += 1) {
+        nowMs = second * 1000 - 500;
+        // 1 400 W at 70 kg is 20 W/kg: over the 5 s ceiling of 18, and no other.
+        ann.socket.send(reportText(second, nowMs, 1_400));
+        await until(() => handled === second + 1, 'the report to arrive', WAIT_MS);
+        nowMs = second * 1000;
+        host.tick('conformance');
+      }
+      await until(() => ann.frames.length === 8, 'every frame', WAIT_MS);
+
+      expect(filed).toEqual([
+        { athleteId: 'ann', durationSeconds: 5, ceilingWattsPerKilogram: 18, tick: 5 },
+      ]);
+      const flags = sent.flatMap((text) => {
+        const decoded = decodeRoomMessage(text);
+        return decoded.ok && decoded.message.type === 'frame'
+          ? decoded.message.riders.map((rider) => rider.flags)
+          : [];
+      });
+      expect(flags).toEqual([0, 0, 0, 0, marked, marked, marked, marked]);
+    },
+  );
 });
 
 describe('a rider over the power limits, reported by the room itself', () => {

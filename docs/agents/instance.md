@@ -431,6 +431,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         seat, from the admission's public name, and after
                         every frame `standings` with the ROOM's time gap to
                         each recipient and live W/kg; a group ride neither.
+                        ⚠️ **Only a race sends the plausibility flag** since
+                        #5316 (ADR 0028's 2027-01-01 entry): a group ride's
+                        breach is the moderator's report and nothing a rider
+                        is sent. `plausibility-mark.test.ts` holds the core
+                        and both adapters to it.
                         ⚠️ **And drafts since #787** (ADR 0038 D-4): every
                         `k` from the distances the room holds, before the
                         tick re-simulates; a room's maker may turn it off
