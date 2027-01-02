@@ -3,7 +3,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2027-01-01.**
+**Last updated: 2027-01-02.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
