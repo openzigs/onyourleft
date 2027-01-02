@@ -414,20 +414,23 @@ describe('TransferView — importing', () => {
     expect(() => buttonNamed('Cancel import')).toThrow();
 
     await activateWithKeyboard(buttonNamed('Import 3 files'));
+    // The batch takes its files one at a time, so the first ride is stored once
+    // the second file's digest is asked for. Pressed before that, on a slow
+    // machine, Cancel rightly stores nothing (#5306).
+    await runToCompletion(() => call === 2, 'the second file to be reached');
     await activateWithKeyboard(buttonNamed('Cancel import'));
     release?.();
     await runToCompletion(finished, 'the cancelled batch to report');
 
     const text = document.body.textContent ?? '';
     expect(text).toContain('Cancelled');
-    // The first two were already in flight or done; the third was never
-    // reached. What matters is that nothing is rolled back — the rides already
+    // The first was done, the second stopped where it was being read, and the
+    // third was never reached. What matters is that nothing is rolled back — the rides already
     // written are the rider's, and re-importing them costs as long again.
     const stored = await (harness ?? never()).read(async (store) =>
       store.listActivitySummaries(ATHLETE_A),
     );
-    expect(stored.length).toBeGreaterThan(0);
-    expect(stored.length).toBeLessThan(3);
+    expect(stored).toHaveLength(1);
     // And the control is gone again, because nothing is running.
     expect(() => buttonNamed('Cancel import')).toThrow();
   });
