@@ -2694,9 +2694,9 @@ not is read off GitHub's documented behaviour. Both changes were made before any
 the variable-set, secret-present half never ran, and a reviewer who remembers this paragraph saying
 "both halves were needed" as a finding is reading #955's first draft.
 [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md) §9 is why and §10 holds the results.
-⚠️ **It has still never run on a tag**, so the GitHub Release step alone is untested, and no phone
-has installed the result —
-[`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md) §1 is the table of which is which.
+**It has run on three release tags since**, `v0.9.0`, `v0.10.0` and `v0.11.0`, and each run published
+its GitHub Release, so the step at its end has run too —
+[`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md) §1 is the table of what has been run.
 
 ⚠️ **A green `assembleRelease` is not a signed APK, and until #95 nothing here noticed the
 difference.** Injected signing properties AGP ignores produce `app-release-unsigned.apk` and a

@@ -1154,7 +1154,7 @@ Connect.
 **0.10.0 is on the App Store** since 2026-12-29, and 0.9.0 was from 2026-12-14
 ([listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303)). #1780 holds the record of
 0.9.0's submission. The two checklists below were written for that submission and are not ticked off
-here; read them again for the next release. **0.10.1 and 0.11.0 have not been submitted** (§8).
+here; read them again for the next release. This file records no submission of 0.10.1 or 0.11.0 (§8).
 
 ### What has and has not been done
 

@@ -444,5 +444,6 @@ jobs:
           files: apps/mobile/android/app/build/outputs/apk/**/*.apk
           fail_on_unmatched_files: true
           # #1745: every release says it is the direct download and that it
-          # and the Play copy do not mix. ⚠️ Never run: no tag has been pushed.
+          # and the Play copy do not mix. Run on every release tag since
+          # `v0.9.0` (#5327).
           body_path: apps/mobile/release-notes.md
