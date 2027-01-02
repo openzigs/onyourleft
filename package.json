@@ -46,6 +46,7 @@
     "test:browser:shard-4": "pnpm --filter @onyourleft/web run test:browser:shard-4",
     "test:browser:shard-5": "pnpm --filter @onyourleft/web run test:browser:shard-5",
     "test:browser:shard-6": "pnpm --filter @onyourleft/web run test:browser:shard-6",
+    "test:browser:shard-7": "pnpm --filter @onyourleft/web run test:browser:shard-7",
     "check:a11y-suite": "node scripts/check-a11y-suite.mjs",
     "check:test-split": "node scripts/check-test-split.mjs",
     "check:wiring": "node scripts/check-wiring.mjs",

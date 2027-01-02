@@ -57,8 +57,8 @@ const PORT = 4319;
  * ⚠️ The one above previews `browser/` — the harness — and an offline claim
  * about the product has to be measured against `apps/web/dist`, which that
  * server does not serve. So there are two `webServer` entries, not two
- * Playwright projects and emphatically not two CI jobs for them: since #4797
- * the gate is six jobs, `browser-1` to `browser-6`, which divide the spec
+ * Playwright projects and emphatically not two CI jobs for them: since #5305
+ * the gate is seven jobs, `browser-1` to `browser-7`, which divide the spec
  * files and not the servers — each starts both — and which the job named
  * `Repository rules` waits for (docs/agents/ci.md §4c).
  *

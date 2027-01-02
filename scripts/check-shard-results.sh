@@ -34,9 +34,9 @@
 # shard must succeed, as before. The `changes` job is itself a shard, so a
 # filter that failed fails the check rather than allowing anything.
 #
-# Since #4676 the list can name more than `ios` (eleven in all since #4797): on
+# Since #4676 the list can name more than `ios` (twelve in all since #5305): on
 # a PULL REQUEST, whose tests the merge queue runs, the `rules` job adds the
-# four Vitest shards and the six browser shards (five until #4797) when the
+# four Vitest shards and the seven browser shards (six until #5305) when the
 # `changes` job succeeded. Under `merge_group` and `push` it
 # adds none of them, so a skipped test shard fails there. The list is
 # space-separated, and a leading or doubled space is no entry.

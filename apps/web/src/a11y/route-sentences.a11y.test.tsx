@@ -459,6 +459,11 @@
  * ride's page and on Activities with a ride selected: one line added, under
  * *Send to Strava*, for a rider with no privacy zone. Neither walk had that
  * button before, so the shell is now handed a {@link SEND_RIDE}.
+ *
+ * ⚠️ **Edited by #5305, its wording approved by the owner on 2027-01-01**, on
+ * Settings on both walks: one line REWORDED, into two with a third between
+ * them, because a browser now downloads part of the realistic world before a
+ * ride, for the picture of the rider. Named in {@link REWORDED_SINCE_3642}.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -1014,6 +1019,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'The compact route panel is a small map with the gradient on it, in place of the height profile and the map.':
       'The compact route panel is a small map and the gradient, in place of the height profile and the map.',
     'Compact: a small map with the gradient on it': 'Compact: a small map and the gradient',
+    // #5305: part of it is downloaded for the picture of the rider, before a ride.
+    'In a browser the realistic world is downloaded when a ride starts — about 33 MB — and is not kept on this device for use offline.':
+      'In a browser the realistic world is downloaded when a ride starts — about 33 MB.',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

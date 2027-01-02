@@ -314,3 +314,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   is left for a host that still answers and does not give some of the tiles. A route whose map was read in part is
   not kept, and is read again when it is next chosen. This entry is a pointer and decides nothing itself.
   ([#5059](https://github.com/openzigs/onyourleft/issues/5059))
+- **2027-01-01** — **Settings asks the host for the picture of the rider.** On the maintainer's decision of
+  that day ([#5305](https://github.com/openzigs/onyourleft/issues/5305)), the picture in Settings → You is the
+  realistic rider on the realistic bicycle in a browser too, unless the realistic world is turned off. So D-8's
+  table has one more occasion: opening that picture asks for the twelve files it is made of and the two of the
+  texture transcoder, 6.1 MB, once in a day, and trying another paint asks for that paint's one or two maps. The host
+  can therefore see that the picture was opened, and each paint that was tried. **The rider drawn is still not among
+  what it sees**: the picture asks for `rider.glb` and `rider_female.glb` together, in that order, before anything
+  that follows a choice, whoever is chosen and whether or not one of them fails; neither is asked for again
+  while the picture is open. Nothing is asked for while a ride is recorded or paused. The files are a ride's
+  own, at the same addresses, so a ride within the day does not fetch them again.

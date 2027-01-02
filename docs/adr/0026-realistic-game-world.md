@@ -736,3 +736,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `people.glb` is that library's people, packed by this repository. The rider's body and a scenery
   cyclist's stay MakeHuman's, and D-3, D-5 and D-6 hold.
   ([#5034](https://github.com/openzigs/onyourleft/issues/5034))
+- **2027-01-01** — **In a browser, a few of the realistic world's files are fetched before a ride.** D-7 has
+  them fetched when the rider asks for the realistic world, which was when a ride in it started. On the
+  maintainer's decision of that day ([#5305](https://github.com/openzigs/onyourleft/issues/5305)) the picture of
+  the rider in Settings → You is the realistic one in a browser too, and asks for what it draws when it
+  comes into view: the two riders, the bicycle, their maps and the texture transcoder, 14 files and 6.1 MB of a
+  world of about 33 MB. It asks for none of it with the realistic world turned off, nor during a ride, and
+  where the files cannot be had it draws the stylised rider and says so. The precache is unchanged and holds
+  none of them, and the installed apps are unchanged. Why both riders are asked for is
+  [ADR 0123](0123-a-copy-of-the-app-that-opens-in-a-browser.md) D-8.

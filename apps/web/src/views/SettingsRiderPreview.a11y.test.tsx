@@ -25,6 +25,7 @@ import type {
 } from '../game/rider-preview';
 import { PREVIEW_FIRST_TURN, PREVIEW_TURN_STEP } from '../game/rider-preview';
 import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testing';
 import { AppShell } from '../shell/AppShell';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RIDER_PREVIEW_WORDS as WORDS } from './settings/RiderPreview';
@@ -109,11 +110,12 @@ const saved = (over: Partial<AthleteRecord>): Promise<AthleteRecord> =>
 let refuses = false;
 let mounted: Mounted | undefined;
 
-async function open(): Promise<void> {
+async function open(ride?: ReturnType<typeof idleSnapshot>): Promise<void> {
   globalThis.location.hash = '#/settings/selected/you';
   mounted = await mount(
     <AppShell
       capabilities={{ bluetooth: undefined, secureContext: true }}
+      rideController={ride === undefined ? undefined : stubRideController(ride).controller}
       athleteKit={{
         athleteId: OWNER,
         store: {
@@ -152,6 +154,26 @@ async function choose(value: string): Promise<void> {
   });
   await settle();
 }
+
+/**
+ * Whether a rider is told that the realistic files could not be had. A hidden
+ * copy of the words holds their room from the start, and is not telling.
+ */
+function saysNotLoaded(): boolean {
+  const notes = queryAll(document.body, '.oyl-rider-look p').filter((each) =>
+    each.textContent.includes(WORDS.notLoaded),
+  );
+  const shown = notes.filter((each) => getComputedStyle(each).visibility === 'visible');
+  expect(shown.length, 'said twice').toBeLessThan(2);
+  expect(notes.filter((each) => each.closest('[aria-hidden="true"]') === null)).toEqual(shown);
+  return shown.length === 1;
+}
+
+/** What the live regions of the picture hold. */
+const announced = (): string =>
+  queryAll(document.body, '.oyl-rider-look__picture [role="status"]')
+    .map((each) => each.textContent)
+    .join('');
 
 /** The picture's accessible description, by the id its canvas names. */
 function description(): string | null | undefined {
@@ -205,22 +227,29 @@ describe('the rider in Settings — #5170', () => {
     expect(renderer.made).toHaveLength(1);
   });
 
-  it('describes the rider, kit and bicycle in words, and draws what each choice saved', async () => {
-    inShell();
-    await open();
-    await comeIntoView();
-    const picture = renderer.made[0];
-    expect(picture?.world).toBe('realistic');
-    expect(description()).toBe(
-      'Male rider. Kit: Teal, the On Your Left house kit. Road bike: Green and white.',
-    );
-    await choose('purple');
-    await choose('black-green');
-    expect(picture?.shown.at(-1)).toEqual({ body: undefined, kit: 'purple', paint: 'black-green' });
-    expect(description()).toBe('Male rider. Kit: Purple. Road bike: Carbon black.');
-    expect(renderer.made, 'one picture, redrawn').toHaveLength(1);
-    expectClean('Settings, with the picture');
-  });
+  it.each(['a browser', 'an installed app'])(
+    'describes the rider, kit and bicycle in words, and draws what each choice saved, in %s',
+    async (where) => {
+      if (where === 'an installed app') inShell();
+      await open();
+      await comeIntoView();
+      const picture = renderer.made[0];
+      expect(picture?.world).toBe('realistic');
+      expect(description()).toBe(
+        'Male rider. Kit: Teal, the On Your Left house kit. Road bike: Green and white.',
+      );
+      await choose('purple');
+      await choose('black-green');
+      expect(picture?.shown.at(-1)).toEqual({
+        body: undefined,
+        kit: 'purple',
+        paint: 'black-green',
+      });
+      expect(description()).toBe('Male rider. Kit: Purple. Road bike: Carbon black.');
+      expect(renderer.made, 'one picture, redrawn').toHaveLength(1);
+      expectClean('Settings, with the picture');
+    },
+  );
 
   it('stands beside the rider, the kit and the bicycle together, and the calorie estimate comes after', async () => {
     await open();
@@ -282,9 +311,9 @@ describe('the rider in Settings — #5170', () => {
   });
 
   it('has its buttons and its note before the picture is there, and keeps a turn asked for then', async () => {
-    await open();
+    await open({ ...ridingSnapshot(), phase: 'paused' });
     expect(document.body.textContent).toContain(WORDS.loading);
-    expect(document.body.textContent).toContain(WORDS.inBrowser);
+    expect(document.body.textContent).toContain(WORDS.riding);
     act(() => button(WORDS.turnRight).click());
     await comeIntoView();
     expect(renderer.made[0]?.turns).toEqual([PREVIEW_FIRST_TURN + PREVIEW_TURN_STEP]);
@@ -349,22 +378,44 @@ describe('the rider in Settings — #5170', () => {
     expect(renderer.made[0]?.destroyed).toBe(1);
   });
 
-  it('says why the bicycle’s paint is not in a browser’s picture, and never asks for the realistic rider there', async () => {
-    await open();
+  it('is the realistic rider in a browser, with nothing more to say — #5305', async () => {
+    await open(idleSnapshot());
     await comeIntoView();
-    expect(renderer.made[0]?.world).toBe('stylised');
-    expect(document.body.textContent).toContain(WORDS.inBrowser);
+    expect(renderer.made[0]?.world).toBe('realistic');
+    expect(document.querySelector('.oyl-rider-look__note')).toBeNull();
+    expect(saysNotLoaded()).toBe(false);
     expectClean('Settings, in a browser');
   });
 
-  it('draws the standard rider for a rider who turned the realistic world off', async () => {
+  it.each(['recording', 'paused'] as const)(
+    'asks for no realistic rider in a browser while a ride is %s, and says why — #5305',
+    async (phase) => {
+      await open({ ...ridingSnapshot(), phase });
+      await comeIntoView();
+      expect(renderer.made[0]?.world).toBe('stylised');
+      expect(document.body.textContent).toContain(WORDS.riding);
+      expectClean('Settings, during a ride');
+    },
+  );
+
+  it('is the realistic rider in an installed app during a ride, whose files are inside it', async () => {
     inShell();
-    localStorage.setItem('oyl.game.realisticWorld.v1', 'off');
-    await open();
+    await open(ridingSnapshot());
     await comeIntoView();
-    expect(renderer.made[0]?.world).toBe('stylised');
-    expect(document.body.textContent).toContain(WORDS.standard);
+    expect(renderer.made[0]?.world).toBe('realistic');
   });
+
+  it.each(['a browser', 'an installed app'])(
+    'draws the standard rider for a rider who turned the realistic world off, in %s',
+    async (where) => {
+      if (where === 'an installed app') inShell();
+      localStorage.setItem('oyl.game.realisticWorld.v1', 'off');
+      await open();
+      await comeIntoView();
+      expect(renderer.made[0]?.world).toBe('stylised');
+      expect(document.body.textContent).toContain(WORDS.standard);
+    },
+  );
 
   it('says nothing has failed while a choice made over the first is still loading', async () => {
     inShell();
@@ -385,13 +436,13 @@ describe('the rider in Settings — #5170', () => {
     await choose('black-green');
     expect(renderer.made[0]?.shown).toHaveLength(2);
     expect(document.body.textContent).toContain(WORDS.loading);
-    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(false);
     await act(async () => {
       ready('realistic');
       await Promise.resolve();
     });
     expect(document.body.textContent).not.toContain(WORDS.loading);
-    expect(document.body.textContent).not.toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(false);
   });
 
   it('gives up a picture that is ready only after the screen is left', async () => {
@@ -416,7 +467,32 @@ describe('the rider in Settings — #5170', () => {
     await open();
     await comeIntoView();
     expect(renderer.made[0]?.world).toBe('realistic');
-    expect(document.body.textContent).toContain(WORDS.notLoaded);
+    expect(saysNotLoaded()).toBe(true);
+    expect(announced(), 'it was there as the page opened').toBe('');
+    // Nor for a choice after it, which did not bring it.
+    await choose('purple');
+    expect(saysNotLoaded()).toBe(true);
+    expect(announced()).toBe('');
+    expectClean('Settings, with the realistic rider not loaded');
+  });
+
+  it('announces that the realistic rider could not be loaded where a choice brought it — #5305', async () => {
+    const world = (each: 'realistic' | 'stylised'): Promise<typeof each> => Promise.resolve(each);
+    renderer.told.push(world('realistic'), world('stylised'), world('realistic'));
+    await open();
+    await comeIntoView();
+    // The region is there, and empty, before there is anything to say in it.
+    const region = document.querySelector('.oyl-rider-look__picture [role="status"]');
+    expect(region?.textContent).toBe('');
+    expect(saysNotLoaded()).toBe(false);
+    await choose('purple');
+    expect(saysNotLoaded()).toBe(true);
+    expect(announced()).toBe(`iNote: ${WORDS.notLoaded}`);
+    expect(document.querySelector('.oyl-rider-look__picture [role="status"]')).toBe(region);
+    expectClean('Settings, with the realistic rider not loaded for a choice');
+    await choose('green');
+    expect(saysNotLoaded()).toBe(false);
+    expect(announced()).toBe('');
   });
 
   it.each(['with no graphics context', 'when the system takes the context back'])(

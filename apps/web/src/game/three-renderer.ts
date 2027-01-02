@@ -887,6 +887,7 @@ import {
 } from './realistic-budget';
 import type { GuardRailPart } from './roadside-safety';
 import { MAXIMUM_DRAWN_SET } from '../net/interest';
+import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import { buildReleaseChannel } from '../support/release-channel';
 import { realisticDirectory } from '../support/versioned-files';
 import {
@@ -42811,6 +42812,7 @@ function previewRoom(renderer: WebGLRenderer): Texture {
  */
 export class RiderPreviewModels {
   readonly #loaders: RealisticLoaders;
+  readonly #everyBody: boolean;
   readonly #textures = new Map<string, Promise<Texture>>();
   readonly #models = new Map<string, Promise<Object3D>>();
   readonly #bodies = new Map<RiderBody, Promise<Object3D>>();
@@ -42818,8 +42820,14 @@ export class RiderPreviewModels {
   #belt: RealisticRiderBelt | undefined;
   #scheme: AeroBikeScheme | undefined;
 
-  constructor(loaders: RealisticLoaders) {
+  /**
+   * @param everyBody ask for every body's file, whichever is chosen: where a
+   * host answers, which one is asked for would tell it the choice that also
+   * sets the calorie estimate's sex (#5305, ADR 0123 D-8)
+   */
+  constructor(loaders: RealisticLoaders, everyBody: boolean) {
     this.#loaders = loaders;
+    this.#everyBody = everyBody;
   }
 
   #texture(file: string): Promise<Texture> {
@@ -42850,6 +42858,13 @@ export class RiderPreviewModels {
     const files = realisticBicycleMaps(scheme);
     const dressed = {} as Record<RealisticRiderMap, Texture>;
     const worn = {} as Record<RealisticBicycleMap, Texture>;
+    if (this.#everyBody) {
+      // First, together and in one order, before anything here follows the
+      // choice. Nobody waits for the one that is not chosen, or hears it fail.
+      for (const body of REALISTIC_BODY_ORDER) {
+        this.#model(REALISTIC_RIDER_BODIES[body]).catch(() => undefined);
+      }
+    }
     const [usual, own, bicycle] = await Promise.all([
       this.#model(REALISTIC_RIDER_BODIES[REALISTIC_DEFAULT_BODY]),
       this.#model(REALISTIC_RIDER_BODIES[chosen]),
@@ -43092,7 +43107,10 @@ export function createRiderPreview(
   }
   const models =
     world === 'realistic'
-      ? new RiderPreviewModels(loaders ?? productRealisticLoaders())
+      ? new RiderPreviewModels(
+          loaders ?? productRealisticLoaders(),
+          !isNativeShell(platformCapacitor()),
+        )
       : undefined;
   return new ThreeRiderPreview(renderer, new RiderPreviewScene(models));
 }

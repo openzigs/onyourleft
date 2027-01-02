@@ -7,8 +7,8 @@
 # review", and CLAUDE.md says rule SCOPE001 "fails the build". This workflow is
 # what makes those statements true. Until it existed they were not.
 #
-# Since #1285 the work is done by jobs side by side -- the SHARDS, fifteen
-# since #4797 (fourteen since #3874, twelve since #3548, eleven since #1756,
+# Since #1285 the work is done by jobs side by side -- the SHARDS, sixteen
+# since #5305 (fifteen since #4797, fourteen since #3874, twelve since #3548, eleven since #1756,
 # ten since #3019) -- and
 # one more, `rules`, that does nothing but fail unless every one of them
 # succeeded. `main` requires a status check whose context is exactly
@@ -29,9 +29,9 @@
 #            `tests-1` and, since #3548, `tests-4` (the files directly in it
 #            named `l` to `z`), every other project and the accessibility gate
 #            in `tests-2`, the rest of `web` in `tests-3`
-#   browser-1 to browser-6
-#            the pinned Chromium and the browser gate (#63), a sixth each
-#            since #4797 (fifths since #2376, thirds since #1720, halves
+#   browser-1 to browser-7
+#            the pinned Chromium and the browser gate (#63), a seventh each
+#            since #5305 (sixths since #4797, fifths since #2376, thirds since #1720, halves
 #            since #1362), divided by
 #            spec file on measured time: jsdom implements no WebGL, so
 #            MapLibre cannot be constructed there at all, and "which hosts
@@ -52,7 +52,7 @@
 #            out of `checks`, which was within a minute of its stop
 #
 # ⚠️ Since #4676 (the owner, 2026-12-22) `tests-1` to `tests-4` and `browser-1`
-# to `browser-6` do NOT run on a pull request, whatever it changes: the merge
+# to `browser-7` do NOT run on a pull request, whatever it changes: the merge
 # queue runs them once, on the merged result, before anything lands. So a green "Repository rules" on a pull request
 # says nothing about the tests; its author runs them first (docs/agents/ci.md
 # section 4c "The full tests run in the merge queue -- #4676").
@@ -126,7 +126,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # --- Shard 1 of 15: what needs the install and is not lint, Vitest or a browser
+  # --- Shard 1 of 16: what needs the install and is not lint, Vitest or a browser
   checks:
     name: Checks
     # Standard label only. Larger runners (`4-core`, `8-core`, any `larger`
@@ -571,7 +571,7 @@ jobs:
       - name: Third-party notices
         run: pnpm run check:notices
 
-  # --- Shard 2 of 15: lint, alone (#3019) -----------------------------------------
+  # --- Shard 2 of 16: lint, alone (#3019) -----------------------------------------
   #
   # ⚠️ A shard of its own since #3019, and a reviewer who remembers `lint` in
   # `Checks, concurrently` is reading the old file. It was that step's long
@@ -649,7 +649,7 @@ jobs:
           LINT_LANES: '2'
         run: pnpm run lint
 
-  # --- Shards 3 to 6 of 15: everything that is Vitest, in four parts (#2154, #3019, #3548)
+  # --- Shards 3 to 6 of 16: everything that is Vitest, in four parts (#2154, #3019, #3548)
   #
   # The accessibility gate and the suite, alone on their runners. Not side by
   # side with anything else: Vitest keeps three of the four CPUs busy and has
@@ -975,7 +975,7 @@ jobs:
       - name: Tests
         run: pnpm run test:required:shard-4
 
-  # --- Shards 7 to 12 of 15: the browser gate (#63), in six parts (#1362, #1720, #2376, #4797)
+  # --- Shards 7 to 13 of 16: the browser gate (#63), in seven parts (#1362, #1720, #2376, #4797, #5305)
   #
   # It buys the only assertions in the repository that a real engine makes:
   # that MapLibre initialises against the style we build, that `addProtocol`
@@ -1041,13 +1041,22 @@ jobs:
   # inside 80 % of 720 s with anything to spare, and eighteen can. No file was
   # divided and no case changed; the lists were drawn again so that the long
   # files of each part start first (Playwright takes the files in path
-  # order). A NEW spec file goes into the list docs/agents/ci.md section 4c
-  # "Six browser shards -- #4797" names, and that section has the
-  # measurements. No stop moved. Since #4797 each run also prints the share
+  # order). docs/agents/ci.md section 4c "Six browser shards -- #4797" has
+  # the measurements. No stop moved. Since #4797 each run also prints the share
   # of its stop it used, and files a warning from 80 %
   # (apps/web/browser/near-stop-reporter.ts).
+  #
+  # ⚠️ SEVEN jobs since #5305, and a reviewer who remembers six is reading the
+  # old file. On 2027-01-02 `browser-6` reached its 720 s stop on a Xeon 8370C
+  # with 57 cases not run (run 53229161659), and on the EPYC 7763 and the 8370C
+  # `browser-2` and `browser-4` were past 80 % of theirs as well. Six whole
+  # files moved and `rider-preview.browser.spec.ts` is two
+  # (`rider-preview-loading.browser.spec.ts` is the second, nothing inside a
+  # case changed); no stop moved. A NEW spec file goes into the list docs/agents/ci.md section 4c
+  # "Seven browser shards -- #5305" names, and that section has the
+  # measurements.
   browser-1:
-    name: Browser gate (1 of 6)
+    name: Browser gate (1 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1190,7 +1199,7 @@ jobs:
       # test:browser` is the whole gate in one command, both halves and the
       # game run, without it. ⚠️ Since #1720 this step is the `chromium` run
       # over this shard's own spec files and no `game` run: `browser-2` to
-      # `browser-6` have the other files, and `browser-3` the game run.
+      # `browser-7` have the other files, and `browser-3` the game run.
       - name: Browser gate
         timeout-minutes: 14
         run: timeout --verbose --kill-after=10s 825s pnpm run test:browser:shard-1
@@ -1199,7 +1208,7 @@ jobs:
   # whose comments say why; only the gate's command differs.
   # `test:browser:shard-2` runs the `chromium` project over its own spec files.
   browser-2:
-    name: Browser gate (2 of 6)
+    name: Browser gate (2 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1249,7 +1258,7 @@ jobs:
   # project alone, as the one job did since #1128, so the game's loads still
   # have the CPU to themselves.
   browser-3:
-    name: Browser gate (3 of 6)
+    name: Browser gate (3 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1297,7 +1306,7 @@ jobs:
   # comments say why; only the gate's command differs. `test:browser:shard-4`
   # runs the `chromium` project over its own spec files.
   browser-4:
-    name: Browser gate (4 of 6)
+    name: Browser gate (4 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1345,7 +1354,7 @@ jobs:
   # comments say why; only the gate's command differs. `test:browser:shard-5`
   # runs the `chromium` project over its own spec files.
   browser-5:
-    name: Browser gate (5 of 6)
+    name: Browser gate (5 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1393,7 +1402,7 @@ jobs:
   # comments say why; only the gate's command differs. `test:browser:shard-6`
   # runs the `chromium` project over its own spec files.
   browser-6:
-    name: Browser gate (6 of 6)
+    name: Browser gate (6 of 7)
     # #4676: not on a pull request; the merge queue runs it on every change.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1436,6 +1445,54 @@ jobs:
       - name: Browser gate
         timeout-minutes: 14
         run: timeout --verbose --kill-after=10s 825s pnpm run test:browser:shard-6
+
+  # The seventh part (#5305): every step, stop and pin is `browser-1`'s, whose
+  # comments say why; only the gate's command differs. `test:browser:shard-7`
+  # runs the `chromium` project over its own spec files.
+  browser-7:
+    name: Browser gate (7 of 7)
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # @see `browser-1`'s stop, which has this arithmetic too.
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the unrelated Chrome apt source
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
+                     /etc/apt/sources.list.d/google-chrome.sources
+
+      - name: Install the pinned Chromium
+        timeout-minutes: 10
+        run: pnpm --filter @onyourleft/web exec playwright install --only-shell chromium
+
+      - name: Browser gate
+        timeout-minutes: 14
+        run: timeout --verbose --kill-after=10s 825s pnpm run test:browser:shard-7
 
   # --- The iOS change filter (#3615) ---------------------------------------------
   #
@@ -1490,7 +1547,7 @@ jobs:
           PUSH_BASE: ${{ github.event.before }}
         run: bash scripts/ios-affected.sh
 
-  # --- Shard 13 of 15: the iOS app, built and launched in a simulator (#1756) ---
+  # --- Shard 14 of 16: the iOS app, built and launched in a simulator (#1756) ---
   #
   # ADR 0018 D-5 puts the platform files in the pull request that can build
   # them, and an UNSIGNED simulator build needs no Apple account, so this job
@@ -1676,7 +1733,7 @@ jobs:
         timeout-minutes: 8
         run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
 
-  # --- Shards 14 and 15 of 15: bash, with no install (#3874) -------------------
+  # --- Shards 15 and 16 of 16: bash, with no install (#3874) -------------------
   #
   # ⚠️ Two shards of their own since #3874, and a reviewer who remembers these
   # commands in `Checks, concurrently` is reading the old file. Each
@@ -1935,7 +1992,7 @@ jobs:
   # it reports a failure here as `success`.
   rules:
     name: Repository rules
-    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, browser-6, changes, bare-clone, vps, ios]
+    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, browser-6, browser-7, changes, bare-clone, vps, ios]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -1964,7 +2021,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           NEVER_ACQUIRED: ${{ steps.acquired.outputs.shards }}
-          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5 browser-6' || '') }}
+          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5 browser-6 browser-7' || '') }}
         run: bash scripts/check-shard-results.sh
 
       # #4676. `main` matches this job's name on a commit, not on an event, and

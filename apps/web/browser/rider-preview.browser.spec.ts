@@ -6,7 +6,6 @@
  *
  * - It stays in view while the kit and the bicycle are chosen, on a phone and a
  *   tablet each way up, and nothing scrolls sideways.
- * - When it has loaded, nothing on the page has moved and Tab stops where it did.
  * - At six sizes and three sizes of text, every choice can be brought wholly
  *   clear of it and none the keyboard is on is under any of it (WCAG 2.2 SC
  *   1.4.4, 2.4.11): where large text leaves too little room it scrolls away.
@@ -14,10 +13,18 @@
  *   nothing is drawn while nothing changes, reduced motion or not.
  * - The renderer's chunk is asked for when it comes into view and not before,
  *   and leaving gives the one graphics context back.
- * - In a browser it asks for no file of the realistic world, on line or off.
+ * - In a browser too it is the realistic rider (#5305), whose files are asked
+ *   for the same whoever is chosen; and the standard one off line, or with the
+ *   realistic world off, where nothing of that world is asked for.
+ *   `web-app.browser.spec.ts` has the same on the copy a host serves.
  * - In an installed app, stood in for by the one global `support/capacitor.ts`
  *   reads, the realistic rider is drawn from the build's own files, and the
  *   standard one where those cannot be had. A page with no WebGL says so.
+ *
+ * What the page does while the picture is on its way is
+ * `rider-preview-loading.browser.spec.ts` since #5305: one file of both took
+ * 593 s in its one worker on an EPYC 7763, of its part's 720 s. Nothing inside
+ * a case changed (docs/agents/ci.md §4c §"Seven browser shards — #5305").
  *
  * ⚠️ **What this cannot see**: a real GPU, its memory, or how smooth a drag
  * is on a phone.
@@ -25,74 +32,9 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { PRODUCT_ORIGIN } from '../playwright.config';
 import { RIDER_PREVIEW_WORDS as WORDS } from '../src/views/settings/RiderPreview';
 import { riderPictureSettled } from './rider-picture';
-
-/** What the init script counts, on every context the page makes. */
-interface Drawn {
-  contexts: WebGL2RenderingContext[];
-  calls: number;
-}
-declare global {
-  interface Window {
-    __oylDrawn?: Drawn;
-  }
-}
-
-interface Device {
-  /** An installed app, whose realistic files are inside it. */
-  readonly app?: boolean;
-  /** No WebGL at all. */
-  readonly blind?: boolean;
-}
-
-async function open(page: Page, { app = false, blind = false }: Device = {}): Promise<void> {
-  await page.addInitScript(
-    ({ inApp, noGraphics }) => {
-      if (inApp) {
-        Object.assign(window, {
-          Capacitor: { isNativePlatform: () => true },
-          CapacitorCustomPlatform: { name: 'stand-in', plugins: {} },
-        });
-      }
-      const drawn: Drawn = { contexts: [], calls: 0 };
-      window.__oylDrawn = drawn;
-      const canvases = HTMLCanvasElement.prototype as unknown as Record<
-        'getContext',
-        (...args: unknown[]) => unknown
-      >;
-      const real = canvases.getContext;
-      canvases.getContext = function (this: unknown, ...args: unknown[]) {
-        if (noGraphics && String(args[0]).startsWith('webgl')) return null;
-        const context = real.apply(this, args);
-        if (context instanceof WebGL2RenderingContext && !drawn.contexts.includes(context)) {
-          drawn.contexts.push(context);
-        }
-        return context;
-      };
-      const prototype = WebGL2RenderingContext.prototype as unknown as Record<
-        string,
-        (...args: unknown[]) => unknown
-      >;
-      for (const name of [
-        'drawArrays',
-        'drawElements',
-        'drawArraysInstanced',
-        'drawElementsInstanced',
-      ]) {
-        const draw = prototype[name];
-        if (draw === undefined) throw new Error(`no ${name}`);
-        prototype[name] = function (this: unknown, ...args: unknown[]) {
-          drawn.calls += 1;
-          return draw.apply(this, args);
-        };
-      }
-    },
-    { inApp: app, noGraphics: blind },
-  );
-  await page.goto(`${PRODUCT_ORIGIN}/#/settings/selected/you`);
-}
+import { choose, open, ROOMS, settled, SIZES } from './rider-preview-page';
 
 /** Brings the picture into view and waits until a rider is in it. */
 async function picture(page: Page): Promise<void> {
@@ -103,20 +45,6 @@ async function picture(page: Page): Promise<void> {
 
 const calls = (page: Page): Promise<number> => page.evaluate(() => window.__oylDrawn?.calls ?? -1);
 
-/** Two frames on, so that a draw a change asked for has happened. */
-async function settled(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            done();
-          });
-        });
-      }),
-  );
-}
-
 /** The picture as a rider sees it, to be compared with another of itself. */
 async function looks(page: Page): Promise<string> {
   await settled(page);
@@ -125,18 +53,6 @@ async function looks(page: Page): Promise<string> {
   const canvas = page.locator('.oyl-rider-look__stage > canvas');
   return (await canvas.screenshot({ style })).toString('base64');
 }
-
-const choose = async (page: Page, value: string): Promise<void> => {
-  await page.locator(`label:has(input[value="${value}"])`).click();
-  await expect(page.locator(`input[value="${value}"]`)).toBeChecked();
-};
-
-const SIZES = [
-  { name: 'a phone, upright', width: 390, height: 844, beside: false },
-  { name: 'a phone, sideways', width: 844, height: 390, beside: false },
-  { name: 'a tablet, upright', width: 800, height: 1280, beside: true },
-  { name: 'a tablet, sideways', width: 1280, height: 800, beside: true },
-];
 
 for (const { name, width, height, beside } of SIZES) {
   test(`stays in view while the kit and the bicycle are chosen, on ${name}`, async ({ page }) => {
@@ -182,21 +98,6 @@ for (const { name, width, height, beside } of SIZES) {
     ).toBeLessThanOrEqual(0);
   });
 }
-
-/** Sideways, upright, small and large: each at the browser's text size, half as large again, and twice. */
-const ROOMS: readonly {
-  readonly width: number;
-  readonly height: number;
-  /** Whether the picture stays in view at 100, 150 and 200 % text. */
-  readonly stays: readonly [boolean, boolean, boolean];
-}[] = [
-  { width: 320, height: 568, stays: [true, false, false] },
-  { width: 360, height: 640, stays: [true, false, false] },
-  { width: 390, height: 844, stays: [true, false, false] },
-  { width: 844, height: 390, stays: [true, false, false] },
-  { width: 800, height: 1280, stays: [true, true, true] },
-  { width: 1280, height: 800, stays: [true, false, false] },
-];
 
 /**
  * The most of each choice that is clear of the picture, and of what is fixed
@@ -313,166 +214,6 @@ for (const { width, height, stays } of ROOMS) {
   }
 }
 
-/** Every place Tab stops in the page's main part, in order, and where each and each heading is. */
-const places = (page: Page): Promise<string[]> =>
-  page.evaluate(() =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        'main :is(a[href], button, input, summary, h2, h3, figcaption, canvas)',
-      ),
-    ]
-      .filter((each) => each.checkVisibility())
-      .map((each) => {
-        const { top, left, height, width } = each.getBoundingClientRect();
-        const name = each.id || each.textContent || (each as HTMLInputElement).value;
-        const on = each === document.activeElement ? ' FOCUSED' : '';
-        return `${each.tagName} ${name}: ${[top, left, height, width].map(Math.round).join(' ')}${on}`;
-      }),
-  );
-
-test.describe('while it loads', () => {
-  // A worker answers for the renderer's file itself, where no route can hold it back.
-  test.use({ serviceWorkers: 'block' });
-
-  /** Holds the renderer's file back until the answer is called. */
-  async function held(page: Page): Promise<() => void> {
-    let load: () => void = () => undefined;
-    const asked = new Promise<void>((resolve) => {
-      load = resolve;
-    });
-    await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
-      await asked;
-      await route.continue();
-    });
-    return load;
-  }
-
-  /** What each turn button can be pressed at: all of it, or what is drawn over it, at any of five places. */
-  const overButtons = (page: Page): Promise<string[]> =>
-    page.evaluate(() =>
-      [...document.querySelectorAll('.oyl-rider-look__stage > button')].map((button) => {
-        button.scrollIntoView({ block: 'nearest' });
-        const { left, top, width, height } = button.getBoundingClientRect();
-        const stage = button.parentElement?.getBoundingClientRect();
-        if (stage === undefined || stage.width < width) return 'cut off by its pane';
-        for (const [across = 0, down = 0] of [
-          [0.5, 0.5],
-          [0.1, 0.5],
-          [0.9, 0.5],
-          [0.5, 0.1],
-          [0.5, 0.9],
-        ]) {
-          const drawn = document.elementFromPoint(left + width * across, top + height * down);
-          if (drawn === null || !button.contains(drawn)) {
-            return `under ${drawn === null ? 'nothing' : drawn.className}`;
-          }
-        }
-        return 'clear';
-      }),
-    );
-
-  const LOADS = [
-    ...SIZES.map((size) => ({ ...size, percent: 100, app: true })),
-    ...ROOMS.flatMap((size) =>
-      [100, 150, 200].map((percent) => ({ ...size, percent, app: false })),
-    ),
-  ];
-  for (const { width, height, percent, app } of LOADS) {
-    test(`covers no button while it loads, and moves nothing when it has, at ${String(width)}×${String(height)} with text at ${String(percent)} %, in ${app ? 'an installed app' : 'a browser'}`, async ({
-      page,
-    }) => {
-      let asked = false;
-      page.on('request', (request) => {
-        asked ||= /\/three-renderer-[^/]*\.js$/.test(request.url());
-      });
-      const load = await held(page);
-      await page.setViewportSize({ width, height });
-      await open(page, { app });
-      // The engine's own scroll anchoring hides a move, and not every engine has it.
-      await page.addStyleTag({
-        content: `html { font-size: ${String(percent)}% !important; } * { overflow-anchor: none !important; }`,
-      });
-      await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
-      // Seen, and so asked for, before focus takes the page to a choice.
-      await expect.poll(() => asked).toBe(true);
-      await expect(page.getByText(WORDS.loading)).toBeVisible();
-      // At large text a phone on its side leaves this column of Settings 16 px, whatever is in it.
-      const each = height === 390 && percent > 100 ? 'cut off by its pane' : 'clear';
-      expect(await overButtons(page), 'the turn buttons, while it loads').toEqual([each, each]);
-
-      await page.locator('#oyl-rider-body-male').focus();
-      await settled(page);
-      const before = await places(page);
-      expect(before.filter((each) => each.endsWith('FOCUSED'))).toHaveLength(1);
-      load();
-      await expect(page.locator('.oyl-rider-look')).toHaveAttribute(
-        'data-oyl-rider-look',
-        app ? 'realistic' : 'stylised',
-      );
-      await expect(page.getByText(WORDS.loading)).toHaveCount(0);
-      await settled(page);
-      expect(await places(page)).toEqual(before);
-    });
-  }
-
-  for (const { why, blind } of [
-    { why: 'the device cannot draw it', blind: true },
-    { why: 'its code cannot be had', blind: false },
-  ]) {
-    test(`hands focus from a turn button to the reason when ${why}, and leaves it anywhere else`, async ({
-      page,
-    }) => {
-      const focused = (): Promise<string> =>
-        page.evaluate(() => {
-          const on = document.activeElement;
-          // The body holds every word of the page, and is where focus falls when it is lost.
-          if (on === null || on === document.body) return 'nowhere';
-          return on instanceof HTMLInputElement ? on.id : on.textContent;
-        });
-      for (const from of ['a turn button', 'a choice']) {
-        await page.unrouteAll({ behavior: 'ignoreErrors' });
-        const load = blind ? await held(page) : undefined;
-        let refuse: () => void = () => undefined;
-        if (load === undefined) {
-          const asked = new Promise<void>((resolve) => {
-            refuse = resolve;
-          });
-          await page.route(/\/three-renderer-[^/]*\.js$/, async (route) => {
-            await asked;
-            await route.abort();
-          });
-        }
-        await page.goto('about:blank');
-        await open(page, { blind });
-        await page.locator('.oyl-rider-look__stage').scrollIntoViewIfNeeded();
-        const start =
-          from === 'a choice'
-            ? page.locator('#oyl-rider-body-male')
-            : page.getByRole('button', { name: WORDS.turnRight });
-        await start.focus();
-        await expect(start).toBeFocused();
-        (load ?? refuse)();
-        await expect(page.getByText(WORDS.none)).toBeVisible();
-        await settled(page);
-        if (from === 'a choice') {
-          expect(await focused(), from).toBe('oyl-rider-body-male');
-          continue;
-        }
-        expect(await focused(), from).toContain(WORDS.none);
-        // Said once, by the focus: a live region too would have it read twice.
-        await expect(
-          page
-            .locator('[role="status"], [role="alert"], [aria-live]')
-            .filter({ hasText: WORDS.none }),
-        ).toHaveCount(0);
-        // And the next stop is the first choice, not the top of the page.
-        await page.keyboard.press('Tab');
-        await expect(page.locator('.oyl-rider-look__choices :focus')).toHaveCount(1);
-      }
-    });
-  }
-});
-
 test('draws a rider, draws each change once, and draws nothing while nothing changes', async ({
   page,
 }) => {
@@ -535,26 +276,36 @@ test('asks for the renderer once it is in view, and gives its one context back o
   await expect.poll(async () => (await lost()).filter((each) => !each)).toEqual([]);
 });
 
-test('is the standard rider in a browser, asks for no file of the realistic one, and works off line', async ({
+test('is the realistic rider in a browser, and the standard one off line, and says so', async ({
   page,
   context,
 }) => {
-  const asked: string[] = [];
-  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
   await open(page);
   await picture(page);
-  await expect(page.getByText(WORDS.inBrowser)).toBeVisible();
-  await choose(page, 'black-green');
-  await settled(page);
-  expect(asked.filter((path) => path.startsWith('/realistic/'))).toEqual([]);
-
+  await expect(page.locator('[data-oyl-rider-look="realistic"]')).toBeVisible();
+  await expect(page.locator('.oyl-rider-look__note')).toHaveCount(0);
+  await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state ?? 'none'))
     .toBe('activated');
   await context.setOffline(true);
   await page.reload();
   await picture(page);
+  await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(1);
   expect(await calls(page)).toBeGreaterThan(0);
+});
+
+test('is the standard rider where the realistic world is off, and asks for no file of it', async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  await open(page, { plain: true });
+  await picture(page);
+  await expect(page.getByText(WORDS.standard)).toBeVisible();
+  for (const value of ['black-green', 'female']) await choose(page, value);
+  await settled(page);
+  expect(asked.filter((path) => path.startsWith('/realistic/'))).toEqual([]);
 });
 
 test.describe('in an installed app', () => {
@@ -590,7 +341,7 @@ test.describe('in an installed app', () => {
     await page.route('**/realistic/**', (route) => route.abort());
     await open(page, { app: true });
     await picture(page);
-    await expect(page.getByText(WORDS.notLoaded)).toBeVisible();
+    await expect(page.getByText(WORDS.notLoaded).filter({ visible: true })).toHaveCount(1);
     expect(await calls(page)).toBeGreaterThan(0);
   });
 });
