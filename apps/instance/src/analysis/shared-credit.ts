@@ -14,9 +14,10 @@
  *
  * - While it lasts, no call of that kind is admitted (`allowance.ts` §`admit`),
  *   and one admitted before it is refused before the key is opened
- *   (`hosted-key.ts` §`jobHostedKeyState`). Neither is sent, or counted.
+ *   (`hosted-key.ts` §`jobHostedKeyState`). Neither is sent.
  * - After it, ONE call goes through, the trial, and every other one of the kind
- *   is still refused. Answered, the kind is open again. Refused for no credit,
+ *   is still refused. It becomes the trial once its reservation is taken and not
+ *   before (#5167): one refused for its rider's own quota holds nobody up. Answered, the kind is open again. Refused for no credit,
  *   the pause starts over. Ended any other way, the next one asked is the trial.
  * - A trial that never ends holds the kind for one more pause and no longer.
  *
@@ -44,7 +45,12 @@ export const NO_CREDIT_PAUSE_MS = 5 * 60_000;
 
 /** `callId` is a job's id, or one pacer or bot call's: what its reservation is under. */
 export interface SharedCredit {
-  /** Whether a call of `kind` may be admitted now. After a pause, the first asked becomes the trial. */
+  /** Whether no call of `kind` may be admitted now. Asking makes nothing the trial (#5167). */
+  readonly paused: (kind: AllowanceKind) => boolean;
+  /**
+   * Admit a call of `kind`, its reservation taken: `false` when it may not go
+   * on after all. After a pause, the first admitted becomes the trial.
+   */
   readonly admit: (kind: AllowanceKind, callId: string) => boolean;
   /** Whether an admitted call may still go on, asked before the key is opened. */
   readonly mayUse: (callId: string) => boolean;
@@ -52,7 +58,7 @@ export interface SharedCredit {
   readonly answered: (callId: string) => void;
   /** The service answered the call 402. */
   readonly refused: (callId: string) => void;
-  /** The call has ended, or was not admitted after all. */
+  /** The call has ended. */
   readonly ended: (callId: string) => void;
   /** How many times the service has answered 402 since the start. */
   readonly refusals: () => number;
@@ -93,6 +99,10 @@ export function createSharedCredit(options: {
   }
 
   return {
+    paused(kind) {
+      const pause = pauses.get(kind);
+      return pause !== undefined && now() < pause.until;
+    },
     admit(kind, callId) {
       if (!passes(kind, callId)) return false;
       kinds.set(callId, kind);

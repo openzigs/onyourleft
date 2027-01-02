@@ -129,7 +129,13 @@ import {
 } from './pages.ts';
 import type { SecretFromFile } from './secrets.ts';
 import { removeSetupCodeFile, setupAddress } from './setup-code.ts';
-import { SETUP_ROUTES, SETUP_STEPS, stepPath, type SetupStep } from './setup-routes.ts';
+import {
+  SETUP_INVITE_REASON,
+  SETUP_ROUTES,
+  SETUP_STEPS,
+  stepPath,
+  type SetupStep,
+} from './setup-routes.ts';
 import { SETUP_STYLE } from './style.ts';
 
 /** The origin an instance card names: `oyl-instance:<origin>#<fingerprint>` (#2817). */
@@ -993,7 +999,7 @@ export function createSetup(options: SetupOptions): Setup {
             if (!(await inside.takeSetupInvite(at))) return { outcome: 'refused', value: false };
             await inside.mintInviteCode(
               { codeSha256, athleteId, expiresAt },
-              { reason: 'Invited from the setup page on the server machine', at },
+              { reason: SETUP_INVITE_REASON, at },
             );
             return { outcome: 'done', value: true };
           },

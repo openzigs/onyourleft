@@ -162,6 +162,7 @@ describe('the admin route table (#2645)', () => {
       '/admin/riders/{id}',
       '/admin/riders/{id}/suspend',
       '/admin/riders/{id}/closed',
+      '/admin/audit',
       '/admin/backups',
       '/admin/analysis',
       '/admin/rooms',
@@ -183,6 +184,7 @@ describe('the admin route table (#2645)', () => {
       '/admin/riders/{id}/unsuspend',
       '/admin/riders/{id}/end-sessions',
       '/admin/riders/{id}/revoke-device',
+      '/admin/audit/search',
       '/admin/backups',
       '/admin/rooms/end',
       '/admin/keys/rotate',
@@ -254,6 +256,8 @@ describe('a route served on the loopback listener only is, through the tunnel, a
       '/admin/riders/{id}/end-sessions',
       '/admin/riders/{id}/revoke-device',
       '/admin/riders/{id}/closed',
+      '/admin/audit',
+      '/admin/audit/search',
       '/admin/keys/emergency-kit',
     ]);
     const made = await world();

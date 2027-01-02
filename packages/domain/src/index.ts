@@ -1093,6 +1093,10 @@ export * from './workout';
 
 export { formatModerationItem, parseModerationItem, type ModerationItem } from './moderation-item';
 
+// What the instance names as the reporter of a room's own report without figures (#5309).
+
+export { ROOM_REPORTER } from './room-reporter';
+
 // --- The lap race (#1897, ADR 0060) ------------------------------------------
 //
 // Effort distance and a bounded race offset: the racer is drawn and ranked at

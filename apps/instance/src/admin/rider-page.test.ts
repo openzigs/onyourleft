@@ -14,7 +14,10 @@ import {
   TEST_STATEMENT,
   type ModerationWorld,
 } from '../moderation/moderation-testing.ts';
-import { EMAILS_AN_HOUR } from '../store/one-rider.ts';
+import { MAXIMUM_REASON_LENGTH } from '../moderation/moderation.ts';
+import { MAXIMUM_APPEAL_GROUNDS_LENGTH } from '../moderation/statements.ts';
+import { EMAILS_AN_HOUR, ROWS_SHOWN } from '../store/one-rider.ts';
+import { TEXT_SHOWN } from '../store/rider-admin.ts';
 import { ADMIN_IDLE_SECONDS, ADMIN_LIFETIME_SECONDS } from './admin.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import {
@@ -26,7 +29,7 @@ import {
   type CeremonyOptions,
   type PasskeySession,
 } from './admin-testing.ts';
-import { moderationText } from './rider-page.ts';
+import { moderationText, TEXT_CUT_TEXT } from './rider-page.ts';
 import { riderText } from './rider-pages.ts';
 
 const PORT = 8788;
@@ -448,6 +451,29 @@ describe('one rider’s page (#5119, ADR 0130 D-7)', () => {
     expect(appeals).toContain(
       '[Against moderation log entry] 51 [State] Decided 2026-09-21 16:13 UTC [Decision] The first decision was reversed [Decided by] The moderator who took the first decision The rider’s words It was not me The moderator’s words You are right',
     );
+  });
+
+  it('shows the start of each long text and says so, and keeps its own weight', async () => {
+    expect(TEXT_SHOWN).toBeGreaterThanOrEqual(
+      Math.max(MAXIMUM_REASON_LENGTH, MAXIMUM_APPEAL_GROUNDS_LENGTH),
+    );
+    const made = await world();
+    const { athleteId: id } = await made.rider('Ada');
+    const { athleteId: other } = await made.rider('Ben');
+    const long = `'${'\u007f'.repeat(TEXT_SHOWN * 5)}'`;
+    const each = `with recursive n(i) as (select 1 union all select i + 1 from n where i < ${String(ROWS_SHOWN)})`;
+    inFile(
+      made,
+      `insert into report (id, athlete_id, target_athlete_id, reason, created_at) ${each} select i, '${other}', '${id}', ${long}, 1 from n;
+       insert into moderation_log (id, at, action, actor_athlete_id, target_athlete_id, reason) ${each} select i, 1, 'suspend', '${other}', '${id}', ${long} from n;
+       insert into appeal (id, statement_log_id, appellant_athlete_id, grounds, filed_at, decided_at, outcome, decision) ${each} select i, i, '${id}', ${long}, 1, 1, 'upheld', ${long} from n;`,
+    );
+    const { status, body } = await show(made, await signedIn(made), id);
+    expect(status).toBe(200);
+    const texts = ROWS_SHOWN * 4;
+    expect(body.split(TEXT_CUT_TEXT)).toHaveLength(texts + 1);
+    expect(body.split('<code>U+007F</code>')).toHaveLength(texts * TEXT_SHOWN + 1);
+    expect(Buffer.byteLength(body)).toBeLessThan(8_600_000);
   });
 
   it('draws hostile text as text, whoever typed it and wherever it stands', async () => {

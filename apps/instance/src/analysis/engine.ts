@@ -86,7 +86,7 @@ export function replanEngine(
   options: Pick<AgentEngineOptions, 'reads' | 'sources' | 'clock'>,
 ): ReplanEngine {
   return {
-    async run(job, signal, emit) {
+    async run(job, signal, emit, report) {
       const chosen = await modelForSource(job.source, job.athleteId, options.sources, job.id);
       if (!chosen.ok) return { kind: 'failed', why: chosen.failure };
       const outcome = await runReplanAgent({
@@ -97,6 +97,7 @@ export function replanEngine(
         signal,
         emit,
         waitedMilliseconds: job.waitedMilliseconds,
+        ...(report === undefined ? {} : { report }),
       });
       return outcome.kind === 'kept' ? { kind: 'proposed', proposal: null } : outcome;
     },

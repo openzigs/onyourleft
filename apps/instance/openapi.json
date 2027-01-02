@@ -7990,7 +7990,7 @@
     "/v1/moderation/invites": {
       "post": {
         "operationId": "createInvite",
-        "summary": "A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log.",
+        "summary": "A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log with its reason, of 1 to 1,000 characters.",
         "security": [
           {
             "session": []
@@ -9189,7 +9189,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "description": "The account that made the report. `null` for one a room made itself (#789), while it has its figures. `a-room`, which is never an account’s id, for one a room made itself about a rider who has erased their account since, so `flag` is `null` (#5309): apps up to v0.11.0 cannot read `null` in both."
                           },
                           "targetAthleteId": {
                             "type": "string"
@@ -11226,7 +11227,8 @@
                               "rider_suspended",
                               "rider_unsuspended",
                               "rider_sessions_ended",
-                              "rider_device_revoked"
+                              "rider_device_revoked",
+                              "audit_opened"
                             ]
                           },
                           "detail": {

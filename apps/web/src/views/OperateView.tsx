@@ -154,6 +154,8 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['rider_unsuspended', 'Suspension lifted'],
   ['rider_sessions_ended', 'Rider signed out everywhere'],
   ['rider_device_revoked', 'Rider’s device revoked'],
+  // #5123: the Audit log page, once for each sign-in to the admin pages.
+  ['audit_opened', 'Audit log opened'],
 ]);
 
 /** An action in words; one this build does not know — a newer instance's — is shown by its own name. */

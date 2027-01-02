@@ -600,12 +600,28 @@ describe('maskedConnection records what it sends before it sends it (#1741)', ()
     const refused = await maskedConnection(noting(order), PLANTED_GUARD, () =>
       Promise.resolve(false),
     ).turn(ask());
-    expect(refused).toStrictEqual({ ok: false, failure: 'aborted' });
+    expect(refused).toStrictEqual({ ok: false, failure: 'aborted', sent: false });
     const failed = await maskedConnection(noting(order), PLANTED_GUARD, () =>
       Promise.reject(new Error('disk full')),
     ).turn(ask());
-    expect(failed).toStrictEqual({ ok: false, failure: 'unreachable' });
+    expect(failed).toStrictEqual({ ok: false, failure: 'unreachable', sent: false });
     expect(order).toStrictEqual([]);
+  });
+
+  it('says a turn whose job had already ended was never sent (#5167)', async () => {
+    const sent: unknown[] = [];
+    const model = createHostedModel({
+      baseUrl: HOSTED,
+      model: 'hosted-model',
+      apiKey: MARKER_KEY,
+      fetch: (input) => {
+        sent.push(input);
+        return Promise.reject(new Error('sent'));
+      },
+    });
+    const ended = { ...ask(), signal: AbortSignal.abort() };
+    expect(await model.turn(ended)).toStrictEqual({ ok: false, failure: 'aborted', sent: false });
+    expect(sent).toStrictEqual([]);
   });
 
   it('keeps the side camera’s figures out of the record, and only them (ADR 0046 Q2)', () => {

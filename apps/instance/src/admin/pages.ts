@@ -755,6 +755,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   rider_unsuspended: 'Suspension lifted',
   rider_sessions_ended: 'Rider signed out everywhere',
   rider_device_revoked: 'Rider’s device revoked',
+  audit_opened: 'Audit log opened',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */
@@ -794,9 +795,10 @@ function isoMoment(value: unknown): string | undefined {
 const counted = (n: number, one: string, many: string): string =>
   `${n === 0 ? 'No' : n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 
+const OUTSIDE_WORDS = { outside: 'opened by its address or a bookmark' };
 const RIDERS_SHOWN_WORDS = {
   shown: (n: number) => counted(n, 'rider shown', 'riders shown'),
-  outside: 'opened by its address or a bookmark',
+  ...OUTSIDE_WORDS,
 };
 const SESSIONS_ENDED_WORDS = {
   sessions_ended: (n: number) => counted(n, 'session ended', 'sessions ended'),
@@ -827,6 +829,7 @@ const DETAIL_WORDS: {
   rider_opened: { shown: RIDERS_SHOWN_WORDS.shown },
   rider_sessions_ended: RIDER_CHANGE_WORDS,
   rider_device_revoked: RIDER_CHANGE_WORDS,
+  audit_opened: OUTSIDE_WORDS,
   riders_shown: Object.fromEntries(
     DAY_COUNTS.map(({ riders, word }) => [
       word,
@@ -853,17 +856,33 @@ const DETAIL_WORDS: {
 };
 
 /** An entry's detail, already held to its action's vocabulary: in words, or as the code it is. */
-function detailHtml(action: OperatorAction, detail: string): string {
-  const words = DETAIL_WORDS[action];
-  if (words === undefined) return `<code>${escapeHtml(detail)}</code>`;
+const detailHtml = (action: OperatorAction, detail: string): string =>
+  DETAIL_WORDS[action] === undefined
+    ? `<code>${escapeHtml(detail)}</code>`
+    : escapeHtml(detailText(action, detail));
+
+/** The same as plain text. */
+function detailText(action: OperatorAction, detail: string): string {
+  const words = DETAIL_WORDS[action] ?? {};
   return detail
     .split(',')
     .map((part) => {
       const [key = '', count] = part.split('=');
       const said = Object.hasOwn(words, key) ? words[key] : undefined;
-      return escapeHtml(typeof said === 'function' ? said(Number(count)) : (said ?? part));
+      return typeof said === 'function' ? said(Number(count)) : (said ?? part);
     })
     .join(', ');
+}
+
+/**
+ * What an operator log entry says in its action and its detail, in words and
+ * as the code it is kept as: what a search is held to (#5123). Nothing for one
+ * that is not in the log's own words, as nothing of it is drawn.
+ */
+export function logWords(action: string, detail: string | null): readonly string[] {
+  if (!isAction(action) || (detail !== null && !operatorDetailFits(action, detail))) return [];
+  const kept = [ACTION_LABEL[action], action];
+  return detail === null ? kept : [...kept, detailText(action, detail), detail];
 }
 
 /** The log table's columns (#2771). */

@@ -607,10 +607,11 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   it. One about a rider's page or email address holds that rider's account id, and it stays when the
   account is erased. So does an entry for a time the address was asked for and not shown. A rider's
   page also names the accounts that reported the rider or decided about them. Its entry counts them,
-  and does not say whose they are. When many riders have been shown in one day, the log notes that
-  number too, and names no account. Other reading is not logged, and the owner, who signs in to the
-  server itself, can also read its database and backup files directly, which leaves no entry
-  anywhere.
+  and does not say whose they are. The page that shows both logs names accounts too. Opening it is
+  logged once for each sign-in, without how many names it showed. When many riders have been shown
+  in one day, the log notes that number too, and names no account. Other reading is not logged, and
+  the owner, who signs in to the server itself, can also read its database and backup files
+  directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.

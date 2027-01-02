@@ -22,12 +22,16 @@
 import { sql, type Transaction } from 'kysely';
 
 import {
+  cutOf,
   entryOf,
+  excerpt,
   noteShown,
   ownerIn,
   passkeyAnswered,
+  startOf,
   STATE,
   type AppendEntry,
+  type Excerpt,
   type ListedRider,
   type LookUp,
 } from './rider-admin.ts';
@@ -95,7 +99,7 @@ export interface RiderRecord {
     readonly id: number;
     readonly at: number;
     /** `null`: the room made it, and its reason is not read. */
-    readonly by: (NamedAccount & { readonly words: string }) | null;
+    readonly by: (NamedAccount & { readonly words: Excerpt }) | null;
     readonly roomId: string | null;
     readonly closed: {
       readonly at: number;
@@ -108,11 +112,11 @@ export interface RiderRecord {
     readonly at: number;
     /** The entry of the moderation log it appeals. */
     readonly about: number;
-    readonly grounds: string;
+    readonly grounds: Excerpt;
     readonly decided: {
       readonly at: number;
       readonly outcome: string | null;
-      readonly answer: string | null;
+      readonly answer: Excerpt | null;
       /** Whether who decided it had also made the first decision. */
       readonly sameModerator: boolean;
     } | null;
@@ -123,7 +127,7 @@ export interface RiderRecord {
     readonly at: number;
     readonly action: string;
     readonly by: NamedAccount;
-    readonly reason: string;
+    readonly reason: Excerpt;
     /** The report it is about, while that report is there; otherwise `null`. */
     readonly reportId: number | null;
     readonly roomId: string | null;
@@ -465,8 +469,15 @@ async function openedRider(
       'report.outcome',
       'reporter.display_name as reporter_name',
       'closer.display_name as closer_name',
-      sql<string | null>`case when report.athlete_id is null then null else report.reason end`.as(
+      sql<
+        string | null
+      >`case when report.athlete_id is null then null else ${startOf('report.reason')} end`.as(
         'words',
+      ),
+      sql<
+        number | null
+      >`case when report.athlete_id is null then null else ${cutOf('report.reason')} end`.as(
+        'words_cut',
       ),
     ])
     .execute();
@@ -476,10 +487,12 @@ async function openedRider(
       'id',
       'filed_at',
       'statement_log_id',
-      'grounds',
+      startOf('grounds').as('grounds'),
+      cutOf('grounds').as('grounds_cut'),
       'outcome',
       'decided_at',
-      'decision',
+      sql<string | null>`${startOf('decision')}`.as('decision'),
+      cutOf('decision').as('decision_cut'),
       'moderator_conflict',
     ])
     .where('appellant_athlete_id', '=', id)
@@ -494,7 +507,8 @@ async function openedRider(
       'moderation_log.at',
       'moderation_log.action',
       'moderation_log.actor_athlete_id',
-      'moderation_log.reason',
+      startOf('moderation_log.reason').as('reason'),
+      cutOf('moderation_log.reason').as('reason_cut'),
       sql<number | null>`case when ${itsReport(id)} then moderation_log.report_id end`.as(
         'report_id',
       ),
@@ -550,7 +564,10 @@ async function openedRider(
       by:
         row.athlete_id === null
           ? null
-          : { ...account(row.athlete_id, row.reporter_name), words: row.words ?? '' },
+          : {
+              ...account(row.athlete_id, row.reporter_name),
+              words: excerpt(row.words ?? '', row.words_cut),
+            },
       roomId: row.room_id,
       closed:
         row.closed_at === null
@@ -568,14 +585,14 @@ async function openedRider(
       id: row.id,
       at: row.filed_at,
       about: row.statement_log_id,
-      grounds: row.grounds,
+      grounds: excerpt(row.grounds, row.grounds_cut),
       decided:
         row.decided_at === null
           ? null
           : {
               at: row.decided_at,
               outcome: row.outcome,
-              answer: row.decision,
+              answer: row.decision === null ? null : excerpt(row.decision, row.decision_cut),
               sameModerator: row.moderator_conflict === 1,
             },
     })),
@@ -584,7 +601,7 @@ async function openedRider(
       at: row.at,
       action: row.action,
       by: account(row.actor_athlete_id, row.actor_name),
-      reason: row.reason,
+      reason: excerpt(row.reason, row.reason_cut),
       reportId: row.report_id,
       roomId: row.room_id,
     })),

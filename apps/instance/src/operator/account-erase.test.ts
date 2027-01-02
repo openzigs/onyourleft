@@ -16,7 +16,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,9 @@ import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { sha256Hex } from '../auth/crypto.ts';
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { madeRoom, ROOM_GPX } from '../rooms/rooms-testing.ts';
+import { flagReason } from '../moderation/moderation.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import { openServingStore } from '../store/serving.ts';
 import { sha256Bytes } from '../sync/sync.ts';
 import { authorised, corpusFile, syncWorld, uploadBody } from '../sync/sync-testing.ts';
 import { runCommand } from './run.ts';
@@ -328,6 +330,61 @@ describe('account-erase — one rider’s account, by the recovery code they ema
     expect(again.status).toBe(1);
     expect(again.stderr).toMatch(/No account on this instance holds that recovery code/);
     expect(leaks(again.stdout + again.stderr, code)).toBe(false);
+  });
+
+  it('takes the figures out of a room’s report about that account, and again once a backup from before is restored (#5309)', async () => {
+    const { w, data, anna } = await oneRider();
+    const code = `${anna.recoveryCodes[0] as string}\n`;
+    const flag = { durationSeconds: 5, ceilingWattsPerKilogram: 18 };
+    const id = await w.freshRead((store) =>
+      store.putReport({
+        athleteId: null,
+        targetAthleteId: anna.athleteId,
+        reason: flagReason(flag),
+        createdAt: 1_790_000_000,
+        roomId: 'room-1',
+        roomTick: 12,
+        flag,
+      }),
+    );
+    const report = async (database: string) => {
+      const store = openServingStore(database);
+      try {
+        return await store.getReport(id);
+      } finally {
+        await store.close();
+      }
+    };
+    const ERASED = {
+      targetAthleteId: anna.athleteId,
+      roomId: 'room-1',
+      flag: null,
+      reason: 'In a room: a plausibility flag',
+    };
+    const at = (name: string) => join(directory ?? '', name);
+    const done = async (on: Data, ...args: string[]) => {
+      const { status, output } = await runHere(on, code, ...args);
+      expect(status, output).toBe(0);
+    };
+    const snapshotIn = async (name: string) => join(at(name), (await readdir(at(name)))[0] ?? '');
+
+    await done(data, 'backup', at('before'));
+    await done(data, 'account-erase', '--confirm');
+    expect(await report(data.database)).toMatchObject(ERASED);
+    await done(data, 'backup', at('after'));
+
+    // From after the erasure: nothing comes back.
+    const late = { database: at('late.sqlite'), blobs: at('late-blobs') };
+    await done(late, 'restore', await snapshotIn('after'));
+    expect(await report(late.database)).toMatchObject(ERASED);
+
+    // From before it: the whole account is back, and erasing it again takes the figures with it.
+    const early = { database: at('early.sqlite'), blobs: at('early-blobs') };
+    await done(early, 'restore', await snapshotIn('before'));
+    expect(athleteRows(early.database, anna.athleteId).athlete).toBe(1);
+    expect((await report(early.database))?.flag).toEqual(flag);
+    await done(early, 'account-erase', '--confirm');
+    expect(await report(early.database)).toMatchObject(ERASED);
   });
 
   // One case per input (#2568): fourteen child processes in one case took

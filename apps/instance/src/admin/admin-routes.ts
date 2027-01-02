@@ -132,6 +132,8 @@ export const ADMIN_SECTIONS = [
   'Rooms',
   'Keys',
   'Log',
+  // #5123 (ADR 0130 D-7): as Riders is, on the admin listener only and with the same switch.
+  'Audit log',
   // #2651: beside the operator log, the instance's own recent problem lines.
   'Recent problems',
   'Passkeys',
@@ -265,6 +267,25 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     riderPages: true,
     fromPagesOnly: true,
     byItself: true,
+  },
+  // #5123 (ADR 0130 D-7): both logs as one list, and its filters and search, which change nothing.
+  {
+    path: '/admin/audit',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    section: 'Audit log',
+    loopbackOnly: true,
+    riderPages: true,
+  },
+  {
+    path: '/admin/audit/search',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/audit',
+    loopbackOnly: true,
+    riderPages: true,
   },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
   {

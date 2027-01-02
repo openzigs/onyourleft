@@ -108,6 +108,7 @@ import {
   type PublicRoomThresholds,
 } from '../moderation/eligibility.ts';
 import {
+  checkReason,
   createModeration,
   type Moderation,
   type ModerationLimits,
@@ -550,7 +551,13 @@ export interface IdentityOptions {
 
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: ErrorCode; readonly fields?: readonly FieldProblem[] };
+  | {
+      readonly ok: false;
+      readonly code: ErrorCode;
+      readonly fields?: readonly FieldProblem[];
+      /** A fixed sentence in place of the code's own (`errors.ts` §`ErrorOptions.message`). */
+      readonly message?: string;
+    };
 
 /** Who a request is, once its session has been checked. */
 export interface Caller {
@@ -2017,9 +2024,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     async mintInvite(caller, reason) {
-      if (typeof reason !== 'string' || reason.trim() === '') {
-        return invalid('reason', 'must not be empty');
-      }
+      const checked = checkReason(reason);
+      if (!checked.ok) return invalid('reason', checked.problem);
       const inviteCode = readableCode();
       const at = seconds();
       const expiresAt = at + INVITE_LIFETIME_SECONDS;
@@ -2029,7 +2035,7 @@ export function createIdentity(options: IdentityOptions): Identity {
           athleteId: caller.athleteId,
           expiresAt,
         },
-        { reason: reason.trim(), at },
+        { reason: checked.reason, at },
       );
       return { ok: true, value: { inviteCode, expiresAt } };
     },

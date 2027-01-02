@@ -19,6 +19,9 @@ import { SETUP_STEPS, type SetupStep } from '../store/sql-store.ts';
 
 export { SETUP_STEPS, type SetupStep };
 
+/** The moderation log's reason for the setup page's invitation: the instance's own sentence (ADR 0130 D-7). */
+export const SETUP_INVITE_REASON = 'Invited from the setup page on the server machine';
+
 /** What a route is. */
 export type SetupRouteKind =
   /** `/setup`: the locked page with no session, a redirect to the step with one. */

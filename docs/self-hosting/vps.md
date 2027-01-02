@@ -832,9 +832,12 @@ In `.env` you set three figures:
 
 A job is admitted only if its worst case fits: its token wall (40,000 for a write-up) with every
 token at the higher of the two prices. It is reserved against the month and the rider's quota in one
-transaction, and settled to what the job reported when it ends. The provider's prepaid balance stays
-the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
-with no rider in them.
+transaction, and settled to what the job reported when it ends, or to an estimate where a call was
+sent and gave no figure (#5167; "What is estimated" in
+[`operating-an-instance.md`](../operating-an-instance.md)). **Set a monthly spending limit at the
+model service too**, beside this ceiling. The provider's prepaid balance stays the hard cap. The
+instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2), with no rider in
+them.
 
 **Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)) is **for the project's
 hosted instance only** (ADR 0105 D-6.7). **If you are self-hosting, leave `OYL_INSTANCE_HOSTED`
@@ -1526,10 +1529,14 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git --no-pager -c core.fsmonitor=false
    -c core.hooksPath=/dev/null checkout --detach "$(sed -n 's/^commit=//p'
-   apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out (the
-   snapshot restore failed, or the previous image did not come back ready), the clone is on
-   *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line: start the instance
-   that `.deployed` names again, or deploy forward, before anything else.
+   apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out, the
+   clone is on *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line:
+   - **The snapshot did not restore**: do not start any instance, and do not deploy forward. Put right
+     what the line names, check *copy* out again as in step 2, and repeat step 3: it does the same
+     restore first. [`docs/operating-an-instance.md`](../operating-an-instance.md) says more, under
+     "If `deploy.sh` says that the snapshot did not restore".
+   - **The previous image did not come back ready**: the snapshot is restored. Start the instance that
+     `.deployed` names again, or deploy forward, before anything else.
 5. Which key the box pins afterwards: the rollback checks *previous* out, so the box pins the key in
    *previous*'s tree.
    - From `T1` to `T0`: the **old** key. The next deploy must be a tag signed by the old key, and to

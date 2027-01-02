@@ -24,6 +24,8 @@ import {
   type Rows,
   type ShownAddress,
 } from '../store/one-rider.ts';
+import { SETUP_INVITE_REASON } from '../setup/setup-routes.ts';
+import type { Excerpt } from '../store/rider-admin.ts';
 import type { LoggedActionKind } from '../store/sql-store.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
 import { card, logCells, outcomeHtml, readableMoment, stepUpForm } from './pages.ts';
@@ -98,6 +100,9 @@ const MODERATION_TEXT: Readonly<Record<Exclude<LoggedActionKind, `refused_${stri
   rotate_voice: 'Replaced a room’s Discord voice channel',
 };
 
+/** The moderation log's actions, each once: a refused one is its action's, with `refused_` before it. */
+export const MODERATION_ACTIONS: readonly string[] = Object.keys(MODERATION_TEXT);
+
 /** A moderation action in words; one this build does not know, by its own name. */
 export function moderationText(action: string): string {
   const refused = /^refused_(.+)$/.exec(action)?.[1];
@@ -119,19 +124,31 @@ const words = (text: string): string =>
     .map(riderText)
     .join('<br>');
 
-/** Whose the reason of a moderation entry is: two actions have the server's own sentence, and one a host's. */
-function whose(action: string): string {
+/**
+ * Whose the reason of a moderation entry is. The server writes three itself
+ * (ADR 0130 D-7): two by their action, and the setup page's invitation by its
+ * sentence in an entry of the owner's, because a moderator gives the reason
+ * of one made in the app.
+ */
+export function whose(action: string, reason: string, byOwner: boolean): string {
   const name = action.replace(/^refused_/, '');
-  if (name === 'rotate_voice' || name === 'activate_moderator_key') return 'The server’s words';
+  const isServers =
+    name === 'rotate_voice' ||
+    name === 'activate_moderator_key' ||
+    (byOwner && action === 'mint_invite' && reason === SETUP_INVITE_REASON);
+  if (isServers) return 'The server’s words';
   return name === 'host_remove_from_room' ? 'The host’s words' : 'The moderator’s words';
 }
 
-/** Somebody's own words, and whose they are. */
-const quoted = (by: string, text: string): string =>
-  `<p class="whose">${by}</p>\n<blockquote>${words(text)}</blockquote>`;
+/** Under a text that is longer than an admin page reads (`store/rider-admin.ts` §`TEXT_SHOWN`). */
+export const TEXT_CUT_TEXT = 'Only the start of this text is shown.';
+
+/** Somebody's own words, and whose they are; and whether there are more. */
+export const quoted = (by: string, { text, cut }: Excerpt): string =>
+  `<p class="whose">${by}</p>\n<blockquote>${words(text)}</blockquote>${cut ? `\n<p class="hint">${TEXT_CUT_TEXT}</p>` : ''}`;
 
 /** The account's name and its whole id, which a name cannot pass for. */
-const account = ({ id, displayName }: NamedAccount): string =>
+export const account = ({ id, displayName }: NamedAccount): string =>
   `${displayName === null ? 'An account that is no longer here' : riderText(displayName)} <code>${escapeHtml(id)}</code>`;
 
 /** `<dl>` lines: each value is markup the caller escaped. */
@@ -298,7 +315,8 @@ const actionsPart = (view: RiderView): string =>
             ...(reportId === null ? [] : [['Report', String(reportId)] as const]),
             ...(roomId === null ? [] : [['Room', `<code>${escapeHtml(roomId)}</code>`] as const]),
           ]),
-          quoted(whose(action), reason),
+          // An invitation is about nobody, so none is on a rider's page.
+          quoted(whose(action, reason.text, false), reason),
         ].join('\n'),
       ),
     ),

@@ -37,6 +37,7 @@ import {
 } from '../store/rider-admin.ts';
 import { CHANGE_REASONS, type RiderChangeOutcome } from '../store/rider-changes.ts';
 import type { SqlStore } from '../store/sql-store.ts';
+import { auditQueryOf } from './audit-query.ts';
 
 /** The list of riders, and a search in it. */
 export const RIDERS_DATA_ROUTE = '/admin-data/riders';
@@ -50,6 +51,9 @@ export const RIDER_DECIDE_DATA_ROUTE = '/admin-data/riders/{id}/decide';
 export const RIDER_SESSIONS_DATA_ROUTE = '/admin-data/riders/{id}/end-sessions';
 export const RIDER_REVOKE_DATA_ROUTE = '/admin-data/riders/{id}/revoke-device';
 
+/** The operator and the moderation log as one list (#5123). */
+export const AUDIT_DATA_ROUTE = '/admin-data/audit';
+
 /** The longest search, in characters. */
 export const MAXIMUM_SEARCH_LENGTH = 100;
 
@@ -59,6 +63,11 @@ export interface RiderCall {
   /** Whether the page was opened from outside the admin pages (ADR 0130 D-2.8). */
   readonly outside: boolean;
   readonly body: Readonly<Record<string, unknown>>;
+}
+
+/** The store has read, and written its entry, and the answer could not be made. `cause` says why. */
+export class AfterEntryError extends Error {
+  override readonly name = 'AfterEntryError';
 }
 
 export interface RiderData {
@@ -99,6 +108,7 @@ const PATHS: ReadonlySet<string> = new Set([
   RIDER_DECIDE_DATA_ROUTE,
   RIDER_SESSIONS_DATA_ROUTE,
   RIDER_REVOKE_DATA_ROUTE,
+  AUDIT_DATA_ROUTE,
 ]);
 
 /** What the list is asked for, or `undefined` when the call is not one of it. */
@@ -190,6 +200,17 @@ export function createRiderData(options: RiderDataOptions): RiderData {
           const page = await store.listRidersForOwner(lookUp, query);
           if (page === 'ask') return errorResponse('not_found');
           return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
+        }
+        if (path === AUDIT_DATA_ROUTE) {
+          const query = auditQueryOf(body);
+          if (query === undefined) return errorResponse('validation_failed');
+          const page = await store.readAuditForOwner(lookUp, query);
+          if (page === 'ask') return errorResponse('not_found');
+          try {
+            return json({ readAt: at, ...page });
+          } catch (error) {
+            throw new AfterEntryError(undefined, { cause: error });
+          }
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');
