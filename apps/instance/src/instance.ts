@@ -4,7 +4,13 @@ import { lookup } from 'node:dns/promises';
 import { mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { createAdmin, isAdminPath, standaloneAnswer, type Admin } from './admin/admin.ts';
+import {
+  ADMIN_IDLE_SECONDS,
+  createAdmin,
+  isAdminPath,
+  standaloneAnswer,
+  type Admin,
+} from './admin/admin.ts';
 import { NOTHING_HERE } from './admin/pages.ts';
 import {
   createPhoneAlerts,
@@ -122,6 +128,8 @@ import { createVoiceModeration, type VoiceModeration } from './voice/voice-moder
 
 /** How often the instance sends the notices of recovery it owes (#3743): every hour. */
 const OWED_NOTICE_PERIOD_MS = 60 * 60_000;
+/** How often sign-in records and ended sessions are cleared (#5122): every hour. */
+const SIGN_IN_SWEEP_PERIOD_MS = 60 * 60_000;
 /**
  * How long a stop waits for the mail queue (#3781): a mail in hand usually
  * goes in a second or two, and Docker's own default grace is 10 s, which the
@@ -919,6 +927,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         refuseWhileUnclaimed: setupOn,
         // #5119 (ADR 0130 D-7): kept only while the pages that show it are on.
         keepsHowJoined: server.adminPages && server.adminRiderPages,
+        // #5122 (ADR 0130 D-9): a record of each sign-in, only where the operator said so.
+        ...(server.signInRecords ? { signInRecords: {} } : {}),
         // #3743: where a queued mail's unexpected failure is logged.
         log,
         // #3781: a mail the full queue dropped, counted in /metrics.
@@ -1427,6 +1437,21 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         options.sweepTimers,
       );
       const { roomSessions } = identity;
+      // #5122 (ADR 0130 D-5): sign-in records go after 90 days, and a session's
+      // row once it is over: once now, for what fell due while the instance
+      // was stopped, and every hour. With the records switched off too, so
+      // that what was kept before still goes.
+      const accounts = identity;
+      const sweepSignIns = (): void => {
+        void accounts.sweepSignIns(ADMIN_IDLE_SECONDS).catch((error: unknown) => {
+          logUnhandled(log, null, error);
+        });
+      };
+      sweepSignIns();
+      const stopSweepingSignIns = sweepOnBoundaries(
+        { periodMs: SIGN_IN_SWEEP_PERIOD_MS, run: sweepSignIns },
+        options.sweepTimers,
+      );
       stopCheckingRoomSessions = sweepOnBoundaries(
         {
           periodMs: options.roomSessionsPeriodMs ?? ROOM_SESSIONS_PERIOD_MS,
@@ -1440,6 +1465,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         stopSweepingJobs();
         stopErasingNoticeDetails();
         stopSendingOwedNotices();
+        stopSweepingSignIns();
       };
     }
     // #2609: the owner's analysis settings, read and written through Operate.

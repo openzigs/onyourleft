@@ -96,6 +96,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   device_key: `INSERT INTO device_key (public_key, athlete_id, added_at, revoked_at) VALUES ('key-a', 'a', 2, NULL)`,
   // The columns named, so migration 0012's `scope` takes its default (#898).
   session: `INSERT INTO session (token_sha256, athlete_id, device_key, expires_at, revoked_at) VALUES ('${'0'.repeat(64)}', 'a', 'key-a', 3, NULL)`,
+  sign_in: `INSERT INTO sign_in (athlete_id, at, kind, why, device_key, device_kind, country) VALUES ('a', 3, 'new_account', NULL, 'key-a', 'browser', 'GB')`,
+  sign_in_count: `INSERT INTO sign_in_count (hour, reason, count) VALUES (3600, 'challenge', 2)`,
   activity_record: `INSERT INTO activity_record (athlete_id, content_sha256, signed_record, received_at) VALUES ('a', '${'1'.repeat(64)}', x'00ff', 4)`,
   room: `INSERT INTO room VALUES ('room', 'race', 'private', '${'2'.repeat(64)}', 1)`,
   result: `INSERT INTO result (room_id, athlete_id, finish_ms, flags) VALUES ('room', 'a', 1000, 0)`,
@@ -1001,6 +1003,80 @@ describe('the migrations (#769)', () => {
     } finally {
       undone.close();
     }
+  });
+
+  it('gives 0079’s records of sign-ins their own two tables, which take a key of the same account alone, the fixed words and two capital letters, and nothing shaped like an address; undone, both are gone (#5122)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0079-sign-in-records');
+    const made = openDatabase(path);
+    try {
+      made.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active'), ('b', 'B', 1, 'active')`);
+      made.exec(`INSERT INTO device_key (public_key, athlete_id, added_at)
+        VALUES ('key-a', 'a', 2), ('key-b', 'b', 2)`);
+      const columns = (table: string) =>
+        made
+          .prepare(`SELECT name FROM pragma_table_info('${table}')`)
+          .all()
+          .map((row) => (row as { name: string }).name);
+      expect(columns('sign_in')).toEqual([
+        'id',
+        'athlete_id',
+        'at',
+        'kind',
+        'why',
+        'device_key',
+        'device_kind',
+        'country',
+      ]);
+      expect(columns('sign_in_count')).toEqual(['hour', 'reason', 'count']);
+      // Every key held before is one that is not waiting for its first full session.
+      expect(made.prepare('SELECT DISTINCT only_way_out AS waits FROM device_key').all()).toEqual([
+        { waits: 0 },
+      ]);
+      expect(() => made.exec('UPDATE device_key SET only_way_out = 2')).toThrow(
+        /constraint failed/,
+      );
+      const signIn = (values: string) =>
+        made.exec(`INSERT INTO sign_in (athlete_id, at, kind, why, device_key, device_kind, country)
+          VALUES (${values})`);
+      signIn(`'a', 5, 'known_device', NULL, 'key-a', 'browser', 'GB'`);
+      signIn(`'a', 5, 'refused', 'suspended', 'key-a', 'unknown', 'unknown'`);
+      for (const wrong of [
+        `'a', 5, 'seen', NULL, 'key-a', 'browser', 'GB'`,
+        `'a', 5, 'refused', NULL, 'key-a', 'browser', 'GB'`,
+        `'a', 5, 'renewed', 'suspended', 'key-a', 'browser', 'GB'`,
+        `'a', 5, 'refused', 'because', 'key-a', 'browser', 'GB'`,
+        `'a', 5, 'renewed', NULL, 'key-a', 'Firefox', 'GB'`,
+        `'a', 5, 'renewed', NULL, 'key-a', 'browser', 'gb'`,
+        `'a', 5, 'renewed', NULL, 'key-a', 'browser', 'GBR'`,
+        `'a', 5, 'renewed', NULL, 'key-a', 'browser', '203.0.113.7'`,
+        `'a', 5, 'renewed', NULL, 'key-a', 'browser', 'GB' || char(0) || '203.0.113.7'`,
+        `'a', 5, 'renewed', NULL, 'key-b', 'browser', 'GB'`,
+      ]) {
+        expect(() => signIn(wrong), wrong).toThrow(/constraint failed/);
+      }
+      made.exec(`INSERT INTO sign_in_count (hour, reason, count) VALUES (7200, 'challenge', 1)`);
+      for (const wrong of [
+        `7201, 'challenge', 1`,
+        `7200, '203.0.113.7', 1`,
+        `3600, 'challenge', 0`,
+      ]) {
+        expect(
+          () => made.exec(`INSERT INTO sign_in_count (hour, reason, count) VALUES (${wrong})`),
+          wrong,
+        ).toThrow(/constraint failed/);
+      }
+    } finally {
+      made.close();
+    }
+    const { schema } = snapshot(path);
+    const before = await freshPath();
+    await migratedThrough(before, '0078-erased-report-figures');
+    const others = snapshot(before).schema;
+    expect(others.length).toBeLessThan(schema.length);
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path).schema).toEqual(others);
   });
 
   it('widens 0063’s account-change log to take a username change, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#3931)', async () => {

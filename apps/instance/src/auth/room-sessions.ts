@@ -49,6 +49,8 @@ export interface RoomSessions {
   seated(socketId: string): void;
   /** `socketId` is gone. */
   left(socketId: string): void;
+  /** Every session a connection here was let in with, run out or not: its row has to stay (#5122). */
+  held(): readonly string[];
   /** Closes each connection whose session has ended. One pass at a time; it never rejects. */
   check(rooms: RoomConnections): Promise<void>;
 }
@@ -119,6 +121,7 @@ export function createRoomSessions(options: {
       admitted.delete(socketId);
       inRooms.delete(socketId);
     },
+    held: () => [...new Set([...admitted.values(), ...inRooms.values()])],
     check: (rooms) =>
       (passing ??= pass(rooms).finally(() => {
         passing = undefined;

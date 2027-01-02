@@ -94,6 +94,7 @@ import * as adminReadAccount from './0075-admin-read-account.ts';
 import * as accountChangeOperator from './0076-account-change-operator.ts';
 import * as hostedAiEstimated from './0077-hosted-ai-estimated.ts';
 import * as erasedReportFigures from './0078-erased-report-figures.ts';
+import * as signInRecords from './0079-sign-in-records.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -180,4 +181,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0076-account-change-operator': accountChangeOperator,
   '0077-hosted-ai-estimated': hostedAiEstimated,
   '0078-erased-report-figures': erasedReportFigures,
+  '0079-sign-in-records': signInRecords,
 };

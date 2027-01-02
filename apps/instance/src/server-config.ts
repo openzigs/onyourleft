@@ -42,6 +42,7 @@ export interface RawServerConfig {
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
   readonly adminRiderPages?: string | undefined;
+  readonly signInRecords?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
   readonly offBoxSeparate?: string | undefined;
@@ -149,6 +150,12 @@ export interface ServerConfig {
    * {@link adminPages} and never stands in for it: with those off, nothing.
    */
   readonly adminRiderPages: boolean;
+  /**
+   * A record of each sign-in, kept 90 days (#5122, ADR 0130 D-3, D-9): OFF
+   * unless the operator sets `OYL_INSTANCE_SIGN_IN_RECORDS=on`. It turns no
+   * page on, and no page turns it on.
+   */
+  readonly signInRecords: boolean;
   /**
    * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
    * operator says so. On, the instance refuses every classical (`v: 1`)
@@ -340,6 +347,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
   const adminRiderPages = onOff(raw.adminRiderPages, 'OYL_INSTANCE_ADMIN_RIDER_PAGES', problems);
+  const signInRecords = onOff(raw.signInRecords, 'OYL_INSTANCE_SIGN_IN_RECORDS', problems);
   const sealedRefuseV1 = onOff(
     raw.sealedRefuseV1,
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
@@ -529,6 +537,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       tunnelReadyUrl,
       adminPages,
       adminRiderPages,
+      signInRecords,
       sealedRefuseV1,
       refuseHostedReplans,
       offBoxSeparate,

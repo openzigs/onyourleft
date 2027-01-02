@@ -1007,3 +1007,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   an entry and its read, a withdrawn consent, the owner's own account, and that a decision with a passkey check of its own does not wait
   for the one reading needs. **Accepted** by the maintainer on 2026-12-31. The rest of those parts stands.
   This entry only points there. The body above is not edited.
+- **2027-01-01** — **[ADR 0133](0133-the-way-out-is-recorded-once-an-hour-and-is-no-first-sign-in.md) changes two
+  parts of D-3** ([#5122](https://github.com/openzigs/onyourleft/issues/5122)): how often a suspended account's way
+  out is recorded, and that it is not a device's first sign-in. **Accepted** on that date. The rest of D-3 stands. This
+  entry only points there. The body above is not edited.
