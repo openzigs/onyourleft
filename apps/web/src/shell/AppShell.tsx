@@ -1076,6 +1076,11 @@ function viewFor(
           routingGraph={props.routingGraph}
           maskedWords={props.maskedWords}
           calorieInputs={props.calorieInputs}
+          // #5305: no download for the picture of the rider while a ride is on.
+          rideInProgress={() => {
+            const phase = props.rideController?.getSnapshot().phase;
+            return phase !== undefined && rideInProgress(phase);
+          }}
           riderText={props.riderText}
           workoutGoals={props.workoutGoals}
           soundOutput={props.soundOutput}

@@ -982,10 +982,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         §`pictureStays`, asked of measured heights and never of
                         a width): `import()`ed when it comes into view, drawn only when something changed, one
                         graphics context given back on leaving. ⚠️ In a browser
-                        it draws the STANDARD rider and asks for no realistic
-                        file: that set is a ride's download (ADR 0026 D-7), and
-                        one body's file would tell its host the sex chosen
-                        (ADR 0123 D-8)
+                        it DOWNLOADS the realistic rider (#5305): every body's
+                        file together, whoever is chosen, since one alone would
+                        tell the page's host the sex chosen (ADR 0123 D-8);
+                        never during a ride, nor with that world off
     src/workout/        the workout control loop (#14) — the one place the
                         player's decisions meet a trainer's control point,
                         driven end to end against the #44 simulator; and

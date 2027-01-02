@@ -18,7 +18,7 @@
  * names what it cut off. What makes room depends on the run, so the warning
  * says where that is written and not how: a part's spec files are drawn again,
  * and the game run is one file whose time is its loads' (#4808;
- * docs/agents/ci.md §4c §"Six browser shards — #4797").
+ * docs/agents/ci.md §4c §"Seven browser shards — #5305").
  *
  * The duration is Playwright's own, the figure of its `passed (…)` line, and
  * the stop is the run's `globalTimeout` as the command line left it

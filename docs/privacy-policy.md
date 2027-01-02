@@ -379,7 +379,9 @@ the file's name. **Some names show what you do in the app or what you chose:**
   ride.
 - **The paint on your bicycle**, which you choose in Settings.
 - **That you use one of three things**: the realistic world, the side camera's analysis in this
-  browser, or routes that follow roads. The app asks for the files of each when you use it.
+  browser, or routes that follow roads. The app asks for the files of each when you use it. It also asks
+  for a few of the realistic world's files when you look at the picture of your rider in Settings, unless
+  you have turned that world off. Which rider you chose does not change what it asks for.
 - **Which parts of the app you open**, until your browser has a copy of its own.
 
 No name holds anything you typed, where you are, or a number from a sensor. **The app never sends its

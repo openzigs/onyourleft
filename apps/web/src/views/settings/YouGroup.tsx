@@ -781,6 +781,7 @@ export type YouGroupProps = Pick<
   | 'riderBody'
   | 'onRiderBodyChange'
   | 'calorieInputs'
+  | 'rideInProgress'
 >;
 
 /** Settings → You: Units, Your weight, Your rider, Your kit, Your bicycle, the calorie estimate's inputs, Your thresholds. */
@@ -801,6 +802,7 @@ export function YouGroup({
   riderBody,
   onRiderBodyChange,
   calorieInputs,
+  rideInProgress,
 }: YouGroupProps): JSX.Element {
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
 
@@ -937,7 +939,12 @@ export function YouGroup({
       />
 
       {/* #5170: the rider as these choices dress them, in view while they are made. */}
-      <RiderPreview body={riderBody} kit={kitColour} paint={bicyclePaint}>
+      <RiderPreview
+        body={riderBody}
+        kit={kitColour}
+        paint={bicyclePaint}
+        rideInProgress={rideInProgress}
+      >
         {/*
           #2839, and the owner's ruling of 2026-11-20: the rider's one Female /
           Male choice, which is both the rider drawn and the calorie estimate's

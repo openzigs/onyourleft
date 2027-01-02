@@ -42,17 +42,30 @@ export interface RiderPreviewPicture {
   readonly destroy: () => void;
 }
 
+/** What decides the world the picture is drawn in. */
+export interface PreviewSituation {
+  /** An installed app, whose realistic files are inside it. */
+  readonly inShell: boolean;
+  /** The realistic world is on in Settings. */
+  readonly realisticChosen: boolean;
+  /** A ride is being recorded, or is paused. */
+  readonly riding: boolean;
+}
+
 /**
- * The world the picture is drawn in: the realistic one only where a ride
- * would be, and only in an installed app, whose files are inside it.
+ * The world the picture is drawn in: the one a ride would be.
  *
- * ⚠️ **Never in a browser**, where the realistic set comes from a host when a
- * ride starts (ADR 0026 D-7): opening Settings would be a new download, and
- * asking for one body's file would tell that host which one was chosen, which
- * also sets the calorie estimate's sex (ADR 0123 D-8).
+ * ⚠️ **In a browser that is a download** (#5305, ADR 0026 D-7), so it never
+ * begins during a ride. Which files it asks for is `three-renderer.ts`
+ * §`RiderPreviewModels`: every body's, so that the page's host cannot tell
+ * which one was chosen (ADR 0123 D-8).
  */
-export function previewWorld(inShell: boolean, realisticChosen: boolean): RiderPreviewWorld {
-  return inShell && realisticChosen ? 'realistic' : 'stylised';
+export function previewWorld({
+  inShell,
+  realisticChosen,
+  riding,
+}: PreviewSituation): RiderPreviewWorld {
+  return realisticChosen && (inShell || !riding) ? 'realistic' : 'stylised';
 }
 
 /**

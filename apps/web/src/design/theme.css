@@ -3909,6 +3909,7 @@ a.oyl-button {
 }
 
 .oyl-rider-look__picture {
+  container: oyl-rider-picture / inline-size;
   margin: 0;
   border-bottom: 1px solid var(--oyl-color-border);
   background: var(--oyl-color-surface-raised);
@@ -3917,8 +3918,7 @@ a.oyl-button {
 .oyl-rider-look__stage {
   position: relative;
   display: grid;
-  grid-template: var(--oyl-rider-look-picture) auto / auto auto;
-  justify-content: stretch;
+  grid-template: minmax(5rem, 1fr) auto auto / minmax(0, 1fr);
   border-radius: var(--oyl-radius-card);
   overflow: hidden;
   /*
@@ -3929,17 +3929,31 @@ a.oyl-button {
 }
 
 /*
+ * How tall the picture is, whatever is drawn in it. The note that the realistic
+ * rider could not be loaded is the second row, laid out before it is known to be
+ * wanted (#5305). Until it is, the picture has both rows; then it is as much
+ * shorter as the note is tall, and nothing under it moves. Where large text
+ * makes the note too tall for that, the two rows are taller from the start.
+ */
+.oyl-rider-look__stage::before {
+  content: '';
+  grid-area: 1 / 1 / 3 / -1;
+  block-size: var(--oyl-rider-look-picture);
+}
+
+/*
  * A finger across it turns the rider, and one up or down it still scrolls the
- * page. It asks for no width: drawing gives a canvas new pixels, and it asked
- * the grid for the width that their height and width together give it at this
- * height, so the buttons' columns moved.
+ * page. It asks for no width and no height: drawing gives a canvas new pixels,
+ * and it asked the grid for the width that their height and width together give
+ * it at this height, so the buttons' columns moved.
  */
 .oyl-rider-look__stage > canvas {
   display: block;
-  grid-area: 1 / 1 / auto / -1;
+  grid-area: 1 / 1 / 3 / -1;
   inline-size: 0;
   min-inline-size: 100%;
-  block-size: 100%;
+  block-size: 0;
+  min-block-size: 100%;
   cursor: grab;
   touch-action: pan-y;
 }
@@ -3948,35 +3962,99 @@ a.oyl-button {
   cursor: grabbing;
 }
 
-/* Under the wheels: nowhere in a square picture is clear of the rider's head. */
-.oyl-rider-look__stage > .oyl-button {
-  justify-self: start;
-  margin: 0 var(--oyl-space-sm) var(--oyl-space-sm);
-  padding-inline: var(--oyl-space-sm);
+.oyl-rider-look[data-oyl-rider-failed='true'] .oyl-rider-look__stage > canvas {
+  grid-row: 1;
 }
 
-.oyl-rider-look__stage > .oyl-button + .oyl-button {
-  justify-self: end;
+/* The note's room, and the note in it: one place, so that the one is as tall as the other. */
+.oyl-rider-look__room,
+.oyl-rider-look__failed {
+  grid-area: 2 / 1 / auto / -1;
+  padding: 0 var(--oyl-space-sm) var(--oyl-space-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The live region it is said in, which is over the picture while it is empty. */
+.oyl-rider-look__failed:empty {
+  pointer-events: none;
+}
+
+:is(.oyl-rider-look__room, .oyl-rider-look__failed) > .oyl-status {
+  margin: 0;
+}
+
+/* A window this short has room for a picture that stays, or for the note at its full size: not both. */
+@media (max-height: 36rem) {
+  .oyl-rider-look__room,
+  .oyl-rider-look__failed {
+    padding: 0;
+  }
+
+  :is(.oyl-rider-look__room, .oyl-rider-look__failed) > .oyl-status {
+    padding: var(--oyl-space-xs) var(--oyl-space-sm);
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+  }
+}
+
+/*
+ * A frame this narrow for its text, beside the choices: the note's words have
+ * its whole width, or the longest of them break and the picture is taller than
+ * the page to keep the room.
+ */
+@container oyl-rider-picture (max-width: 15rem) {
+  .oyl-rider-look__room,
+  .oyl-rider-look__failed {
+    padding: 0 0 var(--oyl-space-sm);
+  }
+
+  :is(.oyl-rider-look__room, .oyl-rider-look__failed) > .oyl-status {
+    display: block;
+    padding: var(--oyl-space-xs);
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+  }
+
+  :is(.oyl-rider-look__room, .oyl-rider-look__failed) .oyl-status__glyph {
+    margin-inline-end: var(--oyl-space-xs);
+  }
+}
+
+/* Under the wheels: nowhere in a square picture is clear of the rider's head. */
+.oyl-rider-look__turns {
+  grid-area: 3 / 1 / auto / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--oyl-space-sm);
+  padding: 0 var(--oyl-space-sm) var(--oyl-space-sm);
+}
+
+.oyl-rider-look__turns > .oyl-button {
+  margin: 0;
+  padding-inline: var(--oyl-space-sm);
 }
 
 /* Over the choices the picture is wide and height is dear: the two top corners, which a rider leaves empty. */
 @container oyl-pane (min-width: 16rem) and (max-width: 29.99rem) {
-  .oyl-rider-look__stage > .oyl-button {
+  .oyl-rider-look__turns {
     position: absolute;
-    top: 0;
-    left: 0;
-    margin: var(--oyl-space-sm);
+    /* Of the whole frame: a grid area would be what `inset` is measured from, and the third row is empty here. */
+    grid-area: auto;
+    inset: 0 0 auto;
+    padding: var(--oyl-space-sm);
+    /* Between the two it is the picture that is dragged. */
+    pointer-events: none;
   }
 
-  .oyl-rider-look__stage > .oyl-button + .oyl-button {
-    left: auto;
-    right: 0;
+  .oyl-rider-look__turns > .oyl-button {
+    pointer-events: auto;
   }
 }
 
 /* Where the rider will be, and never over the buttons: they are there already. */
 .oyl-rider-look__loading {
-  grid-area: 1 / 1 / auto / -1;
+  grid-area: 1 / 1 / 3 / -1;
   display: grid;
   place-items: center;
   margin: 0;
@@ -4054,11 +4132,7 @@ a.oyl-button {
     border-bottom: 0;
   }
 
-  .oyl-rider-look__stage {
-    grid-template-rows: auto auto;
-  }
-
-  .oyl-rider-look__stage > canvas {
+  .oyl-rider-look__stage::before {
     block-size: auto;
     max-block-size: var(--oyl-rider-look-picture);
     aspect-ratio: 1;

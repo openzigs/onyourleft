@@ -676,7 +676,8 @@ export const REALISTIC_RIDER = 'rider.glb';
  * §`loadRealisticWorld`), so a ride with none downloads and holds what it did.
  * ⚠️ Except in the copy that opens in a browser (#5059), where every realistic
  * ride downloads it, so that its host cannot tell which rider was chosen
- * (`three-renderer.ts` §`holdEveryOtherBody`).
+ * (`three-renderer.ts` §`holdEveryOtherBody`); and in any browser the picture
+ * of the rider in Settings does too (#5305, §`RiderPreviewModels`).
  */
 export const REALISTIC_RIDER_FEMALE = 'rider_female.glb';
 
@@ -1276,6 +1277,13 @@ export function realisticWorldNotice(
  * not said one way in one place and another way in the other.
  */
 export const REALISTIC_DOWNLOAD_SIZE_TEXT = 'about 33 MB';
+
+/**
+ * How much of it a browser downloads for the picture of the rider in Settings
+ * (#5305), where a sentence starts with it. `rider-preview.test.ts` holds it to
+ * the files that picture asks for.
+ */
+export const REALISTIC_RIDER_DOWNLOAD_SIZE_TEXT = 'About 6 MB';
 
 /**
  * What a rider who chose the realistic world is told BEFORE a ride, on the
