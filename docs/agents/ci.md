@@ -4015,7 +4015,8 @@ on a Xeon 8370C with 685 cases passed, 57 not run and none failed (merge-queue r
 `rider-preview` out of the queue. **No stop moved**, and nothing left the gate, moved to nightly, is
 skipped or is retried. `playwright test --list --project chromium` over each script's file filters
 gives the same 3 725 titles before and after, compared sorted without the file's name (53 are in a
-new file), and they are the whole `chromium` project.
+new file), and they are the whole `chromium` project. (`main`, merged in after the readings below,
+adds one to `admin-passkeys` in `browser-3`: 507 there, 3 726 in all.)
 
 **Before**, each part's `chromium` run on the two slowest CPUs, over 22 merge-queue runs from
 53200932083 to 53230994622 (132 jobs):
