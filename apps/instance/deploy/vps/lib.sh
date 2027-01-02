@@ -449,7 +449,7 @@ VPS_B2_HIDDEN_DAYS=21
 # deploy.sh keeps the last three pre-deploy/ snapshots by count, however old;
 # restic.sh backup, every 6 hours from its timer, removes one this many days
 # after the deploy that took it (the time in its name). The box's own disk is
-# copied by the provider's daily disk backup, which must keep images by age, 7
+# copied by the provider's automatic disk backup, which must keep images by age, 7
 # days or fewer (docs/self-hosting/vps.md section 8): one that keeps 7 images
 # by count, and skips a day, holds the oldest for longer. So data erased from
 # the instance after a deploy is on the box, or in a disk image of it, for at

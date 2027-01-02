@@ -204,10 +204,10 @@ describe('the people the file holds — #5034, ADR 0121', () => {
         ({ kind }) => kind !== PersonKind.headCard && kind !== PersonKind.bodyCard,
       );
       expect(own.length, body.name).toBeGreaterThan(1_000);
-      for (const { uv } of own) {
-        expect(Math.floor(uv[0] * 4), body.name).toBe(column);
-        expect(Math.floor(uv[1] * 4), body.name).toBe(row);
-      }
+      // Each tile once, and not two assertions a corner: those took most of the
+      // five seconds a case has on a busy runner.
+      const tiles = new Set(own.map(({ uv }) => uv.map((at) => Math.floor(at * 4)).join()));
+      expect([...tiles], body.name).toEqual([`${String(column)},${String(row)}`]);
     });
   });
 
