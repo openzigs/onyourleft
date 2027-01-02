@@ -1007,3 +1007,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   an entry and its read, a withdrawn consent, the owner's own account, and that a decision with a passkey check of its own does not wait
   for the one reading needs. **Accepted** by the maintainer on 2026-12-31. The rest of those parts stands.
   This entry only points there. The body above is not edited.
+- **2027-01-01** — **Two details of D-3 changed in the reviews of
+  [#5310](https://github.com/openzigs/onyourleft/pull/5310)**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). **A `way_out` row is now limited too**: the first of a
+  device in an hour is written, and past that only the hourly count grows, as it does for a refusal. D-3 says that
+  nothing drops a `way_out` row. What it protects stands: a new account and a new device are always written. And
+  **a way out is not the first session of a device.** A device let in by a code that has only ever used the way out
+  is recorded as `new_device`, `recovery_code` or `mailed_code` at its first full session, and one mark on the
+  device key, kept only while the records are on, remembers that. The rest of D-3 stands. The body above is not
+  edited.

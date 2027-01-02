@@ -273,7 +273,161 @@ describe('one record for each sign-in (#5122, ADR 0130 D-3)', () => {
   });
 });
 
+describe('a device whose first session is the way out is still new (ADR 0130 D-3)', () => {
+  it.each(['new_device', 'recovery_code', 'mailed_code'] as const)(
+    'says %s at its first full session, once the suspension is lifted',
+    async (kind) => {
+      const owner = await testDevice();
+      const w = await start({ moderators: { owner: owner.publicKey }, emailRecovery: true });
+      const first = await rider(w);
+      if (kind === 'mailed_code') {
+        await w.call('POST', '/v1/auth/recovery-email', {
+          token: first.token,
+          body: { address: 'anna@example.org' },
+        });
+        await w.call('POST', '/v1/auth/recovery-email/confirm', {
+          token: first.token,
+          body: { token: w.confirmations.at(-1)?.token },
+        });
+        w.clock.ms += (RECOVERY_ADDRESS_HOLD_SECONDS + 60) * 1000;
+      }
+      const moderate = async (what: 'suspend' | 'unsuspend') => {
+        const token = (await signIn(w, owner)).body.sessionToken as string;
+        const answer = await w.call('POST', `/v1/moderation/athletes/${first.athleteId}/${what}`, {
+          token,
+          body: {
+            reason: 'Repeated abuse.',
+            ...(what === 'suspend' ? { statement: TEST_STATEMENT } : {}),
+          },
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      };
+      let device: TestDevice;
+      if (kind === 'new_device') {
+        // A suspended account mints no link code: the device was linked before.
+        device = await link(w, first.token);
+        await moderate('suspend');
+      } else {
+        await moderate('suspend');
+        if (kind === 'mailed_code') {
+          await w.call('POST', '/v1/auth/recover/email', { body: { address: 'anna@example.org' } });
+        }
+        device = await recover(
+          w,
+          kind === 'mailed_code'
+            ? { emailToken: w.mail.at(-1)?.token as string }
+            : { recoveryCode: first.recoveryCodes[0] as string },
+        );
+      }
+      for (let each = 0; each < 2; each += 1) {
+        const out = await signIn(w, device, {}, { path: '/v1/auth/leave-session' });
+        expect(out.status, JSON.stringify(out.body)).toBe(200);
+        w.clock.ms += HOUR * 1000;
+      }
+      await moderate('unsuspend');
+      // Said to be a renewal by an app that hides, and then a renewal.
+      await signIn(w, device, { renew: true });
+      await signIn(w, device, { renew: true });
+      const of = (key: string) =>
+        rows(w)
+          .filter((row) => row.device_key === key)
+          .map((row) => row.kind);
+      expect(of(device.publicKey)).toEqual(['way_out', 'way_out', kind, 'renewed']);
+    },
+  );
+
+  it('and a device that had signed in before is known after it', async () => {
+    const owner = await testDevice();
+    const w = await start({ moderators: { owner: owner.publicKey } });
+    const first = await rider(w);
+    const second = await link(w, first.token);
+    await signIn(w, second);
+    const moderate = async (what: 'suspend' | 'unsuspend', body: Record<string, unknown>) => {
+      const token = (await signIn(w, owner)).body.sessionToken as string;
+      const answer = await w.call('POST', `/v1/moderation/athletes/${first.athleteId}/${what}`, {
+        token,
+        body: { reason: 'Repeated abuse.', ...body },
+      });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    };
+    await moderate('suspend', { statement: TEST_STATEMENT });
+    await signIn(w, second, {}, { path: '/v1/auth/leave-session' });
+    await moderate('unsuspend', {});
+    await signIn(w, second);
+    expect(
+      rows(w)
+        .filter((row) => row.device_key === second.publicKey)
+        .map((row) => row.kind),
+    ).toEqual(['new_device', 'way_out', 'known_device']);
+  });
+});
+
+describe('a new account and the record of it are one write (#5122)', () => {
+  const refusing = (w: IdentityInstance, sql: string): void => {
+    const file = openDatabase(w.path);
+    try {
+      file.exec(sql);
+    } finally {
+      file.close();
+    }
+  };
+
+  it('makes no account whose record cannot be written, and the same device gets its recovery codes the next time', async () => {
+    const w = await start();
+    refusing(
+      w,
+      `create trigger full before insert on sign_in begin select raise(abort, 'full'); end`,
+    );
+    const device = await testDevice();
+    expect((await signIn(w, device)).status).toBe(500);
+    for (const table of ['athlete', 'device_key', 'recovery_code', 'session', 'sign_in']) {
+      expect(rows(w, `select * from ${table}`), table).toEqual([]);
+    }
+    refusing(w, 'drop trigger full');
+    const { status, body } = await signIn(w, device);
+    expect(status).toBe(200);
+    expect(body.registered).toBe(true);
+    expect(body.recoveryCodes).not.toHaveLength(0);
+    expect(kinds(w)).toEqual(['new_account']);
+    expect(
+      (await w.call('GET', '/v1/auth/session', { token: body.sessionToken as string })).status,
+    ).toBe(200);
+  });
+
+  it('says of the device that it has signed in, so that its next sign-in is a known one', async () => {
+    const w = await start({ signInRecords: undefined });
+    await rider(w);
+    expect(rows<{ last_used_at: number }>(w, 'select last_used_at from device_key')).toEqual([
+      { last_used_at: Math.floor(w.clock.ms / 1000) },
+    ]);
+  });
+});
+
 describe('a failure that proves no key belongs to nobody (ADR 0130 D-3)', () => {
+  it('is refused as before when it cannot be counted, and the log has the name of the error alone', async () => {
+    const lines: string[] = [];
+    const w = await start({ registration: 'closed', log: (line: string) => lines.push(line) });
+    const file = openDatabase(w.path);
+    try {
+      file.exec(
+        `create trigger full before insert on sign_in_count begin select raise(abort, 'full 203.0.113.7'); end`,
+      );
+    } finally {
+      file.close();
+    }
+    const stranger = await testDevice();
+    const wrong = await signIn(w, stranger, { signature: '00'.repeat(64) });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body).toMatchObject({ error: { code: 'bad_signature' } });
+    expect((await signIn(w, stranger)).status, 'closed').toBe(403);
+    expect((await signIn(w, stranger, { renew: true })).status, 'unknown').toBe(401);
+    expect(counts(w)).toEqual([]);
+    const said = lines.filter((line) => line.includes('sign-in-not-counted'));
+    expect(said.map((line) => JSON.parse(line) as unknown)).toEqual(
+      Array.from({ length: 3 }, () => ({ event: 'sign-in-not-counted', error: 'Error' })),
+    );
+  });
+
   it('is one number an hour for each fixed reason, with no key, name, country or address', async () => {
     const w = await start({ registration: 'closed' });
     const stranger = await testDevice();
@@ -349,6 +503,32 @@ describe('a flood is bounded and hides nothing (ADR 0130 D-3)', () => {
       athlete_id: first.athleteId,
       kind: 'known_device',
     });
+  });
+
+  it('writes the first way out of a device in an hour, and counts the rest', async () => {
+    const owner = await testDevice();
+    const w = await start({ moderators: { owner: owner.publicKey } });
+    const ownerToken = (await signIn(w, owner)).body.sessionToken as string;
+    const first = await rider(w);
+    const second = await link(w, first.token);
+    const suspended = await w.call('POST', `/v1/moderation/athletes/${first.athleteId}/suspend`, {
+      token: ownerToken,
+      body: { reason: 'Repeated abuse.', statement: TEST_STATEMENT },
+    });
+    expect(suspended.status, JSON.stringify(suspended.body)).toBe(200);
+    const out = async (device: TestDevice) =>
+      expect((await signIn(w, device, {}, { path: '/v1/auth/leave-session' })).status).toBe(200);
+    for (let each = 0; each < 3; each += 1) await out(first.device);
+    await out(second);
+    const wayOuts = () =>
+      rows(w)
+        .filter((row) => row.kind === 'way_out')
+        .map((row) => row.device_key);
+    expect(wayOuts()).toEqual([first.device.publicKey, second.publicKey]);
+    expect(counts(w)).toEqual([['past_limit', 2]]);
+    w.clock.ms += HOUR * 1000;
+    await out(first.device);
+    expect(wayOuts()).toHaveLength(3);
   });
 
   it('writes one refusal an hour for each account and reason', async () => {

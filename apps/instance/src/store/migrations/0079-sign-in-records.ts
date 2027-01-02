@@ -15,7 +15,11 @@
  * - `sign_in_count` names no account, key, country or address: a failure that
  *   proves no key belongs to nobody.
  *
- * Both are cleared after 90 days (`sign-ins.ts` §`clearSignIns`), so `down`
+ * And **`device_key.only_way_out`**: 1 while the way out of a suspended account
+ * is all the key has signed in to. `last_used_at` has moved by then, and without
+ * this the first full session of a new device would not be said to be one.
+ *
+ * Both tables are cleared after 90 days (`sign-ins.ts` §`clearSignIns`), so `down`
  * drops them: neither is a log that has to be kept.
  */
 
@@ -45,6 +49,15 @@ const oneOf = (column: string, words: readonly string[]) =>
   sql.raw(`${column} in (${words.map((word) => `'${word}'`).join(', ')})`);
 
 export async function up(db: Kysely<unknown>): Promise<void> {
+  await db.schema
+    .alterTable('device_key')
+    .addColumn('only_way_out', 'integer', (column) =>
+      column
+        .notNull()
+        .defaultTo(0)
+        .check(sql`only_way_out in (0, 1)`),
+    )
+    .execute();
   await db.schema
     .createTable('sign_in')
     .addColumn('id', 'integer', (column) => column.primaryKey().autoIncrement())
@@ -93,4 +106,5 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 export async function down(db: Kysely<unknown>): Promise<void> {
   await db.schema.dropTable('sign_in_count').execute();
   await db.schema.dropTable('sign_in').execute();
+  await db.schema.alterTable('device_key').dropColumn('only_way_out').execute();
 }

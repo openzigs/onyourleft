@@ -139,6 +139,11 @@ export interface DeviceKeyTable {
   readonly revoked_at: number | null;
   /** When the key last signed in (#773). Added by migration 0004. */
   readonly last_used_at: number | null;
+  /**
+   * 1 while a suspended account's way out is all the key has signed in to, so
+   * that its first full session is still a new device's (#5122, migration 0079).
+   */
+  readonly only_way_out: Generated<number>;
 }
 
 /** A signed-in session. */
