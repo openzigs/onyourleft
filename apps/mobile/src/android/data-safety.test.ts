@@ -568,6 +568,11 @@ describe('the declaration filed on Play', () => {
     expect(fitness?.why).toContain('their power and cadence twice a second while they ride in it');
     expect(fitness?.why).toContain('the weight they declare once as they join');
     expect(fitness?.why).toContain('power-to-weight and never watts');
+    // A race shows the flag while it runs, and a group ride shows it to no rider (#5316).
+    expect(fitness?.why).toContain(
+      'how many seconds ahead or behind they are and whether the room’s check on power has flagged them, which a group ride shows to no rider; never their watts or weight',
+    );
+    expect(fitness?.why).toContain('over the race and any plausibility flag');
     expect(DATA_PATHS.find((path) => path.id === 'instance')?.dataTypes).toContain(
       'Health and fitness — fitness info',
     );

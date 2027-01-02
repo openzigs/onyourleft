@@ -46,6 +46,7 @@ export const VERSION_CODES = [
   // `release/0.10.1` (#5081): a fallback, not tagged and not sent out.
   { name: '0.10.1', code: 3, reserved: true },
   { name: '0.11.0', code: 4 },
+  { name: '0.11.1', code: 5 },
 ];
 
 /**
