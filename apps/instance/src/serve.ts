@@ -158,6 +158,7 @@ const server = readServerConfig(
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
     adminRiderPages: process.env.OYL_INSTANCE_ADMIN_RIDER_PAGES,
     signInRecords: process.env.OYL_INSTANCE_SIGN_IN_RECORDS,
+    countryFile: process.env.OYL_INSTANCE_COUNTRY_FILE,
     sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
     refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,
     offBoxSeparate: process.env.OYL_INSTANCE_OFFBOX_SEPARATE,

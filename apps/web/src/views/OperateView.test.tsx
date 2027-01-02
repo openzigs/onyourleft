@@ -386,6 +386,7 @@ describe('the Operate area over a scripted instance — #2603', () => {
     ['accounts_listed', 'Accounts page opened'],
     ['rooms_listed', 'Rooms page opened'],
     ['riders_listed', 'Riders looked up'],
+    ['sign_ins_listed', 'Sign-ins looked up'],
     ['riders_shown', 'Many riders shown in a day'],
     ['rider_opened', 'One rider’s page opened'],
     ['rider_email_shown', 'Email address shown'],

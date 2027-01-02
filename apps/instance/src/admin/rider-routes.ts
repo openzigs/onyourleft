@@ -21,6 +21,7 @@
  * searched for, a name or an id in an error.
  */
 
+import type { CountryFileUse } from '../auth/country-file.ts';
 import { RECOVERY_ADDRESS_HOLD_SECONDS, type Caller } from '../auth/identity.ts';
 import { errorResponse } from '../errors.ts';
 import { ATHLETE_ID } from '../moderation/moderation.ts';
@@ -36,11 +37,16 @@ import {
   type RiderState,
 } from '../store/rider-admin.ts';
 import { CHANGE_REASONS, type RiderChangeOutcome } from '../store/rider-changes.ts';
+import { SIGN_IN_KINDS } from '../store/sign-ins.ts';
+import { SIGN_IN_WHO, type SignInsQuery } from '../store/sign-ins-page.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import { auditQueryOf } from './audit-query.ts';
 
 /** The list of riders, and a search in it. */
 export const RIDERS_DATA_ROUTE = '/admin-data/riders';
+
+/** The sign-ins of riders and to these pages (#5122). */
+export const SIGN_INS_DATA_ROUTE = '/admin-data/sign-ins';
 
 /** One rider, and the same with their email addresses. The id is in the call, never in this path. */
 export const RIDER_DATA_ROUTE = '/admin-data/riders/{id}';
@@ -70,6 +76,15 @@ export class AfterEntryError extends Error {
   override readonly name = 'AfterEntryError';
 }
 
+/** The answer of a look-up whose entry is written. */
+function afterEntry(answer: () => Response): Response {
+  try {
+    return answer();
+  } catch (error) {
+    throw new AfterEntryError(undefined, { cause: error });
+  }
+}
+
 export interface RiderData {
   answer(method: string, path: string, call: RiderCall): Promise<Response>;
 }
@@ -85,6 +100,13 @@ export interface RiderDataOptions {
   readonly idleSeconds: number;
   readonly readCheckSeconds: number;
   readonly consentsInForce: (athleteId: string) => Promise<ConsentsInForce>;
+  /** Whether riders' sign-ins are recorded here now, and which file of countries is in use (#5122). */
+  readonly signIns: () => SignInsKept;
+}
+
+export interface SignInsKept {
+  readonly kept: boolean;
+  readonly countries: CountryFileUse;
 }
 
 /**
@@ -103,6 +125,7 @@ export const isRiderSort = (value: unknown): value is RiderSort =>
 
 const PATHS: ReadonlySet<string> = new Set([
   RIDERS_DATA_ROUTE,
+  SIGN_INS_DATA_ROUTE,
   RIDER_DATA_ROUTE,
   RIDER_EMAIL_DATA_ROUTE,
   RIDER_DECIDE_DATA_ROUTE,
@@ -124,6 +147,27 @@ function queryOf(body: RiderCall['body']): RidersQuery | undefined {
   return { state, sort, search, after };
 }
 
+const isMoment = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** Which sign-ins are asked for, or `undefined` when the call does not ask it rightly. */
+function signInsQueryOf(body: RiderCall['body']): SignInsQuery | undefined {
+  const { from, until, country, after } = body;
+  const kind = body.kind === null ? null : SIGN_IN_KINDS.find((each) => each === body.kind);
+  const who = body.who === null ? null : SIGN_IN_WHO.find((each) => each === body.who);
+  if (kind === undefined || who === undefined) return undefined;
+  if (from !== null && !isMoment(from)) return undefined;
+  if (until !== null && !isMoment(until)) return undefined;
+  if (country !== null && !(typeof country === 'string' && COUNTRY.test(country))) return undefined;
+  const query = { from, until, kind, country, who };
+  if (after === null) return { ...query, after };
+  if (typeof after !== 'object') return undefined;
+  const { at, who: whose, id } = after as Readonly<Record<string, unknown>>;
+  const place = SIGN_IN_WHO.find((each) => each === whose);
+  if (place === undefined || !isMoment(at) || !isMoment(id)) return undefined;
+  return { ...query, after: { at, who: place, id } };
+}
+
 /** The list that goes on, and its row, or `undefined` when the call names neither rightly. */
 function riderQueryOf({ list, before }: RiderCall['body']): RiderQuery | undefined {
   if (list === null && before === null) return null;
@@ -132,6 +176,9 @@ function riderQueryOf({ list, before }: RiderCall['body']): RiderQuery | undefin
   if (!Number.isSafeInteger(before) || before < 1) return undefined;
   return { list: known, before };
 }
+
+/** A country as a record keeps one. */
+const COUNTRY = /^(?:[A-Z]{2}|unknown)$/;
 
 /** A device's key, whole, as the instance keeps one. */
 const DEVICE_KEY = /^[0-9a-f]{64}$/;
@@ -201,16 +248,19 @@ export function createRiderData(options: RiderDataOptions): RiderData {
           if (page === 'ask') return errorResponse('not_found');
           return page === 'gone' ? json({ gone: true }, 410) : json({ readAt: at, ...page });
         }
+        if (path === SIGN_INS_DATA_ROUTE) {
+          const query = signInsQueryOf(body);
+          if (query === undefined) return errorResponse('validation_failed');
+          const page = await store.listSignInsForOwner(lookUp, query);
+          if (page === 'ask') return errorResponse('not_found');
+          return afterEntry(() => json({ readAt: at, ...options.signIns(), ...page }));
+        }
         if (path === AUDIT_DATA_ROUTE) {
           const query = auditQueryOf(body);
           if (query === undefined) return errorResponse('validation_failed');
           const page = await store.readAuditForOwner(lookUp, query);
           if (page === 'ask') return errorResponse('not_found');
-          try {
-            return json({ readAt: at, ...page });
-          } catch (error) {
-            throw new AfterEntryError(undefined, { cause: error });
-          }
+          return afterEntry(() => json({ readAt: at, ...page }));
         }
         const { id } = body;
         if (typeof id !== 'string') return errorResponse('validation_failed');

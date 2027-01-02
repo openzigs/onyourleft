@@ -1081,7 +1081,7 @@ for line in 'has its agreement **dated**' 'its account is set to **zero data ret
   "A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day of each month" \
   "\`OYL_INSTANCE_ADMIN_RIDER_PAGES\` is \`'off'\` in \`apps/instance/deploy/vps/compose.yaml\`" \
   'Turning the admin pages about riders on is a reviewed change to that file' \
-  "\`OYL_INSTANCE_SIGN_IN_RECORDS\` is \`'off'\` in the same file, as it ships." \
+  "\`OYL_INSTANCE_SIGN_IN_RECORDS\` and \`OYL_INSTANCE_COUNTRY_FILE\` are \`'off'\` in the same file, as it ships." \
   'Turning the records of sign-ins on is a reviewed change to that file too'; do
   if grep -qF -- "${line}" <<< "${go_no_go}"; then
     ok "go/no-go: ${line}"

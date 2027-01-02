@@ -83,6 +83,22 @@ describe('readServerConfig (#780, #791)', () => {
     }
   });
 
+  it('has no file of countries unless OYL_INSTANCE_COUNTRY_FILE names one by its whole path (#5122, ADR 0130 D-9)', () => {
+    for (const countryFile of [undefined, '', ' ', 'off', ' OFF ']) {
+      const read = readServerConfig({ signInRecords: 'on', countryFile }, 1);
+      expect(read.ok && read.config.countryFile, String(countryFile)).toBeNull();
+    }
+    const set = readServerConfig({ countryFile: ' /data/countries.csv ' }, 1);
+    expect(set.ok && set.config.countryFile).toBe('/data/countries.csv');
+    expect(set.ok && set.config.signInRecords).toBe(false);
+    for (const countryFile of ['on', 'countries.csv', './countries.csv', 'https://example.org/']) {
+      expect(readServerConfig({ countryFile }, 1), countryFile).toEqual({
+        ok: false,
+        problems: ['OYL_INSTANCE_COUNTRY_FILE must be off or a whole path, from the first /.'],
+      });
+    }
+  });
+
   it('refuses hosted re-plans only when OYL_INSTANCE_REFUSE_HOSTED_REPLANS is the word on (#3992)', () => {
     const unset = readServerConfig({}, 1);
     expect(unset.ok && unset.config.refuseHostedReplans).toBe(false);

@@ -115,6 +115,7 @@ const RIDER_PAGES: readonly string[] = [
   'POST /admin/riders/{id}/end-sessions',
   'POST /admin/riders/{id}/revoke-device',
   'GET /admin/riders/{id}/closed',
+  'GET /admin/sign-ins',
   'GET /admin/audit',
   'POST /admin/audit/search',
 ];
@@ -233,6 +234,7 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   'POST /admin/accounts/refuse': { is: 'change', action: 'registration_refuse', namesARider: true },
   'GET /admin/riders': { is: 'page', namesARider: true },
   'POST /admin/riders/search': { is: 'search' },
+  'GET /admin/sign-ins': { is: 'page', namesARider: true },
   'GET /admin/riders/{id}': { is: 'page', namesARider: true },
   'POST /admin/riders/{id}/email': { is: 'change', action: 'rider_email', namesARider: true },
   'GET /admin/riders/{id}/suspend': { is: 'page', namesARider: true },
@@ -343,7 +345,7 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
       const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
       expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
     }
-    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(17);
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(18);
   });
 
   it('those behind OYL_INSTANCE_ADMIN_RIDER_PAGES are the ones named, each on the admin listener only (ADR 0130 D-2.1, D-2.10)', () => {
@@ -524,6 +526,8 @@ beforeAll(async () => {
         { variable: 'OYL_INSTANCE_SECRET_KEY', file: 'secret-key', text: 'k', generated: false },
       ],
     },
+    // #5122: a rider's sign-in is there to be named on the Sign-ins page.
+    signInRecords: {},
     registration: 'approval',
     config: { registration: 'approval' },
     operateRooms: router,
@@ -1206,6 +1210,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
     expect(await shown('/admin/rooms')).toContain(HOST_NAME);
     if (RIDER_PAGES_ON && where === 'loopback') {
       expect(await shown('/admin/riders')).toContain(HOST_NAME);
+      expect(await shown('/admin/sign-ins')).toContain(HOST_NAME);
       expect(await shown(`/admin/riders/${everybody.rider.athleteId}`)).toContain(HOST_NAME);
       expect(await shown('/admin/audit')).toContain(HOST_NAME);
     }
@@ -1595,6 +1600,14 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
   /** Each data route, by the name `rider-routes.ts` exports it under, and what a page asks it with. */
   const DATA_CALLS: Readonly<Record<string, (id: string) => Record<string, unknown>>> = {
     RIDERS_DATA_ROUTE: () => ({ state: null, sort: 'newest', search: null, after: null }),
+    SIGN_INS_DATA_ROUTE: () => ({
+      from: null,
+      until: null,
+      kind: null,
+      country: null,
+      who: null,
+      after: null,
+    }),
     RIDER_DATA_ROUTE: (id) => ({ id, list: null, before: null }),
     RIDER_EMAIL_DATA_ROUTE: (id) => ({ id }),
     RIDER_DECIDE_DATA_ROUTE: (id) => ({ id, reportId: null }),
@@ -1622,6 +1635,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
   );
   const ENTRIES = [
     'riders_listed',
+    'sign_ins_listed',
     'rider_opened',
     'rider_email_shown',
     'rider_suspended',
@@ -1647,6 +1661,7 @@ describe('what OYL_INSTANCE_ADMIN_RIDER_PAGES covers beside the pages (#5119, AD
         riderPages: RIDER_PAGES_ON,
         limits: { perAddress: MANY, overall: MANY, stepUpPerSession: MANY },
       },
+      signInRecords: {},
       registration: 'approval',
       config: { registration: 'approval' },
       operateRooms: router,

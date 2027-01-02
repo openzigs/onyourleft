@@ -88,17 +88,18 @@ describe('deploy/home/compose.yaml — registration (#775)', () => {
 });
 
 describe('deploy/home/compose.yaml — the admin pages about riders, and the records of sign-ins (#5122, ADR 0130 D-9)', () => {
-  it.each(['OYL_INSTANCE_ADMIN_RIDER_PAGES', 'OYL_INSTANCE_SIGN_IN_RECORDS'])(
-    'takes %s from .env, and its template names it, off',
-    (name) => {
-      expect(setting(name)).toBe(`\${${name}:-off}`);
-      const example = readFileSync(
-        new URL('../deploy/home/instance.env.example', import.meta.url),
-        'utf8',
-      );
-      expect(example.match(new RegExp(`^${name}=.*$`, 'gm'))).toEqual([`${name}=off`]);
-    },
-  );
+  it.each([
+    'OYL_INSTANCE_ADMIN_RIDER_PAGES',
+    'OYL_INSTANCE_SIGN_IN_RECORDS',
+    'OYL_INSTANCE_COUNTRY_FILE',
+  ])('takes %s from .env, and its template names it, off', (name) => {
+    expect(setting(name)).toBe(`\${${name}:-off}`);
+    const example = readFileSync(
+      new URL('../deploy/home/instance.env.example', import.meta.url),
+      'utf8',
+    );
+    expect(example.match(new RegExp(`^${name}=.*$`, 'gm'))).toEqual([`${name}=off`]);
+  });
 });
 
 /** Every fixed address a service has, one per network it is on, as compose reads them. */

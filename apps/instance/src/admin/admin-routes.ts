@@ -127,6 +127,8 @@ export const ADMIN_SECTIONS = [
   'Accounts',
   // #5119 (ADR 0130 D-7): linked on the admin listener only, and only with its switch on.
   'Riders',
+  // #5122: on the same terms.
+  'Sign-ins',
   'Backups',
   'AI backend',
   'Rooms',
@@ -267,6 +269,16 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     riderPages: true,
     fromPagesOnly: true,
     byItself: true,
+  },
+  // #5122 (ADR 0130 D-7): the filter is in its address, and never an account.
+  {
+    path: '/admin/sign-ins',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'riders',
+    section: 'Sign-ins',
+    loopbackOnly: true,
+    riderPages: true,
   },
   // #5123 (ADR 0130 D-7): both logs as one list, and its filters and search, which change nothing.
   {
