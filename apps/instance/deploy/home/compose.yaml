@@ -83,6 +83,8 @@ services:
       OYL_INSTANCE_ADMIN_RIDER_PAGES: ${OYL_INSTANCE_ADMIN_RIDER_PAGES:-off}
       # #5122: a record of each sign-in, kept 90 days, off unless .env says on.
       OYL_INSTANCE_SIGN_IN_RECORDS: ${OYL_INSTANCE_SIGN_IN_RECORDS:-off}
+      # And the file a sign-in's country is looked up in, none unless .env names one.
+      OYL_INSTANCE_COUNTRY_FILE: ${OYL_INSTANCE_COUNTRY_FILE:-off}
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # #3992: refuse every re-plan on a hosted AI service, off unless .env says on.

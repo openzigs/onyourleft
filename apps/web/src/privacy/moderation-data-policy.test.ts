@@ -98,6 +98,16 @@ describe('what moderation keeps, in the table of data (#5174)', () => {
     );
   });
 
+  // `about` in `apps/instance/src/admin/audit-page.ts` names the room of an entry.
+  it('says on both pages that the page with both logs shows the room of a decision (#5123)', () => {
+    const sentence = 'The page that shows both logs also shows which room a decision was about.';
+    // Not between a rider's page and "From there the owner can also suspend",
+    // which would then point at the wrong page.
+    expect(asProse(POLICY)).toContain(`Each is logged. ${sentence}`);
+    // Before "The pages show nothing else of it", which it would contradict after.
+    expect(HEALTH_PAGE).toContain(`${sentence} The pages show nothing else of it, except`);
+  });
+
   it('does not say on the health data page that a figure of a room’s check stays', () => {
     expect(HEALTH_PAGE).toContain(
       'One of them can hold a health figure if somebody wrote it there. The only copies',
@@ -156,7 +166,7 @@ describe('what the admin pages show the owner (#5119, ADR 0130 D-11)', () => {
   it('says in the same paragraph what the owner can do to an account from there, and that each is logged', () => {
     // Straight after a rider's page, so that "From there" is that page.
     expect(asProse(POLICY)).toContain(
-      "A rider's page also shows which room a report or decision came from, and says when a room reported them because a riding figure looked implausible, without the figure. From there the owner can also suspend your account or lift that, end its sign-ins, or revoke one of its devices. Each is logged. When the owner looks riders up",
+      "A rider's page also shows which room a report or decision came from, and says when a room reported them because a riding figure looked implausible, without the figure. From there the owner can also suspend your account or lift that, end its sign-ins, or revoke one of its devices. Each is logged. The page that shows both logs also shows which room a decision was about. When the owner looks riders up",
     );
   });
 

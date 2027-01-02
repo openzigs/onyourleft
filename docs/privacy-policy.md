@@ -602,7 +602,8 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
   somebody wrote about one in a report, an appeal or a decision. A rider's page also shows which
   room a report or decision came from, and says when a room reported them because a riding figure
   looked implausible, without the figure. From there the owner can also suspend your account or lift
-  that, end its sign-ins, or revoke one of its devices. Each is logged. **When the owner looks
+  that, end its sign-ins, or revoke one of its devices. Each is logged. The page that shows both logs
+  also shows which room a decision was about. **When the owner looks
   riders up on the server's admin pages, that is logged**: when, which list or which rider's page,
   how many names it showed, whether a list was searched or narrowed, and each time an email address
   was shown, but never the words that were looked for. An entry about a list does not say who was on

@@ -246,12 +246,14 @@ import {
 } from './rider-changes.ts';
 import { riderPath, type Closing } from './rider-closing.ts';
 import { ridersBody, type RidersView } from './rider-pages.ts';
-import { auditBody, AUDIT_HEADING, type AuditView } from './audit-page.ts';
+import { auditBody, AUDIT_HEADING } from './audit-page.ts';
 import { auditAsked, auditPath, auditQueryOf, type AuditAsked } from './audit-query.ts';
+import { signInsAsked, signInsBody, type SignInsShown } from './sign-ins-page.ts';
 import {
   AfterEntryError,
   AUDIT_DATA_ROUTE,
   createRiderData,
+  SIGN_INS_DATA_ROUTE,
   isRiderSort,
   isRiderState,
   RIDER_DATA_ROUTE,
@@ -458,6 +460,8 @@ export interface AdminOptions {
   readonly kitSecrets?: readonly SecretFromFile[];
   /** Whether a rider's consents are for what is in use now (#5119). Absent, there is no AI here, and none is. */
   readonly consentsInForce?: RiderDataOptions['consentsInForce'];
+  /** What the Sign-ins page says is kept here (#5122). Absent, nothing is. */
+  readonly signIns?: RiderDataOptions['signIns'];
 }
 
 export interface Admin {
@@ -2219,6 +2223,34 @@ export function createAdmin(options: AdminOptions): Admin {
       );
     }
 
+    /** Sign-ins (#5122, ADR 0130 D-7): one page of them, through the riders' own seam, as {@link ridersPage} is. */
+    async function signInsPage(
+      view: PageCall,
+      shell: ShellView,
+      session: Session,
+      address: URLSearchParams,
+    ): Promise<Response> {
+      const query = signInsAsked(address);
+      if (query === undefined) {
+        return plainAnswer(
+          {
+            title: 'Not a list of sign-ins',
+            heading: 'There is no such list',
+            text: '<p>This address does not ask for a list this page can show. A day is written like 2026-12-31, and a country is two letters.</p>',
+            next: { path: '/admin/sign-ins', label: 'Go to Sign-ins' },
+          },
+          400,
+        );
+      }
+      return readAndDrawn<Omit<SignInsShown, 'kind'>>(
+        view,
+        session,
+        SIGN_INS_DATA_ROUTE,
+        { ...query },
+        (shown) => shellPage(shell, 'Sign-ins', signInsBody({ query, shown })),
+      );
+    }
+
     /**
      * The Audit log (#5123, ADR 0130 D-7): one page of both logs, read through
      * the riders' own seam. A search is the answer to its form, because its
@@ -2242,41 +2274,54 @@ export function createAdmin(options: AdminOptions): Admin {
         );
       }
       if (form && asked.words === null) return seeOther(auditPath(asked));
-      let wasRead = false;
-      const failed = (error: unknown): AuditView['shown'] => {
-        const isAfter = error instanceof AfterEntryError;
-        view.seam.failed(isAfter ? error.cause : error);
-        return { kind: wasRead || isAfter ? 'not-shown' : 'unreadable' };
-      };
-      // A read that throws changed nothing, its own entry included: the page says so.
-      const answer = await view.seam
-        .riders('POST', AUDIT_DATA_ROUTE, view.client, {
+      const shell = await shellOf('/admin/audit', session);
+      const { csrf } = shell;
+      const owner = view.caller.athleteId;
+      return readAndDrawn<AuditPage & { readonly readAt: number }>(
+        view,
+        session,
+        AUDIT_DATA_ROUTE,
+        { ...asked },
+        (shown) => shellPage(shell, AUDIT_HEADING, auditBody({ csrf, owner, asked, shown })),
+      );
+    }
+
+    /**
+     * A page read through the riders' own seam, and drawn. A read that throws
+     * changed nothing, its own entry included, and the page says so. Once the
+     * entry is written it does not, whatever fails after it.
+     */
+    async function readAndDrawn<Page extends object>(
+      view: PageCall,
+      session: Session,
+      route: string,
+      body: RiderCall['body'],
+      draw: (
+        shown: ({ readonly kind: 'page' } & Page) | { readonly kind: 'unreadable' | 'not-shown' },
+      ) => string,
+    ): Promise<Response> {
+      const without = (kind: 'unreadable' | 'not-shown'): Response =>
+        adminResponse(draw({ kind }), 503, HTML);
+      let answer: Response;
+      try {
+        answer = await view.seam.riders('POST', route, view.client, {
           caller: view.caller,
           outside: view.outside === true,
-          body: { ...asked },
-        })
-        .catch(failed);
-      const isAnswer = answer instanceof Response;
-      if (isAnswer && answer.status === 404) await askIfNeeded(session);
-      const shell = await shellOf('/admin/audit', session);
-      const drawn = (shown: AuditView['shown']): Response =>
-        adminResponse(
-          shellPage(
-            shell,
-            AUDIT_HEADING,
-            auditBody({ csrf: shell.csrf, owner: view.caller.athleteId, asked, shown }),
-          ),
-          shown.kind === 'page' ? 200 : 503,
-          HTML,
-        );
-      if (!isAnswer) return drawn(answer);
-      if (answer.status !== 200) return drawn({ kind: 'unreadable' });
-      wasRead = true;
-      try {
-        const page = (await answer.json()) as AuditPage & { readonly readAt: number };
-        return drawn({ kind: 'page', ...page });
+          body,
+        });
       } catch (error) {
-        return drawn(failed(error));
+        const isAfter = error instanceof AfterEntryError;
+        view.seam.failed(isAfter ? error.cause : error);
+        return without(isAfter ? 'not-shown' : 'unreadable');
+      }
+      if (answer.status === 404) await askIfNeeded(session);
+      if (answer.status !== 200) return without('unreadable');
+      try {
+        const page = (await answer.json()) as Page;
+        return adminResponse(draw({ kind: 'page', ...page }), 200, HTML);
+      } catch (error) {
+        view.seam.failed(error);
+        return without('not-shown');
       }
     }
 
@@ -2314,6 +2359,7 @@ export function createAdmin(options: AdminOptions): Admin {
       const view = { caller: callerOf(owner, session), client, seam, outside };
       if (path === '/admin/riders') return ridersPage(view, session, listAsked(url.searchParams));
       if (path === '/admin/audit') return auditPage(view, session, auditAsked(url.searchParams));
+      if (path === '/admin/sign-ins') return signInsPage(view, shell, session, url.searchParams);
       if (path === '/admin/status')
         return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
@@ -3797,6 +3843,7 @@ export function createAdmin(options: AdminOptions): Admin {
           readCheckSeconds: READ_CHECK_SECONDS,
           consentsInForce:
             options.consentsInForce ?? (() => Promise.resolve({ writeUps: false, tactics: false })),
+          signIns: options.signIns ?? (() => ({ kept: false, countries: 'none' })),
         });
 
   return {

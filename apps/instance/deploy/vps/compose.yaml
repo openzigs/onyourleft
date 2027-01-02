@@ -150,6 +150,8 @@ services:
       # above is, and turned on by a reviewed change once the same words are
       # published: until then nothing of it is kept.
       OYL_INSTANCE_SIGN_IN_RECORDS: 'off'
+      # And the file a sign-in's country is looked up in, on the same terms.
+      OYL_INSTANCE_COUNTRY_FILE: 'off'
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # On, for the alerting piece of #3507 to scrape from inside the box; the

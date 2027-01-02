@@ -36,7 +36,7 @@
 export type Resolver = (hostname: string) => Promise<readonly string[]>;
 
 /** The octets of a dotted-decimal IPv4 address, or `undefined`. */
-function ipv4Octets(text: string): readonly number[] | undefined {
+export function ipv4Octets(text: string): readonly number[] | undefined {
   const parts = text.split('.');
   if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) return undefined;
   const octets = parts.map(Number);
@@ -57,7 +57,7 @@ function ipv4IsLocal(octets: readonly number[]): boolean {
 }
 
 /** An IPv6 address's eight groups as numbers, or `undefined`. */
-function ipv6Groups(text: string): readonly number[] | undefined {
+export function ipv6Groups(text: string): readonly number[] | undefined {
   let address = text.toLowerCase();
   // An embedded IPv4 tail (`::ffff:10.0.0.1`) becomes two groups.
   const tail = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);

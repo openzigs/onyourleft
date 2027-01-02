@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ITEM_KEYS, MESSAGE_FIELDS } from '@onyourleft/protocol';
 
+import { COUNTRY_FILE_PROBLEMS } from './auth/country-file.ts';
 import { startTestInstance, type TestInstance } from './instance-testing.ts';
 import {
   LOGGED_CLOSE_REASONS,
+  LOGGED_FILE_PROBLEMS,
   LOGGED_ITEM_EVENTS,
   LOGGED_ITEM_KEYS,
   logEvent,
@@ -285,6 +287,26 @@ describe('what the instance logs about a request (#767)', () => {
     expect(lines.map((line) => (JSON.parse(line) as { reason: unknown }).reason)).toEqual([
       ...reasons,
     ]);
+  });
+});
+
+describe('the file of countries, in the log (#5122)', () => {
+  it('keeps every problem it can have, and the log’s list is the file’s; and nothing else of it', () => {
+    expect(LOGGED_FILE_PROBLEMS).toEqual(new Set(COUNTRY_FILE_PROBLEMS));
+    const lines: string[] = [];
+    logEvent((line) => lines.push(line), 'country-file', {
+      state: 'refused',
+      problem: '203.0.113.7',
+      path: '/data/countries.csv',
+      rows: -1,
+    });
+    expect(JSON.parse(lines[0] ?? '')).toEqual({
+      event: 'country-file',
+      state: 'refused',
+      problem: REDACTED,
+      path: REDACTED,
+      rows: REDACTED,
+    });
   });
 });
 

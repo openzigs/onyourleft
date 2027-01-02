@@ -116,6 +116,7 @@ import {
   type SignInCount,
   type SignInRecord,
 } from './sign-ins.ts';
+import { signInsPage, type SignInsPage, type SignInsQuery } from './sign-ins-page.ts';
 
 export type { HostedAiCounter, SessionScope, SyncKind } from './schema.ts';
 
@@ -1298,6 +1299,8 @@ export const OPERATOR_ACTIONS = [
   'rider_device_revoked',
   // #5123 (ADR 0130 D-6): the Audit log page, once for each admin session.
   'audit_opened',
+  // #5122 (ADR 0130 D-6): the Sign-ins page opened, and how many riders it showed.
+  'sign_ins_listed',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1529,6 +1532,7 @@ export const OPERATOR_DETAILS: {
   accounts_listed: { words: ['outside'], counts: ['shown'] },
   rooms_listed: { words: ['outside'], counts: ['shown'] },
   riders_listed: { words: ['searched', 'filtered', 'outside'], counts: ['shown'] },
+  sign_ins_listed: { words: ['filtered', 'outside'], counts: ['shown'] },
   riders_shown: { words: DAY_COUNTS.map(({ word }) => word), counts: [], oneWord: true },
   // The account is in a column of its own, which no route returns; never the address. An opened
   // rider's page counts with every other account it names (ADR 0132 D-1).
@@ -3677,6 +3681,12 @@ export interface SqlStore {
    * `NotTheOwnerError` for anybody but the owner, and reads nothing.
    */
   listRidersForOwner(lookUp: LookUp, query: RidersQuery): Promise<RidersPage | 'gone' | 'ask'>;
+  /**
+   * One page of the sign-ins, for the owner alone, and the `sign_ins_listed`
+   * entry (#5122, `sign-ins-page.ts`). It answers `'ask'` and throws as
+   * {@link listRidersForOwner} does.
+   */
+  listSignInsForOwner(lookUp: LookUp, query: SignInsQuery): Promise<SignInsPage | 'ask'>;
   /**
    * One rider, for the owner alone, and the `rider_opened` entry (#5119,
    * `one-rider.ts`): `'unknown'` when no account has that id. Never an email
@@ -9416,6 +9426,11 @@ function storeOver(
     listRidersForOwner: (lookUp, query) =>
       exclusive(() =>
         db.transaction().execute((trx) => ridersPage(trx, appendCheckedEntry, lookUp, query)),
+      ),
+
+    listSignInsForOwner: (lookUp, query) =>
+      exclusive(() =>
+        db.transaction().execute((trx) => signInsPage(trx, appendCheckedEntry, lookUp, query)),
       ),
 
     readRiderForOwner: (lookUp, id, query) =>

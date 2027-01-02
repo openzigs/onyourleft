@@ -43,6 +43,7 @@ export interface RawServerConfig {
   readonly adminPages?: string | undefined;
   readonly adminRiderPages?: string | undefined;
   readonly signInRecords?: string | undefined;
+  readonly countryFile?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
   readonly offBoxSeparate?: string | undefined;
@@ -156,6 +157,12 @@ export interface ServerConfig {
    * page on, and no page turns it on.
    */
   readonly signInRecords: boolean;
+  /**
+   * The file a sign-in's country is looked up in (#5122, ADR 0130 D-4, D-9),
+   * from `OYL_INSTANCE_COUNTRY_FILE`, or `null`, as shipped, for none: then
+   * every country is `unknown`. It is read only while the records are kept.
+   */
+  readonly countryFile: string | null;
   /**
    * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
    * operator says so. On, the instance refuses every classical (`v: 1`)
@@ -348,6 +355,11 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
   const adminRiderPages = onOff(raw.adminRiderPages, 'OYL_INSTANCE_ADMIN_RIDER_PAGES', problems);
   const signInRecords = onOff(raw.signInRecords, 'OYL_INSTANCE_SIGN_IN_RECORDS', problems);
+  const countryPath = raw.countryFile?.trim() ?? '';
+  const countryFile = ['', 'off'].includes(countryPath.toLowerCase()) ? null : countryPath;
+  if (countryFile !== null && !countryFile.startsWith('/')) {
+    problems.push('OYL_INSTANCE_COUNTRY_FILE must be off or a whole path, from the first /.');
+  }
   const sealedRefuseV1 = onOff(
     raw.sealedRefuseV1,
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
@@ -538,6 +550,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       adminPages,
       adminRiderPages,
       signInRecords,
+      countryFile,
       sealedRefuseV1,
       refuseHostedReplans,
       offBoxSeparate,

@@ -43,12 +43,22 @@ import {
 import { DECISION_NOT_SHOWN_TEXT, TYPE_IT_AGAIN_TEXT, WAITING_SHOWN } from './pages.ts';
 import { riderText } from './rider-pages.ts';
 import { createRiderData } from './rider-routes.ts';
+import { SIGN_INS_UNREADABLE_TEXT } from './sign-ins-page.ts';
 
 const PORT = 8788;
 const MANY = { limit: 100_000, windowMs: 60_000 };
 const DATA = '/admin-data/riders';
 const ONE = `${DATA}/{id}`;
 const EMAIL = `${DATA}/{id}/email`;
+const SIGN_INS = '/admin-data/sign-ins';
+const SIGN_INS_ASKED = {
+  from: null,
+  until: null,
+  kind: null,
+  country: null,
+  who: null,
+  after: null,
+};
 const AUDIT_DATA = '/admin-data/audit';
 
 let worlds: ModerationWorld[] = [];
@@ -638,17 +648,18 @@ describe('the entry a look-up leaves (#5119, ADR 0130 D-6)', () => {
   };
 
   it.each([
-    ['/admin/riders', 'riders_listed'],
-    ['/admin/accounts', 'accounts_listed'],
-    ['/admin/rooms', 'rooms_listed'],
-  ])('that cannot be written: %s shows nobody', async (path, action) => {
+    ['/admin/riders', 'riders_listed', 500, 'Something went wrong'],
+    ['/admin/sign-ins', 'sign_ins_listed', 503, SIGN_INS_UNREADABLE_TEXT],
+    ['/admin/accounts', 'accounts_listed', 500, 'Something went wrong'],
+    ['/admin/rooms', 'rooms_listed', 500, 'Something went wrong'],
+  ])('that cannot be written: %s shows nobody', async (path, action, answer, text) => {
     const made = await world({ registration: 'approval', config: { registration: 'approval' } });
     await made.rider('Marked Rider');
     const session = await signedIn(made);
     refuseEntry(made, action);
     const { status, body } = await read(local(made), session, path);
-    expect(status).toBe(500);
-    expect(body).toContain('Something went wrong');
+    expect(status).toBe(answer);
+    expect(body).toContain(text);
     expect(body).not.toContain('Marked Rider');
   });
 
@@ -1512,6 +1523,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       await dispatch(made, caller, client),
       await dispatch(made, caller, client, ['POST', ONE], { id: made.owner.athleteId, ...NEWEST }),
       await dispatch(made, caller, client, ['POST', EMAIL], { id: made.owner.athleteId }),
+      await dispatch(made, caller, client, ['POST', SIGN_INS], SIGN_INS_ASKED),
       await dispatch(made, caller, client, ['POST', AUDIT_DATA], EVERY_ENTRY),
     ];
     for (const answer of answers) expect(answer).toEqual(answers[0]);
@@ -1643,6 +1655,7 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
       idleSeconds: 9_000,
       readCheckSeconds: 900,
       consentsInForce: () => Promise.resolve({ writeUps: false, tactics: false }),
+      signIns: () => ({ kept: false, countries: 'none' }),
     });
     const statusFor = async (caller: Caller) =>
       (await data.answer('POST', DATA, { caller, outside: false, body: ASKED })).status;
@@ -1671,6 +1684,27 @@ describe('the data route the page reads (#5119, ADR 0130 D-3)', () => {
     ]) {
       const { status, body } = await dispatch(made, caller, LOOPBACK, ['POST', DATA], bad);
       expect(status).toBe(400);
+      expect(JSON.stringify(body)).not.toContain('marked');
+    }
+    const place = { at: 5, who: 'riders', id: 5 };
+    for (const bad of [
+      { from: 'marked' },
+      { from: -1 },
+      { until: 1.5 },
+      { kind: 'marked' },
+      { country: 'marked' },
+      { country: 'GB marked' },
+      { country: 5 },
+      { who: 'marked' },
+      { after: 'marked' },
+      { after: { ...place, who: 'marked' } },
+      { after: { ...place, at: 'marked' } },
+      { after: { ...place, id: -1 } },
+      { from: undefined },
+    ]) {
+      const asked = { ...SIGN_INS_ASKED, ...bad };
+      const { status, body } = await dispatch(made, caller, LOOPBACK, ['POST', SIGN_INS], asked);
+      expect(status, JSON.stringify(bad)).toBe(400);
       expect(JSON.stringify(body)).not.toContain('marked');
     }
     const id = made.owner.athleteId;
@@ -1837,6 +1871,12 @@ describe('what is planted appears nowhere it is not listed (#5119)', () => {
     '/admin/rooms': ['athlete.display_name'],
     'one rider': ONE_RIDER,
     'one rider, with *Show*': [...ONE_RIDER, 'recovery_email.address'].sort(),
+    '/admin/sign-ins': [
+      'athlete.display_name',
+      'sign_in.at',
+      'sign_in.country',
+      'sign_in_count.hour',
+    ],
     // Of the operator log no word, as on one rider's page: what is planted is not in the log's own.
     '/admin/audit': [...AUDIT, 'operator_log.at', 'operator_log.id'],
     'a search of the audit log': AUDIT,

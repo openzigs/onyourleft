@@ -11,21 +11,29 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { adminBrowser, overHttp, passkeySessionOn } from '../admin/admin-testing.ts';
+import {
+  SIGN_INS_NO_COUNTRIES_TEXT,
+  SIGN_INS_OLDER_COUNTRIES_TEXT,
+} from '../admin/sign-ins-page.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
 import { testConfig } from '../instance-testing.ts';
+import { secretBytes } from '../keys/instance-keys-testing.ts';
 import type { SweepTimers } from '../node-listener.ts';
-import { backup } from '../operator/commands.ts';
+import { adminCode, backup } from '../operator/commands.ts';
 import { until } from '../room/node/node-room-testing.ts';
 import { readServerConfig } from '../server-config.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { SIGN_IN_KEPT_SECONDS } from '../store/sign-ins.ts';
+import { registrationFixture } from '../store/testing/index.ts';
 import { TEST_ORIGIN, testDevice, type TestDevice } from './identity-testing.ts';
 
 const ADDRESS_HEADER = 'x-test-client-address';
@@ -44,6 +52,7 @@ const TRACES = [
   '\x20\x01\x0d\xb8',
 ];
 const HOUR_MS = 60 * 60_000;
+const OWNER = 'sign-ins-owner';
 
 let directory: string | undefined;
 let running: StartedInstance | undefined;
@@ -54,12 +63,30 @@ afterEach(async () => {
   directory = undefined;
 });
 
-async function start(signInRecords: string | undefined, over: { path?: string; ms?: number } = {}) {
+async function start(
+  signInRecords: string | undefined,
+  over: { path?: string; ms?: number; countryFile?: string; owner?: true } = {},
+) {
   directory ??= await mkdtemp(join(tmpdir(), 'oyl-sign-ins-'));
   const path = over.path ?? join(directory, 'instance.sqlite');
   await migrateForDeploy(path);
+  if (over.owner !== undefined) {
+    const store = await openSqlStore(path);
+    await store.registerAthlete(registrationFixture(OWNER));
+    await store.close();
+  }
   const read = readServerConfig(
-    { database: path, origin: TEST_ORIGIN, roomWorkers: '1', signInRecords },
+    {
+      database: path,
+      origin: TEST_ORIGIN,
+      roomWorkers: '1',
+      signInRecords,
+      countryFile: over.countryFile,
+      // Any port, for the config to have one; the listener is asked for 0 below.
+      ...(over.owner === undefined
+        ? {}
+        : { adminPages: 'on', adminRiderPages: 'on', adminLoopbackPort: '1' }),
+    },
     1,
   );
   if (!read.ok) throw new Error(read.problems.join(' '));
@@ -83,11 +110,17 @@ async function start(signInRecords: string | undefined, over: { path?: string; m
     config: testConfig({
       registration: 'open',
       bodyLimitBytes: 16_384,
-      clientAddressHeader: ADDRESS_HEADER,
-      trustedProxies: ['127.0.0.1', '::1', '::ffff:127.0.0.1'],
+      // The admin listener answers no trusted proxy, and here both would be this machine.
+      ...(over.owner === undefined
+        ? {
+            clientAddressHeader: ADDRESS_HEADER,
+            trustedProxies: ['127.0.0.1', '::1', '::ffff:127.0.0.1'],
+          }
+        : { moderators: { owner: registrationFixture(OWNER).key.publicKey } }),
     }),
     server: {
       ...read.config,
+      ...(over.owner === undefined ? {} : { adminLoopbackPort: 0, secretKey: secretBytes(7) }),
       blobsPath: join(directory, 'blobs'),
       metrics: true,
       metricsToken: TOKEN,
@@ -135,6 +168,18 @@ async function start(signInRecords: string | undefined, over: { path?: string; m
     }
   };
   return { path, url, clock, pending, lines, answers, signIn, nextHour };
+}
+
+/** A file of countries: the riders' three ranges, and made-up countries beside them. */
+async function countries(content?: string): Promise<string> {
+  directory ??= await mkdtemp(join(tmpdir(), 'oyl-sign-ins-'));
+  const path = join(directory, 'countries.csv');
+  await writeFile(
+    path,
+    content ??
+      '198.51.100.0,198.51.100.255,NL\n203.0.113.0,203.0.113.255,PT\n2001:db8::,2001:db8:ffff:ffff:ffff:ffff:ffff:ffff,IE\n',
+  );
+  return path;
 }
 
 function rows(path: string, table: string): Record<string, unknown>[] {
@@ -195,7 +240,10 @@ async function filesUnder(folder: string): Promise<string> {
 
 describe('the record of a sign-in, in the running instance (#5122)', () => {
   it('holds no internet address in the database, its backup, the log, an answer or a metric, after sign-ins that worked, failed and were refused', async () => {
-    const w = await start('on');
+    // With a file of countries, so that every address is really looked up.
+    const countryFile = await countries();
+    const w = await start('on', { countryFile });
+    await until(() => w.lines.some((line) => line.includes('country-file')), 'the file read');
     const statuses: number[] = [];
     for (const address of RIDERS) {
       const device = await testDevice();
@@ -211,9 +259,9 @@ describe('the record of a sign-in, in the running instance (#5122)', () => {
     }
     expect(new Set(statuses.slice(0, 5))).toEqual(new Set([200, 401]));
     expect(rows(w.path, 'sign_in').map(({ kind, country }) => [kind, country])).toEqual(
-      RIDERS.flatMap(() => [
-        ['new_account', 'unknown'],
-        ['renewed', 'unknown'],
+      ['NL', 'IE', 'PT'].flatMap((country) => [
+        ['new_account', country],
+        ['renewed', country],
       ]),
     );
     expect(rows(w.path, 'sign_in_count').map(({ reason }) => reason)).toEqual(
@@ -243,6 +291,64 @@ describe('the record of a sign-in, in the running instance (#5122)', () => {
         );
       }
     }
+  });
+
+  it('keeps the country unknown with no file, or one that is no good, says so once in its log, and takes up a good one on the hour', async () => {
+    const path = await countries('not a row\n');
+    const w = await start('on', { countryFile: path });
+    const said = () =>
+      w.lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter(({ event }) => event === 'country-file');
+    await until(() => said().length === 1, 'the file refused');
+    expect(said()).toEqual([{ event: 'country-file', state: 'refused', problem: 'not_a_row' }]);
+    const device = await testDevice();
+    expect(await w.signIn(device, RIDERS[0], { displayName: 'Rider' })).toBe(200);
+    await countries();
+    w.nextHour();
+    await until(() => said().length === 2, 'the next file read');
+    expect(said()[1]).toEqual({ event: 'country-file', state: 'read', rows: 3 });
+    expect(await w.signIn(device, RIDERS[0])).toBe(200);
+    expect(rows(w.path, 'sign_in').map(({ country }) => country)).toEqual(['unknown', 'NL']);
+    expect(w.lines.join()).not.toContain('countries.csv');
+  });
+
+  it('tells the owner on the Sign-ins page which file is in use: none, the newest, or the one before a newest that is no good', async () => {
+    const path = await countries('not a row\n');
+    const w = await start('on', { countryFile: path, owner: true });
+    const port = Number(new URL(running?.adminLoopback?.url ?? '').port);
+    const data = { database: w.path, blobs: `${w.path}.blobs` };
+    const now = () => new Date(w.clock.ms);
+    const { open } = await adminCode(data, now, { port: String(port) });
+    const browser = adminBrowser(overHttp(`http://127.0.0.1:${String(port)}`), {
+      loopback: port,
+      name: new URL(open ?? '').hostname,
+    });
+    const looks = () => w.lines.filter((line) => line.includes('country-file')).length;
+    const says = async (look: number) => {
+      await until(() => looks() === look, 'the file looked at');
+      const { token } = await passkeySessionOn(browser, data, now);
+      const answer = await browser.send('GET', '/admin/sign-ins', { cookie: token });
+      expect(answer.status).toBe(200);
+      const body = await answer.text();
+      return [SIGN_INS_NO_COUNTRIES_TEXT, SIGN_INS_OLDER_COUNTRIES_TEXT].map((text) =>
+        body.includes(text),
+      );
+    };
+    expect(await says(1), 'none').toEqual([true, false]);
+    await countries();
+    w.nextHour();
+    expect(await says(2), 'the newest').toEqual([false, false]);
+    await countries('not a row either\n');
+    w.nextHour();
+    expect(await says(3), 'the one before').toEqual([false, true]);
+  });
+
+  it('does not look at the file with the records off', async () => {
+    const w = await start('off', { countryFile: await countries() });
+    w.nextHour();
+    await w.signIn(await testDevice(), RIDERS[0], { displayName: 'Rider' });
+    expect(w.lines.join()).not.toContain('country-file');
   });
 
   it.each([undefined, 'off'])('with the setting %j, keeps no record and no count', async (word) => {
