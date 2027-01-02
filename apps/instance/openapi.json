@@ -7990,7 +7990,7 @@
     "/v1/moderation/invites": {
       "post": {
         "operationId": "createInvite",
-        "summary": "A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log.",
+        "summary": "A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log with its reason, of 1 to 1,000 characters.",
         "security": [
           {
             "session": []
@@ -11227,7 +11227,8 @@
                               "rider_suspended",
                               "rider_unsuspended",
                               "rider_sessions_ended",
-                              "rider_device_revoked"
+                              "rider_device_revoked",
+                              "audit_opened"
                             ]
                           },
                           "detail": {
