@@ -43,6 +43,6 @@
     "rolldown": "1.2.13",
     "typescript": "6.0.3",
     "vitest": "4.1.12",
-    "workerd": "1.20261010.1"
+    "workerd": "1.20261223.1"
   }
 }
