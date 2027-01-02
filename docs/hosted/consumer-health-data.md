@@ -83,7 +83,8 @@ log. One made from the admin pages is written to both logs. Of the data on this 
 admin pages show the owner each consent you gave and when, with the version of the wording you gave
 your health data consent to, how much your account stores, as one number, and, while you are in an
 open room, which one. A rider's page also shows which room a report or decision came from, and says
-when a room reported them because a riding figure looked implausible, without the figure. The pages
+when a room reported them because a riding figure looked implausible, without the figure. The
+page that shows both logs also shows which room a decision was about. The pages
 show nothing else of it, except the time of each of those and where somebody wrote about it in a
 report, an appeal or a decision. **When the owner looks riders up on the server's admin pages, that
 is logged**: when, which list or which rider's page, how many names it showed, whether a list was
