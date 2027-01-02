@@ -104,6 +104,7 @@ import {
 } from './one-rider.ts';
 import {
   clearEndedSessions,
+  clearOnlyWayOut,
   clearSignIns,
   countSignIn,
   recordRefusal,
@@ -5640,6 +5641,7 @@ async function openSessionIn(
     )
     .execute();
   if (signIn !== undefined) await recordSignIn(trx, session, signIn);
+  if (session.scope !== 'leave') await clearOnlyWayOut(trx, session);
 }
 
 /**
