@@ -524,12 +524,12 @@ pull request or your private notes; never the raw output.
       code unchanged and no rewritten link).
 - [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
       step 7), so the first rider invited gives the health-data consent and its date.
-- [ ] `OYL_INSTANCE_ADMIN_RIDER_PAGES` is `'off'` in `apps/instance/deploy/vps/compose.yaml`, as it ships.
-      Turning the admin pages about riders on is a reviewed change to that file, made once the words in
-      [ADR 0130](../adr/0130-administering-riders-from-a-computer.md) D-11 are published.
+- [ ] `OYL_INSTANCE_ADMIN_RIDER_PAGES` is `'on'` in `apps/instance/deploy/vps/compose.yaml`, as it ships,
+      and **Riders** opens on the admin pages with a confirmed passkey. `/privacy` on the hosted instance
+      says what those pages show the owner, and that looking riders up is logged.
 - [ ] `OYL_INSTANCE_SIGN_IN_RECORDS` and `OYL_INSTANCE_COUNTRY_FILE` are `'off'` in the same file, as it ships.
-      Turning the records of sign-ins on is a reviewed change to that file too, made once the same words are
-      published.
+      Turning the records of sign-ins on is a reviewed change to that file, made once the words about them in
+      [ADR 0130](../adr/0130-administering-riders-from-a-computer.md) D-11 are published.
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console
       and in the agent's user-scope config.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.

@@ -1068,8 +1068,8 @@ fi
 # that the 30-day backup bound waits on #3980 and no local picture model is
 # configured; and, from the Fable check of the third push (finding 3), that
 # section 5's monthly notice has a reminder; and that the admin pages about
-# riders are off (#5122, ADR 0130 D-9). Read as one line of words, so a re-wrap
-# does not turn it red.
+# riders are on and the records of sign-ins off (#5120, #5122, ADR 0130 D-9).
+# Read as one line of words, so a re-wrap does not turn it red.
 go_no_go="$(awk '/^## 4\. Go\/no-go before the first invite/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
 # shellcheck disable=SC2016 # the backticks are the document's own, not a command
 for line in 'has its agreement **dated**' 'its account is set to **zero data retention only**' \
@@ -1079,10 +1079,11 @@ for line in 'has its agreement **dated**' 'its account is set to **zero data ret
   'no local picture model configured on the box' \
   "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box" \
   "A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day of each month" \
-  "\`OYL_INSTANCE_ADMIN_RIDER_PAGES\` is \`'off'\` in \`apps/instance/deploy/vps/compose.yaml\`" \
-  'Turning the admin pages about riders on is a reviewed change to that file' \
+  "\`OYL_INSTANCE_ADMIN_RIDER_PAGES\` is \`'on'\` in \`apps/instance/deploy/vps/compose.yaml\`" \
+  '**Riders** opens on the admin pages with a confirmed passkey' \
+  'says what those pages show the owner, and that looking riders up is logged' \
   "\`OYL_INSTANCE_SIGN_IN_RECORDS\` and \`OYL_INSTANCE_COUNTRY_FILE\` are \`'off'\` in the same file, as it ships." \
-  'Turning the records of sign-ins on is a reviewed change to that file too'; do
+  'Turning the records of sign-ins on is a reviewed change to that file'; do
   if grep -qF -- "${line}" <<< "${go_no_go}"; then
     ok "go/no-go: ${line}"
   else

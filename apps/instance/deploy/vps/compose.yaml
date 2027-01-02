@@ -142,13 +142,13 @@ services:
       # thing between them and /setup.
       OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: 172.30.90.1,fd6f:796c:7670::1
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
-      # #5122 (ADR 0130 D-2.10): the admin pages about riders. A fixed value,
-      # which no .env line changes: turning them on here is a reviewed change
-      # to this file, once the words in ADR 0130 D-11 are published.
-      OYL_INSTANCE_ADMIN_RIDER_PAGES: 'off'
+      # #5122 (ADR 0130 D-2.10): the admin pages about riders, on since the
+      # words about them were published (#5120). A fixed value, which no .env
+      # line changes. They still need OYL_INSTANCE_ADMIN_PAGES, above.
+      OYL_INSTANCE_ADMIN_RIDER_PAGES: 'on'
       # #5122 (ADR 0130 D-9): a record of each sign-in. Fixed, as the line
-      # above is, and turned on by a reviewed change once the same words are
-      # published: until then nothing of it is kept.
+      # above is, and turned on by a reviewed change once the words about
+      # these records are published: until then nothing of it is kept.
       OYL_INSTANCE_SIGN_IN_RECORDS: 'off'
       # And the file a sign-in's country is looked up in, on the same terms.
       OYL_INSTANCE_COUNTRY_FILE: 'off'
